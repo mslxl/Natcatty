@@ -81,6 +81,10 @@ type jsonHost struct {
 	IconColor              string          `json:"iconColor"`
 	IconColorCustom        string          `json:"iconColorCustom"`
 	HostChain              *struct {
+	// PluginData is retained as raw JSON so this package never interprets a
+	// provider's fields. The application validates the structural subset.
+	PluginData json.RawMessage `json:"pluginData"`
+	HostChain  *struct {
 		HostIDs []string `json:"hostIds"`
 	} `json:"hostChain"`
 }
@@ -331,6 +335,7 @@ func parseJSON(text string) Result {
 			IconColorMode:          strings.TrimSpace(source.IconColorMode),
 			IconColor:              strings.TrimSpace(source.IconColor),
 			IconColorCustom:        strings.TrimSpace(source.IconColorCustom),
+			PluginData:             append([]byte(nil), source.PluginData...),
 		}
 		if source.Algorithms != nil {
 			record.Algorithms = &Algorithms{

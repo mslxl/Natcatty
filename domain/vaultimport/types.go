@@ -243,6 +243,11 @@ type Record struct {
 	IconColorMode   string
 	IconColor       string
 	IconColorCustom string
+	// PluginData is the raw host-opaque pluginData container from a Netcatty
+	// JSON document. nil means the document carried no property. The parser
+	// never interprets it; the application decodes the structural subset and
+	// preserves unknown namespaces and fields.
+	PluginData []byte
 }
 
 // Algorithms is a Host's advanced SSH algorithm selection. A non-empty

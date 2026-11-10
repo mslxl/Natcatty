@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/mslxl/natcatty/domain/model"
+	"github.com/mslxl/natcatty/domain/model/plugindata"
 	domainprotocol "github.com/mslxl/natcatty/domain/model/protocol"
 	modelterminal "github.com/mslxl/natcatty/domain/model/terminal"
 	modelvnc "github.com/mslxl/natcatty/domain/model/vnc"
@@ -22,7 +23,7 @@ type Protocol string
 
 const (
 	// ProtocolSSH is a Host reached over SSH.
-	ProtocolSSH Protocol = "ssh"
+	ProtocolSSH Protocol = Protocol(domainprotocol.SSH)
 	// ProtocolTelnet is a Host reached over Telnet.
 	ProtocolTelnet Protocol = "telnet"
 	// ProtocolVNC is a Host reached over the RFB protocol.
@@ -397,12 +398,17 @@ const (
 // field-secret store, and the Host carries only the non-secret HasPassword
 // flag. Nothing on this struct is ever credential plaintext.
 type Host struct {
-	ID       model.HostID `json:"id"`
-	Label    string       `json:"label"`
-	Hostname string       `json:"hostname"`
-	Port     int          `json:"port"`
-	Username string       `json:"username"`
-	Protocol Protocol     `json:"protocol"`
+	ID model.HostID `json:"id"`
+	// CreatedBy names the plugin that created this Host through the hosts
+	// host service. It is empty for a Host the user created in the Vault UI.
+	// The host service uses it to let a plugin read and update the Hosts it
+	// created without a per-Host grant; it never grants access to other Hosts.
+	CreatedBy string   `json:"createdBy,omitempty"`
+	Label     string   `json:"label"`
+	Hostname  string   `json:"hostname"`
+	Port      int      `json:"port"`
+	Username  string   `json:"username"`
+	Protocol  Protocol `json:"protocol"`
 	// Transport selects the Session transport for an SSH Host: empty is plain
 	// SSH, "mosh" and "et" are the SSH-based transports. It is empty for every
 	// other protocol. Mosh and ET were never Host protocol IDs, so no record
@@ -534,10 +540,14 @@ type Host struct {
 	// clock never reorders this one's Recently Connected list. Zero means the
 	// Host has never been connected. The integer form matches the original's
 	// payload, so an upstream export imports without conversion.
-	LastConnectedAt int64     `json:"lastConnectedAt,omitempty"`
-	OrderKey        int64     `json:"orderKey"`
-	CreatedAt       time.Time `json:"createdAt"`
-	UpdatedAt       time.Time `json:"updatedAt"`
+	LastConnectedAt int64 `json:"lastConnectedAt,omitempty"`
+	OrderKey        int64 `json:"orderKey"`
+	// PluginData is the host-opaque structural data provider-defined fields
+	// carry, keyed by Plugin ID. The host never interprets its contents; a
+	// missing provider leaves it dormant and read-only instead of deleting it.
+	PluginData plugindata.Map `json:"pluginData,omitempty"`
+	CreatedAt  time.Time      `json:"createdAt"`
+	UpdatedAt  time.Time      `json:"updatedAt"`
 }
 
 // RemoveConnectScriptID drops an id from a Host's ordered onConnect queue. It
@@ -566,11 +576,14 @@ func RemoveConnectScriptID(host Host, scriptID string) (Host, bool) {
 // Draft is the editable part of a Host: what a create or edit form supplies.
 // The application layer owns the identity and timestamps.
 type Draft struct {
-	Label    string
-	Hostname string
-	Port     int
-	Username string
-	Protocol Protocol
+	// CreatedBy carries the creating plugin id when the hosts host service
+	// creates the record. User-facing editors leave it empty.
+	CreatedBy string
+	Label     string
+	Hostname  string
+	Port      int
+	Username  string
+	Protocol  Protocol
 	// Transport selects the SSH Session transport. Empty is plain SSH; mosh
 	// and ET are the SSH-based transports. Every other protocol clears it.
 	Transport Transport
@@ -646,6 +659,10 @@ type Draft struct {
 	// VNC is the viewer configuration. It is normalized for a VNC Host and
 	// cleared for every other protocol.
 	VNC *VNCConfig
+	// PluginData carries plugin-owned data through an import. It is not a form
+	// field: an ordinary editor leaves it nil, and the Vault's update path
+	// preserves the stored value instead of replacing it from the draft.
+	PluginData plugindata.Map
 	// Password is plaintext form input. The Vault application encrypts it
 	// into the field-secret store; it is never copied onto Host or written
 	// to the JSON tail. An empty value on Update keeps the stored password.
