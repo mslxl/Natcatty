@@ -13,39 +13,40 @@ import (
 )
 
 type (
-	Tab              = core.Tab
-	Status           = core.Status
-	Reason           = core.Reason
-	Error            = core.Error
-	ExecResult       = core.ExecResult
-	Connector        = core.Connector
-	Connection       = core.Connection
-	Capabilities     = core.Capabilities
-	Overview         = core.Overview
-	Process          = core.Process
-	Port             = core.Port
-	Unit             = core.Unit
-	TmuxSession      = core.TmuxSession
-	Container        = core.Container
-	Image            = core.Image
-	Pod              = core.Pod
-	Kubernetes       = core.Kubernetes
-	GPUDevice        = core.GPUDevice
-	GPUInfo          = core.GPUInfo
-	DocumentKind     = core.DocumentKind
-	DockerDocument   = core.DockerDocument
-	TabState         = core.TabState
-	Snapshot         = core.Snapshot
-	ServiceAction    = core.ServiceAction
-	Scope            = core.Scope
-	ActionKind       = core.ActionKind
-	ActionResult     = core.ActionResult
-	Option           = core.Option
-	Service          = core.Service
-	DockerAction     = core.DockerAction
-	ContainerRuntime = core.ContainerRuntime
-	PendingAction    = core.PendingAction
-	Origin           = core.Origin
+	Tab                   = core.Tab
+	Status                = core.Status
+	Reason                = core.Reason
+	Error                 = core.Error
+	ExecResult            = core.ExecResult
+	Connector             = core.Connector
+	Connection            = core.Connection
+	Capabilities          = core.Capabilities
+	Overview              = core.Overview
+	Process               = core.Process
+	Port                  = core.Port
+	Unit                  = core.Unit
+	TmuxSession           = core.TmuxSession
+	Container             = core.Container
+	Image                 = core.Image
+	Pod                   = core.Pod
+	Kubernetes            = core.Kubernetes
+	GPUDevice             = core.GPUDevice
+	GPUInfo               = core.GPUInfo
+	DocumentKind          = core.DocumentKind
+	DockerDocument        = core.DockerDocument
+	TabState              = core.TabState
+	Snapshot              = core.Snapshot
+	ServiceAction         = core.ServiceAction
+	Scope                 = core.Scope
+	ActionKind            = core.ActionKind
+	ActionResult          = core.ActionResult
+	Option                = core.Option
+	Service               = core.Service
+	DockerAction          = core.DockerAction
+	ContainerRuntime      = core.ContainerRuntime
+	PendingAction         = core.PendingAction
+	Origin                = core.Origin
+	CollectSnapshotResult = core.CollectSnapshotResult
 )
 
 const (
@@ -57,6 +58,7 @@ const (
 	TabDocker     = core.TabDocker
 	TabKubernetes = core.TabKubernetes
 	TabGPU        = core.TabGPU
+	TabExtensions = core.TabExtensions
 
 	StatusIdle        = core.StatusIdle
 	StatusConnecting  = core.StatusConnecting
@@ -124,17 +126,21 @@ const (
 )
 
 var (
-	Tabs              = core.Tabs
-	ExtendedTabs      = core.ExtendedTabs
-	ContainerRuntimes = core.ContainerRuntimes
-	ErrClosed         = core.ErrClosed
-	ErrNoConnector    = core.ErrNoConnector
-	ErrNoHost         = core.ErrNoHost
-	ErrUnknownAction  = core.ErrUnknownAction
+	Tabs               = core.Tabs
+	ExtendedTabs       = core.ExtendedTabs
+	SnapshotCollectors = core.SnapshotCollectors
+	ContainerRuntimes  = core.ContainerRuntimes
+	ErrClosed          = core.ErrClosed
+	ErrNoConnector     = core.ErrNoConnector
+	ErrNoHost          = core.ErrNoHost
+	ErrUnknownAction   = core.ErrUnknownAction
 )
 
 // DefaultInterval returns a tab's default refresh cadence.
 func DefaultInterval(tab Tab) time.Duration { return core.DefaultInterval(tab) }
+
+// IsSnapshotCollector reports whether tab is one of the fixed collectors.
+func IsSnapshotCollector(tab Tab) bool { return core.IsSnapshotCollector(tab) }
 
 // WithClock replaces the service's source of time.
 func WithClock(now func() time.Time) Option { return core.WithClock(now) }
