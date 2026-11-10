@@ -224,9 +224,17 @@ func TestReconnectingClientRetriesACallThatRacedTeardown(t *testing.T) {
 }
 
 // snoopClient builds a Client whose transport is the supplied fake. It is a
-// test-only escape hatch around Dial.
+// test-only escape hatch around Dial, so it also starts the response reader
+// that Dial normally owns.
 func snoopClient(conn net.Conn) *Client {
-	return &Client{conn: conn, reader: bufio.NewReader(conn)}
+	client := &Client{
+		conn:    conn,
+		reader:  bufio.NewReader(conn),
+		pending: make(map[uint64]chan clientReply),
+		done:    make(chan struct{}),
+	}
+	go client.readLoop()
+	return client
 }
 
 // TestReconnectingClientRetriesOnlyOnce stops the retry after a second closed
