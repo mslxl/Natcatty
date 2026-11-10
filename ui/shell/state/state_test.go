@@ -1015,7 +1015,7 @@ func tabAttached(s *State, index int) bool {
 		return false
 	}
 	value := s.tabs[index].panes[id]
-	return value != nil && !value.pending && value.session != nil
+	return value != nil && !value.pending && value.session() != nil
 }
 
 func waitFor(t *testing.T, what string, ready func() bool) {

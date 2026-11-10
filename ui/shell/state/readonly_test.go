@@ -136,10 +136,10 @@ func TestReadOnlyTabRetriesAFailedPane(t *testing.T) {
 		}},
 		Panes: []domainworkspace.RestoredPane{{
 			ID: "pane-telnet",
-			Session: domainworkspace.SessionDescriptor{
+			PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 				Kind: domainworkspace.SessionTelnet, HostID: "host-telnet",
 				Hostname: "127.0.0.1", Port: 2323, Label: "telnet-fake",
-			},
+			}),
 		}},
 	}
 	graph := newWorkspaceGraph(t)

@@ -25,11 +25,9 @@ func (s *splitSurface) PrepareSplit(count int) error {
 }
 
 func vncPane(id model.PaneID, screen int, surface Surface) *pane {
-	return &pane{
-		ID:         id,
-		descriptor: domainworkspace.SessionDescriptor{Kind: domainworkspace.SessionVNC, Screen: screen},
-		surface:    surface,
-	}
+	value := newSessionPane(id, domainworkspace.SessionDescriptor{Kind: domainworkspace.SessionVNC, Screen: screen})
+	value.surface = surface
+	return value
 }
 
 func splitScreenTab(panes ...*pane) *Tab {

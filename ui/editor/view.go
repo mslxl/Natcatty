@@ -97,6 +97,32 @@ func documentView(c *ui.Context, s *State, m locales.Messages, t *ui.Theme) {
 				area.TextRanges(highlightRanges(*content, GrammarForName(s.Name()), t)...)
 			}
 		}
+		// The host renders provider results as plain data. Plugin text is
+		// shown verbatim in a bounded strip; the editor adds no markup,
+		// links, or HTML of its own.
+		s.SyncLanguage()
+		if items := s.Completions(); len(items) > 0 {
+			ui.Row(c).FillWidth().Gap(8).Children(func() {
+				for i, item := range items {
+					if i >= 6 {
+						break
+					}
+					ui.Text(c, item.Label).FontSize(kit.M(c).Font.Caption).SingleLine().
+						TextColor(t.TextMuted)
+				}
+			})
+		}
+		if diagnostics := s.Diagnostics(); len(diagnostics) > 0 {
+			ui.Column(c).FillWidth().Gap(2).Children(func() {
+				for i, diagnostic := range diagnostics {
+					if i >= 3 {
+						break
+					}
+					ui.Text(c, diagnostic.Message).FontSize(kit.M(c).Font.Caption).SingleLine().
+						TextColor(uitheme.DangerText(t))
+				}
+			})
+		}
 		switch {
 		case s.Saving():
 			ui.Text(c, m.SftpEditorSaving()).FontSize(kit.M(c).Font.Caption).TextColor(t.TextMuted)

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -16,10 +17,12 @@ import (
 	appconnection "github.com/mslxl/natcatty/application/connection"
 	appsession "github.com/mslxl/natcatty/application/session"
 	"github.com/mslxl/natcatty/application/session/autologin"
+	appview "github.com/mslxl/natcatty/application/view"
 	appworkspace "github.com/mslxl/natcatty/application/workspace"
 	"github.com/mslxl/natcatty/domain/model"
 	domainetmodel "github.com/mslxl/natcatty/domain/model/et"
 	domoshmodel "github.com/mslxl/natcatty/domain/model/mosh"
+	protocolmodel "github.com/mslxl/natcatty/domain/model/protocol"
 	domainserial "github.com/mslxl/natcatty/domain/model/serial"
 	domaintelnet "github.com/mslxl/natcatty/domain/model/telnet"
 	domaintheme "github.com/mslxl/natcatty/domain/model/theme"
@@ -48,6 +51,14 @@ var ErrNoActiveTab = errors.New("shell: no active Tab")
 // multi-line command.
 var ErrNoTextInserter = errors.New("shell: the focused terminal cannot insert text")
 
+// ErrNoViews reports a shell that was not given a View service, so it cannot
+// open a View Pane.
+var ErrNoViews = errors.New("shell: no view service")
+
+// ErrViewNotPlaced reports a move or duplicate target that no container owns.
+// A live View Instance always belongs to exactly one of the five placements.
+var ErrViewNotPlaced = errors.New("shell: view instance has no placed surface")
+
 // ErrHostUnavailable reports a restored Pane whose Host is no longer in the
 // Vault. The Pane stays in the layout as an error surface so the user can see
 // which Session is missing; nothing is invented in its place.
@@ -75,7 +86,8 @@ type ScreenSplitter interface {
 	PrepareSplit(count int) error
 }
 
-// Surface is the terminal surface a Pane shows. The UI owns it and the
+// Surface is the content surface a Pane shows: a terminal Session or a plugin
+// View. The UI owns it and the
 // application owns the transport beneath it; the shell only renders and closes
 // it.
 type Surface interface {
@@ -111,6 +123,10 @@ type BrowserShown interface {
 // SurfaceFactory builds the terminal surface for a Session. The app wires the
 // real MyGo terminal; tests wire a fake.
 type SurfaceFactory func(*appsession.Session) (Surface, error)
+
+// ViewSurfaceFactory builds the surface for a View Instance. The app wires the
+// native UI renderer over the plugin's live UI session; tests wire a fake.
+type ViewSurfaceFactory func(*appview.Instance) (Surface, error)
 
 // TerminalFontSetter is implemented by a Surface whose terminal can restyle
 // without being recreated. The Settings window uses it to apply the live
@@ -188,6 +204,11 @@ type SuggestionInvalidator interface {
 // reports false when the Host no longer exists.
 type HostResolver func(context.Context, model.HostID) (domainvault.Host, bool)
 
+// ProviderClaims reports whether a provider-owned Host protocol is claimed by
+// an enabled plugin. A missing claim fails closed: the shell never substitutes
+// a built-in transport for a provider-owned protocol.
+type ProviderClaims func(protocol string) bool
+
 // openOutcome is the result of an SSH connection started off the UI thread for
 // a new Tab. Outcome fields are written by the dial goroutine and applied on
 // the UI thread by Flush.
@@ -222,7 +243,11 @@ type StartupInput struct {
 func (i StartupInput) Empty() bool { return len(i.Chunks) == 0 }
 
 // paneOutcome is the result of opening the Session behind one Pane that
-// already exists in a Tab: a split, a duplicate, or a restore.
+// already exists in a Tab: a split, a duplicate, or a restore. It identifies
+// the Pane rather than its Tab because a Tab can be renamed while the open is
+// in flight: reconciling a View's placement re-identifies the Tab, and a Pane
+// can even move to another container before its Session arrives. Pane ids are
+// unique across every Tab, so they survive both changes.
 type paneOutcome struct {
 	tabID   model.TabID
 	paneID  model.PaneID
@@ -332,6 +357,18 @@ type State struct {
 	trustPrompt  *sessionui.TrustPrompt
 	scriptDialog *sessionui.ScriptDialogHost
 	authPrompt   *sessionui.AuthPrompt
+	views        *appview.Registry
+	viewSurfaces ViewSurfaceFactory
+	// providerClaims answers whether a provider-owned protocol is live. Nil
+	// keeps every provider-owned Host closed as unavailable.
+	providerClaims ProviderClaims
+	// pages holds open View Pages keyed by qualified view id. A Page is a
+	// singleton slot per view. pageShown is the page visible in the home area,
+	// empty while another home page or a work Tab is shown.
+	pages     map[string]*pageEntry
+	pageShown string
+	// asides holds View Instances placed in a side slot, keyed by instance id.
+	asides map[string]*asideEntry
 	// plaintextPrompt asks the user to accept an unencrypted VNC connection
 	// before an unrouted Host dials. It is the same prompt the VNC transport
 	// factory waits on.
@@ -597,6 +634,31 @@ func WithSerialAutoLogin(resolve func(context.Context, domainserial.Config) *aut
 // login to replay.
 func WithTelnetAutoLogin(resolve func(context.Context, domainvault.Host, string) *autologin.Options) Option {
 	return func(s *State) { s.telnetAutoLogin = resolve }
+}
+
+// WithProviderClaims supplies the live connection-provider claim set. Without
+// one, every provider-owned Host protocol fails closed as unavailable; the app
+// installs the host's claim lookup because it builds the plugin runtime after
+// the shell.
+func WithProviderClaims(claims ProviderClaims) Option {
+	return func(s *State) { s.providerClaims = claims }
+}
+
+// SetProviderClaims installs the live claim set after construction. The app
+// calls this once before the event loop starts.
+func (s *State) SetProviderClaims(claims ProviderClaims) {
+	if s != nil {
+		s.providerClaims = claims
+	}
+}
+
+// WithViews gives the shell the View registry and the factory that builds a
+// View Pane's surface. Without both, OpenView reports ErrNoViews.
+func WithViews(registry *appview.Registry, surfaces ViewSurfaceFactory) Option {
+	return func(s *State) {
+		s.views = registry
+		s.viewSurfaces = surfaces
+	}
 }
 
 // ETResumeStore removes a saved ET session pair from the secret store. The app
@@ -1068,6 +1130,10 @@ func (s *State) HomeVisible() bool {
 
 // ShowHome shows the home Tab at the page it showed last.
 func (s *State) ShowHome() {
+	if s.PageVisible() {
+		s.RequestRedraw()
+		return
+	}
 	switch s.home {
 	case HomeLogs:
 		s.ShowLogs()
@@ -1138,6 +1204,7 @@ func (s *State) ShowVault() {
 	s.vaultVisible = true
 	s.logsVisible = false
 	s.sftpVisible = false
+	s.pageShown = ""
 	s.RequestRedraw()
 }
 
@@ -1158,6 +1225,7 @@ func (s *State) ShowLogs() {
 	s.logsVisible = true
 	s.vaultVisible = false
 	s.sftpVisible = false
+	s.pageShown = ""
 	s.RequestRedraw()
 }
 
@@ -1184,6 +1252,7 @@ func (s *State) ShowSFTP() {
 	s.sftpVisible = true
 	s.vaultVisible = false
 	s.logsVisible = false
+	s.pageShown = ""
 	s.RequestRedraw()
 }
 
@@ -1211,6 +1280,7 @@ func (s *State) ShowMonitor() {
 	s.vaultVisible = false
 	s.logsVisible = false
 	s.sftpVisible = false
+	s.pageShown = ""
 	if s.monitorActivate != nil {
 		s.monitorActivate()
 	}
@@ -1264,10 +1334,11 @@ func (s *State) NewTabWithShell(shell string) error {
 		return err
 	}
 
-	tab := s.newTab(TabOptions{AutoTitle: true, Descriptor: domainworkspace.SessionDescriptor{
-		Kind:  domainworkspace.SessionLocal,
-		Label: session.Label(),
-	}})
+	tab := s.newTab(TabOptions{AutoTitle: true, Content: domainworkspace.NewSessionPaneDescriptor(
+		domainworkspace.SessionDescriptor{
+			Kind:  domainworkspace.SessionLocal,
+			Label: session.Label(),
+		})})
 	tab.attachOnlySession(session, surface)
 	s.wireScreenLayout(tab)
 	s.tabs = append(s.tabs, tab)
@@ -1323,20 +1394,27 @@ func (s *State) openHostWithPassword(host domainvault.Host, startup StartupInput
 	if s.sessions == nil || s.surfaces == nil {
 		return ErrNoSessions
 	}
-	plan := hostSessionTransport(host)
-	if plan.unsupported {
-		// Never dial a removed or unknown protocol as SSH. The record has to be
-		// edited before it can connect.
-		s.setProblem(ErrUnsupportedHost)
-		return ErrUnsupportedHost
-	}
 	label := host.Label
 	if label == "" {
 		label = host.Hostname
 	}
+	// Resolve the transport before marking the Host pending, so a protocol
+	// this build cannot open leaves no connecting label behind. A provider-owned
+	// protocol is resolved through the live claim set, never as a built-in.
+	plan, err := s.hostSessionPlan(host)
+	if err != nil {
+		s.setProblem(err)
+		return err
+	}
 	s.setProblem(nil)
 
 	spec := HostSessionSpec(host)
+	if plan.kind == appsession.KindPlugin {
+		// A provider-backed Host opens only through its own protocol; the
+		// Session factory resolves the provider from the registry.
+		spec.Kind = appsession.KindPlugin
+		spec.Protocol = string(host.Protocol)
+	}
 	// The one-shot password is never stored in the workspace descriptor; it
 	// only travels into this Session's StartSpec and, for an Unsaved Host,
 	// into the encrypted in-memory store a retry reads it back from. The jump
@@ -1347,7 +1425,7 @@ func (s *State) openHostWithPassword(host domainvault.Host, startup StartupInput
 	resumeKey, x11 := spec.ResumeKey, spec.X11Forwarding
 	// The Tab exists before the dial finishes, so it can be opened while the
 	// connection is still starting and its Pane can show the progress.
-	tabID, paneID := s.addPendingHostTab(label, domainworkspace.SessionDescriptor{
+	descriptor := domainworkspace.SessionDescriptor{
 		Kind:           plan.descriptor,
 		Label:          label,
 		HostID:         host.ID,
@@ -1357,7 +1435,8 @@ func (s *State) openHostWithPassword(host domainvault.Host, startup StartupInput
 		X11Forwarding:  x11,
 		AutoAttachTmux: plan.tmux,
 		ResumeKey:      resumeKey,
-	})
+	}
+	tabID, paneID := s.addPendingHostTab(label, descriptor)
 	if host.ID == "" && s.paneCredentials != nil {
 		// An Unsaved Host's retry has no Vault to read the credential from. Keep
 		// the one-shot password encrypted in memory so a retry of a failed dial
@@ -1381,15 +1460,23 @@ func (s *State) openHostWithPassword(host domainvault.Host, startup StartupInput
 	go func() {
 		s.attachAutoLogin(ctx, &spec, host, password)
 		session, err := s.sessions.Open(ctx, spec)
+		if session != nil && plan.kind == appsession.KindPlugin {
+			// Persist the provider's identity and its bounded opaque restore
+			// descriptor. The terminal's screen state never enters it.
+			descriptor.Provider = session.ProviderID()
+			descriptor.Protocol = session.ProviderProtocol()
+			descriptor.Restore = session.ProviderRestoreDescriptor()
+		}
 		s.mu.Lock()
 		s.outcomes = append(s.outcomes, openOutcome{
-			session: session,
-			label:   label,
-			browser: browser,
-			startup: startup,
-			err:     err,
-			tabID:   tabID,
-			paneID:  paneID,
+			session:    session,
+			label:      label,
+			browser:    browser,
+			descriptor: descriptor,
+			startup:    startup,
+			err:        err,
+			tabID:      tabID,
+			paneID:     paneID,
 		})
 		s.mu.Unlock()
 		s.RequestRedraw()
@@ -1401,7 +1488,7 @@ func (s *State) openHostWithPassword(host domainvault.Host, startup StartupInput
 // dial will produce, and makes it active. The Pane renders the connecting state
 // until Flush applies the outcome.
 func (s *State) addPendingHostTab(label string, descriptor domainworkspace.SessionDescriptor) (model.TabID, model.PaneID) {
-	tab := s.newTab(TabOptions{Label: label, AutoTitle: true, Descriptor: descriptor})
+	tab := s.newTab(TabOptions{Label: label, AutoTitle: true, Content: domainworkspace.NewSessionPaneDescriptor(descriptor)})
 	paneID := tab.paneIDs()[0]
 	tab.panes[paneID].pending = true
 	s.tabs = append(s.tabs, tab)
@@ -1423,10 +1510,6 @@ func (s *State) OpenHostForMCP(ctx context.Context, host domainvault.Host) (mode
 	if s.sessions == nil || s.surfaces == nil {
 		return "", ErrNoSessions
 	}
-	plan := hostSessionTransport(host)
-	if plan.unsupported {
-		return "", ErrUnsupportedHost
-	}
 	label := host.Label
 	if label == "" {
 		label = host.Hostname
@@ -1439,7 +1522,21 @@ func (s *State) OpenHostForMCP(ctx context.Context, host domainvault.Host) (mode
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	plan, err := s.hostSessionPlan(host)
+	if err != nil {
+		// Flush records the problem on the UI thread, exactly like a failed
+		// background Host open.
+		s.mu.Lock()
+		s.outcomes = append(s.outcomes, openOutcome{label: label, err: err})
+		s.mu.Unlock()
+		s.RequestRedraw()
+		return "", err
+	}
 	spec := HostSessionSpec(host)
+	if plan.kind == appsession.KindPlugin {
+		spec.Kind = appsession.KindPlugin
+		spec.Protocol = string(host.Protocol)
+	}
 	resumeKey, x11 := spec.ResumeKey, spec.X11Forwarding
 	s.attachAutoLogin(ctx, &spec, host, "")
 	session, err := s.sessions.Open(ctx, spec)
@@ -1452,21 +1549,27 @@ func (s *State) OpenHostForMCP(ctx context.Context, host domainvault.Host) (mode
 		s.RequestRedraw()
 		return "", err
 	}
+	descriptor := domainworkspace.SessionDescriptor{
+		Kind:           plan.descriptor,
+		Label:          label,
+		HostID:         host.ID,
+		Hostname:       host.Hostname,
+		Port:           host.Port,
+		Username:       host.Username,
+		X11Forwarding:  x11,
+		AutoAttachTmux: plan.tmux,
+		ResumeKey:      resumeKey,
+	}
+	if plan.kind == appsession.KindPlugin {
+		descriptor.Provider = session.ProviderID()
+		descriptor.Protocol = session.ProviderProtocol()
+		descriptor.Restore = session.ProviderRestoreDescriptor()
+	}
 	s.mu.Lock()
 	s.outcomes = append(s.outcomes, openOutcome{
-		session: session,
-		label:   label,
-		descriptor: domainworkspace.SessionDescriptor{
-			Kind:           plan.descriptor,
-			Label:          label,
-			HostID:         host.ID,
-			Hostname:       host.Hostname,
-			Port:           host.Port,
-			Username:       host.Username,
-			X11Forwarding:  x11,
-			AutoAttachTmux: plan.tmux,
-			ResumeKey:      resumeKey,
-		},
+		session:    session,
+		label:      label,
+		descriptor: descriptor,
 	})
 	s.mu.Unlock()
 	s.RequestRedraw()
@@ -1532,6 +1635,40 @@ func hostSessionTransport(host domainvault.Host) hostTransportPlan {
 		plan.descriptor = domainworkspace.SessionSSH
 	}
 	return plan
+}
+
+// providerClaimed reports whether a provider owns protocol in this build.
+func (s *State) providerClaimed(protocol string) bool {
+	return s.providerClaims != nil && s.providerClaims(protocol)
+}
+
+// hostSessionPlan selects the transport for a saved Host. A provider-owned
+// protocol takes the plugin kind when its provider is claimed, and fails closed
+// as unavailable otherwise; the shell never substitutes a built-in transport.
+func (s *State) hostSessionPlan(host domainvault.Host) (hostTransportPlan, error) {
+	id := protocolmodel.ID(host.Protocol)
+	if id == "" {
+		// An unsaved or legacy Host without a protocol has always opened as
+		// SSH, matching NormalizeDraft's default.
+		id = protocolmodel.SSH
+	}
+	if protocolmodel.ValidProviderID(id) {
+		if s.providerClaimed(string(id)) {
+			return hostTransportPlan{
+				kind:       appsession.KindPlugin,
+				descriptor: domainworkspace.SessionPlugin,
+			}, nil
+		}
+		return hostTransportPlan{}, fmt.Errorf("%w: %q", appsession.ErrProviderUnavailable, id)
+	}
+	if _, ok := protocolmodel.Lookup(id); !ok {
+		return hostTransportPlan{}, fmt.Errorf("%w: %q", protocolmodel.ErrInvalidProtocol, id)
+	}
+	plan := hostSessionTransport(host)
+	if plan.unsupported {
+		return hostTransportPlan{}, ErrUnsupportedHost
+	}
+	return plan, nil
 }
 
 // attachAutoLogin fills the expect engine for a console transport. A serial
@@ -1653,7 +1790,11 @@ func (s *State) Flush() {
 		number := s.nextTabNumber
 		descriptor := outcome.descriptor
 		descriptor.Number = number
-		tab := s.newTab(TabOptions{Label: outcome.label, AutoTitle: true, Descriptor: descriptor})
+		tab := s.newTab(TabOptions{
+			Label:     outcome.label,
+			AutoTitle: true,
+			Content:   domainworkspace.NewSessionPaneDescriptor(descriptor),
+		})
 		tab.attachOnlySession(outcome.session, surface)
 		s.wireScreenLayout(tab)
 		if outcome.browser {
@@ -1727,7 +1868,11 @@ func (s *State) applyPaneProgress(update paneProgress) {
 	if !ok || !value.pending {
 		return
 	}
-	value.progress = appsession.AppendConnectProgress(value.progress, update.progress)
+	content := value.sessionContent()
+	if content == nil {
+		return
+	}
+	content.progress = appsession.AppendConnectProgress(content.progress, update.progress)
 }
 
 // applyPendingHostOutcome fills the Pane of a Tab created before its dial
@@ -1747,9 +1892,12 @@ func (s *State) applyPendingHostOutcome(outcome openOutcome) {
 		}
 		return
 	}
+	content := value.sessionContent()
 	if outcome.err != nil {
 		value.pending = false
-		value.progress = nil
+		if content != nil {
+			content.progress = nil
+		}
 		value.err = outcome.err
 		s.setProblem(outcome.err)
 		s.save()
@@ -1759,16 +1907,28 @@ func (s *State) applyPendingHostOutcome(outcome openOutcome) {
 	if err != nil {
 		_ = outcome.session.Close()
 		value.pending = false
-		value.progress = nil
+		if content != nil {
+			content.progress = nil
+		}
 		value.err = err
 		s.setProblem(err)
 		s.save()
 		return
 	}
-	value.session = outcome.session
+	if content != nil {
+		content.session = outcome.session
+		// The provider's identity and opaque restore descriptor are known
+		// only once the Session exists, so the Pane adopts them from the
+		// outcome; the rest of the descriptor was fixed when the Tab opened.
+		content.descriptor.Provider = outcome.descriptor.Provider
+		content.descriptor.Protocol = outcome.descriptor.Protocol
+		content.descriptor.Restore = outcome.descriptor.Restore
+	}
 	value.surface = surface
 	value.pending = false
-	value.progress = nil
+	if content != nil {
+		content.progress = nil
+	}
 	value.err = nil
 	if tab, _ := s.tabByAnyID(outcome.tabID); tab != nil {
 		s.wireScreenLayout(tab)

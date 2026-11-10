@@ -45,7 +45,9 @@ func RestoreTabs(payload domainworkspace.Payload) []RestoredTab {
 	payload = domainworkspace.SanitizePayload(payload)
 	descriptors := make(map[domainmodel.PaneID]domainworkspace.SessionDescriptor, len(payload.Panes))
 	for _, pane := range payload.Panes {
-		descriptors[pane.ID] = pane.Session
+		if session, ok := pane.SessionContent(); ok {
+			descriptors[pane.ID] = session
+		}
 	}
 	tabs := make([]RestoredTab, 0, len(payload.Tabs))
 	for _, tab := range payload.Tabs {

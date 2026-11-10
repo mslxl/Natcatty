@@ -109,6 +109,7 @@ const (
 	ActionDockerRemove  = core.ActionDockerRemove
 	ActionDockerInspect = core.ActionDockerInspect
 	ActionDockerLogs    = core.ActionDockerLogs
+	ActionPanel         = core.ActionPanel
 
 	DockerStart  = core.DockerStart
 	DockerStop   = core.DockerStop
