@@ -241,10 +241,21 @@ func TestStreamableHTTPServesInitializeListAndCall(t *testing.T) {
 		t.Fatalf("tool result text = %q", text)
 	}
 
-	if len(caller.calls) != 1 || caller.calls[0].method != "netcatty/getContext" {
+	// tools/list also asks the app for plugin-contributed tools, so find the
+	// one call that materialized get_environment.
+	var contextCalls []struct {
+		method string
+		params map[string]any
+	}
+	for _, recorded := range caller.calls {
+		if recorded.method == "netcatty/getContext" {
+			contextCalls = append(contextCalls, recorded)
+		}
+	}
+	if len(contextCalls) != 1 {
 		t.Fatalf("caller calls = %+v, want one getContext", caller.calls)
 	}
-	if label, _ := caller.calls[0].params[reservedClientArgument].(string); label != "http-client/2" {
+	if label, _ := contextCalls[0].params[reservedClientArgument].(string); label != "http-client/2" {
 		t.Fatalf("forwarded client label = %q, want http-client/2", label)
 	}
 
