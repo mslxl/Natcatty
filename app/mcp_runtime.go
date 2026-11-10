@@ -100,6 +100,21 @@ func (r *externalMCPEndpoints) Token() string {
 	return r.server.token
 }
 
+// NotifyAll pushes one notification to every connected MCP stdio process. It
+// is a no-op while the listener is off, so a plugin install or uninstall
+// never resurrects a disabled server.
+func (r *externalMCPEndpoints) NotifyAll(method string, params any) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	server := r.server
+	r.mu.Unlock()
+	if server != nil {
+		server.NotifyAll(method, params)
+	}
+}
+
 // Close stops both listeners in the order the app quits in.
 func (r *externalMCPEndpoints) Close() {
 	if r == nil {
