@@ -22,6 +22,7 @@ require (
 	// the maintainer's approval. The Node and Web API packages are never imported:
 	// the sandbox must not gain filesystem or network host capabilities.
 	github.com/MoeForge/moejs v0.1.1
+	github.com/BurntSushi/toml v1.6.0
 	github.com/coder/websocket v1.8.15
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.10.0
@@ -31,6 +32,7 @@ require (
 	github.com/kayrus/putty v1.0.5
 	github.com/makiuchi-d/gozxing v0.1.1
 	github.com/pkg/sftp v1.13.12
+	github.com/tetratelabs/wazero v1.12.0
 	golang.org/x/crypto v0.59.0
 	golang.org/x/image v0.48.0
 	golang.org/x/sys v0.50.0
