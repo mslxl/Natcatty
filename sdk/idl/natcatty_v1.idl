@@ -69,9 +69,15 @@ idl "natcatty" {
   // every generated binding needs, and service_response_len: the host's
   // service call returns only a transport status, so the guest reads the
   // number of bytes copied into its response buffer through this import.
+  // 1.16.0 adds the data_profiles host-service module: list, get, create,
+  // update, delete, and resolve for one plugin's own provider-owned profiles.
+  // It has no query, planning, schema, or execution surface. Secrets are
+  // written through create or update and returned only as references; resolve
+  // returns non-secret fields and one short-lived, fiber-bound Vault lease per
+  // secret reference.
   // Every earlier name, signature, and numeric value is unchanged, so the
   // wire ABI major stays 1.
-  version "1.15.0"
+  version "1.16.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -800,6 +806,23 @@ idl "natcatty" {
     method lease_issue = 3
     method lease_read = 4
     method lease_release = 5
+  }
+
+  // Data profiles are records owned by the calling plugin's declared data
+  // providers. list, get, create, update, delete, and resolve are the only
+  // operations; there is no query, planning, schema, or execution surface.
+  // create and update accept provider fields and secret values, write secrets
+  // to the Vault, and return references only. resolve returns non-secret
+  // fields plus one short-lived Vault lease per secret reference; the guest
+  // reads the bytes through vault.lease_read. A profile owned by another
+  // plugin is reported as not found.
+  service "data_profiles" {
+    method list = 1
+    method get = 2
+    method create = 3
+    method update = 4
+    method delete = 5
+    method resolve = 6
   }
 
   // Guest exports. The reactor has no _start and no thread entry points.

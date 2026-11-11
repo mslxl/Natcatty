@@ -59,6 +59,45 @@ type DataTunnelSource interface {
 	Tunnel(ctx context.Context, hostID string) (DataTunnel, error)
 }
 
+// DataProfileService is the owner-scoped profile port the host-service
+// boundary calls. Every method receives the calling Plugin ID; a profile or
+// provider outside that plugin's declared data-provider namespace is reported
+// as not found, so one plugin can never observe or manage another plugin's
+// profiles. The port has no query, execution, metadata, or planning operation.
+type DataProfileService interface {
+	ListOwnProfiles(ctx context.Context, owner string) ([]domainplugin.DataProfile, error)
+	GetOwnProfile(ctx context.Context, owner, id string) (domainplugin.DataProfile, error)
+	CreateOwnProfile(ctx context.Context, owner string,
+		draft domainplugin.DataProfileDraft) (domainplugin.DataProfile, error)
+	UpdateOwnProfile(ctx context.Context, owner, id string,
+		draft domainplugin.DataProfileDraft) (domainplugin.DataProfile, error)
+	DeleteOwnProfile(ctx context.Context, owner, id string) (domainplugin.DataProfile, error)
+	// ResolveOwnProfile validates the stored profile against the live provider
+	// declaration and returns only the non-secret fields plus the secret fields
+	// that need a lease. It never carries a plaintext secret value.
+	ResolveOwnProfile(ctx context.Context, owner, id string) (DataProfileResolution, error)
+	// ProfileSecretValue is host-side only: the service boundary converts the
+	// value into a short-lived lease and never returns the bytes.
+	ProfileSecretValue(ctx context.Context, owner, id, field string) (string, error)
+}
+
+// DataProfileResolution is the host-side result of resolving one profile.
+// Fields holds only declared non-secret values. SecretRefs names the declared
+// secret fields that must be issued as leases; it is used only inside the
+// host.
+type DataProfileResolution struct {
+	Profile    domainplugin.DataProfile
+	Fields     map[string]string
+	SecretRefs map[string]string
+}
+
+// dataProviderOwnedBy reports whether a qualified provider ID belongs to the
+// named plugin's namespace.
+func dataProviderOwnedBy(qualified, owner string) bool {
+	pluginID, ok := domainplugin.PluginIDFromDataProviderID(qualified)
+	return ok && owner != "" && pluginID == owner
+}
+
 // DataTestResult is the non-secret result of a profile test. It carries only
 // latency, server identity, and an auth verdict; never a field value or
 // credential.
@@ -375,7 +414,9 @@ func (h *DataProviderHost) ListProfiles(ctx context.Context) ([]domainplugin.Dat
 	return h.profiles.List(ctx)
 }
 
-// DeleteProfile removes one profile and every secret it references.
+// DeleteProfile removes one profile and every secret it references. A failed
+// secret removal keeps the record in place: deleting it would orphan a value
+// whose reference only the record still names, so the caller can retry.
 func (h *DataProviderHost) DeleteProfile(ctx context.Context, id string) error {
 	if h == nil || h.profiles == nil {
 		return ErrDataUnavailable
@@ -384,10 +425,18 @@ func (h *DataProviderHost) DeleteProfile(ctx context.Context, id string) error {
 	if err != nil {
 		return err
 	}
-	if h.secrets != nil {
-		for _, ref := range profile.SecretRefs {
-			_ = h.secrets.Delete(ctx, ref)
+	if len(profile.SecretRefs) > 0 && h.secrets == nil {
+		return ErrDataUnavailable
+	}
+	var failures []error
+	for field, ref := range profile.SecretRefs {
+		if err := h.secrets.Delete(ctx, ref); err != nil {
+			failures = append(failures,
+				fmt.Errorf("delete secret reference for field %q: %w", field, err))
 		}
+	}
+	if len(failures) > 0 {
+		return errors.Join(failures...)
 	}
 	if err := h.profiles.Delete(ctx, id); err != nil {
 		return err
@@ -396,6 +445,263 @@ func (h *DataProviderHost) DeleteProfile(ctx context.Context, id string) error {
 		h.recordDataEvent(provider, "profile.delete", "ok", profile.Mode, "", 0, 0)
 	}
 	return nil
+}
+
+// ownProfile loads one profile only when its provider belongs to owner. A
+// foreign profile is indistinguishable from a missing one.
+func (h *DataProviderHost) ownProfile(ctx context.Context, owner,
+	id string) (domainplugin.DataProfile, error) {
+
+	if h == nil || h.profiles == nil {
+		return domainplugin.DataProfile{}, ErrDataUnavailable
+	}
+	profile, err := h.profiles.Get(ctx, id)
+	if err != nil {
+		return domainplugin.DataProfile{}, err
+	}
+	if !dataProviderOwnedBy(profile.Provider, owner) {
+		return domainplugin.DataProfile{}, ErrDataProfileNotFound
+	}
+	return profile, nil
+}
+
+// ListOwnProfiles returns the profiles whose provider is owned by owner.
+func (h *DataProviderHost) ListOwnProfiles(ctx context.Context,
+	owner string) ([]domainplugin.DataProfile, error) {
+
+	if h == nil || h.profiles == nil {
+		return nil, ErrDataUnavailable
+	}
+	profiles, err := h.profiles.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	owned := make([]domainplugin.DataProfile, 0, len(profiles))
+	for _, profile := range profiles {
+		if dataProviderOwnedBy(profile.Provider, owner) {
+			owned = append(owned, profile)
+		}
+	}
+	sortDataProfiles(owned)
+	return owned, nil
+}
+
+// GetOwnProfile returns one profile whose provider owner declared.
+func (h *DataProviderHost) GetOwnProfile(ctx context.Context, owner,
+	id string) (domainplugin.DataProfile, error) {
+
+	return h.ownProfile(ctx, owner, id)
+}
+
+// CreateOwnProfile creates one profile naming a provider from owner's
+// namespace. The provider must still be live so its declaration validates the
+// draft.
+func (h *DataProviderHost) CreateOwnProfile(ctx context.Context, owner string,
+	draft domainplugin.DataProfileDraft) (domainplugin.DataProfile, error) {
+
+	if draft.Provider == "" {
+		return domainplugin.DataProfile{}, &DataError{
+			Kind: DataErrorInvalid, Message: "a data provider is required",
+		}
+	}
+	if !dataProviderOwnedBy(draft.Provider, owner) {
+		return domainplugin.DataProfile{}, &DataError{
+			Kind: DataErrorDenied, Provider: draft.Provider,
+			Message: "the data provider is not owned by the calling plugin",
+		}
+	}
+	return h.SaveProfile(ctx, "", draft)
+}
+
+// UpdateOwnProfile updates one profile owned by owner. The provider cannot be
+// moved to another declaration, so ownership never changes on an update.
+func (h *DataProviderHost) UpdateOwnProfile(ctx context.Context, owner, id string,
+	draft domainplugin.DataProfileDraft) (domainplugin.DataProfile, error) {
+
+	profile, err := h.ownProfile(ctx, owner, id)
+	if err != nil {
+		return domainplugin.DataProfile{}, err
+	}
+	if draft.Provider == "" {
+		draft.Provider = profile.Provider
+	}
+	if draft.Provider != profile.Provider || !dataProviderOwnedBy(draft.Provider, owner) {
+		return domainplugin.DataProfile{}, &DataError{
+			Kind: DataErrorDenied, Provider: profile.Provider,
+			Message: "a data profile cannot move to another provider",
+		}
+	}
+	return h.SaveProfile(ctx, id, draft)
+}
+
+// DeleteOwnProfile removes one profile owned by owner together with its secret
+// references. It returns the removed record so the caller can publish the
+// generic deleted event without re-reading the store.
+func (h *DataProviderHost) DeleteOwnProfile(ctx context.Context, owner,
+	id string) (domainplugin.DataProfile, error) {
+
+	profile, err := h.ownProfile(ctx, owner, id)
+	if err != nil {
+		return domainplugin.DataProfile{}, err
+	}
+	if err := h.DeleteProfile(ctx, id); err != nil {
+		return domainplugin.DataProfile{}, err
+	}
+	return profile, nil
+}
+
+// ResolveOwnProfile validates one owned profile against its live provider
+// declaration. Only declared non-secret values and declared secret references
+// survive, so a provider that changed its field set can never widen what the
+// caller sees or receives a lease for.
+func (h *DataProviderHost) ResolveOwnProfile(ctx context.Context, owner,
+	id string) (DataProfileResolution, error) {
+
+	profile, err := h.ownProfile(ctx, owner, id)
+	if err != nil {
+		return DataProfileResolution{}, err
+	}
+	provider := h.provider(profile.Provider)
+	if provider == nil {
+		return DataProfileResolution{}, &DataError{
+			Kind: DataErrorUnavailable, Provider: profile.Provider,
+			Message: "the data provider is not active",
+		}
+	}
+	normalized, err := domainplugin.ValidateDataProfileDraft(
+		provider.qualifiedID, provider.contribution, domainplugin.DataProfileDraft{
+			Label:      profile.Label,
+			Provider:   profile.Provider,
+			Mode:       profile.Mode,
+			ViaHost:    profile.ViaHost,
+			Fields:     copyDataFields(profile.Fields),
+			SecretRefs: copyDataFields(profile.SecretRefs),
+		})
+	if err != nil {
+		return DataProfileResolution{}, err
+	}
+	if !provider.maxMode.AllowsMode(normalized.Mode) {
+		h.recordDataEvent(provider, "profile.resolve", "escalation", normalized.Mode, "", 0, 0)
+		return DataProfileResolution{}, &DataError{
+			Kind: DataErrorDenied, Provider: provider.qualifiedID,
+			Message: "the profile access mode exceeds the provider grant",
+		}
+	}
+	return DataProfileResolution{
+		Profile:    profile,
+		Fields:     copyDataFields(normalized.Fields),
+		SecretRefs: copyDataFields(normalized.SecretRefs),
+	}, nil
+}
+
+// ProfileSecretValue reads one declared secret reference for the host to turn
+// into a lease. It re-checks ownership and the live declaration on every call,
+// so a profile deleted or changed between resolve and issue fails closed. The
+// value is returned to host code only and is never written to an audit row.
+func (h *DataProviderHost) ProfileSecretValue(ctx context.Context, owner, id,
+	field string) (string, error) {
+
+	if h == nil || h.secrets == nil {
+		return "", ErrDataUnavailable
+	}
+	profile, err := h.ownProfile(ctx, owner, id)
+	if err != nil {
+		return "", err
+	}
+	ref, ok := profile.SecretRefs[field]
+	if !ok {
+		return "", ErrDataSecretNotFound
+	}
+	provider := h.provider(profile.Provider)
+	if provider == nil {
+		return "", &DataError{
+			Kind: DataErrorUnavailable, Provider: profile.Provider,
+			Message: "the data provider is not active",
+		}
+	}
+	if !providerDeclaresSecret(provider.contribution, field) {
+		return "", ErrDataSecretNotFound
+	}
+	value, err := h.secrets.Get(ctx, ref)
+	if err != nil {
+		if errors.Is(err, ErrDataSecretNotFound) {
+			h.recordDataEvent(provider, "secret", "missing", profile.Mode, "", 0, 0)
+			return "", ErrDataSecretNotFound
+		}
+		return "", err
+	}
+	if len(value) > domainplugin.MaxDataProfileSecretValue {
+		h.recordDataEvent(provider, "secret", "limit", profile.Mode, "", 0, len(value))
+		return "", &DataError{
+			Kind: DataErrorLimit, Provider: profile.Provider,
+			Message: "a stored profile secret exceeds the value limit",
+		}
+	}
+	h.recordDataEvent(provider, "secret", "ok", profile.Mode, "", 0, len(value))
+	return value, nil
+}
+
+func providerDeclaresSecret(provider domainplugin.DataProvider, field string) bool {
+	for _, declared := range provider.ProfileFields {
+		if declared.Key == field && declared.Secret {
+			return true
+		}
+	}
+	return false
+}
+
+// PurgeProviderProfiles deletes every profile whose provider belongs to owner
+// and every secret reference those profiles hold. It is the explicit
+// uninstall-with-purge port: an ordinary uninstall never calls it, so dormant
+// profiles survive. Each removal is audited without content.
+func (h *DataProviderHost) PurgeProviderProfiles(ctx context.Context,
+	owner string) (int, error) {
+
+	if h == nil || h.profiles == nil {
+		return 0, ErrDataUnavailable
+	}
+	profiles, err := h.ListOwnProfiles(ctx, owner)
+	if err != nil {
+		return 0, err
+	}
+	purged := 0
+	var failures []error
+	for _, profile := range profiles {
+		if len(profile.SecretRefs) > 0 && h.secrets == nil {
+			failures = append(failures, fmt.Errorf(
+				"%w: profile %s holds secret references", ErrDataUnavailable, profile.ID))
+			continue
+		}
+		secretFailed := false
+		for field, ref := range profile.SecretRefs {
+			if err := h.secrets.Delete(ctx, ref); err != nil {
+				failures = append(failures,
+					fmt.Errorf("delete secret reference for field %q: %w", field, err))
+				secretFailed = true
+			}
+		}
+		if secretFailed {
+			// Keep the record so a retry can still find and remove the
+			// remaining references instead of orphaning secret values.
+			continue
+		}
+		if err := h.profiles.Delete(ctx, profile.ID); err != nil {
+			if errors.Is(err, ErrDataProfileNotFound) {
+				continue
+			}
+			return purged, errors.Join(append(failures, err)...)
+		}
+		purged++
+		if h.audit != nil {
+			h.audit.Record(domainplugin.AuditEvent{
+				Time: h.now().UTC(), Event: domainplugin.AuditData, PluginID: owner,
+				Provider: profile.Provider,
+				Reason:   domainplugin.DataAuditReason("profile.purge", "ok"),
+				Status:   "ok", Access: string(profile.Mode),
+			})
+		}
+	}
+	return purged, errors.Join(failures...)
 }
 
 // TestProfile opens one bounded test connection for a saved profile. It

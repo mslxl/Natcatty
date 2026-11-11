@@ -27,10 +27,21 @@ const (
 	// optional injection bound or unbound, or a dynamic service appeared or
 	// disappeared. It is targeted at the affected consumer.
 	EventServiceChanged EventType = "service.changed"
+	// EventDataProfileDeleted reports that one data profile was removed. The
+	// payload carries the profile ID; it never carries a field value or a
+	// secret reference.
+	EventDataProfileDeleted EventType = "data_profiles.deleted"
 	// EventGap is a host-generated event emitted by a subscription when its
 	// bounded queue dropped older events of one type.
 	EventGap EventType = "events.gap"
 )
+
+// DataProfileDeletedEvent is the payload of EventDataProfileDeleted. It
+// carries the removed profile ID and nothing else: no field value, secret
+// reference, or provider definition.
+type DataProfileDeletedEvent struct {
+	ProfileID string `json:"profile_id"`
+}
 
 var eventTypes = []EventType{
 	EventHostChanged,
@@ -42,6 +53,7 @@ var eventTypes = []EventType{
 	EventSettingsChanged,
 	EventLocaleChanged,
 	EventServiceChanged,
+	EventDataProfileDeleted,
 	EventGap,
 }
 

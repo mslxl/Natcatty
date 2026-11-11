@@ -12,7 +12,7 @@ import (
 // IDL identity and wire version.
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.15.0"
+	IDLVersion = "1.16.0"
 	// Version is the wire ABI major the host and its bindings speak.
 	Version = 1
 )
@@ -1639,6 +1639,14 @@ const (
 	VaultMethodLeaseIssue      uint32 = 3
 	VaultMethodLeaseRead       uint32 = 4
 	VaultMethodLeaseRelease    uint32 = 5
+	ServiceDataProfiles               = "data_profiles"
+	ServiceDataProfilesModule         = "natcatty:svc/data_profiles_v1"
+	DataProfilesMethodList     uint32 = 1
+	DataProfilesMethodGet      uint32 = 2
+	DataProfilesMethodCreate   uint32 = 3
+	DataProfilesMethodUpdate   uint32 = 4
+	DataProfilesMethodDelete   uint32 = 5
+	DataProfilesMethodResolve  uint32 = 6
 )
 
 // Services lists every host-service module in the v1 ABI.
@@ -1774,6 +1782,14 @@ var Services = []Service{
 		{Name: "lease_issue", ID: 3},
 		{Name: "lease_read", ID: 4},
 		{Name: "lease_release", ID: 5},
+	}},
+	{Name: "data_profiles", Module: "natcatty:svc/data_profiles_v1", Methods: []ServiceMethod{
+		{Name: "list", ID: 1},
+		{Name: "get", ID: 2},
+		{Name: "create", ID: 3},
+		{Name: "update", ID: 4},
+		{Name: "delete", ID: 5},
+		{Name: "resolve", ID: 6},
 	}},
 }
 

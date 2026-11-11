@@ -307,3 +307,11 @@ func rawVaultCall(methodID uint32, reqPtr uint32, reqLen uint32, respPtr uint32,
 func VaultCall(methodID uint32, request, response []byte) int32 {
 	return rawVaultCall(methodID, bytesPtr(request), uint32(len(request)), bytesPtr(response), uint32(len(response)))
 }
+
+//go:wasmimport natcatty:svc/data_profiles_v1 call
+func rawDataProfilesCall(methodID uint32, reqPtr uint32, reqLen uint32, respPtr uint32, respCap uint32) int32
+
+// DataProfilesCall invokes one data_profiles method with opaque request and response bytes.
+func DataProfilesCall(methodID uint32, request, response []byte) int32 {
+	return rawDataProfilesCall(methodID, bytesPtr(request), uint32(len(request)), bytesPtr(response), uint32(len(response)))
+}

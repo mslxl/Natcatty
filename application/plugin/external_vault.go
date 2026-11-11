@@ -10,13 +10,17 @@ import (
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 )
 
-// secretLease is one guest-deliverable Vault value. The value lives only in
-// host memory, is bound to one vault.secrets scope, one Fiber (the session
-// owns the map), and optionally one external connection. Revocation, TTL
-// expiry, and connection close all clear it.
+// secretLease is one guest-deliverable secret value. The value lives only in
+// host memory, is bound to the permission and scope that authorized it, one
+// Fiber (the session owns the map), and optionally one external connection.
+// A profile lease also records the profile it was resolved from, so deleting
+// that profile revokes the lease. Revocation, TTL expiry, and connection close
+// all clear it.
 type secretLease struct {
 	handle     Handle
+	permission domainplugin.Permission
 	scope      domainplugin.Scope
+	profile    string
 	value      []byte
 	expires    time.Time
 	connection Handle
@@ -263,6 +267,7 @@ func (s *ServiceSession) VaultLeaseIssue(ctx context.Context, hostID, field stri
 	}
 	now := s.host.now()
 	lease := &secretLease{
+		permission: domainplugin.PermissionVaultSecrets,
 		scope:      scope,
 		value:      []byte(value),
 		expires:    now.Add(ttl),
@@ -295,7 +300,11 @@ func (s *ServiceSession) VaultLeaseRead(ctx context.Context,
 		return VaultLeaseValue{}, s.recordFailure(ServiceVault, "lease_read",
 			domainplugin.PermissionVaultSecrets, domainplugin.Scope{}, err)
 	}
-	if err := s.check(ServiceVault, "lease_read", domainplugin.PermissionVaultSecrets,
+	permission := lease.permission
+	if permission == "" {
+		permission = domainplugin.PermissionVaultSecrets
+	}
+	if err := s.check(ServiceVault, "lease_read", permission,
 		lease.scope); err != nil {
 		s.dropLease(handle, lease)
 		return VaultLeaseValue{}, err
@@ -303,24 +312,24 @@ func (s *ServiceSession) VaultLeaseRead(ctx context.Context,
 	if lease.expired(s.host.now()) {
 		s.dropLease(handle, lease)
 		return VaultLeaseValue{}, s.recordFailure(ServiceVault, "lease_read",
-			domainplugin.PermissionVaultSecrets, lease.scope,
-			workspaceInvalid("the vault lease expired"))
+			permission, lease.scope,
+			workspaceInvalid("the secret lease expired"))
 	}
 	if lease.bound && !s.leaseConnectionLive(lease.connection) {
 		s.expireConnectionLeases(lease.connection)
 		s.dropLease(handle, lease)
 		return VaultLeaseValue{}, s.recordFailure(ServiceVault, "lease_read",
-			domainplugin.PermissionVaultSecrets, lease.scope,
-			workspaceInvalid("the vault lease connection is closed"))
+			permission, lease.scope,
+			workspaceInvalid("the secret lease connection is closed"))
 	}
 	value, ok := lease.read()
 	if !ok {
 		s.dropLease(handle, lease)
 		return VaultLeaseValue{}, s.recordFailure(ServiceVault, "lease_read",
-			domainplugin.PermissionVaultSecrets, lease.scope,
-			workspaceInvalid("the vault lease was revoked"))
+			permission, lease.scope,
+			workspaceInvalid("the secret lease was revoked"))
 	}
-	s.recordSuccess(ServiceVault, "lease_read", domainplugin.PermissionVaultSecrets, lease.scope)
+	s.recordSuccess(ServiceVault, "lease_read", permission, lease.scope)
 	return VaultLeaseValue{Value: value, ExpiresAt: lease.expires}, nil
 }
 
@@ -334,7 +343,11 @@ func (s *ServiceSession) VaultLeaseRelease(ctx context.Context, handle Handle) e
 			domainplugin.PermissionVaultSecrets, domainplugin.Scope{}, err)
 	}
 	s.dropLease(handle, lease)
-	s.recordSuccess(ServiceVault, "lease_release", domainplugin.PermissionVaultSecrets, lease.scope)
+	permission := lease.permission
+	if permission == "" {
+		permission = domainplugin.PermissionVaultSecrets
+	}
+	s.recordSuccess(ServiceVault, "lease_release", permission, lease.scope)
 	return nil
 }
 
@@ -394,7 +407,7 @@ func (s *ServiceSession) reserveLeaseSlot() (uint64, error) {
 		return 0, workspaceInvalid("the plugin instance is closed")
 	}
 	if len(s.leases)+s.pendingLeases >= s.host.limits.SecretLeases {
-		return 0, workspaceLimit("vault lease limit of %d reached",
+		return 0, workspaceLimit("secret lease limit of %d reached",
 			s.host.limits.SecretLeases)
 	}
 	s.pendingLeases++
@@ -402,9 +415,41 @@ func (s *ServiceSession) reserveLeaseSlot() (uint64, error) {
 }
 
 func (s *ServiceSession) releaseLeaseSlot() {
+	s.releaseLeaseSlots(1)
+}
+
+// reserveLeaseSlots counts count in-flight leases atomically. It is the
+// all-or-nothing form used when one resolution issues a whole set of secret
+// leases: either every slot is available or none is reserved. The epoch proves
+// no revocation happened while the values were read.
+func (s *ServiceSession) reserveLeaseSlots(count int) (uint64, error) {
+	if count <= 0 {
+		return s.handleEpochSnapshot(), nil
+	}
 	s.mu.Lock()
-	if s.pendingLeases > 0 {
-		s.pendingLeases--
+	defer s.mu.Unlock()
+	if s.closed {
+		return 0, workspaceInvalid("the plugin instance is closed")
+	}
+	if len(s.leases)+s.pendingLeases+count > s.host.limits.SecretLeases {
+		return 0, workspaceLimit("secret lease limit of %d reached",
+			s.host.limits.SecretLeases)
+	}
+	s.pendingLeases += count
+	return s.handleEpoch, nil
+}
+
+// releaseLeaseSlots returns count reserved slots that were not committed
+// because the whole-set issue failed.
+func (s *ServiceSession) releaseLeaseSlots(count int) {
+	if count <= 0 {
+		return
+	}
+	s.mu.Lock()
+	if s.pendingLeases >= count {
+		s.pendingLeases -= count
+	} else {
+		s.pendingLeases = 0
 	}
 	s.mu.Unlock()
 }
@@ -461,7 +506,7 @@ func invalidVaultLease(handle Handle) error {
 	return &ServiceError{
 		Service: ServiceVault, Method: "lease", Code: ServiceCodeInvalid,
 		Permission: domainplugin.PermissionVaultSecrets,
-		Message:    "vault lease handle is invalid, expired, or revoked",
+		Message:    "secret lease handle is invalid, expired, or revoked",
 		Cause:      &InvalidHandleError{Handle: handle},
 	}
 }

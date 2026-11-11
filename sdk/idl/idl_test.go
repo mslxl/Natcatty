@@ -15,7 +15,7 @@ func TestParseCurrentIDL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if definition.Name != "natcatty" || definition.Version != "1.15.0" || definition.ABI != 1 {
+	if definition.Name != "natcatty" || definition.Version != "1.16.0" || definition.ABI != 1 {
 		t.Fatalf("identity = %q %q abi %d", definition.Name, definition.Version, definition.ABI)
 	}
 	host := definition.HostModule()
@@ -127,7 +127,7 @@ func TestParseCurrentIDL(t *testing.T) {
 	wantServices := []string{
 		"storage", "clipboard", "notifications", "events", "settings",
 		"systempanel", "i18n", "ui", "files", "hosts", "sessions", "terminal", "services",
-		"network", "auth", "trust", "vault",
+		"network", "auth", "trust", "vault", "data_profiles",
 	}
 	if len(definition.Services) != len(wantServices) {
 		t.Fatalf("services = %#v", definition.Services)
@@ -179,6 +179,7 @@ func TestParseCurrentIDL(t *testing.T) {
 		{14, "auth", []string{"begin", "respond", "cancel"}},
 		{15, "trust", []string{"verify"}},
 		{16, "vault", []string{"metadata", "fields", "lease_issue", "lease_read", "lease_release"}},
+		{17, "data_profiles", []string{"list", "get", "create", "update", "delete", "resolve"}},
 	}
 	for _, want := range wantExternal {
 		service := definition.Services[want.index]

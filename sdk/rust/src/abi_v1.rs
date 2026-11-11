@@ -3,7 +3,7 @@
 //! Generated host bindings for the Natcatty plugin ABI.
 
 pub const IDL_NAME: &str = "natcatty";
-pub const IDL_VERSION: &str = "1.15.0";
+pub const IDL_VERSION: &str = "1.16.0";
 pub const ABI_VERSION: i32 = 1;
 
 #[repr(i32)]
@@ -2775,6 +2775,92 @@ pub mod service {
         pub fn lease_release<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_LEASE_RELEASE, request, response)
+        }
+    }
+
+    pub mod data_profiles {
+        pub const NAME: &str = "data_profiles";
+        pub const MODULE: &str = "natcatty:svc/data_profiles_v1";
+        pub const METHOD_LIST: u32 = 1;
+        pub const METHOD_GET: u32 = 2;
+        pub const METHOD_CREATE: u32 = 3;
+        pub const METHOD_UPDATE: u32 = 4;
+        pub const METHOD_DELETE: u32 = 5;
+        pub const METHOD_RESOLVE: u32 = 6;
+
+        #[cfg(target_arch = "wasm32")]
+        #[link(wasm_import_module = "natcatty:svc/data_profiles_v1")]
+        extern "C" {
+            #[link_name = "call"]
+            fn host_call(method_id: u32, req_ptr: u32, req_len: u32, resp_ptr: u32, resp_cap: u32) -> i32;
+        }
+
+        /// Calls one method with a request and fills the caller's response buffer.
+        pub fn call_method(method_id: u32, request: &[u8], response: &mut [u8]) -> i32 {
+            #[cfg(target_arch = "wasm32")]
+            {
+                unsafe {
+                    host_call(method_id, request.as_ptr() as u32, request.len() as u32,
+                         response.as_mut_ptr() as u32, response.len() as u32)
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                super::super::host::with(|host| {
+                    host.service_call(NAME, method_id, request, response)
+                })
+                .unwrap_or(super::super::ServiceStatus::Unavailable.code())
+            }
+        }
+
+        /// Calls one method and returns the transport status with the
+        /// response bytes the host copied.
+        pub fn call<'a>(method_id: u32, request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            let status = call_method(method_id, request, response);
+            let length = if status == 0 {
+                let declared = super::super::service_response_len() as usize;
+                declared.min(response.len())
+            } else {
+                0
+            };
+            super::super::ServiceReply { status, payload: &response[..length] }
+        }
+
+        /// Calls `data_profiles.list`.
+        pub fn list<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_LIST, request, response)
+        }
+
+        /// Calls `data_profiles.get`.
+        pub fn get<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_GET, request, response)
+        }
+
+        /// Calls `data_profiles.create`.
+        pub fn create<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_CREATE, request, response)
+        }
+
+        /// Calls `data_profiles.update`.
+        pub fn update<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_UPDATE, request, response)
+        }
+
+        /// Calls `data_profiles.delete`.
+        pub fn delete<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_DELETE, request, response)
+        }
+
+        /// Calls `data_profiles.resolve`.
+        pub fn resolve<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_RESOLVE, request, response)
         }
     }
 

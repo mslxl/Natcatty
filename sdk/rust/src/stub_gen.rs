@@ -17,6 +17,12 @@ const RESPONSES: &[(&str, u32, &[u8])] = &[
     ("auth", 2, b"{\"code\":\"ok\",\"data\":{\"status\":\"succeeded\",\"lease\":\"stub-lease\"}}"),
     ("clipboard", 1, b"{\"code\":\"ok\",\"data\":{\"text\":\"stub clipboard\"}}"),
     ("clipboard", 2, b"{\"code\":\"ok\",\"data\":{}}"),
+    ("data_profiles", 3, b"{\"code\":\"ok\",\"data\":{\"profile\":{\"id\":\"stub-profile\",\"provider\":\"plugin.stub.warehouse\",\"label\":\"Stub profile\",\"mode\":\"read-only\",\"fields\":{},\"created_at\":\"2023-11-14T22:13:20Z\",\"updated_at\":\"2023-11-14T22:13:20Z\"}}}"),
+    ("data_profiles", 5, b"{\"code\":\"ok\",\"data\":{}}"),
+    ("data_profiles", 2, b"{\"code\":\"ok\",\"data\":{\"profile\":{\"id\":\"stub-profile\",\"provider\":\"plugin.stub.warehouse\",\"label\":\"Stub profile\",\"mode\":\"read-only\",\"fields\":{},\"created_at\":\"2023-11-14T22:13:20Z\",\"updated_at\":\"2023-11-14T22:13:20Z\"}}}"),
+    ("data_profiles", 1, b"{\"code\":\"ok\",\"data\":{\"profiles\":[]}}"),
+    ("data_profiles", 6, b"{\"code\":\"ok\",\"data\":{\"profile\":{\"id\":\"stub-profile\",\"provider\":\"plugin.stub.warehouse\",\"label\":\"Stub profile\",\"mode\":\"read-only\",\"fields\":{},\"created_at\":\"2023-11-14T22:13:20Z\",\"updated_at\":\"2023-11-14T22:13:20Z\"},\"fields\":{},\"leases\":{}}}"),
+    ("data_profiles", 4, b"{\"code\":\"ok\",\"data\":{\"profile\":{\"id\":\"stub-profile\",\"provider\":\"plugin.stub.warehouse\",\"label\":\"Stub profile\",\"mode\":\"read-only\",\"fields\":{},\"created_at\":\"2023-11-14T22:13:20Z\",\"updated_at\":\"2023-11-14T22:13:20Z\"}}}"),
     ("events", 2, b"{\"code\":\"ok\",\"data\":{\"events\":[]}}"),
     ("events", 1, b"{\"code\":\"ok\",\"data\":{\"handle\":\"1\"}}"),
     ("events", 3, b"{\"code\":\"ok\",\"data\":{}}"),
@@ -179,6 +185,12 @@ const METHODS: &[(&str, u32, &str)] = &[
     ("vault", 3, "lease_issue"),
     ("vault", 4, "lease_read"),
     ("vault", 5, "lease_release"),
+    ("data_profiles", 1, "list"),
+    ("data_profiles", 2, "get"),
+    ("data_profiles", 3, "create"),
+    ("data_profiles", 4, "update"),
+    ("data_profiles", 5, "delete"),
+    ("data_profiles", 6, "resolve"),
 ];
 
 /// Returns the transport-OK not-found envelope the Go fake host returns

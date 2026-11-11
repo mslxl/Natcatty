@@ -18,7 +18,7 @@ import (
 // runtime applies the same values so a guest can never widen them.
 const (
 	// MaxDataProviders bounds the data providers one manifest may declare.
-	MaxDataProviders = 8
+	MaxDataProviders = 16
 	// MaxDataProfileFields bounds a provider's declarative profile schema.
 	MaxDataProfileFields = 32
 	// MaxDataProfileFieldOptions bounds one select field's option list.

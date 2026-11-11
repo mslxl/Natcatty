@@ -290,8 +290,9 @@ func (d *Definition) validate() error {
 		for index, r := range service.Name {
 			lower := r >= 'a' && r <= 'z'
 			digit := index > 0 && r >= '0' && r <= '9'
-			if !lower && !digit {
-				return fmt.Errorf("idl: service name %q must be lowercase letters and digits, starting with a letter", service.Name)
+			underscore := index > 0 && index < len(service.Name)-1 && r == '_'
+			if !lower && !digit && !underscore {
+				return fmt.Errorf("idl: service name %q must be lowercase letters, digits, or underscores, starting with a letter", service.Name)
 			}
 		}
 		if serviceNames[service.Name] {

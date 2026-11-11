@@ -20,6 +20,11 @@ const (
 	PermissionMCPTools           Permission = "mcp.tools"
 	PermissionSystemPanel        Permission = "system.panel"
 	PermissionEditorLanguage     Permission = "editor.language"
+	// PermissionDataProfilesOwn covers the caller's own data-provider
+	// namespace. The profile's provider identity is the resource boundary, so
+	// the grant needs no separate scope: a profile owned by another plugin is
+	// never visible.
+	PermissionDataProfilesOwn Permission = "data_profiles.own"
 )
 
 // UI and clipboard permissions are host-mediated but unscoped.
@@ -69,6 +74,7 @@ var permissionDefinitions = []PermissionInfo{
 	{Permission: PermissionMCPTools, Scope: ScopeNone},
 	{Permission: PermissionSystemPanel, Scope: ScopeNone},
 	{Permission: PermissionEditorLanguage, Scope: ScopeNone},
+	{Permission: PermissionDataProfilesOwn, Scope: ScopeNone},
 	{Permission: PermissionUINative, Scope: ScopeNone},
 	{Permission: PermissionUIWebview, Scope: ScopeNone},
 	{Permission: PermissionClipboardRead, Scope: ScopeNone},

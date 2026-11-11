@@ -107,6 +107,7 @@ type managerOptions struct {
 	connectionHost      *ProviderHost
 	connectionRegistrar ConnectionProviderRegistrar
 	dataHost            *DataProviderHost
+	dataProfilePurger   DataProfilePurger
 	pluginDataPurger    PluginDataPurger
 	pluginDataDiag      PluginDataDiagnosticSource
 }
@@ -155,6 +156,20 @@ type PluginDataPurger interface {
 // provider-defined field namespaces when the user confirms a purge.
 func WithPluginDataPurger(purger PluginDataPurger) ManagerOption {
 	return func(o *managerOptions) { o.pluginDataPurger = purger }
+}
+
+// DataProfilePurger removes every data profile a plugin owns together with the
+// secret references those profiles hold. It is an explicit purge port: an
+// ordinary uninstall never calls it, so dormant profiles survive.
+type DataProfilePurger interface {
+	PurgeProviderProfiles(ctx context.Context, pluginID string) (int, error)
+}
+
+// WithDataProfilePurger overrides the profile purger used by the confirmed
+// purge paths. When unset, a manager that has a data-provider host purges
+// through that host instead.
+func WithDataProfilePurger(purger DataProfilePurger) ManagerOption {
+	return func(o *managerOptions) { o.dataProfilePurger = purger }
 }
 
 // WithAppVersion sets the host application version stamped onto compiled-in
@@ -433,10 +448,11 @@ type Manager struct {
 	mcpToolsChanged func()
 	catalogSource   CatalogSource
 
-	appVersion       string
-	builtinState     BuiltinStateStore
-	pluginDataPurger PluginDataPurger
-	pluginDataDiag   PluginDataDiagnosticSource
+	appVersion        string
+	builtinState      BuiltinStateStore
+	pluginDataPurger  PluginDataPurger
+	dataProfilePurger DataProfilePurger
+	pluginDataDiag    PluginDataDiagnosticSource
 
 	mu           sync.Mutex
 	dev          map[string]*DevelopmentPlugin
@@ -478,26 +494,37 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 	if o.preferences == nil {
 		o.preferences = NewMemoryPreferencesStore()
 	}
+	dataProfilePurger := o.dataProfilePurger
+	if dataProfilePurger == nil && o.dataHost != nil {
+		dataProfilePurger = o.dataHost
+	}
+	// Assign through an interface variable so a nil host stays a nil port
+	// instead of a typed nil pointer.
+	var dataProfiles DataProfileService
+	if o.dataHost != nil {
+		dataProfiles = o.dataHost
+	}
 	m := &Manager{
-		store:            store,
-		validator:        validator,
-		manifests:        manifests,
-		configStore:      o.configStore,
-		authority:        NewAuthority(),
-		audit:            o.audit,
-		now:              o.now,
-		registry:         o.registry,
-		trust:            o.trust,
-		preferences:      o.preferences,
-		mcpToolsChanged:  o.mcpToolsChanged,
-		appVersion:       o.appVersion,
-		builtinState:     o.builtinState,
-		pluginDataPurger: o.pluginDataPurger,
-		pluginDataDiag:   o.pluginDataDiag,
-		catalogSource:    o.catalogSource,
-		dev:              make(map[string]*DevelopmentPlugin),
-		diagnostics:      make(map[string]DiagnosticsEntry),
-		builtins:         make(map[string]*builtinEntry),
+		store:             store,
+		validator:         validator,
+		manifests:         manifests,
+		configStore:       o.configStore,
+		authority:         NewAuthority(),
+		audit:             o.audit,
+		now:               o.now,
+		registry:          o.registry,
+		trust:             o.trust,
+		preferences:       o.preferences,
+		mcpToolsChanged:   o.mcpToolsChanged,
+		appVersion:        o.appVersion,
+		builtinState:      o.builtinState,
+		pluginDataPurger:  o.pluginDataPurger,
+		dataProfilePurger: dataProfilePurger,
+		pluginDataDiag:    o.pluginDataDiag,
+		catalogSource:     o.catalogSource,
+		dev:               make(map[string]*DevelopmentPlugin),
+		diagnostics:       make(map[string]DiagnosticsEntry),
+		builtins:          make(map[string]*builtinEntry),
 	}
 	panel := o.panel
 	if panel == nil {
@@ -526,6 +553,7 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 		TrustConfirmer:  o.trustConfirmer,
 		Auth:            o.authBroker,
 		Vault:           o.vaultFields,
+		DataProfiles:    dataProfiles,
 		Webview:         o.webview,
 		WebviewDevTools: o.webviewDevTools,
 		ReservedPaths:   o.reservedPaths,
@@ -1265,7 +1293,8 @@ func optionalRequest(record domainplugin.InstallRecord,
 }
 
 // PurgeData deletes a plugin's version-independent data after a separate
-// confirmation. The package and install metadata are untouched.
+// confirmation. The package and install metadata are untouched, and data
+// profiles survive because their purge belongs to the confirmed uninstall.
 func (m *Manager) PurgeData(ctx context.Context, id string) error {
 	if err := m.builtinImmutable(id, "purged"); err != nil {
 		return err
@@ -1323,17 +1352,27 @@ func (m *Manager) Uninstall(ctx context.Context, id string, purge bool) error {
 	if m.services != nil {
 		_ = m.services.ClearWebviewStorage(id)
 	}
+	if purge {
+		// The generic purge runs before the plugin's private storage leaves, so
+		// every namespace and profile reference is still readable while it is
+		// enumerated. Uninstall without purge deliberately keeps provider data
+		// and data profiles.
+		if m.pluginDataPurger != nil {
+			if err := m.pluginDataPurger.PurgePluginData(ctx, id); err != nil {
+				unloadErr = errors.Join(unloadErr,
+					fmt.Errorf("plugin: purge provider data for %s: %w", id, err))
+			}
+		}
+		if m.dataProfilePurger != nil {
+			if _, err := m.dataProfilePurger.PurgeProviderProfiles(ctx, id); err != nil {
+				unloadErr = errors.Join(unloadErr,
+					fmt.Errorf("plugin: purge data profiles for %s: %w", id, err))
+			}
+		}
+	}
 	removeErr := m.store.Remove(ctx, id, purge)
 	if removeErr != nil {
 		return errors.Join(unloadErr, removeErr)
-	}
-	if purge && m.pluginDataPurger != nil {
-		// Uninstall without purge deliberately keeps provider data. With the
-		// separate purge confirmation, the namespaces leave the Vault too.
-		if err := m.pluginDataPurger.PurgePluginData(ctx, id); err != nil {
-			unloadErr = errors.Join(unloadErr,
-				fmt.Errorf("plugin: purge provider data for %s: %w", id, err))
-		}
 	}
 	now := m.now().UTC()
 	m.audit.Record(domainplugin.AuditEvent{

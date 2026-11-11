@@ -35,6 +35,10 @@ const (
 	ServiceAuth    = domainpluginabi.ServiceAuth
 	ServiceTrust   = domainpluginabi.ServiceTrust
 	ServiceVault   = domainpluginabi.ServiceVault
+	// ServiceDataProfiles is the owner-scoped data-profile service. It stores
+	// generic profile records and hands out secret leases; it has no query,
+	// execution, metadata, or planning operation.
+	ServiceDataProfiles = domainpluginabi.ServiceDataProfiles
 )
 
 // Usage: response codes. The first five are the closed service-level
@@ -266,7 +270,10 @@ type ServiceDeps struct {
 	TrustConfirmer TrustConfirmer
 	Auth           AuthBroker
 	Vault          VaultFieldSource
-	Limits         ServiceLimits
+	// DataProfiles is the owner-scoped data-profile port. A nil port makes
+	// every data_profiles service call return a typed unavailable error.
+	DataProfiles DataProfileService
+	Limits       ServiceLimits
 	// ReservedPaths are host filesystem paths that remain inaccessible even
 	// when a granted file root contains them. The composition root names the
 	// append-only audit directory here.
@@ -310,6 +317,7 @@ type HostServices struct {
 	trustConfirmer    TrustConfirmer
 	auth              AuthBroker
 	vault             VaultFieldSource
+	dataProfiles      DataProfileService
 	webview           WebviewPort
 	webviewDevTools   bool
 	limits            ServiceLimits
@@ -364,6 +372,7 @@ func NewHostServices(deps ServiceDeps) *HostServices {
 		trustConfirmer:    deps.TrustConfirmer,
 		auth:              deps.Auth,
 		vault:             deps.Vault,
+		dataProfiles:      deps.DataProfiles,
 		webview:           deps.Webview,
 		webviewDevTools:   deps.WebviewDevTools,
 		limits:            limits,
@@ -404,6 +413,26 @@ func (h *HostServices) invalidateSubject(subject AuthoritySubject) {
 	h.mu.Unlock()
 	for _, session := range sessions {
 		session.revokeHandles()
+	}
+}
+
+// revokeProfileLeases destroys every lease issued for one profile by any fiber
+// of pluginID. Deleting a profile must not leave a readable handle in another
+// fiber of the same plugin until its TTL expires.
+func (h *HostServices) revokeProfileLeases(pluginID, profileID string) {
+	if h == nil {
+		return
+	}
+	h.mu.Lock()
+	var sessions []*ServiceSession
+	for _, session := range h.sessions {
+		if session.ref.ID == pluginID {
+			sessions = append(sessions, session)
+		}
+	}
+	h.mu.Unlock()
+	for _, session := range sessions {
+		session.revokeProfileLeases(profileID)
 	}
 }
 

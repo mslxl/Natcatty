@@ -97,6 +97,8 @@ func (d serviceDispatcher) dispatch(ctx context.Context, call ServiceCall) servi
 		return d.trust(ctx, call)
 	case ServiceVault:
 		return d.vault(ctx, call)
+	case ServiceDataProfiles:
+		return d.dataProfiles(ctx, call)
 	default:
 		return invalidEnvelope(ServiceCall{Service: call.Service},
 			fmt.Sprintf("unknown host service %q", call.Service))
@@ -1379,6 +1381,138 @@ func (d serviceDispatcher) vault(ctx context.Context, call ServiceCall) serviceE
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]any{})
+	default:
+		return unknownMethodEnvelope(call)
+	}
+}
+
+// dataProfileDraftRequest is the guest-facing editable profile draft. Secret
+// values travel in Secrets only long enough to be written to the Vault; the
+// host never echoes them and never accepts pre-made references.
+type dataProfileDraftRequest struct {
+	Label        string            `json:"label"`
+	Provider     string            `json:"provider"`
+	Mode         string            `json:"mode"`
+	ViaHost      string            `json:"via_host"`
+	Fields       map[string]string `json:"fields"`
+	Secrets      map[string]string `json:"secrets"`
+	ClearSecrets []string          `json:"clear_secrets"`
+}
+
+func (r dataProfileDraftRequest) draft() domainplugin.DataProfileDraft {
+	return domainplugin.DataProfileDraft{
+		Label: r.Label, Provider: r.Provider, Mode: domainplugin.DataAccessMode(r.Mode),
+		ViaHost: r.ViaHost, Fields: r.Fields, Secrets: r.Secrets,
+		ClearSecrets: append([]string(nil), r.ClearSecrets...),
+	}
+}
+
+// dataProfileLeaseResponse is the wire form of one resolve lease. The handle
+// is a decimal string and the expiry is RFC 3339, matching the vault lease
+// response shape a guest already reads.
+type dataProfileLeaseResponse struct {
+	Handle    string `json:"handle"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+func (d serviceDispatcher) dataProfiles(ctx context.Context, call ServiceCall) serviceEnvelope {
+	switch call.Method {
+	case domainpluginabi.DataProfilesMethodList:
+		var request struct{}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		profiles, err := d.session.DataProfilesList(ctx)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		if profiles == nil {
+			profiles = []DataProfileView{}
+		}
+		return okEnvelope(map[string][]DataProfileView{"profiles": profiles})
+	case domainpluginabi.DataProfilesMethodGet:
+		var request struct {
+			ID string `json:"id"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		profile, err := d.session.DataProfilesGet(ctx, request.ID)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]DataProfileView{"profile": profile})
+	case domainpluginabi.DataProfilesMethodCreate:
+		var request dataProfileDraftRequest
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		draft := request.draft()
+		defer clear(draft.Secrets)
+		profile, err := d.session.DataProfilesCreate(ctx, draft)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]DataProfileView{"profile": profile})
+	case domainpluginabi.DataProfilesMethodUpdate:
+		var request struct {
+			ID           string            `json:"id"`
+			Label        string            `json:"label"`
+			Provider     string            `json:"provider"`
+			Mode         string            `json:"mode"`
+			ViaHost      string            `json:"via_host"`
+			Fields       map[string]string `json:"fields"`
+			Secrets      map[string]string `json:"secrets"`
+			ClearSecrets []string          `json:"clear_secrets"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		draft := dataProfileDraftRequest{
+			Label: request.Label, Provider: request.Provider, Mode: request.Mode,
+			ViaHost: request.ViaHost, Fields: request.Fields, Secrets: request.Secrets,
+			ClearSecrets: request.ClearSecrets,
+		}.draft()
+		defer clear(draft.Secrets)
+		profile, err := d.session.DataProfilesUpdate(ctx, request.ID, draft)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]DataProfileView{"profile": profile})
+	case domainpluginabi.DataProfilesMethodDelete:
+		var request struct {
+			ID string `json:"id"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		if err := d.session.DataProfilesDelete(ctx, request.ID); err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]any{})
+	case domainpluginabi.DataProfilesMethodResolve:
+		var request struct {
+			ID string `json:"id"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		resolution, err := d.session.DataProfilesResolve(ctx, request.ID)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		leases := make(map[string]dataProfileLeaseResponse, len(resolution.Leases))
+		for field, lease := range resolution.Leases {
+			leases[field] = dataProfileLeaseResponse{
+				Handle:    formatServiceHandle(lease.Handle),
+				ExpiresAt: lease.ExpiresAt.UTC().Format(time.RFC3339Nano),
+			}
+		}
+		return okEnvelope(map[string]any{
+			"profile": resolution.Profile,
+			"fields":  resolution.Fields,
+			"leases":  leases,
+		})
 	default:
 		return unknownMethodEnvelope(call)
 	}

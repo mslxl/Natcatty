@@ -9,7 +9,7 @@ package natcatty
 
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.15.0"
+	IDLVersion = "1.16.0"
 	// ABIVersion is the wire ABI major these bindings speak.
 	ABIVersion int32 = 1
 	// HostModuleName is the imported v1 host module.
@@ -792,6 +792,14 @@ const (
 	ServiceVaultMethodLeaseIssue      uint32 = 3
 	ServiceVaultMethodLeaseRead       uint32 = 4
 	ServiceVaultMethodLeaseRelease    uint32 = 5
+	ServiceDataProfiles                      = "data_profiles"
+	ServiceDataProfilesModule                = "natcatty:svc/data_profiles_v1"
+	ServiceDataProfilesMethodList     uint32 = 1
+	ServiceDataProfilesMethodGet      uint32 = 2
+	ServiceDataProfilesMethodCreate   uint32 = 3
+	ServiceDataProfilesMethodUpdate   uint32 = 4
+	ServiceDataProfilesMethodDelete   uint32 = 5
+	ServiceDataProfilesMethodResolve  uint32 = 6
 )
 
 // ServiceReply is one host-service call result. Payload points into the
@@ -1302,6 +1310,36 @@ func VaultLeaseRead(request, response []byte) int32 {
 // VaultLeaseRelease calls vault.lease_release with the generated method id.
 func VaultLeaseRelease(request, response []byte) int32 {
 	return VaultCall(ServiceVaultMethodLeaseRelease, request, response)
+}
+
+// DataProfilesList calls data_profiles.list with the generated method id.
+func DataProfilesList(request, response []byte) int32 {
+	return DataProfilesCall(ServiceDataProfilesMethodList, request, response)
+}
+
+// DataProfilesGet calls data_profiles.get with the generated method id.
+func DataProfilesGet(request, response []byte) int32 {
+	return DataProfilesCall(ServiceDataProfilesMethodGet, request, response)
+}
+
+// DataProfilesCreate calls data_profiles.create with the generated method id.
+func DataProfilesCreate(request, response []byte) int32 {
+	return DataProfilesCall(ServiceDataProfilesMethodCreate, request, response)
+}
+
+// DataProfilesUpdate calls data_profiles.update with the generated method id.
+func DataProfilesUpdate(request, response []byte) int32 {
+	return DataProfilesCall(ServiceDataProfilesMethodUpdate, request, response)
+}
+
+// DataProfilesDelete calls data_profiles.delete with the generated method id.
+func DataProfilesDelete(request, response []byte) int32 {
+	return DataProfilesCall(ServiceDataProfilesMethodDelete, request, response)
+}
+
+// DataProfilesResolve calls data_profiles.resolve with the generated method id.
+func DataProfilesResolve(request, response []byte) int32 {
+	return DataProfilesCall(ServiceDataProfilesMethodResolve, request, response)
 }
 
 // Guest export wire names.

@@ -317,7 +317,8 @@ func (s *memoryStore) DataDir(id string) string {
 
 func managerFixture(t *testing.T, manifest domainplugin.Manifest,
 	extraFiles map[string][]byte, runtime appplugin.Runtime,
-	audit appplugin.AuditSink) (*appplugin.Manager, *memoryStore, *fixedValidator, *registrar) {
+	audit appplugin.AuditSink,
+	options ...appplugin.ManagerOption) (*appplugin.Manager, *memoryStore, *fixedValidator, *registrar) {
 	t.Helper()
 	files := map[string][]byte{
 		"plugin.toml": []byte("manifest"),
@@ -334,12 +335,14 @@ func managerFixture(t *testing.T, manifest domainplugin.Manifest,
 	}
 	registrations := &registrar{}
 	store := newMemoryStore(t)
-	manager := appplugin.NewManager(runtime, fixedManifests{manifest: manifest},
-		registrations, validator, store,
+	base := []appplugin.ManagerOption{
 		appplugin.WithAudit(audit),
 		appplugin.WithManagerClock(func() time.Time {
 			return time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
-		}))
+		}),
+	}
+	manager := appplugin.NewManager(runtime, fixedManifests{manifest: manifest},
+		registrations, validator, store, append(base, options...)...)
 	t.Cleanup(func() { _ = manager.Close(context.Background()) })
 	return manager, store, validator, registrations
 }

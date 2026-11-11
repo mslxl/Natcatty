@@ -191,3 +191,8 @@ func TrustCall(methodID uint32, request, response []byte) int32 {
 func VaultCall(methodID uint32, request, response []byte) int32 {
 	return 0
 }
+
+// DataProfilesCall is the native stub of the generated data_profiles call.
+func DataProfilesCall(methodID uint32, request, response []byte) int32 {
+	return 0
+}
