@@ -61,6 +61,9 @@ type InstalledPlugin struct {
 	// Warnings are the registry notices for the installed version: yanked,
 	// deprecated, or revoked. They are advisory only and never uninstall.
 	Warnings []domainplugin.ReleaseWarning
+	// AppDirectory is the app-directory-specific read model. It is nil for
+	// every other source.
+	AppDirectory *AppDirectoryStatus
 }
 
 // ManagerOption customizes a Manager.
@@ -110,6 +113,9 @@ type managerOptions struct {
 	dataProfilePurger   DataProfilePurger
 	pluginDataPurger    PluginDataPurger
 	pluginDataDiag      PluginDataDiagnosticSource
+
+	appDirectory      AppDirectorySource
+	appDirectoryState AppDirectoryStateStore
 }
 
 // WithManagerPluginDataDiagnostics adds the provider-data diagnostics source
@@ -454,6 +460,21 @@ type Manager struct {
 	dataProfilePurger DataProfilePurger
 	pluginDataDiag    PluginDataDiagnosticSource
 
+	appDirectory      AppDirectorySource
+	appDirectoryState AppDirectoryStateStore
+
+	appDirMu      sync.Mutex
+	appDirScanned bool
+	appDirEntries []AppDirectoryEntry
+	appDirScanErr error
+	// appDirUpdates holds staged replacement progress by plugin id. The
+	// update mutex serializes the whole stage/replace/discard sequence.
+	appDirUpdates map[string]AppDirectoryUpdateStatus
+	// appDirReviews binds a consent review to the digest it showed, so an
+	// enable cannot silently approve bytes that changed after the review.
+	appDirReviews  map[string]string
+	appDirUpdateMu sync.Mutex
+
 	mu           sync.Mutex
 	dev          map[string]*DevelopmentPlugin
 	order        []string
@@ -494,6 +515,9 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 	if o.preferences == nil {
 		o.preferences = NewMemoryPreferencesStore()
 	}
+	if o.appDirectory != nil && o.appDirectoryState == nil {
+		o.appDirectoryState = NewMemoryAppDirectoryStateStore()
+	}
 	dataProfilePurger := o.dataProfilePurger
 	if dataProfilePurger == nil && o.dataHost != nil {
 		dataProfilePurger = o.dataHost
@@ -522,9 +546,13 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 		dataProfilePurger: dataProfilePurger,
 		pluginDataDiag:    o.pluginDataDiag,
 		catalogSource:     o.catalogSource,
+		appDirectory:      o.appDirectory,
+		appDirectoryState: o.appDirectoryState,
 		dev:               make(map[string]*DevelopmentPlugin),
 		diagnostics:       make(map[string]DiagnosticsEntry),
 		builtins:          make(map[string]*builtinEntry),
+		appDirUpdates:     make(map[string]AppDirectoryUpdateStatus),
+		appDirReviews:     make(map[string]string),
 	}
 	panel := o.panel
 	if panel == nil {
@@ -657,8 +685,14 @@ func (m *Manager) List(ctx context.Context) ([]InstalledPlugin, error) {
 	m.mu.Lock()
 	builtinCount := len(m.builtinOrder)
 	m.mu.Unlock()
-	if m.store == nil && builtinCount == 0 {
+	if m.store == nil && builtinCount == 0 && m.appDirectory == nil {
 		return nil, errors.New("plugin: package store is not configured")
+	}
+	// Listing is a reconciliation point: a crash during a swap can hide the
+	// only package behind the staging directory, and the panel must not report
+	// it permanently missing.
+	if err := m.reconcileAppDirectory(ctx); err != nil {
+		return nil, err
 	}
 	var records []domainplugin.InstallRecord
 	if m.store != nil {
@@ -687,6 +721,11 @@ func (m *Manager) List(ctx context.Context) ([]InstalledPlugin, error) {
 		out = append(out, m.developmentSummary(key, dev))
 	}
 	out = append(out, m.builtinSummaries()...)
+	appDirectory, err := m.appDirectorySummaries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out = append(out, appDirectory...)
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].ID == out[j].ID {
 			return out[i].Key < out[j].Key
@@ -842,8 +881,29 @@ func (m *Manager) Detail(ctx context.Context, key string) (InstalledPlugin, bool
 // Review returns the install-source-labelled consent screen for an installed
 // plugin.
 func (m *Manager) Review(ctx context.Context, id string) (domainplugin.ConsentReview, error) {
+	if appID, ok := appDirectoryKeyID(id); ok {
+		return m.appDirectoryConsentReview(ctx, appID)
+	}
 	if err := m.builtinImmutable(id, "reviewed for consent"); err != nil {
 		return domainplugin.ConsentReview{}, err
+	}
+	if m.store != nil {
+		if _, ok, err := m.store.Record(ctx, id); err != nil {
+			return domainplugin.ConsentReview{}, err
+		} else if !ok {
+			if _, found, entryErr := m.appDirectoryRecord(ctx, id); entryErr != nil {
+				return domainplugin.ConsentReview{}, entryErr
+			} else if found {
+				return m.appDirectoryConsentReview(ctx, id)
+			}
+		}
+	} else if _, found, entryErr := m.appDirectoryRecord(ctx, id); entryErr != nil {
+		return domainplugin.ConsentReview{}, entryErr
+	} else if found {
+		return m.appDirectoryConsentReview(ctx, id)
+	}
+	if m.store == nil {
+		return domainplugin.ConsentReview{}, fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	record, ok, err := m.store.Record(ctx, id)
 	if err != nil {
@@ -862,8 +922,29 @@ func (m *Manager) Review(ctx context.Context, id string) (domainplugin.ConsentRe
 // granted.
 func (m *Manager) Enable(ctx context.Context, id string,
 	decisions []domainplugin.PermissionDecision) error {
+	if appID, ok := appDirectoryKeyID(id); ok {
+		return m.enableAppDirectory(ctx, appID, decisions)
+	}
 	if entry, ok := m.builtinEntryByID(id); ok {
 		return m.enableBuiltin(ctx, entry)
+	}
+	if m.store != nil {
+		if _, ok, err := m.store.Record(ctx, id); err != nil {
+			return err
+		} else if !ok {
+			if _, found, entryErr := m.appDirectoryEntry(ctx, id); entryErr != nil {
+				return entryErr
+			} else if found {
+				return m.enableAppDirectory(ctx, id, decisions)
+			}
+		}
+	} else if _, found, entryErr := m.appDirectoryEntry(ctx, id); entryErr != nil {
+		return entryErr
+	} else if found {
+		return m.enableAppDirectory(ctx, id, decisions)
+	}
+	if m.store == nil {
+		return fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	record, ok, err := m.store.Record(ctx, id)
 	if err != nil {
@@ -1061,8 +1142,29 @@ func scopePointer(scope domainplugin.Scope) *domainplugin.Scope {
 // A compiled-in plugin keeps its manifest and permission list visible and can
 // be enabled again.
 func (m *Manager) Disable(ctx context.Context, id string) error {
+	if appID, ok := appDirectoryKeyID(id); ok {
+		return m.disableAppDirectory(ctx, appID)
+	}
 	if entry, ok := m.builtinEntryByID(id); ok {
 		return m.disableBuiltin(ctx, entry)
+	}
+	if m.store != nil {
+		if _, ok, err := m.store.Record(ctx, id); err != nil {
+			return err
+		} else if !ok {
+			if _, found, recordErr := m.appDirectoryRecord(ctx, id); recordErr != nil {
+				return recordErr
+			} else if found {
+				return m.disableAppDirectory(ctx, id)
+			}
+		}
+	} else if _, found, recordErr := m.appDirectoryRecord(ctx, id); recordErr != nil {
+		return recordErr
+	} else if found {
+		return m.disableAppDirectory(ctx, id)
+	}
+	if m.store == nil {
+		return fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	record, ok, err := m.store.Record(ctx, id)
 	if err != nil {
@@ -1109,8 +1211,29 @@ func (m *Manager) Disable(ctx context.Context, id string) error {
 // leaves it active with typed failures.
 func (m *Manager) Revoke(ctx context.Context, id string,
 	permission domainplugin.Permission) error {
+	if appID, ok := appDirectoryKeyID(id); ok {
+		return m.revokeAppDirectory(ctx, appID, permission)
+	}
 	if err := m.builtinImmutable(id, "revoked"); err != nil {
 		return err
+	}
+	if m.store != nil {
+		if _, installed, err := m.store.Record(ctx, id); err != nil {
+			return err
+		} else if !installed {
+			if _, found, recordErr := m.appDirectoryRecord(ctx, id); recordErr != nil {
+				return recordErr
+			} else if found {
+				return m.revokeAppDirectory(ctx, id, permission)
+			}
+		}
+	} else if _, found, recordErr := m.appDirectoryRecord(ctx, id); recordErr != nil {
+		return recordErr
+	} else if found {
+		return m.revokeAppDirectory(ctx, id, permission)
+	}
+	if m.store == nil {
+		return fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	record, ok, err := m.store.Record(ctx, id)
 	if err != nil {
@@ -1188,8 +1311,29 @@ func recordIsRequired(record domainplugin.InstallRecord, permission domainplugin
 // user asked to remember for the same scope is returned without prompting.
 func (m *Manager) RequestOptional(ctx context.Context, id string,
 	permission domainplugin.Permission, scope domainplugin.Scope, allow, remember bool) error {
+	if appID, ok := appDirectoryKeyID(id); ok {
+		return m.requestOptionalAppDirectory(ctx, appID, permission, scope, allow, remember)
+	}
 	if err := m.builtinImmutable(id, "asked for first-use consent"); err != nil {
 		return err
+	}
+	if m.store != nil {
+		if _, installed, err := m.store.Record(ctx, id); err != nil {
+			return err
+		} else if !installed {
+			if _, found, recordErr := m.appDirectoryRecord(ctx, id); recordErr != nil {
+				return recordErr
+			} else if found {
+				return m.requestOptionalAppDirectory(ctx, id, permission, scope, allow, remember)
+			}
+		}
+	} else if _, found, recordErr := m.appDirectoryRecord(ctx, id); recordErr != nil {
+		return recordErr
+	} else if found {
+		return m.requestOptionalAppDirectory(ctx, id, permission, scope, allow, remember)
+	}
+	if m.store == nil {
+		return fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	record, ok, err := m.store.Record(ctx, id)
 	if err != nil {
@@ -1296,12 +1440,28 @@ func optionalRequest(record domainplugin.InstallRecord,
 // confirmation. The package and install metadata are untouched, and data
 // profiles survive because their purge belongs to the confirmed uninstall.
 func (m *Manager) PurgeData(ctx context.Context, id string) error {
+	if appID, ok := appDirectoryKeyID(id); ok {
+		return m.purgeAppDirectoryData(ctx, appID)
+	}
 	if err := m.builtinImmutable(id, "purged"); err != nil {
 		return err
 	}
-	if _, ok, err := m.store.Record(ctx, id); err != nil {
-		return err
-	} else if !ok {
+	if m.store != nil {
+		if _, ok, err := m.store.Record(ctx, id); err != nil {
+			return err
+		} else if !ok {
+			if _, entryOK, entryErr := m.appDirectoryEntry(ctx, id); entryErr != nil {
+				return entryErr
+			} else if entryOK {
+				return m.purgeAppDirectoryData(ctx, id)
+			}
+			return fmt.Errorf("%w: %s", ErrNotInstalled, id)
+		}
+	} else if _, entryOK, entryErr := m.appDirectoryEntry(ctx, id); entryErr != nil {
+		return entryErr
+	} else if entryOK {
+		return m.purgeAppDirectoryData(ctx, id)
+	} else {
 		return fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	if err := m.store.PurgeData(ctx, id); err != nil {
@@ -1322,8 +1482,31 @@ func (m *Manager) PurgeData(ctx context.Context, id string) error {
 // data directory unless purge is true. Purging is a separate confirmation in
 // the UI and a separate store operation.
 func (m *Manager) Uninstall(ctx context.Context, id string, purge bool) error {
+	if appID, ok := appDirectoryKeyID(id); ok {
+		return m.uninstallAppDirectory(ctx, appID, purge)
+	}
 	if err := m.builtinImmutable(id, "uninstalled"); err != nil {
 		return err
+	}
+	if m.store != nil {
+		if _, ok, err := m.store.Record(ctx, id); err != nil {
+			return err
+		} else if !ok {
+			if _, entryOK, entryErr := m.appDirectoryEntry(ctx, id); entryErr != nil {
+				return entryErr
+			} else if entryOK {
+				return m.uninstallAppDirectory(ctx, id, purge)
+			}
+		}
+	} else if _, entryOK, entryErr := m.appDirectoryEntry(ctx, id); entryErr != nil {
+		return entryErr
+	} else if entryOK {
+		return m.uninstallAppDirectory(ctx, id, purge)
+	} else {
+		return fmt.Errorf("%w: %s", ErrNotInstalled, id)
+	}
+	if m.store == nil {
+		return fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	record, ok, err := m.store.Record(ctx, id)
 	if err != nil {
@@ -1470,6 +1653,13 @@ func (m *Manager) fiberByKey(key string) (*Fiber, bool) {
 		return fiber, true
 	}
 	id := key
+	if strings.HasPrefix(id, string(domainplugin.SourceAppDirectory)+"/") {
+		appID := strings.TrimPrefix(id, string(domainplugin.SourceAppDirectory)+"/")
+		if fiber, ok := m.appDirectoryFiber(appID); ok {
+			return fiber, true
+		}
+		return nil, false
+	}
 	if strings.HasPrefix(id, string(domainplugin.SourceDevelopment)+"/") {
 		id = strings.TrimPrefix(id, string(domainplugin.SourceDevelopment)+"/")
 		m.mu.Lock()

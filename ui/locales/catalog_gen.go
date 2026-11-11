@@ -33589,3 +33589,231 @@ func ViewUnavailable() string { return In(i18n.Locale()).ViewUnavailable() }
 func (msgs Messages) ViewUnavailable() string {
 	return Catalog.Format(msgs.locale, "viewUnavailable", nil)
 }
+
+// SettingsPluginsAppDirectoryApprovalRequired says "This package needs your approval before it can load."
+// in the language the app shows.
+func SettingsPluginsAppDirectoryApprovalRequired() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryApprovalRequired()
+}
+
+// SettingsPluginsAppDirectoryApprovalRequired says "This package needs your approval before it can load."
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryApprovalRequired() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryApprovalRequired", nil)
+}
+
+// SettingsPluginsAppDirectoryApprovedDigest says "Approved digest: {digest}"
+// in the language the app shows.
+func SettingsPluginsAppDirectoryApprovedDigest(digest string) string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryApprovedDigest(digest)
+}
+
+// SettingsPluginsAppDirectoryApprovedDigest says "Approved digest: {digest}"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryApprovedDigest(digest string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryApprovedDigest", map[string]any{"digest": digest})
+}
+
+// SettingsPluginsAppDirectoryCommands says "Contributed commands"
+// in the language the app shows.
+func SettingsPluginsAppDirectoryCommands() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryCommands()
+}
+
+// SettingsPluginsAppDirectoryCommands says "Contributed commands"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryCommands() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryCommands", nil)
+}
+
+// SettingsPluginsAppDirectoryConflict says "Not loaded: the plugin id is provided by another source ({source})."
+// in the language the app shows.
+func SettingsPluginsAppDirectoryConflict(source string) string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryConflict(source)
+}
+
+// SettingsPluginsAppDirectoryConflict says "Not loaded: the plugin id is provided by another source ({source})."
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryConflict(source string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryConflict", map[string]any{"source": source})
+}
+
+// SettingsPluginsAppDirectoryDigest says "Package digest: {digest}"
+// in the language the app shows.
+func SettingsPluginsAppDirectoryDigest(digest string) string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryDigest(digest)
+}
+
+// SettingsPluginsAppDirectoryDigest says "Package digest: {digest}"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryDigest(digest string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryDigest", map[string]any{"digest": digest})
+}
+
+// SettingsPluginsAppDirectoryDigestChanged says "The package digest changed. Approved: {previous}. Current: {digest}."
+// in the language the app shows.
+func SettingsPluginsAppDirectoryDigestChanged(previous string, digest string) string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryDigestChanged(previous, digest)
+}
+
+// SettingsPluginsAppDirectoryDigestChanged says "The package digest changed. Approved: {previous}. Current: {digest}."
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryDigestChanged(previous string, digest string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryDigestChanged", map[string]any{"previous": previous, "digest": digest})
+}
+
+// SettingsPluginsAppDirectoryInstalledSource says "an installed plugin"
+// in the language the app shows.
+func SettingsPluginsAppDirectoryInstalledSource() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryInstalledSource()
+}
+
+// SettingsPluginsAppDirectoryInstalledSource says "an installed plugin"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryInstalledSource() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryInstalledSource", nil)
+}
+
+// SettingsPluginsAppDirectoryMalformed says "The package is malformed: {problem}"
+// in the language the app shows.
+func SettingsPluginsAppDirectoryMalformed(problem string) string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryMalformed(problem)
+}
+
+// SettingsPluginsAppDirectoryMalformed says "The package is malformed: {problem}"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryMalformed(problem string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryMalformed", map[string]any{"problem": problem})
+}
+
+// SettingsPluginsAppDirectoryMissing says "The package is no longer present in the app directory."
+// in the language the app shows.
+func SettingsPluginsAppDirectoryMissing() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryMissing()
+}
+
+// SettingsPluginsAppDirectoryMissing says "The package is no longer present in the app directory."
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryMissing() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryMissing", nil)
+}
+
+// SettingsPluginsAppDirectoryPath says "Package path: {path}"
+// in the language the app shows.
+func SettingsPluginsAppDirectoryPath(path string) string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryPath(path)
+}
+
+// SettingsPluginsAppDirectoryPath says "Package path: {path}"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryPath(path string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryPath", map[string]any{"path": path})
+}
+
+// SettingsPluginsAppDirectoryReadOnly says "This install directory is read-only. The plugin can be disabled but not uninstalled, and updates arrive with the app."
+// in the language the app shows.
+func SettingsPluginsAppDirectoryReadOnly() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryReadOnly()
+}
+
+// SettingsPluginsAppDirectoryReadOnly says "This install directory is read-only. The plugin can be disabled but not uninstalled, and updates arrive with the app."
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryReadOnly() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryReadOnly", nil)
+}
+
+// SettingsPluginsAppDirectoryReviewChanges says "Review changes"
+// in the language the app shows.
+func SettingsPluginsAppDirectoryReviewChanges() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryReviewChanges()
+}
+
+// SettingsPluginsAppDirectoryReviewChanges says "Review changes"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryReviewChanges() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryReviewChanges", nil)
+}
+
+// SettingsPluginsAppDirectoryUnavailable says "The plugin runtime is unavailable on this platform."
+// in the language the app shows.
+func SettingsPluginsAppDirectoryUnavailable() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryUnavailable()
+}
+
+// SettingsPluginsAppDirectoryUnavailable says "The plugin runtime is unavailable on this platform."
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryUnavailable() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryUnavailable", nil)
+}
+
+// SettingsPluginsAppDirectoryUpdateBody says "Review the new package digest and permission changes. The current package stays in place until you confirm."
+// in the language the app shows.
+func SettingsPluginsAppDirectoryUpdateBody() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryUpdateBody()
+}
+
+// SettingsPluginsAppDirectoryUpdateBody says "Review the new package digest and permission changes. The current package stays in place until you confirm."
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryUpdateBody() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryUpdateBody", nil)
+}
+
+// SettingsPluginsAppDirectoryUpdateFromFile says "Update from package file"
+// in the language the app shows.
+func SettingsPluginsAppDirectoryUpdateFromFile() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryUpdateFromFile()
+}
+
+// SettingsPluginsAppDirectoryUpdateFromFile says "Update from package file"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryUpdateFromFile() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryUpdateFromFile", nil)
+}
+
+// SettingsPluginsAppDirectoryUpdateFromFolder says "Update from folder"
+// in the language the app shows.
+func SettingsPluginsAppDirectoryUpdateFromFolder() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryUpdateFromFolder()
+}
+
+// SettingsPluginsAppDirectoryUpdateFromFolder says "Update from folder"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryUpdateFromFolder() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryUpdateFromFolder", nil)
+}
+
+// SettingsPluginsAppDirectoryUpdatePending says "Update ready: {from} → {to}."
+// in the language the app shows.
+func SettingsPluginsAppDirectoryUpdatePending(from string, to string) string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryUpdatePending(from, to)
+}
+
+// SettingsPluginsAppDirectoryUpdatePending says "Update ready: {from} → {to}."
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryUpdatePending(from string, to string) string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryUpdatePending", map[string]any{"from": from, "to": to})
+}
+
+// SettingsPluginsAppDirectoryViews says "Contributed views"
+// in the language the app shows.
+func SettingsPluginsAppDirectoryViews() string {
+	return In(i18n.Locale()).SettingsPluginsAppDirectoryViews()
+}
+
+// SettingsPluginsAppDirectoryViews says "Contributed views"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsAppDirectoryViews() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsAppDirectoryViews", nil)
+}
+
+// SettingsPluginsSourceAppDirectory says "App directory"
+// in the language the app shows.
+func SettingsPluginsSourceAppDirectory() string {
+	return In(i18n.Locale()).SettingsPluginsSourceAppDirectory()
+}
+
+// SettingsPluginsSourceAppDirectory says "App directory"
+// in the language of msgs.
+func (msgs Messages) SettingsPluginsSourceAppDirectory() string {
+	return Catalog.Format(msgs.locale, "settingsPluginsSourceAppDirectory", nil)
+}

@@ -86,27 +86,54 @@ func (m *Manager) loadManifest(ctx context.Context, id string) (domainplugin.Man
 	if manifest, ok := m.builtinManifest(id); ok {
 		return manifest, nil
 	}
-	if m.manifests == nil || m.store == nil {
-		return domainplugin.Manifest{}, errors.New("plugin: manifest source is not configured")
+	if m.store != nil {
+		if dir, err := m.store.PackageDir(ctx, id); err == nil {
+			if m.manifests == nil {
+				return domainplugin.Manifest{}, errors.New("plugin: manifest source is not configured")
+			}
+			return m.manifests.Load(dir)
+		}
 	}
-	dir, err := m.store.PackageDir(ctx, id)
-	if err != nil {
+	if entry, ok, err := m.appDirectoryEntry(ctx, id); err != nil {
 		return domainplugin.Manifest{}, err
+	} else if ok {
+		if entry.Problem != "" {
+			return domainplugin.Manifest{}, &AppDirectoryInvalidError{
+				ID: id, Problem: entry.Problem,
+			}
+		}
+		return entry.Manifest, nil
 	}
-	return m.manifests.Load(dir)
+	return domainplugin.Manifest{}, errors.New("plugin: manifest source is not configured")
 }
 
 // Settings returns one plugin settings page with effective values, defaults,
 // volatile markers, and per-field validation errors.
 func (m *Manager) Settings(ctx context.Context, id string) (PluginSettingsView, error) {
+	if appID, ok := appDirectoryKeyID(id); ok {
+		return m.appDirectorySettings(ctx, appID)
+	}
 	if _, ok := m.builtinSnapshot(id); ok {
 		return m.builtinSettings(ctx, id)
+	}
+	if m.store == nil {
+		if _, found, entryErr := m.appDirectoryEntry(ctx, id); entryErr != nil {
+			return PluginSettingsView{}, entryErr
+		} else if found {
+			return m.appDirectorySettings(ctx, id)
+		}
+		return PluginSettingsView{}, fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	record, ok, err := m.store.Record(ctx, id)
 	if err != nil {
 		return PluginSettingsView{}, err
 	}
 	if !ok {
+		if _, found, entryErr := m.appDirectoryEntry(ctx, id); entryErr != nil {
+			return PluginSettingsView{}, entryErr
+		} else if found {
+			return m.appDirectorySettings(ctx, id)
+		}
 		return PluginSettingsView{}, fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	manifest, err := m.loadManifest(ctx, id)
@@ -130,14 +157,30 @@ func (m *Manager) Settings(ctx context.Context, id string) (PluginSettingsView, 
 // effective configuration immediately; a PENDING plugin is retried so fixing
 // an invalid configuration activates it.
 func (m *Manager) SaveSettings(ctx context.Context, id string, values map[string]any) error {
+	if appID, ok := appDirectoryKeyID(id); ok {
+		return m.saveAppDirectorySettings(ctx, appID, values)
+	}
 	if _, ok := m.builtinSnapshot(id); ok {
 		return m.saveBuiltinSettings(ctx, id, values)
+	}
+	if m.store == nil {
+		if _, found, entryErr := m.appDirectoryEntry(ctx, id); entryErr != nil {
+			return entryErr
+		} else if found {
+			return m.saveAppDirectorySettings(ctx, id, values)
+		}
+		return fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	record, ok, err := m.store.Record(ctx, id)
 	if err != nil {
 		return err
 	}
 	if !ok {
+		if _, found, entryErr := m.appDirectoryEntry(ctx, id); entryErr != nil {
+			return entryErr
+		} else if found {
+			return m.saveAppDirectorySettings(ctx, id, values)
+		}
 		return fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
 	manifest, err := m.loadManifest(ctx, id)

@@ -44,6 +44,15 @@ type PluginService interface {
 		confirmedSourceChanges appplugin.ConfirmedSourceChanges) (key string, installed bool, err error)
 	// PlanUpdate computes the update permission diff without mutating anything.
 	PlanUpdate(key string) (appplugin.UpdatePlan, error)
+	// PlanAppDirectoryUpdate asks for a user-selected .natplug archive
+	// (directory false) or unpacked package directory (directory true),
+	// validates and stages it, and returns the review plan. ok is false when
+	// the picker was cancelled.
+	PlanAppDirectoryUpdate(key string,
+		directory bool) (plan appplugin.UpdatePlan, ok bool, err error)
+	// DiscardAppDirectoryUpdate removes a staged app-directory replacement
+	// without touching the installed package.
+	DiscardAppDirectoryUpdate(plan appplugin.UpdatePlan) error
 	// ApplyUpdate applies a reviewed plan with the user's consent decisions.
 	ApplyUpdate(key string, plan appplugin.UpdatePlan,
 		decisions []domainplugin.PermissionDecision) error
@@ -208,11 +217,11 @@ func (s *PluginsState) Select(key string) {
 	if s == nil {
 		return
 	}
+	var discardErr error
 	if s.selected != key {
+		discardErr = s.discardUpdatePlan()
 		s.remember = make(map[pluginRememberKey]bool)
 		s.sourceChange = nil
-		s.updatePlan = nil
-		s.updateDecisions = make(map[domainplugin.Permission]bool)
 		s.resetSettings()
 		s.resetDiagnostics()
 	}
@@ -221,6 +230,24 @@ func (s *PluginsState) Select(key string) {
 	s.confirm = pluginConfirmNone
 	s.problem = PluginProblemNone
 	s.problemDetail = ""
+	if discardErr != nil {
+		s.problem = PluginProblemAction
+		s.problemDetail = discardErr.Error()
+	}
+}
+
+// discardUpdatePlan closes a pending update review and releases its staged
+// copy. Switching away must not leave the manager's in-progress entry and its
+// hidden bytes behind, because they would make the same plugin refuse a fresh
+// plan until restart.
+func (s *PluginsState) discardUpdatePlan() error {
+	var err error
+	if s.updatePlan != nil && s.updatePlan.AppDirectory != nil && s.service != nil {
+		err = s.service.DiscardAppDirectoryUpdate(*s.updatePlan)
+	}
+	s.updatePlan = nil
+	s.updateDecisions = make(map[domainplugin.Permission]bool)
+	return err
 }
 
 func (s *PluginsState) resetSettings() {
@@ -838,6 +865,32 @@ func (s *PluginsState) CancelSourceChange() {
 	s.problemDetail = ""
 }
 
+// BeginAppDirectoryUpdate asks for a replacement package, stages it, and
+// opens the same review surface. directory selects a folder instead of a
+// .natplug archive. The installed package keeps running until ConfirmUpdate.
+func (s *PluginsState) BeginAppDirectoryUpdate(directory bool) {
+	key, ok := s.currentKey()
+	if !ok || s.service == nil {
+		return
+	}
+	plan, picked, err := s.service.PlanAppDirectoryUpdate(key, directory)
+	if err != nil {
+		s.problem = PluginProblemAction
+		s.problemDetail = err.Error()
+		// A plan that was already open survives a failed second attempt; it is
+		// still the one holding the manager's staged copy.
+		return
+	}
+	if !picked {
+		return
+	}
+	s.problem = PluginProblemNone
+	s.problemDetail = ""
+	s.updatePlan = &plan
+	s.updateDecisions = make(map[domainplugin.Permission]bool)
+	s.confirm = pluginConfirmNone
+}
+
 // BeginUpdate plans an update and opens the permission-diff review. The plan
 // is read-only; nothing is swapped until ConfirmUpdate.
 func (s *PluginsState) BeginUpdate() {
@@ -849,7 +902,6 @@ func (s *PluginsState) BeginUpdate() {
 	if err != nil {
 		s.problem = PluginProblemAction
 		s.problemDetail = err.Error()
-		s.updatePlan = nil
 		return
 	}
 	s.problem = PluginProblemNone
@@ -920,6 +972,12 @@ func (s *PluginsState) ConfirmUpdate() {
 	if err := s.service.ApplyUpdate(key, plan, decisions); err != nil {
 		s.problem = PluginProblemAction
 		s.problemDetail = err.Error()
+		if plan.AppDirectory != nil {
+			// The manager discarded the staged copy on every failure path, so
+			// replaying this review cannot publish anything.
+			s.updatePlan = nil
+			s.updateDecisions = make(map[domainplugin.Permission]bool)
+		}
 		s.refresh()
 		return
 	}
@@ -931,13 +989,17 @@ func (s *PluginsState) ConfirmUpdate() {
 	s.refresh()
 }
 
-// CancelUpdate closes the update review without applying it.
+// CancelUpdate closes the update review without applying it. A staged
+// app-directory replacement is discarded so it cannot linger under the install
+// root; the installed package is untouched.
 func (s *PluginsState) CancelUpdate() {
 	if s == nil {
 		return
 	}
-	s.updatePlan = nil
-	s.updateDecisions = make(map[domainplugin.Permission]bool)
+	if err := s.discardUpdatePlan(); err != nil {
+		s.problem = PluginProblemAction
+		s.problemDetail = err.Error()
+	}
 }
 
 // AskRollback opens the rollback confirmation for the selected package.
@@ -954,7 +1016,10 @@ func (s *PluginsState) AskRollback() {
 	}
 	s.confirm = pluginConfirmRollback
 	s.review = nil
-	s.updatePlan = nil
+	if err := s.discardUpdatePlan(); err != nil {
+		s.problem = PluginProblemAction
+		s.problemDetail = err.Error()
+	}
 }
 
 // ConfirmRollback restores the retained previous version. A required
@@ -986,6 +1051,11 @@ func (s *PluginsState) BeginEnable() {
 	}
 	review, err := s.service.Review(key)
 	if err != nil {
+		// A failed review drops the previous screen: its decisions cover bytes
+		// this attempt could not confirm, so Confirm must not remain available.
+		s.review = nil
+		s.decisions = make(map[domainplugin.Permission]bool)
+		s.remember = make(map[pluginRememberKey]bool)
 		s.problem = PluginProblemEnable
 		s.problemDetail = err.Error()
 		return
@@ -1008,6 +1078,34 @@ func (s *PluginsState) EnableBuiltin() {
 		return
 	}
 	if err := s.service.Enable(key, nil); err != nil {
+		s.problem = PluginProblemEnable
+		s.problemDetail = err.Error()
+		s.refresh()
+		return
+	}
+	s.review = nil
+	s.decisions = make(map[domainplugin.Permission]bool)
+	s.remember = make(map[pluginRememberKey]bool)
+	s.problem = PluginProblemNone
+	s.problemDetail = ""
+	s.refresh()
+}
+
+// EnableApproved re-enables an app-directory package whose current digest and
+// required grants were already approved. The manager rejects the direct path
+// with an approval error when the package changed, so the surface falls back
+// to the review instead of leaving the user at a dead end.
+func (s *PluginsState) EnableApproved() {
+	key, ok := s.currentKey()
+	if !ok || s.service == nil {
+		return
+	}
+	if err := s.service.Enable(key, nil); err != nil {
+		var approval *appplugin.AppDirectoryApprovalError
+		if errors.As(err, &approval) {
+			s.BeginEnable()
+			return
+		}
 		s.problem = PluginProblemEnable
 		s.problemDetail = err.Error()
 		s.refresh()
@@ -1056,6 +1154,20 @@ func (s *PluginsState) ConfirmEnable() {
 		})
 	}
 	if err := s.service.Enable(key, decisions); err != nil {
+		var stale *appplugin.AppDirectoryStaleReviewError
+		if errors.As(err, &stale) {
+			// The decisions just submitted cover bytes that are no longer
+			// confirmed. Drop the old screen so a second Confirm cannot replay
+			// it, then fetch the current review. A failed reopen leaves the
+			// review cleared and reports its own error.
+			s.review = nil
+			s.BeginEnable()
+			if s.review != nil {
+				s.problem = PluginProblemEnable
+				s.problemDetail = err.Error()
+			}
+			return
+		}
 		s.problem = PluginProblemEnable
 		s.problemDetail = err.Error()
 		s.refresh()
@@ -1147,6 +1259,9 @@ func (s *PluginsState) ConfirmUninstall() {
 		return
 	}
 	s.confirm = pluginConfirmNone
+	// Removing the package also removes the manager's staged plan, so drop the
+	// UI copy too.
+	_ = s.discardUpdatePlan()
 	if err := s.service.Uninstall(key, false); err != nil {
 		s.problem = PluginProblemAction
 		s.problemDetail = err.Error()
@@ -1189,6 +1304,8 @@ func pluginSourceText(source domainplugin.Source, m locales.Messages) string {
 		return m.SettingsPluginsSourceDevelopment()
 	case domainplugin.SourceBuiltIn:
 		return m.SettingsPluginsSourceBuiltIn()
+	case domainplugin.SourceAppDirectory:
+		return m.SettingsPluginsSourceAppDirectory()
 	default:
 		return string(source)
 	}
@@ -1261,6 +1378,22 @@ func pluginReasonText(reason string, m locales.Messages) string {
 	return m.SettingsPluginsReason(reason)
 }
 
+// appDirectoryReasonExplained reports whether the app-directory status block
+// already shows a localized explanation for this stable reason code. The
+// generic reason line would otherwise repeat the code as a raw kebab string.
+func appDirectoryReasonExplained(reason string) bool {
+	switch reason {
+	case domainplugin.ReasonApprovalRequired,
+		domainplugin.ReasonPackageChanged,
+		domainplugin.ReasonPackageConflict,
+		domainplugin.ReasonPackageMalformed,
+		domainplugin.ReasonPackageMissing,
+		domainplugin.ReasonPlatformUnavailable:
+		return true
+	}
+	return false
+}
+
 func pluginProblemText(problem PluginProblem, m locales.Messages) string {
 	switch problem {
 	case PluginProblemInstall:
@@ -1318,8 +1451,11 @@ func pluginsArea(c *ui.Context, state *PluginsState, m locales.Messages, t *ui.T
 				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 						ui.Text(c, plugin.Name).FontSize(14).FontWeight(500).MinWidth(0)
-						if plugin.Source == domainplugin.SourceBuiltIn {
+						switch plugin.Source {
+						case domainplugin.SourceBuiltIn:
 							ui.Badge(c, m.SettingsPluginsSourceBuiltIn())
+						case domainplugin.SourceAppDirectory:
+							ui.Badge(c, m.SettingsPluginsSourceAppDirectory())
 						}
 					})
 					ui.Text(c, m.SettingsPluginsVersion(plugin.Version)+" · "+
@@ -1485,7 +1621,31 @@ func pluginUpdateReview(c *ui.Context, state *PluginsState, m locales.Messages, 
 		Background(t.Surface).Border(1, t.Warning).Children(func() {
 		ui.Text(c, m.SettingsPluginsUpdateTitle(name, plan.To)).
 			FontSize(14).FontWeight(600)
-		ui.Text(c, m.SettingsPluginsUpdateBody()).FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+		if plan.AppDirectory != nil {
+			ui.Text(c, m.SettingsPluginsAppDirectoryUpdateBody()).
+				FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+			ui.Text(c, m.SettingsPluginsAppDirectoryDigestChanged(
+				plan.AppDirectory.FromDigest, plan.AppDirectory.ToDigest)).
+				FontSize(11).TextColor(t.Warning).MinWidth(0)
+			if len(plan.AppDirectory.Views) > 0 {
+				ui.Text(c, m.SettingsPluginsAppDirectoryViews()).
+					FontSize(12).FontWeight(600)
+				for _, view := range plan.AppDirectory.Views {
+					ui.Text(c, pluginViewText(view.ID, view.Title, view.Placements)).
+						FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+				}
+			}
+			if len(plan.AppDirectory.Commands) > 0 {
+				ui.Text(c, m.SettingsPluginsAppDirectoryCommands()).
+					FontSize(12).FontWeight(600)
+				for _, command := range plan.AppDirectory.Commands {
+					ui.Text(c, pluginCommandText(command.ID, command.Title)).
+						FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+				}
+			}
+		} else {
+			ui.Text(c, m.SettingsPluginsUpdateBody()).FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+		}
 		changes := plan.SourceChanges
 		if len(changes) == 0 && plan.SourceChanged {
 			changes = []appplugin.SourceChange{{
@@ -1592,18 +1752,25 @@ func pluginDetail(c *ui.Context, state *PluginsState, plugin appplugin.Installed
 		Background(t.Background).Border(1, t.Border).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, plugin.Name).FontSize(16).FontWeight(600)
-			if plugin.Source == domainplugin.SourceBuiltIn {
+			switch plugin.Source {
+			case domainplugin.SourceBuiltIn:
 				ui.Badge(c, m.SettingsPluginsSourceBuiltIn())
+			case domainplugin.SourceAppDirectory:
+				ui.Badge(c, m.SettingsPluginsSourceAppDirectory())
 			}
 		})
 		ui.Text(c, m.SettingsPluginsVersion(plugin.Version)).FontSize(12).TextColor(t.TextMuted)
 		ui.Text(c, m.SettingsPluginsSource(pluginSourceText(plugin.Source, m))).
 			FontSize(12).TextColor(t.TextMuted)
+		if plugin.AppDirectory != nil {
+			pluginAppDirectoryStatus(c, plugin.AppDirectory, m, t)
+		}
 		ui.Text(c, pluginStatusText(plugin.Status, m)).FontSize(12).Bold()
 		if plugin.Development {
 			ui.Text(c, m.SettingsPluginsDevelopmentNote()).FontSize(11).TextColor(t.TextMuted)
 		}
-		if reason := strings.TrimSpace(plugin.Reason); reason != "" {
+		if reason := strings.TrimSpace(plugin.Reason); reason != "" &&
+			(plugin.AppDirectory == nil || !appDirectoryReasonExplained(reason)) {
 			ui.Text(c, pluginReasonText(reason, m)).FontSize(11).TextColor(t.Danger).MinWidth(0)
 		}
 		pluginWarnings(c, plugin.Warnings, m, t)
@@ -1640,6 +1807,123 @@ func pluginDetail(c *ui.Context, state *PluginsState, plugin appplugin.Installed
 			pluginActions(c, state, plugin, m, t)
 		}
 	})
+}
+
+// pluginAppDirectoryStatus renders the app-directory-specific package state:
+// the package path, the digest approval status, contributed Views, and every
+// reason the package cannot be loaded.
+func pluginAppDirectoryStatus(c *ui.Context, status *appplugin.AppDirectoryStatus,
+	m locales.Messages, t *ui.Theme) {
+	if status == nil {
+		return
+	}
+	if status.Path != "" {
+		ui.Text(c, m.SettingsPluginsAppDirectoryPath(status.Path)).
+			FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+	}
+	switch {
+	case status.DigestChanged:
+		ui.Text(c, m.SettingsPluginsAppDirectoryDigestChanged(
+			status.RecordedDigest, status.Digest)).
+			FontSize(11).TextColor(t.Warning).MinWidth(0)
+	case status.DigestRecorded:
+		ui.Text(c, m.SettingsPluginsAppDirectoryApprovedDigest(status.RecordedDigest)).
+			FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+	case status.Digest != "":
+		ui.Text(c, m.SettingsPluginsAppDirectoryDigest(status.Digest)).
+			FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+	}
+	if status.NeedsApproval && !status.DigestChanged {
+		ui.Text(c, m.SettingsPluginsAppDirectoryApprovalRequired()).
+			FontSize(11).TextColor(t.Warning).MinWidth(0)
+	}
+	if status.Update != nil {
+		ui.Text(c, m.SettingsPluginsAppDirectoryUpdatePending(
+			status.Update.FromVersion, status.Update.ToVersion)).
+			FontSize(11).TextColor(t.Warning).MinWidth(0)
+	}
+	switch {
+	case status.Missing:
+		ui.Text(c, m.SettingsPluginsAppDirectoryMissing()).
+			FontSize(11).TextColor(t.Danger).MinWidth(0)
+	case status.Malformed:
+		ui.Text(c, m.SettingsPluginsAppDirectoryMalformed(status.Problem)).
+			FontSize(11).TextColor(t.Danger).MinWidth(0)
+	}
+	if status.Conflict {
+		ui.Text(c, m.SettingsPluginsAppDirectoryConflict(
+			pluginConflictSourceText(status.ConflictWith, m))).
+			FontSize(11).TextColor(t.Danger).MinWidth(0)
+	}
+	if status.Unavailable {
+		ui.Text(c, m.SettingsPluginsAppDirectoryUnavailable()).
+			FontSize(11).TextColor(t.Warning).MinWidth(0)
+		if reason := strings.TrimSpace(status.UnavailableReason); reason != "" {
+			ui.Text(c, reason).FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+		}
+	}
+	if !status.Writable && !status.Missing {
+		ui.Text(c, m.SettingsPluginsAppDirectoryReadOnly()).
+			FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+	}
+	if len(status.Views) > 0 {
+		ui.Text(c, m.SettingsPluginsAppDirectoryViews()).FontSize(12).FontWeight(600)
+		for _, view := range status.Views {
+			ui.Text(c, pluginViewText(view.ID, view.Title, view.Placements)).
+				FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+		}
+	}
+}
+
+// pluginConflictSourceText localizes the source that shadows an app-directory
+// package. The read model uses the generic word "installed" for an install
+// record whose original source (local file or registry) does not matter here.
+func pluginConflictSourceText(value string, m locales.Messages) string {
+	switch domainplugin.Source(value) {
+	case domainplugin.SourceLocalFile, domainplugin.SourceRegistry,
+		domainplugin.SourceDevelopment, domainplugin.SourceBuiltIn,
+		domainplugin.SourceAppDirectory:
+		return pluginSourceText(domainplugin.Source(value), m)
+	case "installed":
+		return m.SettingsPluginsAppDirectoryInstalledSource()
+	default:
+		return value
+	}
+}
+
+// pluginViewText renders one declared View as one stable identity line. The id
+// and placement vocabulary are host-model terms, not localized user content.
+func pluginViewText(id, title string, placements []domainplugin.Placement) string {
+	label := id
+	if strings.TrimSpace(title) != "" && title != id {
+		if label == "" {
+			label = title
+		} else {
+			label += " · " + title
+		}
+	}
+	parts := make([]string, 0, len(placements))
+	for _, placement := range placements {
+		parts = append(parts, string(placement))
+	}
+	if len(parts) == 0 {
+		return label
+	}
+	return label + " · " + strings.Join(parts, ", ")
+}
+
+// pluginCommandText renders one declared command as one stable identity line.
+// The id is a host-model term and the title is the manifest's declared text.
+func pluginCommandText(id, title string) string {
+	label := id
+	if strings.TrimSpace(title) != "" && title != id {
+		if label == "" {
+			label = title
+		} else {
+			label += " · " + title
+		}
+	}
+	return label
 }
 
 func pluginPermissions(c *ui.Context, state *PluginsState, plugin appplugin.InstalledPlugin,
@@ -2020,24 +2304,83 @@ func pluginFirstUse(c *ui.Context, state *PluginsState,
 func pluginActions(c *ui.Context, state *PluginsState, plugin appplugin.InstalledPlugin,
 	m locales.Messages, t *ui.Theme) {
 	builtin := plugin.Source == domainplugin.SourceBuiltIn
+	appDirectory := plugin.Source == domainplugin.SourceAppDirectory
+	appDir := plugin.AppDirectory
+	blocked := appDirectory && appDir != nil &&
+		(appDir.Malformed || appDir.Missing || appDir.Conflict || appDir.Unavailable)
 	ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-		if plugin.Enabled {
+		switch {
+		case appDirectory && appDir != nil && plugin.Enabled && appDir.NeedsApproval:
+			// The approved intent is still on, but the package changed and stays
+			// unloaded. Let the user review the old and new digests directly;
+			// disabling first must not be the only route back to approval.
+			if ui.PrimaryButton(c, m.SettingsPluginsAppDirectoryReviewChanges()).Clicked() {
+				state.BeginEnable()
+				c.Invalidate()
+			}
 			if ui.Button(c, m.SettingsPluginsDisable()).Clicked() {
 				state.Disable()
 				c.Invalidate()
 			}
-		} else if builtin {
+		case plugin.Enabled:
+			if ui.Button(c, m.SettingsPluginsDisable()).Clicked() {
+				state.Disable()
+				c.Invalidate()
+			}
+		case builtin:
 			if ui.PrimaryButton(c, m.SettingsPluginsEnable()).Clicked() {
 				state.EnableBuiltin()
 				c.Invalidate()
 			}
-		} else {
+		case appDirectory && blocked:
+			// A malformed, missing, unavailable, or shadowed package cannot be
+			// loaded; its status text explains why.
+		case appDirectory:
+			// Re-enabling an approved package skips the consent screen. The
+			// review opens only when the digest changed or the recorded grants
+			// no longer cover the manifest.
+			review := appDir == nil || appDir.NeedsApproval || appDir.DigestChanged
+			if ui.PrimaryButton(c, m.SettingsPluginsEnable()).Clicked() {
+				if review {
+					state.BeginEnable()
+				} else {
+					state.EnableApproved()
+				}
+				c.Invalidate()
+			}
+		default:
 			if ui.PrimaryButton(c, m.SettingsPluginsEnable()).Clicked() {
 				state.BeginEnable()
 				c.Invalidate()
 			}
 		}
 		if builtin {
+			return
+		}
+		if appDirectory {
+			// A writable install root accepts a user-selected replacement. A
+			// read-only root updates only with the app. Uninstall is available
+			// only when the root is writable and the package is present, while a
+			// read-only root still allows purging the user's private data.
+			if appDir != nil && appDir.Writable && !appDir.Missing &&
+				!appDir.Malformed && !appDir.Conflict && !appDir.Unavailable {
+				if ui.Button(c, m.SettingsPluginsAppDirectoryUpdateFromFile()).Clicked() {
+					state.BeginAppDirectoryUpdate(false)
+					c.Invalidate()
+				}
+				if ui.Button(c, m.SettingsPluginsAppDirectoryUpdateFromFolder()).Clicked() {
+					state.BeginAppDirectoryUpdate(true)
+					c.Invalidate()
+				}
+				if ui.Button(c, m.SettingsPluginsUninstall()).Clicked() {
+					state.AskUninstall()
+					c.Invalidate()
+				}
+			}
+			if ui.Button(c, m.SettingsPluginsPurgeData()).Clicked() {
+				state.AskPurge()
+				c.Invalidate()
+			}
 			return
 		}
 		if plugin.Source == domainplugin.SourceRegistry && !plugin.Development {
@@ -2077,8 +2420,39 @@ func pluginConsent(c *ui.Context, state *PluginsState, m locales.Messages, t *ui
 		ui.Text(c, m.SettingsPluginsConsentBody()).FontSize(11).TextColor(t.TextMuted)
 		ui.Text(c, m.SettingsPluginsSource(pluginSourceText(review.Source, m))).
 			FontSize(11).TextColor(t.TextMuted)
+		if review.Version != "" {
+			ui.Text(c, m.SettingsPluginsVersion(review.Version)).
+				FontSize(11).TextColor(t.TextMuted)
+		}
+		if review.Path != "" {
+			ui.Text(c, m.SettingsPluginsAppDirectoryPath(review.Path)).
+				FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+		}
+		switch {
+		case review.PreviousDigest != "":
+			ui.Text(c, m.SettingsPluginsAppDirectoryDigestChanged(
+				review.PreviousDigest, review.Digest)).
+				FontSize(11).TextColor(t.Warning).MinWidth(0)
+		case review.Digest != "":
+			ui.Text(c, m.SettingsPluginsAppDirectoryDigest(review.Digest)).
+				FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+		}
 		pluginConsentRows(c, state, review.Required, m, t)
 		pluginConsentRows(c, state, review.Optional, m, t)
+		if len(review.Views) > 0 {
+			ui.Text(c, m.SettingsPluginsAppDirectoryViews()).FontSize(13).FontWeight(600)
+			for _, view := range review.Views {
+				ui.Text(c, pluginViewText(view.ID, view.Title, view.Placements)).
+					FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+			}
+		}
+		if len(review.Commands) > 0 {
+			ui.Text(c, m.SettingsPluginsAppDirectoryCommands()).FontSize(13).FontWeight(600)
+			for _, command := range review.Commands {
+				ui.Text(c, pluginCommandText(command.ID, command.Title)).
+					FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+			}
+		}
 		ui.Row(c).Gap(8).Children(func() {
 			if ui.PrimaryButton(c, m.SettingsPluginsConfirmEnable()).Clicked() {
 				state.ConfirmEnable()

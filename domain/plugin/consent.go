@@ -20,12 +20,17 @@ const (
 	SourceDevelopment Source = "development"
 	// SourceBuiltIn is a first-party plugin compiled into the app.
 	SourceBuiltIn Source = "built-in"
+	// SourceAppDirectory is an unpacked package discovered read-only under the
+	// install-relative plugins directory. It is not a built-in: first enable
+	// requires user approval and records a digest.
+	SourceAppDirectory Source = "app-directory"
 )
 
 // Valid reports whether s is a defined source.
 func (s Source) Valid() bool {
 	switch s {
-	case SourceLocalFile, SourceRegistry, SourceDevelopment, SourceBuiltIn:
+	case SourceLocalFile, SourceRegistry, SourceDevelopment, SourceBuiltIn,
+		SourceAppDirectory:
 		return true
 	default:
 		return false
@@ -51,6 +56,30 @@ const (
 	ReasonServiceMissing         = "service-missing"
 	ReasonServiceVersionMismatch = "service-version-mismatch"
 	ReasonServiceConflict        = "service-conflict"
+	// App-directory states. Each is a stable code so the UI localizes it.
+	// ReasonPackageChanged means the package digest no longer matches the
+	// approved digest and the plugin stays unloaded until re-approval.
+	ReasonPackageChanged = "package-changed"
+	// ReasonPackageConflict means a higher-precedence copy of the same plugin
+	// id exists, so this app-directory copy is listed but not loaded.
+	ReasonPackageConflict = "package-conflict"
+	// ReasonPackageMalformed means the package failed structural validation.
+	ReasonPackageMalformed = "package-malformed"
+	// ReasonPackageMissing means a previously approved package is no longer in
+	// the app directory.
+	ReasonPackageMissing = "package-missing"
+	// ReasonPlatformUnavailable means the host has no plugin runtime on this
+	// platform. The plugin stays listed and unavailable.
+	ReasonPlatformUnavailable = "platform-unavailable"
+	// ReasonApprovalRequired means the current package has no approved digest
+	// or lacks a required grant, so enabling needs a consent review.
+	ReasonApprovalRequired = "approval-required"
+	// ReasonReservedNamespace rejects a registry or local-file install whose id
+	// starts with "natcatty.". Built-in and app-directory packages may use it.
+	ReasonReservedNamespace = "reserved-namespace"
+	// ReasonReadOnlyInstallDirectory rejects update or uninstall of an
+	// app-directory package when the install root is read-only.
+	ReasonReadOnlyInstallDirectory = "read-only-install-directory"
 )
 
 // ServiceInjectionReason formats a cross-plugin service PENDING reason. The
@@ -135,6 +164,31 @@ type ConsentReview struct {
 	Source   Source              `json:"source"`
 	Required []PermissionConsent `json:"required"`
 	Optional []PermissionConsent `json:"optional"`
+	// Path, Digest, PreviousDigest, and Views describe an app-directory
+	// package. They are empty for an installed package, whose consent screen
+	// already names its source and version.
+	Path           string           `json:"path,omitempty"`
+	Digest         string           `json:"digest,omitempty"`
+	PreviousDigest string           `json:"previous_digest,omitempty"`
+	Views          []ViewConsent    `json:"views,omitempty"`
+	Commands       []CommandConsent `json:"commands,omitempty"`
+}
+
+// ViewConsent is one View Contribution shown on an app-directory approval
+// screen. The user approves the package before any guest code runs, so the
+// declared views are part of what is being approved.
+type ViewConsent struct {
+	ID         string      `json:"id"`
+	Title      string      `json:"title"`
+	Placements []Placement `json:"placements,omitempty"`
+}
+
+// CommandConsent is one Command Contribution shown on an app-directory
+// approval screen. Commands are registered statically, so they are part of
+// what the user approves before any guest code runs.
+type CommandConsent struct {
+	ID    string `json:"id"`
+	Title string `json:"title"`
 }
 
 // PermissionDecision is the user's answer for one permission row. Remember

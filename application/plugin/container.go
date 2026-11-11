@@ -884,6 +884,17 @@ func (c *Container) LoadDevelopmentInGroup(ctx context.Context, group, directory
 	})
 }
 
+// LoadAppDirectory loads an approved app-directory package read-only from the
+// install-relative resource root. It never copies the package into user data;
+// the separate application state store records the approval.
+func (c *Container) LoadAppDirectory(ctx context.Context,
+	directory string) (*Fiber, error) {
+	return c.load(ctx, LoadSpec{
+		Group: appDirectoryGroup, Directory: directory, Instance: 1,
+		Source: domainplugin.SourceAppDirectory,
+	})
+}
+
 // LoadInstalled loads a package from the host-owned version directory. The
 // end state the installer wrote is installed-but-disabled; this call is only
 // made once the user enabled it.

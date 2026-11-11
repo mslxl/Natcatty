@@ -79,6 +79,24 @@ jobs:
             exit 1
           fi
 
+      - name: Verify app-directory packages
+        # The declared list is the fail-closed source of truth: every staged
+        # package must be declared with a matching version and tree digest, and
+        # every declared package must be present. This runs even when no
+        # plugins directory exists, so a missing package cannot pass silently.
+        run: |
+          set -euo pipefail
+          roots=("resources/plugins")
+          for candidate in resources/*/plugins; do
+            if [ -d "${candidate}" ]; then
+              roots+=("${candidate}")
+            fi
+          done
+          for plugins in "${roots[@]}"; do
+            go run ./internal/tools/plugindigest -root "${plugins}" -check \
+              -expected resources/plugins.expected.json
+          done
+
       - name: Build
         run: go build ./...
 
@@ -219,14 +237,25 @@ jobs:
         run: go test -race ./... -count=1 -timeout=40m
 
   launch-smoke:
-    name: launch smoke (${{ matrix.os }})
+    name: launch smoke (${{ matrix.platform }})
     strategy:
+      # A failure on one slice must not hide another slice's result.
       fail-fast: false
       matrix:
-        os:
-          - ubuntu-latest
-          - macos-latest
-          - windows-latest
+        include:
+          # Every supported slice launches the real app, so startup
+          # discovery is exercised on native hardware for both macOS and both
+          # Linux architectures whenever the resources include a package.
+          - platform: darwin/arm64
+            os: macos-15
+          - platform: darwin/amd64
+            os: macos-15-intel
+          - platform: windows/amd64
+            os: windows-latest
+          - platform: linux/amd64
+            os: ubuntu-latest
+          - platform: linux/arm64
+            os: ubuntu-24.04-arm
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     defaults:
@@ -247,6 +276,16 @@ jobs:
         with:
           go-version-file: go.mod
           cache: true
+
+      - name: Verify the runner is the intended slice
+        run: |
+          set -euo pipefail
+          got="$(go env GOOS)/$(go env GOARCH)"
+          if [ "$got" != "${{ matrix.platform }}" ]; then
+            echo "runner builds for $got, expected ${{ matrix.platform }}" >&2
+            exit 1
+          fi
+          echo "launching the $got slice"
 
       - name: Install Xvfb and CJK fonts
         if: runner.os == 'Linux'

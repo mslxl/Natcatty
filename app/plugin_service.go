@@ -46,15 +46,28 @@ func openPluginRegistry() appplugin.Registry {
 }
 
 func (s *appPluginService) Plugins() ([]appplugin.InstalledPlugin, error) {
-	return s.manager.List(context.Background())
+	// The install root is authoritative and can be replaced while the app runs,
+	// for example by an app update. Reconcile before listing so a changed
+	// digest unloads the old package and the user sees the approval state
+	// rather than acting on a stale scan.
+	ctx := context.Background()
+	if err := s.manager.RefreshAppDirectory(ctx); err != nil {
+		return nil, err
+	}
+	return s.manager.List(ctx)
 }
 
-// installedPluginID maps a manager key to the installed-record id. A
+// installedPluginID maps a manager key to the id a mutating action targets. A
 // development directory is not an install record and cannot be enabled,
-// revoked, uninstalled, or purged through this surface.
+// revoked, uninstalled, or purged through this surface. An app-directory key
+// keeps its source prefix so an installed copy with the same id keeps its own
+// actions.
 func installedPluginID(key string) (string, bool) {
 	if strings.HasPrefix(key, string(domainplugin.SourceDevelopment)+"/") {
 		return "", false
+	}
+	if strings.HasPrefix(key, string(domainplugin.SourceAppDirectory)+"/") {
+		return key, true
 	}
 	for _, source := range []domainplugin.Source{
 		domainplugin.SourceLocalFile, domainplugin.SourceRegistry, domainplugin.SourceBuiltIn,
@@ -238,6 +251,34 @@ func (s *appPluginService) PlanUpdate(key string) (appplugin.UpdatePlan, error) 
 	return s.manager.PlanUpdate(context.Background(), id)
 }
 
+// PlanAppDirectoryUpdate asks for a .natplug archive or an unpacked package
+// directory, stages the selected replacement, and returns the review plan.
+// The installed package is untouched until ApplyUpdate publishes it.
+func (s *appPluginService) PlanAppDirectoryUpdate(key string,
+	directory bool) (appplugin.UpdatePlan, bool, error) {
+	id, err := s.recordID(key)
+	if err != nil {
+		return appplugin.UpdatePlan{}, false, err
+	}
+	path, err := s.pickAppDirectoryUpdate(directory)
+	if err != nil {
+		return appplugin.UpdatePlan{}, false, err
+	}
+	if path == "" {
+		return appplugin.UpdatePlan{}, false, nil
+	}
+	plan, err := s.manager.PlanAppDirectoryUpdate(context.Background(), id, path)
+	if err != nil {
+		return appplugin.UpdatePlan{}, false, err
+	}
+	return plan, true, nil
+}
+
+// DiscardAppDirectoryUpdate removes a staged replacement.
+func (s *appPluginService) DiscardAppDirectoryUpdate(plan appplugin.UpdatePlan) error {
+	return s.manager.DiscardAppDirectoryUpdate(context.Background(), plan)
+}
+
 func (s *appPluginService) ApplyUpdate(key string, plan appplugin.UpdatePlan,
 	decisions []domainplugin.PermissionDecision) error {
 	id, err := s.recordID(key)
@@ -245,6 +286,9 @@ func (s *appPluginService) ApplyUpdate(key string, plan appplugin.UpdatePlan,
 		return err
 	}
 	plan.ID = id
+	if plan.AppDirectory != nil {
+		return s.manager.ApplyAppDirectoryUpdate(context.Background(), plan, decisions)
+	}
 	_, err = s.manager.ApplyUpdate(context.Background(), plan, decisions)
 	return err
 }
@@ -274,6 +318,35 @@ func runAutomaticPluginUpdates(manager *appplugin.Manager) {
 		fmt.Fprintf(os.Stderr, "natcatty: automatically updated plugins: %s\n",
 			strings.Join(result.Updated, ", "))
 	}
+}
+
+// pickAppDirectoryUpdate opens the native picker for either a package archive
+// or an unpacked package directory. A cancelled dialog returns an empty path.
+func (s *appPluginService) pickAppDirectoryUpdate(directory bool) (string, error) {
+	m := locales.In("en")
+	if s.locale != nil {
+		if tag := s.locale(); tag != "" {
+			m = locales.In(tag)
+		}
+	}
+	title := m.SettingsPluginsAppDirectoryUpdateFromFile()
+	filters := []mygo.FileFilter{
+		{Name: title, Extensions: []string{"natplug"}},
+	}
+	if directory {
+		title = m.SettingsPluginsAppDirectoryUpdateFromFolder()
+		filters = nil
+	}
+	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		Title: title, Filters: filters, Directory: directory,
+	})
+	if err != nil {
+		return "", err
+	}
+	if len(paths) == 0 {
+		return "", nil
+	}
+	return paths[0], nil
 }
 
 func (s *appPluginService) pickPackage() (string, error) {

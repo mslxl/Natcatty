@@ -34,6 +34,7 @@ import (
 	"github.com/mslxl/natcatty/adapters/localpty"
 	adapteronedrive "github.com/mslxl/natcatty/adapters/onedrive"
 	adapterpluginaudit "github.com/mslxl/natcatty/adapters/pluginaudit"
+	adapterplugindirectory "github.com/mslxl/natcatty/adapters/plugindirectory"
 	adapterplugini18n "github.com/mslxl/natcatty/adapters/plugini18n"
 	adapterplugininstall "github.com/mslxl/natcatty/adapters/plugininstall"
 	adapterpluginmanifest "github.com/mslxl/natcatty/adapters/pluginmanifest"
@@ -141,6 +142,14 @@ type runOptions struct {
 	// harnesses pass an in-memory store so an unattended run never reaches
 	// the keychain or waits on its permission prompt.
 	secrets platformsecrets.Store
+	// userDataRoot, when set, isolates every store under one temporary
+	// profile. The launch smoke uses it so per-user app-directory approval
+	// state never touches the real profile.
+	userDataRoot string
+	// resourcesRoot, when set, replaces mygo.PathResources before discovery.
+	// The launch smoke uses a temporary resource tree so its app-directory
+	// package is discovered without modifying the working tree.
+	resourcesRoot string
 }
 
 // isolated reports whether the process must stay away from the user's real
@@ -1910,6 +1919,15 @@ func run(options runOptions) error {
 		appplugin.WithPluginDataSecrets(store.NewDataProfileSecrets(secretStore)),
 	)
 	pluginStore := adapterplugininstall.Open(userData)
+	// App-directory packages ship inside the install-relative resource root.
+	// The source reads them in place and never seeds a copy into user data;
+	// only enable state and approved digests live in the separate state file.
+	pluginDirectoryRoot := ""
+	if resourceRoot, err := mygo.App.Path(mygo.PathResources); err == nil {
+		pluginDirectoryRoot = filepath.Join(resourceRoot, "plugins")
+	}
+	pluginDirectorySource := adapterplugindirectory.New(
+		pluginDirectoryRoot, adapterwasm.Validator{})
 	// The MCP tool registry is the one place plugin tools become visible. It
 	// is created before the manager because the manager's container publishes
 	// declarations into it, and it resolves the manager lazily for authority
@@ -1936,6 +1954,8 @@ func run(options runOptions) error {
 			externalMCPRuntime.NotifyAll(mcprpc.NotificationToolsListChanged, nil)
 		}),
 		appplugin.WithRegistry(openPluginRegistry()),
+		appplugin.WithAppDirectory(pluginDirectorySource,
+			adapterplugindirectory.OpenState(userData)),
 		appplugin.WithTrustStore(pluginStore),
 		appplugin.WithPreferencesStore(pluginStore),
 		appplugin.WithManagerFeedback(pluginSurfaceState.ShowFeedback),
@@ -2444,6 +2464,13 @@ func run(options runOptions) error {
 			if _, err := pluginManager.LoadDevelopment(context.Background(), dir); err != nil {
 				fmt.Fprintf(os.Stderr, "natcatty: development plugin %s: %v\n", dir, err)
 			}
+		}
+		// App-directory restore runs last so development and built-in copies
+		// already occupy their ids and the duplicate precedence is known. A
+		// changed digest stays unloaded until the user re-approves it; an app
+		// upgrade therefore reconciles without silently accepting new bytes.
+		if err := pluginManager.RestoreAppDirectory(context.Background()); err != nil {
+			fmt.Fprintf(os.Stderr, "natcatty: restore app-directory plugins: %v\n", err)
 		}
 		// Watch the loaded development directories: one manifest or module
 		// change performs exactly one container reload. The watcher stops on

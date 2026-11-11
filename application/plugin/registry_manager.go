@@ -70,6 +70,10 @@ type UpdatePlan struct {
 	PackageSHA256          string
 	PackageSize            int64
 	Dependencies           []domainplugin.ResolvedDependency
+	// AppDirectory is non-nil for a user-selected app-directory replacement.
+	// The registry-only fields are then empty and ApplyAppDirectoryUpdate
+	// publishes the staged package.
+	AppDirectory *AppDirectoryUpdatePlan
 }
 
 // AutoUpdateResult reports the outcome of one automatic-update pass.
@@ -221,6 +225,9 @@ func (m *Manager) InstallFileConfirm(ctx context.Context, path string,
 	if err != nil {
 		return domainplugin.InstallRecord{}, err
 	}
+	if err := rejectReservedNamespace(pkg.Manifest.ID); err != nil {
+		return domainplugin.InstallRecord{}, err
+	}
 	if err := m.builtinImmutable(pkg.Manifest.ID, "installed"); err != nil {
 		return domainplugin.InstallRecord{}, err
 	}
@@ -251,6 +258,9 @@ func (m *Manager) InstallFileConfirm(ctx context.Context, path string,
 // package is written.
 func (m *Manager) InstallFromRegistry(ctx context.Context, id, version string,
 	confirmed ConfirmedSourceChanges) (domainplugin.InstallRecord, error) {
+	if err := rejectReservedNamespace(id); err != nil {
+		return domainplugin.InstallRecord{}, err
+	}
 	if err := m.builtinImmutable(id, "installed"); err != nil {
 		return domainplugin.InstallRecord{}, err
 	}
@@ -821,6 +831,9 @@ func (m *Manager) verifyRegistryPackage(ctx context.Context, id string,
 	if pkg.Manifest.ID != id || pkg.Manifest.Version != version.Version {
 		return Package{}, &VersionError{ID: id, Version: version.Version,
 			Problem: fmt.Sprintf("package manifest is %s %s", pkg.Manifest.ID, pkg.Manifest.Version)}
+	}
+	if err := rejectReservedNamespace(pkg.Manifest.ID); err != nil {
+		return Package{}, err
 	}
 	if pkg.Manifest.ABI != version.ABI {
 		return Package{}, &VersionError{ID: id, Version: version.Version,

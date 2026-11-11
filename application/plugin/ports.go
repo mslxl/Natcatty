@@ -130,6 +130,38 @@ func (NopAudit) Close() error { return nil }
 // ErrAlreadyInstalled reports an install for an id that already has a version.
 var ErrAlreadyInstalled = errors.New("plugin: already installed")
 
+// ErrReservedNamespace reports a registry or local-file package that claims
+// the first-party "natcatty." id namespace. Built-in and app-directory
+// packages may use it; user-installed sources may not.
+var ErrReservedNamespace = errors.New("plugin: reserved plugin id namespace")
+
+// ReservedNamespaceError names the rejected plugin id.
+type ReservedNamespaceError struct {
+	ID string
+}
+
+func (e *ReservedNamespaceError) Error() string {
+	return fmt.Sprintf("plugin: %s: %s uses the reserved natcatty. namespace",
+		domainplugin.ReasonReservedNamespace, e.ID)
+}
+
+// Code returns the stable reason code.
+func (e *ReservedNamespaceError) Code() string {
+	return domainplugin.ReasonReservedNamespace
+}
+
+// Unwrap lets callers test with errors.Is(err, ErrReservedNamespace).
+func (e *ReservedNamespaceError) Unwrap() error { return ErrReservedNamespace }
+
+// rejectReservedNamespace enforces the first-party id namespace for
+// registry and local-file installs.
+func rejectReservedNamespace(id string) error {
+	if strings.HasPrefix(strings.ToLower(id), "natcatty.") {
+		return &ReservedNamespaceError{ID: id}
+	}
+	return nil
+}
+
 // ErrNotInstalled reports an action for an unknown plugin id.
 var ErrNotInstalled = errors.New("plugin: not installed")
 

@@ -463,7 +463,32 @@ jobs:
           done
           bash scripts/build-mcp-helper.sh --version "${NATCATTY_VERSION}" "${arguments[@]}"
 
+      - name: Verify app-directory packages before signing
+        # MyGo copies the resources tree into the artifact before it applies
+        # the macOS ad hoc signature. Every staged package must therefore be
+        # structurally valid and match its package.sha256 here; signing first
+        # and copying later would ship unverified bytes inside a signed app.
+        # Platform-specific resource directories are merged into the app, so
+        # they are checked as part of the declared package set too. The check
+        # runs even when no plugins directory exists: the declaration decides
+        # whether the release is complete.
+        run: |
+          set -euo pipefail
+          roots=("resources/plugins")
+          for candidate in resources/*/plugins; do
+            if [ -d "${candidate}" ]; then
+              roots+=("${candidate}")
+            fi
+          done
+          for plugins in "${roots[@]}"; do
+            go run ./internal/tools/plugindigest -root "${plugins}" -check \
+              -expected resources/plugins.expected.json
+          done
+
       - name: Build with MyGo
+        # The plugins directory is already part of resources/, so MyGo stages
+        # it inside the bundle (Contents/Resources/plugins on macOS) before the
+        # signature is applied below.
         run: |
           set -euo pipefail
           sign=()
@@ -526,6 +551,20 @@ jobs:
             test -s "${root}/${entry}"
           done
           grep -q "\"version\": \"${NATCATTY_VERSION}\"" "${root}/mygo.json"
+          # Every packaged app-directory tree is re-validated after copying:
+          # the manifest, module structure, catalogs, and digest file must
+          # still match, and no package may gain executable bits in staging.
+          plugin_roots=("${root}/plugins")
+          if [ "${{ matrix.artifact }}" = "darwin" ]; then
+            plugin_roots=("dist/darwin-arm64/Natcatty.app/Contents/Resources/plugins"
+              "dist/darwin-amd64/Natcatty.app/Contents/Resources/plugins")
+          elif [ "${{ matrix.artifact }}" = "linux" ]; then
+            plugin_roots=("dist/linux-amd64/plugins" "dist/linux-arm64/plugins")
+          fi
+          for plugins in "${plugin_roots[@]}"; do
+            go run ./internal/tools/plugindigest -root "${plugins}" -check \
+              -expected resources/plugins.expected.json
+          done
           if [ "${{ matrix.artifact }}" = "darwin" ]; then
             for arch in arm64 amd64; do
               for entry in "${resources[@]}"; do

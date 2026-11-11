@@ -43,6 +43,13 @@ type fakePluginService struct {
 	planErr error
 	planKey string
 
+	appDirectoryUpdatePlan      appplugin.UpdatePlan
+	appDirectoryUpdateErr       error
+	appDirectoryUpdateKey       string
+	appDirectoryUpdateDirectory bool
+	appDirectoryUpdatePicked    bool
+	discardedPlan               appplugin.UpdatePlan
+
 	appliedKey       string
 	appliedPlan      appplugin.UpdatePlan
 	appliedDecisions []domainplugin.PermissionDecision
@@ -56,6 +63,7 @@ type fakePluginService struct {
 
 	enabledKey       string
 	enabled          []domainplugin.PermissionDecision
+	enableCalls      int
 	disabledKey      string
 	revoked          domainplugin.Permission
 	uninstalledKey   string
@@ -145,6 +153,21 @@ func (f *fakePluginService) PlanUpdate(key string) (appplugin.UpdatePlan, error)
 	return f.plan, f.planErr
 }
 
+func (f *fakePluginService) PlanAppDirectoryUpdate(key string,
+	directory bool) (appplugin.UpdatePlan, bool, error) {
+	f.appDirectoryUpdateKey = key
+	f.appDirectoryUpdateDirectory = directory
+	if f.appDirectoryUpdateErr != nil {
+		return appplugin.UpdatePlan{}, false, f.appDirectoryUpdateErr
+	}
+	return f.appDirectoryUpdatePlan, f.appDirectoryUpdatePicked, nil
+}
+
+func (f *fakePluginService) DiscardAppDirectoryUpdate(plan appplugin.UpdatePlan) error {
+	f.discardedPlan = plan
+	return nil
+}
+
 func (f *fakePluginService) ApplyUpdate(key string, plan appplugin.UpdatePlan,
 	decisions []domainplugin.PermissionDecision) error {
 	f.appliedKey = key
@@ -163,6 +186,7 @@ func (f *fakePluginService) Rollback(key string,
 func (f *fakePluginService) Enable(key string, decisions []domainplugin.PermissionDecision) error {
 	f.enabledKey = key
 	f.enabled = append([]domainplugin.PermissionDecision(nil), decisions...)
+	f.enableCalls++
 	return f.enableErr
 }
 
@@ -340,6 +364,130 @@ func TestPluginsStateConsentSubmitsExplicitDecisions(t *testing.T) {
 			decision.Scope.Path != "/tmp/notes" {
 			t.Fatalf("files.read scope = %+v", decision.Scope)
 		}
+	}
+}
+
+// TestPluginsStateStaleReviewReopensTheReview proves a package that changed
+// between review and click does not close the consent screen; the state
+// fetches the new bytes' review instead of leaving the user at a dead end.
+func TestPluginsStateStaleReviewReopensTheReview(t *testing.T) {
+	plugin := pluginFixture()
+	plugin.Source = domainplugin.SourceAppDirectory
+	plugin.Key = "app-directory/acme.notes"
+	key := plugin.Key
+	service := &fakePluginService{plugins: []appplugin.InstalledPlugin{plugin}}
+	service.reviews = map[string]domainplugin.ConsentReview{
+		key: {
+			ID: "acme.notes", Name: "Acme Notes", Version: "1.0.0",
+			Source: domainplugin.SourceAppDirectory, Digest: "digest-one",
+		},
+	}
+	service.enableErr = &appplugin.AppDirectoryStaleReviewError{
+		ID: "acme.notes", ReviewedDigest: "digest-one", CurrentDigest: "digest-two",
+	}
+	state := NewPluginsState(service)
+	state.Plugins()
+	state.BeginEnable()
+	if review, ok := state.Review(); !ok || review.Digest != "digest-one" {
+		t.Fatalf("initial review = %+v, %v", review, ok)
+	}
+	// The package changes before the click; the fresh review shows the new
+	// digest because the enable is refused as stale.
+	service.reviews[key] = domainplugin.ConsentReview{
+		ID: "acme.notes", Name: "Acme Notes", Version: "1.0.0",
+		Source: domainplugin.SourceAppDirectory, Digest: "digest-two",
+	}
+	state.ConfirmEnable()
+	review, ok := state.Review()
+	if !ok {
+		t.Fatal("a stale review closed the consent screen")
+	}
+	if review.Digest != "digest-two" {
+		t.Fatalf("reopened review digest = %q, want digest-two", review.Digest)
+	}
+	if state.Problem() != PluginProblemEnable {
+		t.Fatalf("stale review problem = %v", state.Problem())
+	}
+}
+
+// TestPluginsStateFailedReopenBlocksConfirm proves a stale click whose fresh
+// review cannot be fetched drops the old consent screen: a second Confirm must
+// not resubmit decisions for bytes nobody re-reviewed.
+func TestPluginsStateFailedReopenBlocksConfirm(t *testing.T) {
+	plugin := pluginFixture()
+	plugin.Source = domainplugin.SourceAppDirectory
+	plugin.Key = "app-directory/acme.notes"
+	key := plugin.Key
+	service := &fakePluginService{plugins: []appplugin.InstalledPlugin{plugin}}
+	service.reviews = map[string]domainplugin.ConsentReview{
+		key: {
+			ID: "acme.notes", Name: "Acme Notes", Version: "1.0.0",
+			Source: domainplugin.SourceAppDirectory, Digest: "digest-one",
+		},
+	}
+	service.enableErr = &appplugin.AppDirectoryStaleReviewError{
+		ID: "acme.notes", ReviewedDigest: "digest-one", CurrentDigest: "digest-two",
+	}
+	state := NewPluginsState(service)
+	state.Plugins()
+	state.BeginEnable()
+
+	// The reopen fails (the review entry is gone).
+	delete(service.reviews, key)
+	state.ConfirmEnable()
+	if _, ok := state.Review(); ok {
+		t.Fatal("a failed reopen left the old review available for Confirm")
+	}
+	if state.Problem() != PluginProblemEnable {
+		t.Fatalf("failed reopen problem = %v", state.Problem())
+	}
+	state.ConfirmEnable()
+	if service.enableCalls != 1 {
+		t.Fatalf("Confirm after a failed reopen called Enable %d times, want 1",
+			service.enableCalls)
+	}
+}
+
+func TestPluginsStateSelectDiscardsAPendingUpdatePlan(t *testing.T) {
+	first := appDirectoryPluginFixture()
+	first.AppDirectory.Writable = true
+	second := appDirectoryPluginFixture()
+	second.ID = "acme.other"
+	second.Key = "app-directory/acme.other"
+	plan := appplugin.UpdatePlan{
+		ID: first.ID, From: "1.0.0", To: "1.1.0",
+		AppDirectory: &appplugin.AppDirectoryUpdatePlan{
+			FromVersion: "1.0.0", ToVersion: "1.1.0",
+			FromDigest: "digest-one", ToDigest: "digest-two",
+		},
+	}
+	service := &fakePluginService{
+		plugins:                  []appplugin.InstalledPlugin{first, second},
+		appDirectoryUpdatePlan:   plan,
+		appDirectoryUpdatePicked: true,
+	}
+	state := NewPluginsState(service)
+	state.Plugins()
+	state.Select(first.Key)
+	state.BeginAppDirectoryUpdate(true)
+	if _, ok := state.UpdatePlan(); !ok {
+		t.Fatal("planning did not open an update review")
+	}
+
+	state.Select(second.Key)
+	if service.discardedPlan.AppDirectory == nil ||
+		service.discardedPlan.AppDirectory.ToDigest != "digest-two" {
+		t.Fatalf("discarded plan = %+v", service.discardedPlan)
+	}
+	if _, ok := state.UpdatePlan(); ok {
+		t.Fatal("switching away left the update review open")
+	}
+
+	// Returning and planning again must work without a manager restart.
+	state.Select(first.Key)
+	state.BeginAppDirectoryUpdate(true)
+	if _, ok := state.UpdatePlan(); !ok {
+		t.Fatal("the same plugin could not plan again after switching away")
 	}
 }
 
@@ -1310,6 +1458,336 @@ func TestPluginsAreaRendersABuiltInAndEnablesItWithoutConsent(t *testing.T) {
 	}
 	if state.Problem() != PluginProblemNone {
 		t.Fatalf("enable reported a problem: %d %q", state.Problem(), state.ProblemDetail())
+	}
+}
+
+// appDirectoryPluginFixture is one discovered app-directory package. It ships
+// with the app, is read-only in place, and has no recorded approval yet.
+func appDirectoryPluginFixture() appplugin.InstalledPlugin {
+	return appplugin.InstalledPlugin{
+		ID:            "acme.counter-view",
+		Key:           "app-directory/acme.counter-view",
+		Name:          "Counter View",
+		Version:       "1.0.0",
+		Source:        domainplugin.SourceAppDirectory,
+		Status:        appplugin.StatusDisabled,
+		PackageSHA256: "digest-one",
+		Permissions: []appplugin.PermissionStatus{
+			{Permission: domainplugin.PermissionCommands, Required: true},
+			{Permission: domainplugin.PermissionViews, Required: true},
+		},
+		AppDirectory: &appplugin.AppDirectoryStatus{
+			Path:          "/Applications/Natcatty.app/Contents/Resources/plugins/acme.counter-view",
+			Digest:        "digest-one",
+			NeedsApproval: true,
+			Writable:      false,
+			Views: []appplugin.AppDirectoryView{{
+				ID:         "counter",
+				Title:      "Counter",
+				Placements: []domainplugin.Placement{domainplugin.PlacementPane, domainplugin.PlacementTab},
+			}},
+		},
+	}
+}
+
+// TestPluginsAreaRendersAnAppDirectoryPackageAndItsConsentFields proves the
+// settings surface labels the app-directory source, shows the install-relative
+// path, digest, contributed Views, and the read-only lifecycle, and opens a
+// consent screen that repeats the path, digest, version, and Views before the
+// first enable.
+func TestPluginsAreaRendersAnAppDirectoryPackageAndItsConsentFields(t *testing.T) {
+	plugin := appDirectoryPluginFixture()
+	review := domainplugin.ConsentReview{
+		ID:      plugin.ID,
+		Name:    plugin.Name,
+		Version: plugin.Version,
+		Source:  domainplugin.SourceAppDirectory,
+		Path:    plugin.AppDirectory.Path,
+		Digest:  plugin.AppDirectory.Digest,
+		Required: []domainplugin.PermissionConsent{
+			{Permission: domainplugin.PermissionCommands, Required: true},
+			{Permission: domainplugin.PermissionViews, Required: true},
+		},
+		Views: []domainplugin.ViewConsent{{
+			ID:         "counter",
+			Title:      "Counter",
+			Placements: []domainplugin.Placement{domainplugin.PlacementPane, domainplugin.PlacementTab},
+		}},
+		Commands: []domainplugin.CommandConsent{{ID: "report", Title: "Report"}},
+	}
+	service := &fakePluginService{
+		plugins:      []appplugin.InstalledPlugin{plugin},
+		reviews:      map[string]domainplugin.ConsentReview{plugin.Key: review},
+		settingsView: appplugin.PluginSettingsView{Valid: true},
+	}
+	state := NewPluginsState(service)
+	state.Plugins()
+	tester := ui.NewTester(viewAt(AreaPlugins, Config{Plugins: state}), 1200, 1600)
+	tester.SetLocale("en")
+	tester.Frame()
+	m := locales.In("en")
+
+	badges := 0
+	for _, text := range tester.Texts() {
+		if text == m.SettingsPluginsSourceAppDirectory() {
+			badges++
+		}
+	}
+	if badges < 2 {
+		t.Fatalf("app-directory badge appears %d times; texts %q", badges, tester.Texts())
+	}
+	for _, want := range []string{
+		plugin.Name,
+		m.SettingsPluginsAppDirectoryPath(plugin.AppDirectory.Path),
+		m.SettingsPluginsAppDirectoryDigest(plugin.AppDirectory.Digest),
+		m.SettingsPluginsAppDirectoryApprovalRequired(),
+		m.SettingsPluginsAppDirectoryViews(),
+		"counter · Counter · pane, tab",
+		m.SettingsPluginsAppDirectoryReadOnly(),
+		m.SettingsPluginsEnable(),
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("app-directory detail lacks %q; texts %q", want, tester.Texts())
+		}
+	}
+	for _, unwanted := range []string{
+		m.SettingsPluginsUninstall(), m.SettingsPluginsUpdate(),
+		m.SettingsPluginsRollback(), m.SettingsPluginsDisable(),
+	} {
+		if hasExactPluginText(tester.Texts(), unwanted) {
+			t.Fatalf("app-directory detail offers %q; texts %q", unwanted, tester.Texts())
+		}
+	}
+
+	if err := tester.Click(m.SettingsPluginsEnable()); err != nil {
+		t.Fatalf("Click Enable: %v", err)
+	}
+	if _, reviewing := state.Review(); !reviewing {
+		t.Fatal("the first enable of an app-directory package did not open consent")
+	}
+	if service.enabledKey != "" {
+		t.Fatalf("the first click enabled the package without consent: %q", service.enabledKey)
+	}
+	tester.Frame()
+	for _, want := range []string{
+		m.SettingsPluginsConsentTitle(plugin.Name),
+		m.SettingsPluginsVersion(plugin.Version),
+		m.SettingsPluginsAppDirectoryPath(review.Path),
+		m.SettingsPluginsAppDirectoryDigest(review.Digest),
+		m.SettingsPluginsAppDirectoryViews(),
+		"counter · Counter · pane, tab",
+		m.SettingsPluginsAppDirectoryCommands(),
+		"report · Report",
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("app-directory consent lacks %q; texts %q", want, tester.Texts())
+		}
+	}
+}
+
+// TestPluginsStateAppDirectoryUpdateDiscardsStagingForAPickedReplacement
+// proves the writable app-directory update path opens the same review model
+// and that cancelling releases the staged copy.
+func TestPluginsStateAppDirectoryUpdateDiscardsStagingForAPickedReplacement(t *testing.T) {
+	plugin := appDirectoryPluginFixture()
+	plugin.AppDirectory.Writable = true
+	plan := appplugin.UpdatePlan{
+		ID: plugin.ID, From: "1.0.0", To: "1.1.0",
+		AppDirectory: &appplugin.AppDirectoryUpdatePlan{
+			FromVersion: "1.0.0", ToVersion: "1.1.0",
+			FromDigest: "digest-one", ToDigest: "digest-two",
+		},
+	}
+	service := &fakePluginService{
+		plugins:                  []appplugin.InstalledPlugin{plugin},
+		appDirectoryUpdatePlan:   plan,
+		appDirectoryUpdatePicked: true,
+	}
+	state := NewPluginsState(service)
+	state.Plugins()
+	state.BeginAppDirectoryUpdate(true)
+	if service.appDirectoryUpdateKey != plugin.Key ||
+		!service.appDirectoryUpdateDirectory {
+		t.Fatalf("picker = %q directory=%v", service.appDirectoryUpdateKey,
+			service.appDirectoryUpdateDirectory)
+	}
+	open, ok := state.UpdatePlan()
+	if !ok || open.AppDirectory == nil || open.AppDirectory.ToDigest != "digest-two" {
+		t.Fatalf("update plan = %+v, %v", open, ok)
+	}
+	state.CancelUpdate()
+	if service.discardedPlan.AppDirectory == nil ||
+		service.discardedPlan.AppDirectory.ToDigest != "digest-two" {
+		t.Fatalf("discarded plan = %+v", service.discardedPlan)
+	}
+	if _, ok := state.UpdatePlan(); ok {
+		t.Fatal("cancelling left the update review open")
+	}
+}
+
+func TestPluginsStateAppDirectoryUpdateCancelIsANoOpWhenThePickerCloses(t *testing.T) {
+	plugin := appDirectoryPluginFixture()
+	plugin.AppDirectory.Writable = true
+	service := &fakePluginService{
+		plugins:                  []appplugin.InstalledPlugin{plugin},
+		appDirectoryUpdatePicked: false,
+	}
+	state := NewPluginsState(service)
+	state.Plugins()
+	state.BeginAppDirectoryUpdate(false)
+	if _, ok := state.UpdatePlan(); ok {
+		t.Fatal("a cancelled picker opened an update review")
+	}
+	if service.discardedPlan.AppDirectory != nil {
+		t.Fatal("a cancelled picker discarded a plan")
+	}
+}
+
+func TestPluginsStateAppDirectoryUpdateReportsPlanFailure(t *testing.T) {
+	plugin := appDirectoryPluginFixture()
+	plugin.AppDirectory.Writable = true
+	service := &fakePluginService{
+		plugins:               []appplugin.InstalledPlugin{plugin},
+		appDirectoryUpdateErr: errors.New("selected package is malformed"),
+	}
+	state := NewPluginsState(service)
+	state.Plugins()
+	state.BeginAppDirectoryUpdate(false)
+	if _, ok := state.UpdatePlan(); ok {
+		t.Fatal("a failed plan opened an update review")
+	}
+	if state.Problem() != PluginProblemAction {
+		t.Fatalf("problem = %v", state.Problem())
+	}
+}
+
+// TestPluginsAreaRendersAnAppDirectoryUpdateReview proves the writable update
+// review shows the old and new digest plus the replacement's Views and
+// commands before anything is published.
+func TestPluginsAreaRendersAnAppDirectoryUpdateReview(t *testing.T) {
+	plugin := appDirectoryPluginFixture()
+	plugin.AppDirectory.Writable = true
+	service := &fakePluginService{
+		plugins: []appplugin.InstalledPlugin{plugin},
+		appDirectoryUpdatePlan: appplugin.UpdatePlan{
+			ID: plugin.ID, From: "1.0.0", To: "1.1.0",
+			AppDirectory: &appplugin.AppDirectoryUpdatePlan{
+				FromVersion: "1.0.0", ToVersion: "1.1.0",
+				FromDigest: "digest-one", ToDigest: "digest-two",
+				Views: []domainplugin.ViewConsent{{
+					ID: "counter", Title: "Counter",
+					Placements: []domainplugin.Placement{domainplugin.PlacementPane},
+				}},
+				Commands: []domainplugin.CommandConsent{{
+					ID: "report", Title: "Report",
+				}},
+			},
+		},
+		appDirectoryUpdatePicked: true,
+	}
+	state := NewPluginsState(service)
+	state.Plugins()
+	tester := ui.NewTester(viewAt(AreaPlugins, Config{Plugins: state}), 1200, 1600)
+	tester.SetLocale("en")
+	tester.Frame()
+	m := locales.In("en")
+
+	if !tester.HasText(m.SettingsPluginsAppDirectoryUpdateFromFile()) ||
+		!tester.HasText(m.SettingsPluginsAppDirectoryUpdateFromFolder()) {
+		t.Fatalf("writable root offers no update action; texts %q", tester.Texts())
+	}
+	if err := tester.Click(m.SettingsPluginsAppDirectoryUpdateFromFile()); err != nil {
+		t.Fatalf("Click update from file: %v", err)
+	}
+	if _, ok := state.UpdatePlan(); !ok {
+		t.Fatal("the update action did not open the review")
+	}
+	tester.Frame()
+	for _, want := range []string{
+		m.SettingsPluginsUpdateTitle(plugin.Name, "1.1.0"),
+		m.SettingsPluginsAppDirectoryUpdateBody(),
+		m.SettingsPluginsAppDirectoryDigestChanged("digest-one", "digest-two"),
+		m.SettingsPluginsAppDirectoryViews(),
+		"counter · Counter · pane",
+		m.SettingsPluginsAppDirectoryCommands(),
+		"report · Report",
+	} {
+		if !tester.HasText(want) {
+			t.Fatalf("app-directory update review lacks %q; texts %q",
+				want, tester.Texts())
+		}
+	}
+}
+
+// TestPluginsAreaOffersReapprovalForAChangedDigest proves an enabled package
+// whose on-disk digest changed stays controllable: the user can open the
+// old/new digest review directly instead of having to disable the package
+// first, and disabling remains available.
+func TestPluginsAreaOffersReapprovalForAChangedDigest(t *testing.T) {
+	plugin := appDirectoryPluginFixture()
+	plugin.Enabled = true
+	plugin.Status = appplugin.StatusPending
+	plugin.Reason = domainplugin.ReasonPackageChanged
+	plugin.AppDirectory.Digest = "digest-two"
+	plugin.AppDirectory.RecordedDigest = "digest-one"
+	plugin.AppDirectory.DigestRecorded = true
+	plugin.AppDirectory.DigestChanged = true
+	review := domainplugin.ConsentReview{
+		ID:             plugin.ID,
+		Name:           plugin.Name,
+		Version:        plugin.Version,
+		Source:         domainplugin.SourceAppDirectory,
+		Path:           plugin.AppDirectory.Path,
+		Digest:         "digest-two",
+		PreviousDigest: "digest-one",
+		Required: []domainplugin.PermissionConsent{
+			{Permission: domainplugin.PermissionCommands, Required: true},
+			{Permission: domainplugin.PermissionViews, Required: true},
+		},
+	}
+	service := &fakePluginService{
+		plugins:      []appplugin.InstalledPlugin{plugin},
+		reviews:      map[string]domainplugin.ConsentReview{plugin.Key: review},
+		settingsView: appplugin.PluginSettingsView{Valid: true},
+	}
+	state := NewPluginsState(service)
+	state.Plugins()
+	tester := ui.NewTester(viewAt(AreaPlugins, Config{Plugins: state}), 1200, 1600)
+	tester.SetLocale("en")
+	tester.Frame()
+	m := locales.In("en")
+
+	if !tester.HasText(m.SettingsPluginsAppDirectoryReviewChanges()) {
+		t.Fatalf("a changed digest offers no review action; texts %q", tester.Texts())
+	}
+	if !tester.HasText(m.SettingsPluginsDisable()) {
+		t.Fatalf("a changed digest cannot be disabled; texts %q", tester.Texts())
+	}
+	if hasExactPluginText(tester.Texts(), m.SettingsPluginsEnable()) {
+		t.Fatalf("a changed digest offers plain Enable; texts %q", tester.Texts())
+	}
+	if hasExactPluginText(tester.Texts(), m.SettingsPluginsReason(domainplugin.ReasonPackageChanged)) {
+		t.Fatalf("a changed digest shows the raw reason code; texts %q", tester.Texts())
+	}
+	if err := tester.Click(m.SettingsPluginsAppDirectoryReviewChanges()); err != nil {
+		t.Fatalf("Click Review changes: %v", err)
+	}
+	if _, reviewing := state.Review(); !reviewing {
+		t.Fatal("the review action did not open consent")
+	}
+	if service.enabledKey != "" {
+		t.Fatalf("the review action enabled the package: %q", service.enabledKey)
+	}
+	tester.Frame()
+	changedText := m.SettingsPluginsAppDirectoryDigestChanged("digest-one", "digest-two")
+	occurrences := 0
+	for _, text := range tester.Texts() {
+		if text == changedText {
+			occurrences++
+		}
+	}
+	if occurrences < 2 {
+		t.Fatalf("the review does not repeat the old and new digests; texts %q", tester.Texts())
 	}
 }
 
