@@ -1,6 +1,10 @@
 package plugin
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"sort"
 	"strings"
 	"time"
@@ -201,8 +205,132 @@ type PermissionDecision struct {
 	Remember   bool       `json:"remember,omitempty"`
 }
 
-// PermissionGrant is one active or remembered authority grant.
+// GrantPersistence says how long a runtime grant lives. A session grant ends
+// when the plugin instance unloads; a persistent grant survives restarts and
+// upgrades and is listed in settings.
+type GrantPersistence string
+
+const (
+	// GrantPersistenceSession is an allow-once grant bound to the live plugin
+	// instance.
+	GrantPersistenceSession GrantPersistence = "session"
+	// GrantPersistencePersistent is an allow-always grant written to the
+	// install record.
+	GrantPersistencePersistent GrantPersistence = "persistent"
+)
+
+// Valid reports whether p is a defined persistence class.
+func (p GrantPersistence) Valid() bool {
+	return p == GrantPersistenceSession || p == GrantPersistencePersistent
+}
+
+// String returns the stable storage name.
+func (p GrantPersistence) String() string { return string(p) }
+
+// GrantOrigin names the host surface that created a grant. A grant is never
+// created by the guest directly.
+type GrantOrigin string
+
+const (
+	// GrantOriginConsent is a grant created by a host-rendered consent prompt.
+	GrantOriginConsent GrantOrigin = "consent"
+	// GrantOriginPicker is a grant created by a host-rendered resource picker.
+	GrantOriginPicker GrantOrigin = "picker"
+)
+
+// Valid reports whether o is a defined origin.
+func (o GrantOrigin) Valid() bool {
+	return o == GrantOriginConsent || o == GrantOriginPicker
+}
+
+// String returns the stable storage name.
+func (o GrantOrigin) String() string { return string(o) }
+
+// ConsentRisk is a closed, host-localizable risk code shown on a consent
+// prompt. It never carries secret material.
+type ConsentRisk string
+
+const (
+	ConsentRiskRead           ConsentRisk = "read"
+	ConsentRiskWrite          ConsentRisk = "write"
+	ConsentRiskDirectoryWrite ConsentRisk = "directory-write"
+	ConsentRiskRemoteRead     ConsentRisk = "remote-read"
+	ConsentRiskRemoteWrite    ConsentRisk = "remote-write"
+	ConsentRiskNetwork        ConsentRisk = "network"
+	ConsentRiskTLSDisabled    ConsentRisk = "tls-disabled"
+	ConsentRiskRemoteCommand  ConsentRisk = "remote-command"
+)
+
+// ConsentRequest is one host-rendered consent prompt. It names the plugin, the
+// exact resource descriptor, the persistence choices, and a closed risk code.
+// The prompt is modal to the requesting plugin only.
+type ConsentRequest struct {
+	// Instance is the stable plugin instance identifier the grant belongs to.
+	Instance string `json:"instance"`
+	PluginID string `json:"plugin_id"`
+	// PluginName is display-only and never part of an authorization decision.
+	PluginName  string           `json:"plugin_name,omitempty"`
+	Permission  Permission       `json:"permission"`
+	Scope       Scope            `json:"scope"`
+	Persistence GrantPersistence `json:"persistence"`
+	Origin      GrantOrigin      `json:"origin"`
+	Risk        ConsentRisk      `json:"risk"`
+	// Reason is a closed method or action name, used for audit only.
+	Reason string `json:"reason,omitempty"`
+}
+
+// ConsentDecision is the user's answer to a consent prompt. Allow once creates
+// a session grant; Persist creates a persistent grant. A timeout is a denial.
+type ConsentDecision struct {
+	Allow   bool `json:"allow"`
+	Persist bool `json:"persist,omitempty"`
+}
+
+// ConsentPrompter is the host-rendered consent surface. Implementations block
+// until the user answers, the context ends, or the host timeout expires; a
+// timeout is a denial.
+type ConsentPrompter interface {
+	ConfirmConsent(ctx context.Context, request ConsentRequest) (ConsentDecision, error)
+}
+
+// PickRequest asks the host to pick one exact resource. The plugin cannot
+// supply or widen the result.
+type PickRequest struct {
+	Instance   string     `json:"instance"`
+	PluginID   string     `json:"plugin_id"`
+	PluginName string     `json:"plugin_name,omitempty"`
+	Permission Permission `json:"permission"`
+	Kind       ScopeKind  `json:"kind"`
+	// Host narrows a remote picker when the plugin already has a Host grant.
+	Host   string `json:"host,omitempty"`
+	Access string `json:"access,omitempty"`
+	Reason string `json:"reason,omitempty"`
+}
+
+// PickedResource is the host's choice for one picker request. Fields not used
+// by the requested resource family stay empty.
+type PickedResource struct {
+	Host      string   `json:"host,omitempty"`
+	Path      string   `json:"path,omitempty"`
+	Exact     bool     `json:"exact,omitempty"`
+	Program   string   `json:"program,omitempty"`
+	Digest    string   `json:"digest,omitempty"`
+	ArgPolicy string   `json:"arg_policy,omitempty"`
+	Arguments []string `json:"arguments,omitempty"`
+}
+
+// ResourcePicker is the host-rendered exact-resource picker. Implementations
+// block until the user picks or cancels; a cancelled picker is a denial.
+type ResourcePicker interface {
+	PickResource(ctx context.Context, request PickRequest) (PickedResource, error)
+}
+
+// PermissionGrant is one active or remembered authority grant. Grants are a
+// list per permission: ID is the stable grant identity and Scope the exact
+// resource descriptor. Persistence, Origin, Instance, GrantedAt, and
+// LastUsedAt describe how and when the grant was created and used.
 type PermissionGrant struct {
+	ID         string     `json:"id,omitempty"`
 	Permission Permission `json:"permission"`
 	Scope      Scope      `json:"scope,omitempty"`
 	Optional   bool       `json:"optional,omitempty"`
@@ -210,8 +338,49 @@ type PermissionGrant struct {
 	// that allowed scope-pending consent. Current manifests require a declared
 	// scope, so the manager never creates a pending grant; the authority still
 	// rejects one and it authorizes nothing.
-	Pending   bool      `json:"pending,omitempty"`
-	GrantedAt time.Time `json:"granted_at,omitempty"`
+	Pending     bool             `json:"pending,omitempty"`
+	Persistence GrantPersistence `json:"persistence,omitempty"`
+	Origin      GrantOrigin      `json:"origin,omitempty"`
+	Instance    string           `json:"instance,omitempty"`
+	GrantedAt   time.Time        `json:"granted_at,omitempty"`
+	LastUsedAt  time.Time        `json:"last_used_at,omitempty"`
+}
+
+// StableGrantID returns the deterministic identity of the resource a grant
+// names. Two grants for the same plugin instance, permission, and exact
+// resource share an id: allow-always upgrades the allow-once grant in place
+// instead of creating a duplicate. The id is derived only from non-secret
+// descriptor fields.
+func StableGrantID(instance string, permission Permission, scope Scope) string {
+	payload, _ := json.Marshal(struct {
+		Permission Permission `json:"permission"`
+		Scope      Scope      `json:"scope"`
+	}{Permission: permission, Scope: scope})
+	sum := sha256.Sum256([]byte(instance + "\x00" + string(payload)))
+	return "grant-" + hex.EncodeToString(sum[:16])
+}
+
+// Normalize fills the defaults every runtime grant carries. It is safe to call
+// on a grant loaded from an older record; the descriptor is never changed.
+func (g PermissionGrant) Normalize() PermissionGrant {
+	if !g.Persistence.Valid() {
+		g.Persistence = GrantPersistenceSession
+	}
+	if !g.Origin.Valid() {
+		g.Origin = GrantOriginConsent
+	}
+	if g.ID == "" {
+		g.ID = StableGrantID(g.Instance, g.Permission, g.Scope)
+	}
+	return g
+}
+
+// StableID returns the grant's id after filling its stable default.
+func (g PermissionGrant) StableID() string {
+	if g.ID != "" {
+		return g.ID
+	}
+	return StableGrantID(g.Instance, g.Permission, g.Scope)
 }
 
 // RememberedGrant is an optional permission the user allowed for one scope
@@ -289,7 +458,9 @@ func (r InstallRecord) SatisfiesDependency(id, version string) bool {
 	return found
 }
 
-// Grant returns the grant for permission, if any.
+// Grant returns the first grant for permission, if any. Enumeration callers
+// use GrantsFor; this accessor keeps the legacy "is the capability granted at
+// all" question.
 func (r InstallRecord) Grant(permission Permission) (PermissionGrant, bool) {
 	for _, grant := range r.Grants {
 		if grant.Permission == permission {
@@ -299,17 +470,60 @@ func (r InstallRecord) Grant(permission Permission) (PermissionGrant, bool) {
 	return PermissionGrant{}, false
 }
 
-// HasScopeGrant reports whether the record grants permission for exactly
-// scope. A pending grant authorizes nothing.
-func (r InstallRecord) HasScopeGrant(permission Permission, scope Scope) bool {
-	grant, ok := r.Grant(permission)
-	return ok && !grant.Pending && grant.Scope.Equal(scope)
+// GrantsFor returns every grant for permission in stable id order.
+func (r InstallRecord) GrantsFor(permission Permission) []PermissionGrant {
+	out := make([]PermissionGrant, 0, len(r.Grants))
+	for _, grant := range r.Grants {
+		if grant.Permission == permission {
+			out = append(out, grant)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StableID() < out[j].StableID() })
+	return out
 }
 
-// SetGrant inserts or replaces one grant.
-func (r *InstallRecord) SetGrant(grant PermissionGrant) {
+// GrantByID returns the grant with the stable id.
+func (r InstallRecord) GrantByID(id string) (PermissionGrant, bool) {
+	if id == "" {
+		return PermissionGrant{}, false
+	}
+	for _, grant := range r.Grants {
+		if grant.StableID() == id {
+			return grant, true
+		}
+	}
+	return PermissionGrant{}, false
+}
+
+// HasScopeGrant reports whether the record grants permission for exactly
+// scope. A pending grant authorizes nothing. The check is exact so an install
+// decision is not silently widened by an unrelated grant.
+func (r InstallRecord) HasScopeGrant(permission Permission, scope Scope) bool {
+	for _, grant := range r.GrantsFor(permission) {
+		if !grant.Pending && grant.Scope.Equal(scope) {
+			return true
+		}
+	}
+	return false
+}
+
+// HasCoveringGrant reports whether any active grant for permission covers the
+// required resource.
+func (r InstallRecord) HasCoveringGrant(permission Permission, required Scope) bool {
+	for _, grant := range r.GrantsFor(permission) {
+		if !grant.Pending && grant.Scope.Covers(required) {
+			return true
+		}
+	}
+	return false
+}
+
+// AddGrant inserts one grant or replaces the existing grant with the same
+// stable id. It is the multi-grant path used by pickers and authorize methods.
+func (r *InstallRecord) AddGrant(grant PermissionGrant) {
+	id := grant.StableID()
 	for i := range r.Grants {
-		if r.Grants[i].Permission == grant.Permission {
+		if r.Grants[i].StableID() == id {
 			r.Grants[i] = grant
 			return
 		}
@@ -317,13 +531,59 @@ func (r *InstallRecord) SetGrant(grant PermissionGrant) {
 	r.Grants = append(r.Grants, grant)
 }
 
-// RemoveGrant drops one permission grant.
-func (r *InstallRecord) RemoveGrant(permission Permission) {
-	for i := range r.Grants {
-		if r.Grants[i].Permission == permission {
-			r.Grants = append(r.Grants[:i], r.Grants[i+1:]...)
-			return
+// SetGrant replaces every existing grant for the permission with this one. It
+// is the install-time consent path, where the manifest declares at most one
+// scope for the permission. Runtime grants use AddGrant so several coexist.
+func (r *InstallRecord) SetGrant(grant PermissionGrant) {
+	out := r.Grants[:0]
+	for _, existing := range r.Grants {
+		if existing.Permission != grant.Permission {
+			out = append(out, existing)
 		}
+	}
+	r.Grants = append(out, grant)
+}
+
+// RemoveGrant drops every grant for one permission.
+func (r *InstallRecord) RemoveGrant(permission Permission) {
+	out := r.Grants[:0]
+	for _, grant := range r.Grants {
+		if grant.Permission != permission {
+			out = append(out, grant)
+		}
+	}
+	r.Grants = out
+}
+
+// RemoveGrantByID drops one grant and leaves the rest untouched. It reports
+// whether the grant existed.
+func (r *InstallRecord) RemoveGrantByID(id string) bool {
+	if id == "" {
+		return false
+	}
+	for i, grant := range r.Grants {
+		if grant.StableID() == id {
+			r.Grants = append(r.Grants[:i], r.Grants[i+1:]...)
+			return true
+		}
+	}
+	return false
+}
+
+// NormalizeGrants fills the stable id, instance, persistence, and origin of
+// every stored grant. Record files written by an older build carry none of
+// these fields; migration keeps the exact scope and permission unchanged. A
+// stored grant was approved at install time, so an absent persistence class is
+// migrated to persistent rather than to the runtime session default.
+func (r *InstallRecord) NormalizeGrants(instance string) {
+	for i := range r.Grants {
+		if r.Grants[i].Instance == "" {
+			r.Grants[i].Instance = instance
+		}
+		if !r.Grants[i].Persistence.Valid() {
+			r.Grants[i].Persistence = GrantPersistencePersistent
+		}
+		r.Grants[i] = r.Grants[i].Normalize()
 	}
 }
 

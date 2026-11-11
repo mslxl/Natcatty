@@ -8,19 +8,21 @@ import (
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 )
 
-// The remote file surface is Host-scoped: the consent names one Host, and
-// every operation repeats the exact Host scope check. The path is validated by
-// the application and interpreted by the host-mediated adapter; the guest can
-// never supply a local path or escape the granted Host.
+// The remote file surface is Host-scoped and path-scoped: the consent names one
+// exact Host and one exact file or directory on it. Every operation repeats the
+// exact resource check against the multi-grant authority. The path is validated
+// by the application and interpreted by the host-mediated adapter; the guest
+// can never supply a local path or escape the granted Host.
 
 // RemoteList lists one remote directory.
 func (s *ServiceSession) RemoteList(host, remotePath string) ([]RemoteEntry, error) {
-	scope := hostScope(host)
+	scope := remoteFileScope(host, remotePath, domainplugin.FileAccessRead)
 	if err := s.validRemotePath(remotePath); err != nil {
 		return nil, s.recordFailure(ServiceFiles, "remote_list",
 			domainplugin.PermissionFilesRemoteRead, scope, err)
 	}
-	if err := s.check(ServiceFiles, "remote_list", domainplugin.PermissionFilesRemoteRead, scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "remote_list",
+		domainplugin.PermissionFilesRemoteRead, scope); err != nil {
 		return nil, err
 	}
 	if s.host.remoteFiles == nil {
@@ -38,12 +40,13 @@ func (s *ServiceSession) RemoteList(host, remotePath string) ([]RemoteEntry, err
 
 // RemoteStat reports one remote entry.
 func (s *ServiceSession) RemoteStat(host, remotePath string) (RemoteEntry, error) {
-	scope := hostScope(host)
+	scope := remoteFileScope(host, remotePath, domainplugin.FileAccessRead)
 	if err := s.validRemotePath(remotePath); err != nil {
 		return RemoteEntry{}, s.recordFailure(ServiceFiles, "remote_stat",
 			domainplugin.PermissionFilesRemoteRead, scope, err)
 	}
-	if err := s.check(ServiceFiles, "remote_stat", domainplugin.PermissionFilesRemoteRead, scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "remote_stat",
+		domainplugin.PermissionFilesRemoteRead, scope); err != nil {
 		return RemoteEntry{}, err
 	}
 	if s.host.remoteFiles == nil {
@@ -66,7 +69,7 @@ func (s *ServiceSession) RemoteStat(host, remotePath string) (RemoteEntry, error
 
 // RemoteRead returns at most length bytes of one remote file at offset.
 func (s *ServiceSession) RemoteRead(host, remotePath string, offset int64, length int) ([]byte, bool, error) {
-	scope := hostScope(host)
+	scope := remoteFileScope(host, remotePath, domainplugin.FileAccessRead)
 	if err := s.validRemotePath(remotePath); err != nil {
 		return nil, false, s.recordFailure(ServiceFiles, "remote_read",
 			domainplugin.PermissionFilesRemoteRead, scope, err)
@@ -80,7 +83,8 @@ func (s *ServiceSession) RemoteRead(host, remotePath string, offset int64, lengt
 			domainplugin.PermissionFilesRemoteRead, scope,
 			workspaceLimit("read length must be between 0 and %d bytes", s.host.limits.FileChunkBytes))
 	}
-	if err := s.check(ServiceFiles, "remote_read", domainplugin.PermissionFilesRemoteRead, scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "remote_read",
+		domainplugin.PermissionFilesRemoteRead, scope); err != nil {
 		return nil, false, err
 	}
 	if s.host.remoteFiles == nil {
@@ -98,7 +102,7 @@ func (s *ServiceSession) RemoteRead(host, remotePath string, offset int64, lengt
 
 // RemoteWrite writes data to one remote file at offset.
 func (s *ServiceSession) RemoteWrite(host, remotePath string, offset int64, data []byte) (int, error) {
-	scope := hostScope(host)
+	scope := remoteFileScope(host, remotePath, domainplugin.FileAccessWrite)
 	if err := s.validRemotePath(remotePath); err != nil {
 		return 0, s.recordFailure(ServiceFiles, "remote_write",
 			domainplugin.PermissionFilesRemoteWrite, scope, err)
@@ -112,7 +116,8 @@ func (s *ServiceSession) RemoteWrite(host, remotePath string, offset int64, data
 			domainplugin.PermissionFilesRemoteWrite, scope,
 			workspaceLimit("write length must not exceed %d bytes", s.host.limits.FileChunkBytes))
 	}
-	if err := s.check(ServiceFiles, "remote_write", domainplugin.PermissionFilesRemoteWrite, scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "remote_write",
+		domainplugin.PermissionFilesRemoteWrite, scope); err != nil {
 		return 0, err
 	}
 	if s.host.remoteFiles == nil {
@@ -128,18 +133,25 @@ func (s *ServiceSession) RemoteWrite(host, remotePath string, offset int64, data
 	return written, nil
 }
 
-// RemoteRename moves one remote path inside the same granted Host.
+// RemoteRename moves one remote path inside the same granted Host. Both the
+// source and destination must be covered by a write grant.
 func (s *ServiceSession) RemoteRename(host, from, to string) error {
-	scope := hostScope(host)
+	scope := remoteFileScope(host, from, domainplugin.FileAccessWrite)
 	if err := s.validRemotePath(from); err != nil {
 		return s.recordFailure(ServiceFiles, "remote_rename",
 			domainplugin.PermissionFilesRemoteWrite, scope, err)
 	}
+	toScope := remoteFileScope(host, to, domainplugin.FileAccessWrite)
 	if err := s.validRemotePath(to); err != nil {
 		return s.recordFailure(ServiceFiles, "remote_rename",
-			domainplugin.PermissionFilesRemoteWrite, scope, err)
+			domainplugin.PermissionFilesRemoteWrite, toScope, err)
 	}
-	if err := s.check(ServiceFiles, "remote_rename", domainplugin.PermissionFilesRemoteWrite, scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "remote_rename",
+		domainplugin.PermissionFilesRemoteWrite, scope); err != nil {
+		return err
+	}
+	if _, err := s.requireScope(ServiceFiles, "remote_rename",
+		domainplugin.PermissionFilesRemoteWrite, toScope); err != nil {
 		return err
 	}
 	if s.host.remoteFiles == nil {
@@ -156,12 +168,13 @@ func (s *ServiceSession) RemoteRename(host, from, to string) error {
 
 // RemoteDelete removes one remote file or directory.
 func (s *ServiceSession) RemoteDelete(host, remotePath string, recursive bool) error {
-	scope := hostScope(host)
+	scope := remoteFileScope(host, remotePath, domainplugin.FileAccessWrite)
 	if err := s.validRemotePath(remotePath); err != nil {
 		return s.recordFailure(ServiceFiles, "remote_delete",
 			domainplugin.PermissionFilesRemoteWrite, scope, err)
 	}
-	if err := s.check(ServiceFiles, "remote_delete", domainplugin.PermissionFilesRemoteWrite, scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "remote_delete",
+		domainplugin.PermissionFilesRemoteWrite, scope); err != nil {
 		return err
 	}
 	if s.host.remoteFiles == nil {
@@ -178,12 +191,13 @@ func (s *ServiceSession) RemoteDelete(host, remotePath string, recursive bool) e
 
 // RemoteMkdir creates one remote directory.
 func (s *ServiceSession) RemoteMkdir(host, remotePath string) error {
-	scope := hostScope(host)
+	scope := remoteFileScope(host, remotePath, domainplugin.FileAccessWrite)
 	if err := s.validRemotePath(remotePath); err != nil {
 		return s.recordFailure(ServiceFiles, "remote_mkdir",
 			domainplugin.PermissionFilesRemoteWrite, scope, err)
 	}
-	if err := s.check(ServiceFiles, "remote_mkdir", domainplugin.PermissionFilesRemoteWrite, scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "remote_mkdir",
+		domainplugin.PermissionFilesRemoteWrite, scope); err != nil {
 		return err
 	}
 	if s.host.remoteFiles == nil {
@@ -200,6 +214,26 @@ func (s *ServiceSession) RemoteMkdir(host, remotePath string) error {
 
 func hostScope(host string) domainplugin.Scope {
 	return domainplugin.Scope{Kind: domainplugin.ScopeHost, Host: host}
+}
+
+// remoteFileScope builds the exact descriptor of one remote path. A grant for
+// the same directory covers descendants; an exact file grant covers only that
+// file. Empty optional fields on legacy grants stay compatible through Covers.
+func remoteFileScope(host, remotePath, access string) domainplugin.Scope {
+	return domainplugin.Scope{
+		Kind:   domainplugin.ScopeRemoteFiles,
+		Host:   strings.TrimSpace(host),
+		Path:   canonicalRemotePath(remotePath),
+		Access: access,
+		Exact:  true,
+	}
+}
+
+// canonicalRemotePath normalizes a remote path to the POSIX spelling used in
+// grant descriptors while keeping it absolute.
+func canonicalRemotePath(remotePath string) string {
+	normalized := strings.ReplaceAll(remotePath, "\\", "/")
+	return path.Clean("/" + strings.TrimPrefix(normalized, "/"))
 }
 
 func unavailableRemoteFiles() error {

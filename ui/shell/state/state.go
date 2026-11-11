@@ -373,6 +373,8 @@ type State struct {
 	// before an unrouted Host dials. It is the same prompt the VNC transport
 	// factory waits on.
 	plaintextPrompt *sessionui.VNCPlaintextPrompt
+	grantPrompt     *sessionui.GrantPrompt
+	grantPicker     *sessionui.GrantPicker
 	// etResumeStore lets the shell clear a saved ET credential pair when no
 	// live Session owns it any more: a restored reattach the server refuses as
 	// unsupported, or an ET Pane closed while its Session never opened. Nil
@@ -781,6 +783,18 @@ func WithVNCPlaintextPrompt(prompt *sessionui.VNCPlaintextPrompt) Option {
 	return func(s *State) { s.plaintextPrompt = prompt }
 }
 
+// WithGrantPrompt gives the shell the plugin grant consent modal. The same
+// prompt is the plugin manager's ConsentPrompter.
+func WithGrantPrompt(prompt *sessionui.GrantPrompt) Option {
+	return func(s *State) { s.grantPrompt = prompt }
+}
+
+// WithGrantPicker gives the shell the plugin exact-resource picker modal. The
+// same picker is the plugin manager's ResourcePicker.
+func WithGrantPicker(picker *sessionui.GrantPicker) Option {
+	return func(s *State) { s.grantPicker = picker }
+}
+
 // WithDynamicTabTitleMode supplies the live Dynamic tab title setting. Without
 // it the shell follows the default: every Session's title.
 func WithDynamicTabTitleMode(mode func() domainterminal.DynamicTabTitleMode) Option {
@@ -972,6 +986,12 @@ func NewState(opts ...Option) *State {
 
 // TrustPrompt returns the host-key prompt the shell renders, or nil.
 func (s *State) TrustPrompt() *sessionui.TrustPrompt { return s.trustPrompt }
+
+// GrantPrompt returns the plugin grant consent prompt the shell renders.
+func (s *State) GrantPrompt() *sessionui.GrantPrompt { return s.grantPrompt }
+
+// GrantPicker returns the plugin exact-resource picker the shell renders.
+func (s *State) GrantPicker() *sessionui.GrantPicker { return s.grantPicker }
 
 // AuthPrompt returns the authentication prompt the shell renders, or nil.
 func (s *State) AuthPrompt() *sessionui.AuthPrompt { return s.authPrompt }

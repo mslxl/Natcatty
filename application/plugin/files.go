@@ -51,16 +51,56 @@ type filePreopen struct {
 	writeScope domainplugin.Scope
 }
 
+// fileGrant is one active local file grant resolved to the host filesystem.
+// path is the canonical granted file or directory. matchPath spells the same
+// resource under the grant's own path so the authority compares exact
+// descriptors even when a symlink changes the canonical spelling.
+type fileGrant struct {
+	permission domainplugin.Permission
+	scope      domainplugin.Scope
+	path       string
+	matchPath  string
+	dir        bool
+	read       bool
+	write      bool
+}
+
+// fileTarget is the resolved resource of one data-path call. The scopes name
+// the exact path for the authority check; they are not the grant descriptors.
+type fileTarget struct {
+	path       string
+	readScope  domainplugin.Scope
+	writeScope domainplugin.Scope
+}
+
+func (t fileTarget) scopeFor(read bool) domainplugin.Scope {
+	if read && !t.readScope.IsZero() {
+		return t.readScope
+	}
+	if !read && !t.writeScope.IsZero() {
+		return t.writeScope
+	}
+	if !t.readScope.IsZero() {
+		return t.readScope
+	}
+	return t.writeScope
+}
+
 // localFileHandle is one open local file issued to a guest. The stored path is
-// already canonical and contained by root.
+// already canonical and contained by the granting roots. The grant ids tag the
+// live handle so per-grant revocation can close exactly the matching handles.
 type localFileHandle struct {
-	host  *HostServices
-	file  *os.File
-	path  string
-	root  string
-	read  bool
-	write bool
-	scope domainplugin.Scope
+	host         *HostServices
+	file         *os.File
+	path         string
+	root         string
+	read         bool
+	write        bool
+	scope        domainplugin.Scope
+	readScope    domainplugin.Scope
+	writeScope   domainplugin.Scope
+	readGrantID  string
+	writeGrantID string
 }
 
 // fileLockRegistry is the host-wide advisory lock table. Locks are keyed by
@@ -166,52 +206,28 @@ func (s *ServiceSession) FilePreopens() ([]FilePreopen, error) {
 	return out, nil
 }
 
-// effectivePreopens merges all files.read and files.write grants into
-// canonical directory roots. Two grants that spell the same directory through
-// different symlinks merge into one root with both access classes.
+// effectivePreopens merges all files.read and files.write directory grants
+// into canonical roots. Two grants that spell the same directory through
+// different symlinks merge into one root with both access classes. Exact file
+// grants are usable by path but are never advertised as directories.
 func (s *ServiceSession) effectivePreopens() []filePreopen {
-	if s == nil || s.host == nil || s.host.authority == nil {
-		return nil
-	}
 	merged := make(map[string]*filePreopen)
-	for _, grant := range s.host.authority.Grants(s.subject) {
-		if grant.Pending {
+	for _, grant := range s.fileGrants() {
+		if !grant.dir {
 			continue
 		}
-		if grant.Permission != domainplugin.PermissionFilesRead &&
-			grant.Permission != domainplugin.PermissionFilesWrite {
-			continue
-		}
-		if grant.Scope.Kind != domainplugin.ScopeFiles || grant.Scope.Path == "" {
-			continue
-		}
-		resolved, err := filepath.EvalSymlinks(grant.Scope.Path)
-		if err != nil {
-			// A grant whose directory disappeared or became unreachable is not
-			// usable; it must not expose its parent or a partial path.
-			continue
-		}
-		resolved = filepath.Clean(resolved)
-		info, err := os.Stat(resolved)
-		if err != nil || !info.IsDir() {
-			continue
-		}
-		// A grant rooted at or below a host-reserved directory can never
-		// resolve a usable path, so it is not offered as a preopen.
-		if s.host.reservedPath(resolved) {
-			continue
-		}
-		entry := merged[resolved]
+		entry := merged[grant.path]
 		if entry == nil {
-			entry = &filePreopen{FilePreopen: FilePreopen{Path: resolved}}
-			merged[resolved] = entry
+			entry = &filePreopen{FilePreopen: FilePreopen{Path: grant.path}}
+			merged[grant.path] = entry
 		}
-		if grant.Permission == domainplugin.PermissionFilesRead {
+		if grant.read {
 			entry.Read = true
-			entry.readScope = grant.Scope
-		} else {
+			entry.readScope = grant.scope
+		}
+		if grant.write {
 			entry.Write = true
-			entry.writeScope = grant.Scope
+			entry.writeScope = grant.scope
 		}
 	}
 	out := make([]filePreopen, 0, len(merged))
@@ -220,6 +236,197 @@ func (s *ServiceSession) effectivePreopens() []filePreopen {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Path < out[j].Path })
 	return out
+}
+
+// fileGrants resolves every active local file grant into the filesystem terms
+// used for containment and matching. A grant whose target disappeared or is
+// reserved by the host is not usable and is skipped.
+func (s *ServiceSession) fileGrants() []fileGrant {
+	if s == nil || s.host == nil || s.host.authority == nil {
+		return nil
+	}
+	var out []fileGrant
+	for _, grant := range s.host.authority.Grants(s.subject) {
+		if grant.Pending {
+			continue
+		}
+		if grant.Permission != domainplugin.PermissionFilesRead &&
+			grant.Permission != domainplugin.PermissionFilesWrite {
+			continue
+		}
+		if grant.Scope.Kind != domainplugin.ScopeFiles || strings.TrimSpace(grant.Scope.Path) == "" {
+			continue
+		}
+		resolved, err := resolveFileSymlinks(grant.Scope.Path)
+		if err != nil {
+			continue
+		}
+		resolved = filepath.Clean(resolved)
+		if s.host.reservedPath(resolved) {
+			continue
+		}
+		info, statErr := os.Stat(resolved)
+		isDir := statErr == nil && info.IsDir()
+		exact := grant.Scope.Exact || (statErr == nil && !isDir)
+		if !isDir && !exact {
+			// A directory grant whose root does not exist cannot contain a
+			// meaningful path; it must not expose its parent.
+			continue
+		}
+		readable, writable := fileGrantAccess(grant.Permission, grant.Scope.Access)
+		if !readable && !writable {
+			continue
+		}
+		out = append(out, fileGrant{
+			permission: grant.Permission,
+			scope:      grant.Scope,
+			path:       resolved,
+			matchPath:  filepath.Clean(grant.Scope.Path),
+			dir:        isDir,
+			read:       readable,
+			write:      writable,
+		})
+	}
+	return out
+}
+
+// fileGrantAccess intersects the grant's permission with its access class. An
+// empty access class is the legacy form and follows the permission name.
+func fileGrantAccess(permission domainplugin.Permission,
+	access string) (read, write bool) {
+	allowedRead, allowedWrite := false, false
+	switch access {
+	case "":
+		allowedRead = true
+		allowedWrite = true
+	case domainplugin.FileAccessRead:
+		allowedRead = true
+	case domainplugin.FileAccessWrite:
+		allowedWrite = true
+	case domainplugin.FileAccessReadWrite:
+		allowedRead = true
+		allowedWrite = true
+	}
+	return permission == domainplugin.PermissionFilesRead && allowedRead,
+		permission == domainplugin.PermissionFilesWrite && allowedWrite
+}
+
+// resolveFileTarget validates the requested path, selects a covering grant,
+// and returns canonical paths plus the exact scopes the authority must match.
+// When no grant covers the resource it still returns the resolved absolute
+// path so the caller's requireScope reports consent-required or denied with a
+// precise descriptor; it does not prompt here.
+func (s *ServiceSession) resolveFileTarget(requested string, needRead, needWrite bool) (fileTarget, error) {
+	if err := validateFileRequestPath(requested); err != nil {
+		return fileTarget{}, err
+	}
+	grants := s.fileGrants()
+	accessOK := func(grant fileGrant) bool {
+		return (!needRead || grant.read) && (!needWrite || grant.write)
+	}
+	setScopes := func(target fileTarget, path string) fileTarget {
+		target.path = path
+		if needRead {
+			target.readScope = domainplugin.Scope{
+				Kind: domainplugin.ScopeFiles, Path: path,
+				Access: domainplugin.FileAccessRead, Exact: true,
+			}
+		}
+		if needWrite {
+			target.writeScope = domainplugin.Scope{
+				Kind: domainplugin.ScopeFiles, Path: path,
+				Access: domainplugin.FileAccessWrite, Exact: true,
+			}
+		}
+		return target
+	}
+	scopesFor := func(grant fileGrant, resolved string) fileTarget {
+		matchPath := grant.matchPath
+		if grant.dir {
+			if rel, err := filepath.Rel(grant.path, resolved); err == nil {
+				matchPath = filepath.Join(grant.scope.Path, rel)
+			}
+		}
+		target := setScopes(fileTarget{}, filepath.Clean(matchPath))
+		// The authority matches the grant's spelling; filesystem operations use
+		// the canonical path that was contained above.
+		target.path = resolved
+		return target
+	}
+	if filepath.IsAbs(requested) {
+		cleaned := filepath.Clean(requested)
+		resolved, err := resolveFileSymlinks(cleaned)
+		if err != nil {
+			return fileTarget{}, err
+		}
+		resolved = filepath.Clean(resolved)
+		if s.host.reservedPath(resolved) {
+			return fileTarget{path: resolved}, workspaceDenied("path is reserved by the host")
+		}
+		for _, grant := range grants {
+			if !accessOK(grant) {
+				continue
+			}
+			covered := resolved == grant.path
+			if !covered && grant.dir {
+				covered = pathWithin(grant.path, resolved)
+			}
+			if !covered {
+				continue
+			}
+			return scopesFor(grant, resolved), nil
+		}
+		return setScopes(fileTarget{}, resolved), nil
+	}
+	var fallback *fileTarget
+	for index := range grants {
+		grant := grants[index]
+		if !grant.dir {
+			continue
+		}
+		resolved, err := resolveFileSymlinks(filepath.Join(grant.path, requested))
+		if err != nil {
+			return fileTarget{path: grant.path}, err
+		}
+		resolved = filepath.Clean(resolved)
+		if !pathWithin(grant.path, resolved) {
+			return fileTarget{path: resolved}, workspaceDenied("path escapes the granted preopen")
+		}
+		if s.host.reservedPath(resolved) {
+			return fileTarget{path: resolved}, workspaceDenied("path is reserved by the host")
+		}
+		if !accessOK(grant) {
+			if fallback == nil {
+				target := scopesFor(grant, resolved)
+				fallback = &target
+			}
+			continue
+		}
+		return scopesFor(grant, resolved), nil
+	}
+	if fallback != nil {
+		return *fallback, nil
+	}
+	return fileTarget{}, workspaceDenied("no files preopen grants the requested access")
+}
+
+// validateFileRequestPath rejects path syntax the file service never accepts.
+func validateFileRequestPath(requested string) error {
+	if strings.TrimSpace(requested) == "" {
+		return workspaceInvalid("path must not be empty")
+	}
+	if strings.ContainsRune(requested, 0) {
+		return workspaceInvalid("path contains a NUL byte")
+	}
+	if fileGlobPattern.MatchString(requested) {
+		return workspaceInvalid("path contains a glob")
+	}
+	for _, segment := range strings.Split(strings.ReplaceAll(requested, "\\", "/"), "/") {
+		if segment == ".." {
+			return workspaceInvalid("path may not contain %q", "..")
+		}
+	}
+	return nil
 }
 
 // FileOpen resolves a path through the granted preopens and returns a handle
@@ -231,21 +438,28 @@ func (s *ServiceSession) FileOpen(path, mode string) (Handle, error) {
 		s.record(ServiceFiles, "open", "", domainplugin.Scope{}, ServiceCodeInvalid)
 		return 0, serviceError(ServiceFiles, "open", "", domainplugin.Scope{}, err)
 	}
-	preopen, resolved, err := s.resolveFilePath(path, needRead, needWrite)
+	target, err := s.resolveFileTarget(path, needRead, needWrite)
 	if err != nil {
 		return 0, s.recordFailure(ServiceFiles, "open", filePermission(needRead, needWrite),
-			fileScope(preopen, needRead), err)
+			target.scopeFor(needRead), err)
 	}
-	permission, scope := filePermission(needRead, needWrite), fileScope(preopen, needRead)
+	permission, scope := filePermission(needRead, needWrite), target.scopeFor(needRead)
+	var readGrantID, writeGrantID string
 	if needRead {
-		if err := s.check(ServiceFiles, "open", domainplugin.PermissionFilesRead, preopen.readScope); err != nil {
-			return 0, err
+		grant, grantErr := s.requireScope(ServiceFiles, "open",
+			domainplugin.PermissionFilesRead, target.readScope)
+		if grantErr != nil {
+			return 0, grantErr
 		}
+		readGrantID = grant.StableID()
 	}
 	if needWrite {
-		if err := s.check(ServiceFiles, "open", domainplugin.PermissionFilesWrite, preopen.writeScope); err != nil {
-			return 0, err
+		grant, grantErr := s.requireScope(ServiceFiles, "open",
+			domainplugin.PermissionFilesWrite, target.writeScope)
+		if grantErr != nil {
+			return 0, grantErr
 		}
+		writeGrantID = grant.StableID()
 	}
 	flags := os.O_RDONLY
 	switch {
@@ -254,9 +468,9 @@ func (s *ServiceSession) FileOpen(path, mode string) (Handle, error) {
 	case needWrite:
 		flags = os.O_WRONLY | os.O_CREATE
 	}
-	file, err := os.OpenFile(resolved, flags, 0o600)
+	file, err := os.OpenFile(target.path, flags, 0o600)
 	if err != nil {
-		return 0, s.recordFailure(ServiceFiles, "open", permission, scope, mapFileError(resolved, err))
+		return 0, s.recordFailure(ServiceFiles, "open", permission, scope, mapFileError(target.path, err))
 	}
 	s.mu.Lock()
 	if s.files == nil {
@@ -275,8 +489,10 @@ func (s *ServiceSession) FileOpen(path, mode string) (Handle, error) {
 			fmt.Errorf("%w: handle table is not bound", ErrServiceUnavailable))
 	}
 	entry := &localFileHandle{
-		host: s.host, file: file, path: resolved, root: preopen.Path,
+		host: s.host, file: file, path: target.path, root: filepath.Dir(target.path),
 		read: needRead, write: needWrite, scope: scope,
+		readScope: target.readScope, writeScope: target.writeScope,
+		readGrantID: readGrantID, writeGrantID: writeGrantID,
 	}
 	handle, err := s.handles.Issue(entry)
 	if err != nil {
@@ -308,7 +524,8 @@ func (s *ServiceSession) FileRead(handle Handle, offset int64, length int) ([]by
 			domainplugin.PermissionFilesRead, entry.scope,
 			workspaceLimit("read length must be between 0 and %d bytes", s.host.limits.FileChunkBytes))
 	}
-	if err := s.check(ServiceFiles, "read", domainplugin.PermissionFilesRead, entry.scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "read",
+		domainplugin.PermissionFilesRead, entry.readScope); err != nil {
 		return nil, false, err
 	}
 	buffer := make([]byte, length)
@@ -339,7 +556,8 @@ func (s *ServiceSession) FileWrite(handle Handle, offset int64, data []byte) (in
 			domainplugin.PermissionFilesWrite, entry.scope,
 			workspaceLimit("write length must not exceed %d bytes", s.host.limits.FileChunkBytes))
 	}
-	if err := s.check(ServiceFiles, "write", domainplugin.PermissionFilesWrite, entry.scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "write",
+		domainplugin.PermissionFilesWrite, entry.writeScope); err != nil {
 		return 0, err
 	}
 	n, writeErr := entry.file.WriteAt(data, offset)
@@ -362,7 +580,8 @@ func (s *ServiceSession) FileTruncate(handle Handle, size int64) error {
 		return s.recordFailure(ServiceFiles, "truncate",
 			domainplugin.PermissionFilesWrite, entry.scope, workspaceInvalid("size must not be negative"))
 	}
-	if err := s.check(ServiceFiles, "truncate", domainplugin.PermissionFilesWrite, entry.scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "truncate",
+		domainplugin.PermissionFilesWrite, entry.writeScope); err != nil {
 		return err
 	}
 	if err := entry.file.Truncate(size); err != nil {
@@ -380,7 +599,8 @@ func (s *ServiceSession) FileSync(handle Handle) error {
 		return s.recordFailure(ServiceFiles, "sync",
 			domainplugin.PermissionFilesWrite, domainplugin.Scope{}, err)
 	}
-	if err := s.check(ServiceFiles, "sync", domainplugin.PermissionFilesWrite, entry.scope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "sync",
+		domainplugin.PermissionFilesWrite, entry.writeScope); err != nil {
 		return err
 	}
 	if err := entry.file.Sync(); err != nil {
@@ -394,16 +614,17 @@ func (s *ServiceSession) FileSync(handle Handle) error {
 // FileStat reports one path's metadata. It requires files.read and stays
 // inside the granted preopens.
 func (s *ServiceSession) FileStat(path string) (FileEntry, error) {
-	preopen, resolved, err := s.resolveFilePath(path, true, false)
+	target, err := s.resolveFileTarget(path, true, false)
 	if err != nil {
 		return FileEntry{}, s.recordFailure(ServiceFiles, "stat",
-			domainplugin.PermissionFilesRead, fileScope(preopen, true), err)
+			domainplugin.PermissionFilesRead, target.scopeFor(true), err)
 	}
-	scope := preopen.readScope
-	if err := s.check(ServiceFiles, "stat", domainplugin.PermissionFilesRead, scope); err != nil {
+	scope := target.readScope
+	if _, err := s.requireScope(ServiceFiles, "stat",
+		domainplugin.PermissionFilesRead, scope); err != nil {
 		return FileEntry{}, err
 	}
-	entry, err := statFileEntry(resolved)
+	entry, err := statFileEntry(target.path)
 	if err != nil {
 		return FileEntry{}, s.recordFailure(ServiceFiles, "stat",
 			domainplugin.PermissionFilesRead, scope, err)
@@ -415,19 +636,20 @@ func (s *ServiceSession) FileStat(path string) (FileEntry, error) {
 // FileList returns the entries of one directory. It requires files.read and
 // is capped by ServiceLimits.DirectoryEntries.
 func (s *ServiceSession) FileList(path string) ([]FileEntry, error) {
-	preopen, resolved, err := s.resolveFilePath(path, true, false)
+	target, err := s.resolveFileTarget(path, true, false)
 	if err != nil {
 		return nil, s.recordFailure(ServiceFiles, "list",
-			domainplugin.PermissionFilesRead, fileScope(preopen, true), err)
+			domainplugin.PermissionFilesRead, target.scopeFor(true), err)
 	}
-	scope := preopen.readScope
-	if err := s.check(ServiceFiles, "list", domainplugin.PermissionFilesRead, scope); err != nil {
+	scope := target.readScope
+	if _, err := s.requireScope(ServiceFiles, "list",
+		domainplugin.PermissionFilesRead, scope); err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(resolved)
+	entries, err := os.ReadDir(target.path)
 	if err != nil {
 		return nil, s.recordFailure(ServiceFiles, "list",
-			domainplugin.PermissionFilesRead, scope, mapFileError(resolved, err))
+			domainplugin.PermissionFilesRead, scope, mapFileError(target.path, err))
 	}
 	if len(entries) > s.host.limits.DirectoryEntries {
 		return nil, s.recordFailure(ServiceFiles, "list",
@@ -436,14 +658,14 @@ func (s *ServiceSession) FileList(path string) ([]FileEntry, error) {
 	}
 	out := make([]FileEntry, 0, len(entries))
 	for _, dirEntry := range entries {
-		entryPath := filepath.Join(resolved, dirEntry.Name())
+		entryPath := filepath.Join(target.path, dirEntry.Name())
 		if s.host.reservedPath(entryPath) {
 			continue
 		}
 		info, infoErr := dirEntry.Info()
 		if infoErr != nil {
 			return nil, s.recordFailure(ServiceFiles, "list",
-				domainplugin.PermissionFilesRead, scope, mapFileError(resolved, infoErr))
+				domainplugin.PermissionFilesRead, scope, mapFileError(target.path, infoErr))
 		}
 		out = append(out, fileEntryFromInfo(entryPath, info))
 	}
@@ -454,33 +676,35 @@ func (s *ServiceSession) FileList(path string) ([]FileEntry, error) {
 // FileRename moves a file or directory inside the granted preopens. Both
 // paths must resolve under write-granted roots.
 func (s *ServiceSession) FileRename(from, to string) error {
-	fromPreopen, fromResolved, err := s.resolveFilePath(from, false, true)
+	fromTarget, err := s.resolveFileTarget(from, false, true)
 	if err != nil {
 		return s.recordFailure(ServiceFiles, "rename",
-			domainplugin.PermissionFilesWrite, fileScope(fromPreopen, false), err)
+			domainplugin.PermissionFilesWrite, fromTarget.scopeFor(false), err)
 	}
-	toPreopen, toResolved, err := s.resolveFilePath(to, false, true)
+	toTarget, err := s.resolveFileTarget(to, false, true)
 	if err != nil {
 		return s.recordFailure(ServiceFiles, "rename",
-			domainplugin.PermissionFilesWrite, fileScope(toPreopen, false), err)
+			domainplugin.PermissionFilesWrite, toTarget.scopeFor(false), err)
 	}
-	if s.host.containsReserved(fromResolved) || s.host.containsReserved(toResolved) {
+	if s.host.containsReserved(fromTarget.path) || s.host.containsReserved(toTarget.path) {
 		return s.recordFailure(ServiceFiles, "rename",
-			domainplugin.PermissionFilesWrite, fileScope(fromPreopen, false),
+			domainplugin.PermissionFilesWrite, fromTarget.scopeFor(false),
 			workspaceDenied("path contains a host-reserved directory"))
 	}
-	scope := fromPreopen.writeScope
-	if err := s.check(ServiceFiles, "rename", domainplugin.PermissionFilesWrite, fromPreopen.writeScope); err != nil {
+	if _, err := s.requireScope(ServiceFiles, "rename",
+		domainplugin.PermissionFilesWrite, fromTarget.writeScope); err != nil {
 		return err
 	}
-	if !fromPreopen.writeScope.Equal(toPreopen.writeScope) {
-		if err := s.check(ServiceFiles, "rename", domainplugin.PermissionFilesWrite, toPreopen.writeScope); err != nil {
+	if !fromTarget.writeScope.Equal(toTarget.writeScope) {
+		if _, err := s.requireScope(ServiceFiles, "rename",
+			domainplugin.PermissionFilesWrite, toTarget.writeScope); err != nil {
 			return err
 		}
 	}
-	if err := os.Rename(fromResolved, toResolved); err != nil {
+	scope := fromTarget.writeScope
+	if err := os.Rename(fromTarget.path, toTarget.path); err != nil {
 		return s.recordFailure(ServiceFiles, "rename",
-			domainplugin.PermissionFilesWrite, scope, mapFileError(fromResolved, err))
+			domainplugin.PermissionFilesWrite, scope, mapFileError(fromTarget.path, err))
 	}
 	s.recordSuccess(ServiceFiles, "rename", domainplugin.PermissionFilesWrite, scope)
 	return nil
@@ -489,27 +713,28 @@ func (s *ServiceSession) FileRename(from, to string) error {
 // FileUnlink removes one file. It requires files.write and refuses
 // directories; removing a tree is not part of the file service.
 func (s *ServiceSession) FileUnlink(path string) error {
-	preopen, resolved, err := s.resolveFilePath(path, false, true)
+	target, err := s.resolveFileTarget(path, false, true)
 	if err != nil {
 		return s.recordFailure(ServiceFiles, "unlink",
-			domainplugin.PermissionFilesWrite, fileScope(preopen, false), err)
+			domainplugin.PermissionFilesWrite, target.scopeFor(false), err)
 	}
-	scope := preopen.writeScope
-	if err := s.check(ServiceFiles, "unlink", domainplugin.PermissionFilesWrite, scope); err != nil {
+	scope := target.writeScope
+	if _, err := s.requireScope(ServiceFiles, "unlink",
+		domainplugin.PermissionFilesWrite, scope); err != nil {
 		return err
 	}
-	info, err := os.Lstat(resolved)
+	info, err := os.Lstat(target.path)
 	if err != nil {
 		return s.recordFailure(ServiceFiles, "unlink",
-			domainplugin.PermissionFilesWrite, scope, mapFileError(resolved, err))
+			domainplugin.PermissionFilesWrite, scope, mapFileError(target.path, err))
 	}
 	if info.IsDir() {
 		return s.recordFailure(ServiceFiles, "unlink",
 			domainplugin.PermissionFilesWrite, scope, workspaceInvalid("unlink requires a file"))
 	}
-	if err := os.Remove(resolved); err != nil {
+	if err := os.Remove(target.path); err != nil {
 		return s.recordFailure(ServiceFiles, "unlink",
-			domainplugin.PermissionFilesWrite, scope, mapFileError(resolved, err))
+			domainplugin.PermissionFilesWrite, scope, mapFileError(target.path, err))
 	}
 	s.recordSuccess(ServiceFiles, "unlink", domainplugin.PermissionFilesWrite, scope)
 	return nil
@@ -550,13 +775,17 @@ func (s *ServiceSession) FileLock(handle Handle, exclusive bool) error {
 			lockPermission(exclusive), domainplugin.Scope{}, err)
 	}
 	permission := lockPermission(exclusive)
-	if err := s.check(ServiceFiles, "lock", permission, entry.scope); err != nil {
+	scope := entry.writeScope
+	if !exclusive {
+		scope = entry.readScope
+	}
+	if _, err := s.requireScope(ServiceFiles, "lock", permission, scope); err != nil {
 		return err
 	}
 	if err := s.host.fileLocks.lock(entry, exclusive); err != nil {
-		return s.recordFailure(ServiceFiles, "lock", permission, entry.scope, err)
+		return s.recordFailure(ServiceFiles, "lock", permission, scope, err)
 	}
-	s.recordSuccess(ServiceFiles, "lock", permission, entry.scope)
+	s.recordSuccess(ServiceFiles, "lock", permission, scope)
 	return nil
 }
 
@@ -623,15 +852,6 @@ func filePermission(read, write bool) domainplugin.Permission {
 	return ""
 }
 
-// fileScope returns the write scope when a write is requested, otherwise the
-// read scope. It is used for audit rows and error envelopes.
-func fileScope(preopen filePreopen, read bool) domainplugin.Scope {
-	if !read && !preopen.writeScope.IsZero() {
-		return preopen.writeScope
-	}
-	return preopen.readScope
-}
-
 func lockPermission(exclusive bool) domainplugin.Permission {
 	if exclusive {
 		return domainplugin.PermissionFilesWrite
@@ -640,74 +860,6 @@ func lockPermission(exclusive bool) domainplugin.Permission {
 }
 
 var fileGlobPattern = regexp.MustCompile(`[*?\[\]{}]`)
-
-// resolveFilePath validates syntax, selects a granted preopen, and returns the
-// canonical path. Path syntax errors are invalid; a path outside every
-// preopen, or a symlink that escapes one, is denied.
-func (s *ServiceSession) resolveFilePath(requested string, needRead, needWrite bool) (filePreopen, string, error) {
-	if strings.TrimSpace(requested) == "" {
-		return filePreopen{}, "", workspaceInvalid("path must not be empty")
-	}
-	if strings.ContainsRune(requested, 0) {
-		return filePreopen{}, "", workspaceInvalid("path contains a NUL byte")
-	}
-	if fileGlobPattern.MatchString(requested) {
-		return filePreopen{}, "", workspaceInvalid("path contains a glob")
-	}
-	for _, segment := range strings.Split(strings.ReplaceAll(requested, "\\", "/"), "/") {
-		if segment == ".." {
-			return filePreopen{}, "", workspaceInvalid("path may not contain %q", "..")
-		}
-	}
-	preopens := s.effectivePreopens()
-	candidates := make([]filePreopen, 0, len(preopens))
-	for _, preopen := range preopens {
-		if needRead && !preopen.Read {
-			continue
-		}
-		if needWrite && !preopen.Write {
-			continue
-		}
-		candidates = append(candidates, preopen)
-	}
-	if len(candidates) == 0 {
-		return filePreopen{}, "", workspaceDenied("no files preopen grants the requested access")
-	}
-	if filepath.IsAbs(requested) {
-		cleaned := filepath.Clean(requested)
-		for _, preopen := range candidates {
-			if !pathWithin(preopen.Path, cleaned) {
-				continue
-			}
-			resolved, err := resolveFileSymlinks(cleaned)
-			if err != nil {
-				return preopen, "", err
-			}
-			if !pathWithin(preopen.Path, resolved) {
-				return preopen, "", workspaceDenied("path escapes the granted preopen")
-			}
-			if s.host.reservedPath(resolved) {
-				return preopen, "", workspaceDenied("path is reserved by the host")
-			}
-			return preopen, resolved, nil
-		}
-		return filePreopen{}, "", workspaceDenied("path is outside every granted preopen")
-	}
-	for _, preopen := range candidates {
-		resolved, err := resolveFileSymlinks(filepath.Join(preopen.Path, requested))
-		if err != nil {
-			return preopen, "", err
-		}
-		if !pathWithin(preopen.Path, resolved) {
-			return preopen, "", workspaceDenied("path escapes the granted preopen")
-		}
-		if s.host.reservedPath(resolved) {
-			return preopen, "", workspaceDenied("path is reserved by the host")
-		}
-		return preopen, resolved, nil
-	}
-	return filePreopen{}, "", workspaceDenied("path is outside every granted preopen")
-}
 
 // resolveFileSymlinks canonicalizes the longest existing ancestor and appends
 // the missing components. A dangling symlink is refused: opening through it

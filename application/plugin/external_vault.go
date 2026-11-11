@@ -26,8 +26,38 @@ type secretLease struct {
 	connection Handle
 	bound      bool
 
+	// grantIDs names every grant that authorized this lease. It is guarded by
+	// the owning ServiceSession mutex, which serializes the per-grant
+	// revocation sweep with lease issue.
+	grantIDs []string
+
 	mu      sync.Mutex
 	cleared bool
+}
+
+// authorizedBy reports whether one grant authorized this lease. The caller
+// holds the owning ServiceSession mutex.
+func (l *secretLease) authorizedBy(grantID string) bool {
+	for _, id := range l.grantIDs {
+		if id == grantID {
+			return true
+		}
+	}
+	return false
+}
+
+// removeGrant forgets one authorizing grant and reports whether no grant
+// authorizes the lease anymore. The caller holds the owning ServiceSession
+// mutex.
+func (l *secretLease) removeGrant(grantID string) bool {
+	kept := l.grantIDs[:0]
+	for _, id := range l.grantIDs {
+		if id != grantID {
+			kept = append(kept, id)
+		}
+	}
+	l.grantIDs = kept
+	return len(l.grantIDs) == 0
 }
 
 // read returns a copy of the value. It reports false after the lease was
@@ -202,6 +232,11 @@ func (s *ServiceSession) VaultLeaseIssue(ctx context.Context, hostID, field stri
 	if err := s.check(ServiceVault, "lease_issue", domainplugin.PermissionVaultSecrets, scope); err != nil {
 		return VaultLease{}, err
 	}
+	grantIDs, err := s.requireCoveringGrantIDs(ServiceVault, "lease_issue",
+		domainplugin.PermissionVaultSecrets, scope)
+	if err != nil {
+		return VaultLease{}, err
+	}
 	if s.host.vault == nil {
 		return VaultLease{}, s.recordFailure(ServiceVault, "lease_issue",
 			domainplugin.PermissionVaultSecrets, scope, externalUnavailable("vault field source"))
@@ -273,6 +308,7 @@ func (s *ServiceSession) VaultLeaseIssue(ctx context.Context, hostID, field stri
 		expires:    now.Add(ttl),
 		connection: connection,
 		bound:      connection != 0,
+		grantIDs:   grantIDs,
 	}
 	handle, err := s.commitLease(epoch, lease, boundConn)
 	if err != nil {

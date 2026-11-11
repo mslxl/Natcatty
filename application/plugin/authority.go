@@ -4,8 +4,8 @@ import (
 	"errors"
 	"fmt"
 	"sort"
-	"strings"
 	"sync"
+	"time"
 
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 )
@@ -64,18 +64,54 @@ func (a *Authority) Authorize(caller Caller, permission domainplugin.Permission,
 // Granted reports whether one permission has any active grant. It is used by
 // enumeration methods such as sessions.list: the exact resource check still
 // gates every named resource, while the grant itself proves the plugin was
-// consented to the capability at all.
+// consented to the capability at all. Multi-resource callers use GrantsFor.
 func (a *Authority) Granted(subject AuthoritySubject, permission domainplugin.Permission) (domainplugin.PermissionGrant, bool) {
 	if a == nil {
 		return domainplugin.PermissionGrant{}, false
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	grant, ok := a.stateLocked(subject).grants[permission]
-	if !ok || grant.Pending {
+	grants := activeGrantsLocked(a.stateLocked(subject), permission)
+	if len(grants) == 0 {
 		return domainplugin.PermissionGrant{}, false
 	}
-	return grant, true
+	return grants[0], true
+}
+
+// GrantsFor returns every active grant for one permission in stable id order.
+func (a *Authority) GrantsFor(subject AuthoritySubject,
+	permission domainplugin.Permission) []domainplugin.PermissionGrant {
+	if a == nil {
+		return nil
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return activeGrantsLocked(a.stateLocked(subject), permission)
+}
+
+// GrantByID returns one grant by stable id. Callers that authorize a resource
+// must reject a pending grant.
+func (a *Authority) GrantByID(subject AuthoritySubject, id string) (domainplugin.PermissionGrant, bool) {
+	if a == nil || id == "" {
+		return domainplugin.PermissionGrant{}, false
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	grant, ok := a.stateLocked(subject).grants[id]
+	return grant, ok
+}
+
+// Match returns the first active grant whose scope covers the required
+// resource. It is the multi-grant Check: any covering grant authorizes the
+// resource, and the returned grant id identifies which one was used.
+func (a *Authority) Match(subject AuthoritySubject, permission domainplugin.Permission,
+	required domainplugin.Scope) (domainplugin.PermissionGrant, error) {
+	if a == nil {
+		return domainplugin.PermissionGrant{}, ErrPermissionNotGranted
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return matchLocked(a.stateLocked(subject), permission, required)
 }
 
 // AuthoritySubject identifies the authority domain of one Plugin Instance. It
@@ -101,35 +137,44 @@ func SubjectForRef(ref PluginRef) AuthoritySubject {
 }
 
 // CapabilityRevokedError reports a handle issued under an authority epoch
-// that a revocation superseded. Every issued handle fails immediately, even a
-// handle for a different permission of the same plugin.
+// that a revocation superseded, or a handle whose specific grant was removed.
 type CapabilityRevokedError struct {
 	Subject    AuthoritySubject
 	Permission domainplugin.Permission
+	GrantID    string
 }
 
 func (e *CapabilityRevokedError) Error() string {
 	if e.Permission == "" {
 		return fmt.Sprintf("plugin %s: capability was revoked", e.Subject)
 	}
+	if e.GrantID != "" {
+		return fmt.Sprintf("plugin %s: capability %s grant %s was revoked",
+			e.Subject, e.Permission, e.GrantID)
+	}
 	return fmt.Sprintf("plugin %s: capability %s was revoked", e.Subject, e.Permission)
 }
 
-// Authority is the host-side default-deny capability authority. Grants are
-// resolved into generation-tagged handles; revocation bumps the plugin's
-// epoch and invalidates every outstanding handle.
+// Authority is the host-side default-deny capability authority. Grants are a
+// list per permission with stable grant ids; a check succeeds when any active
+// grant covers the resource. Permission-wide revocation bumps the plugin's
+// epoch and invalidates every outstanding handle. Revoking one grant removes
+// only that grant and only the handles issued under it.
 type Authority struct {
 	mu     sync.Mutex
 	states map[AuthoritySubject]*authorityState
-	// onEpochChange runs after a grant replacement, revocation, or reset.
-	// The host-service layer uses it to destroy every stateful handle
-	// (subscriptions and their queued events) issued under the old epoch.
+	// onEpochChange runs after a grant replacement, permission-wide
+	// revocation, or reset. The host-service layer uses it to destroy every
+	// stateful handle issued under the old epoch.
 	onEpochChange func(AuthoritySubject)
+	// onGrantRevoked runs after RevokeGrant removes one grant. The host-service
+	// layer uses it to close live resources tagged with that grant id.
+	onGrantRevoked func(AuthoritySubject, domainplugin.PermissionGrant)
 }
 
 type authorityState struct {
 	epoch  uint64
-	grants map[domainplugin.Permission]domainplugin.PermissionGrant
+	grants map[string]domainplugin.PermissionGrant
 }
 
 // NewAuthority returns an empty default-deny authority.
@@ -138,7 +183,9 @@ func NewAuthority() *Authority {
 }
 
 // SetGrants replaces one plugin's grants and starts a fresh epoch. Every older
-// handle is invalidated.
+// handle is invalidated. Grants written by older builds are normalized in
+// place: exact permissions and scopes are preserved, while a stable id,
+// instance, persistence class, and origin are filled in.
 func (a *Authority) SetGrants(subject AuthoritySubject, grants []domainplugin.PermissionGrant) {
 	if a == nil {
 		return
@@ -146,9 +193,10 @@ func (a *Authority) SetGrants(subject AuthoritySubject, grants []domainplugin.Pe
 	a.mu.Lock()
 	state := a.stateLocked(subject)
 	state.epoch++
-	state.grants = make(map[domainplugin.Permission]domainplugin.PermissionGrant, len(grants))
+	state.grants = make(map[string]domainplugin.PermissionGrant, len(grants))
 	for _, grant := range grants {
-		state.grants[grant.Permission] = grant
+		normalized := normalizeGrant(subject, grant)
+		state.grants[normalized.ID] = normalized
 	}
 	a.mu.Unlock()
 	a.notifyEpochChange(subject)
@@ -166,6 +214,17 @@ func (a *Authority) SetEpochHook(fn func(AuthoritySubject)) {
 	a.mu.Unlock()
 }
 
+// SetGrantRevokedHook installs the observer invoked when one grant is removed
+// by RevokeGrant. Live resources tagged with the grant id are closed there.
+func (a *Authority) SetGrantRevokedHook(fn func(AuthoritySubject, domainplugin.PermissionGrant)) {
+	if a == nil {
+		return
+	}
+	a.mu.Lock()
+	a.onGrantRevoked = fn
+	a.mu.Unlock()
+}
+
 func (a *Authority) notifyEpochChange(subject AuthoritySubject) {
 	if a == nil {
 		return
@@ -178,20 +237,63 @@ func (a *Authority) notifyEpochChange(subject AuthoritySubject) {
 	}
 }
 
-// Grant adds or replaces one grant. It leaves the epoch and other grants
-// untouched.
-func (a *Authority) Grant(subject AuthoritySubject, grant domainplugin.PermissionGrant) {
+func (a *Authority) notifyGrantRevoked(subject AuthoritySubject, grant domainplugin.PermissionGrant) {
 	if a == nil {
 		return
 	}
 	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.stateLocked(subject).grants[grant.Permission] = grant
+	hook := a.onGrantRevoked
+	a.mu.Unlock()
+	if hook != nil {
+		hook(subject, grant)
+	}
 }
 
-// Revoke removes one permission grant and increments the plugin's epoch,
-// invalidating every issued handle for the plugin. It reports whether a grant
-// existed.
+// Grant adds one grant. An existing grant with the same stable id is replaced
+// (allow-always upgrades allow-once in place); every other grant for the
+// permission is left untouched. It leaves the epoch alone.
+func (a *Authority) Grant(subject AuthoritySubject, grant domainplugin.PermissionGrant) {
+	if a == nil {
+		return
+	}
+	grant = normalizeGrant(subject, grant)
+	a.mu.Lock()
+	a.stateLocked(subject).grants[grant.ID] = grant
+	a.mu.Unlock()
+}
+
+// AddGrant is Grant with the normalized grant returned so the caller can
+// persist the exact stored id.
+func (a *Authority) AddGrant(subject AuthoritySubject,
+	grant domainplugin.PermissionGrant) domainplugin.PermissionGrant {
+	if a == nil {
+		return grant
+	}
+	grant = normalizeGrant(subject, grant)
+	a.mu.Lock()
+	a.stateLocked(subject).grants[grant.ID] = grant
+	a.mu.Unlock()
+	return grant
+}
+
+// Touch records the last successful use of one grant. It never changes the
+// scope, persistence, or epoch.
+func (a *Authority) Touch(subject AuthoritySubject, grantID string, now time.Time) {
+	if a == nil || grantID == "" {
+		return
+	}
+	a.mu.Lock()
+	state := a.stateLocked(subject)
+	if grant, ok := state.grants[grantID]; ok {
+		grant.LastUsedAt = now.UTC()
+		state.grants[grantID] = grant
+	}
+	a.mu.Unlock()
+}
+
+// Revoke removes every grant for one permission and increments the plugin's
+// epoch, invalidating every issued handle for the plugin. It reports whether
+// any grant existed.
 func (a *Authority) Revoke(subject AuthoritySubject, permission domainplugin.Permission) bool {
 	if a == nil {
 		return false
@@ -199,11 +301,37 @@ func (a *Authority) Revoke(subject AuthoritySubject, permission domainplugin.Per
 	a.mu.Lock()
 	state := a.stateLocked(subject)
 	state.epoch++
-	_, existed := state.grants[permission]
-	delete(state.grants, permission)
+	existed := false
+	for id, grant := range state.grants {
+		if grant.Permission == permission {
+			delete(state.grants, id)
+			existed = true
+		}
+	}
 	a.mu.Unlock()
 	a.notifyEpochChange(subject)
 	return existed
+}
+
+// RevokeGrant removes exactly one grant by stable id. The epoch is left alone
+// so unrelated handles remain valid; handles issued under the removed grant
+// fail because their grant id is no longer present. The removed grant is
+// returned so the caller can audit and close matching live resources.
+func (a *Authority) RevokeGrant(subject AuthoritySubject, grantID string) (domainplugin.PermissionGrant, bool) {
+	if a == nil || grantID == "" {
+		return domainplugin.PermissionGrant{}, false
+	}
+	a.mu.Lock()
+	state := a.stateLocked(subject)
+	grant, ok := state.grants[grantID]
+	if ok {
+		delete(state.grants, grantID)
+	}
+	a.mu.Unlock()
+	if ok {
+		a.notifyGrantRevoked(subject, grant)
+	}
+	return grant, ok
 }
 
 // Epoch returns the current generation for a plugin. Tests and diagnostics use
@@ -217,9 +345,9 @@ func (a *Authority) Epoch(subject AuthoritySubject) uint64 {
 	return a.stateLocked(subject).epoch
 }
 
-// Grants returns a copy of one subject's active grants in permission order.
-// The diagnostics view uses it to render the grant table; it never issues a
-// capability handle.
+// Grants returns a copy of one subject's grants in permission then grant-id
+// order. The diagnostics view uses it to render the grant table; it never
+// issues a capability handle.
 func (a *Authority) Grants(subject AuthoritySubject) []domainplugin.PermissionGrant {
 	if a == nil {
 		return nil
@@ -235,7 +363,7 @@ func (a *Authority) Grants(subject AuthoritySubject) []domainplugin.PermissionGr
 		if out[i].Permission != out[j].Permission {
 			return out[i].Permission < out[j].Permission
 		}
-		return fmt.Sprintf("%+v", out[i].Scope) < fmt.Sprintf("%+v", out[j].Scope)
+		return out[i].StableID() < out[j].StableID()
 	})
 	return out
 }
@@ -248,13 +376,14 @@ func (a *Authority) Reset(subject AuthoritySubject) {
 	a.mu.Lock()
 	state := a.stateLocked(subject)
 	state.epoch++
-	state.grants = make(map[domainplugin.Permission]domainplugin.PermissionGrant)
+	state.grants = make(map[string]domainplugin.PermissionGrant)
 	a.mu.Unlock()
 	a.notifyEpochChange(subject)
 }
 
 // Check verifies a concrete resource check against the current grants without
-// issuing a handle.
+// issuing a handle. Any active grant whose descriptor covers the resource
+// authorizes it.
 func (a *Authority) Check(subject AuthoritySubject, permission domainplugin.Permission,
 	scope domainplugin.Scope) error {
 	if a == nil {
@@ -262,56 +391,28 @@ func (a *Authority) Check(subject AuthoritySubject, permission domainplugin.Perm
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	state := a.stateLocked(subject)
-	grant, ok := state.grants[permission]
-	if !ok {
-		return fmt.Errorf("%w: %s", ErrPermissionNotGranted, permission)
-	}
-	if grant.Pending {
-		return fmt.Errorf("%w: %s", ErrScopeRequired, permission)
-	}
-	if !grant.Scope.Equal(scope) {
-		return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
-	}
-	return nil
+	_, err := matchLocked(a.stateLocked(subject), permission, scope)
+	return err
 }
 
 // CheckNetwork verifies one concrete network endpoint against a network
 // grant. The grant may name several ports; the dialed port must be one of
-// them. Host, protocol, and TLS policy still match exactly, and no wildcard,
-// CIDR, or range is accepted.
+// them. Host, protocol, TLS policy, via-Host, and ALPN still match. No
+// wildcard, CIDR, or range is accepted.
 func (a *Authority) CheckNetwork(subject AuthoritySubject,
 	permission domainplugin.Permission, required domainplugin.Scope) error {
-	if a == nil {
-		return ErrPermissionNotGranted
-	}
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	state := a.stateLocked(subject)
-	grant, ok := state.grants[permission]
-	if !ok {
-		return fmt.Errorf("%w: %s", ErrPermissionNotGranted, permission)
-	}
-	if grant.Pending {
-		return fmt.Errorf("%w: %s", ErrScopeRequired, permission)
-	}
-	scope := grant.Scope
-	if scope.Kind != domainplugin.ScopeNetwork || required.Kind != domainplugin.ScopeNetwork {
-		return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
-	}
-	if scope.Host != required.Host || scope.Protocol != required.Protocol ||
-		scope.TLS != required.TLS || len(required.Ports) != 1 {
-		return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
-	}
-	if len(scope.Ports) == 0 {
-		return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
-	}
-	for _, port := range scope.Ports {
-		if port == required.Ports[0] {
-			return nil
+	if required.Kind != domainplugin.ScopeNetwork || len(required.Ports) != 1 {
+		if a == nil {
+			return ErrPermissionNotGranted
 		}
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		if len(activeGrantsLocked(a.stateLocked(subject), permission)) == 0 {
+			return fmt.Errorf("%w: %s", ErrPermissionNotGranted, permission)
+		}
+		return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
 	}
-	return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
+	return a.Check(subject, permission, required)
 }
 
 // CheckService verifies one services.scope. Unlike Scope.Equal, a services
@@ -319,7 +420,7 @@ func (a *Authority) CheckNetwork(subject AuthoritySubject,
 // namespace prefix, services.invoke requires the exact service and provider
 // identity, a grant's access class covers read when it is write, and a grant's
 // semver range must contain the requested version. A grant never matches a
-// different provider.
+// different provider, and any covering grant is enough.
 func (a *Authority) CheckService(subject AuthoritySubject, permission domainplugin.Permission,
 	required domainplugin.Scope, prefixAllowed bool) error {
 	if a == nil {
@@ -328,43 +429,24 @@ func (a *Authority) CheckService(subject AuthoritySubject, permission domainplug
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	state := a.stateLocked(subject)
-	grant, ok := state.grants[permission]
-	if !ok {
+	grants := grantsForLocked(state, permission)
+	if len(grants) == 0 {
 		return fmt.Errorf("%w: %s", ErrPermissionNotGranted, permission)
 	}
-	if grant.Pending {
+	pending := false
+	for _, grant := range grants {
+		if grant.Pending {
+			pending = true
+			continue
+		}
+		if serviceGrantCovers(grant.Scope, required, prefixAllowed) {
+			return nil
+		}
+	}
+	if pending && len(activeGrantsLocked(state, permission)) == 0 {
 		return fmt.Errorf("%w: %s", ErrScopeRequired, permission)
 	}
-	scope := grant.Scope
-	if scope.Kind != domainplugin.ScopeServices || required.Kind != domainplugin.ScopeServices {
-		return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
-	}
-	switch {
-	case prefixAllowed && scope.IsServicePrefix():
-		if !strings.HasPrefix(required.Service, scope.Service) {
-			return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
-		}
-	case scope.Service != required.Service:
-		return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
-	}
-	if required.Provider != "" {
-		if scope.Provider == "" || scope.Provider != required.Provider {
-			return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
-		}
-	}
-	if !serviceAccessCovers(scope.Access, required.Access) {
-		return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
-	}
-	if required.Version != "" && scope.Version != "" {
-		version, ok := domainplugin.ParseSemver(required.Version)
-		if !ok {
-			version, ok = domainplugin.ParseSemver(domainplugin.DefaultServiceProvisionVersion)
-		}
-		if !ok || !domainplugin.RangeContains(scope.Version, version) {
-			return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
-		}
-	}
-	return nil
+	return fmt.Errorf("%w: %s", ErrScopeDenied, permission)
 }
 
 // HasServiceGrant reports whether a services grant covers the required scope.
@@ -372,6 +454,19 @@ func (a *Authority) HasServiceGrant(subject AuthoritySubject,
 	permission domainplugin.Permission, required domainplugin.Scope,
 	prefixAllowed bool) bool {
 	return a.CheckService(subject, permission, required, prefixAllowed) == nil
+}
+
+// serviceGrantCovers is the semantic services match with the optional
+// namespace-prefix rule for services.provide.
+func serviceGrantCovers(scope, required domainplugin.Scope, prefixAllowed bool) bool {
+	if scope.Kind != domainplugin.ScopeServices || required.Kind != domainplugin.ScopeServices {
+		return false
+	}
+	copy := scope
+	if !prefixAllowed && copy.IsServicePrefix() {
+		return false
+	}
+	return copy.Covers(required)
 }
 
 // serviceAccessCovers reports whether a granted access class covers a
@@ -384,36 +479,45 @@ func serviceAccessCovers(granted, required string) bool {
 	return granted == domainplugin.ServiceAccessWrite && required == domainplugin.ServiceAccessRead
 }
 
-// CapabilityHandle is one issued capability. Check fails after any revocation of the
-// plugin's authority, including a revocation for another permission.
+// CapabilityHandle is one issued capability. Check fails after a
+// permission-wide revocation of the plugin's authority, including one for
+// another permission, and after the specific grant it was issued under is
+// removed.
 type CapabilityHandle struct {
 	authority  *Authority
 	subject    AuthoritySubject
 	permission domainplugin.Permission
 	scope      domainplugin.Scope
+	grantID    string
 	epoch      uint64
 }
 
 // Issue returns a generation-tagged handle for a granted permission and
-// scope. It fails when the grant is absent, pending, or scope-mismatched.
+// resource. It fails when no active grant covers the resource.
 func (a *Authority) Issue(subject AuthoritySubject, permission domainplugin.Permission,
 	scope domainplugin.Scope) (*CapabilityHandle, error) {
-	if err := a.Check(subject, permission, scope); err != nil {
-		return nil, err
+	if a == nil {
+		return nil, ErrPermissionNotGranted
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	state := a.stateLocked(subject)
+	grant, err := matchLocked(state, permission, scope)
+	if err != nil {
+		return nil, err
+	}
 	return &CapabilityHandle{
 		authority:  a,
 		subject:    subject,
 		permission: permission,
 		scope:      scope,
+		grantID:    grant.StableID(),
 		epoch:      state.epoch,
 	}, nil
 }
 
-// Check verifies that the handle's epoch is still current.
+// Check verifies that the handle's epoch is still current and that the exact
+// grant it was issued under still covers the resource.
 func (h *CapabilityHandle) Check() error {
 	if h == nil || h.authority == nil {
 		return ErrPermissionNotGranted
@@ -422,11 +526,11 @@ func (h *CapabilityHandle) Check() error {
 	defer h.authority.mu.Unlock()
 	state := h.authority.stateLocked(h.subject)
 	if state.epoch != h.epoch {
-		return &CapabilityRevokedError{Subject: h.subject, Permission: h.permission}
+		return &CapabilityRevokedError{Subject: h.subject, Permission: h.permission, GrantID: h.grantID}
 	}
-	grant, ok := state.grants[h.permission]
-	if !ok || grant.Pending || !grant.Scope.Equal(h.scope) {
-		return &CapabilityRevokedError{Subject: h.subject, Permission: h.permission}
+	grant, ok := state.grants[h.grantID]
+	if !ok || grant.Pending || grant.Permission != h.permission || !grant.Scope.Covers(h.scope) {
+		return &CapabilityRevokedError{Subject: h.subject, Permission: h.permission, GrantID: h.grantID}
 	}
 	return nil
 }
@@ -447,11 +551,73 @@ func (h *CapabilityHandle) Scope() domainplugin.Scope {
 	return h.scope
 }
 
+// GrantID returns the stable id of the grant the handle was issued under.
+func (h *CapabilityHandle) GrantID() string {
+	if h == nil {
+		return ""
+	}
+	return h.grantID
+}
+
 func (a *Authority) stateLocked(subject AuthoritySubject) *authorityState {
 	state, ok := a.states[subject]
 	if !ok {
-		state = &authorityState{grants: make(map[domainplugin.Permission]domainplugin.PermissionGrant)}
+		state = &authorityState{grants: make(map[string]domainplugin.PermissionGrant)}
 		a.states[subject] = state
 	}
 	return state
+}
+
+func normalizeGrant(subject AuthoritySubject, grant domainplugin.PermissionGrant) domainplugin.PermissionGrant {
+	if grant.Instance == "" {
+		grant.Instance = string(subject)
+	}
+	return grant.Normalize()
+}
+
+// grantsForLocked returns every grant for permission in stable id order,
+// including pending grants.
+func grantsForLocked(state *authorityState, permission domainplugin.Permission) []domainplugin.PermissionGrant {
+	out := make([]domainplugin.PermissionGrant, 0, len(state.grants))
+	for _, grant := range state.grants {
+		if grant.Permission == permission {
+			out = append(out, grant)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StableID() < out[j].StableID() })
+	return out
+}
+
+func activeGrantsLocked(state *authorityState,
+	permission domainplugin.Permission) []domainplugin.PermissionGrant {
+	grants := grantsForLocked(state, permission)
+	out := grants[:0]
+	for _, grant := range grants {
+		if !grant.Pending {
+			out = append(out, grant)
+		}
+	}
+	return out
+}
+
+func matchLocked(state *authorityState, permission domainplugin.Permission,
+	required domainplugin.Scope) (domainplugin.PermissionGrant, error) {
+	grants := grantsForLocked(state, permission)
+	if len(grants) == 0 {
+		return domainplugin.PermissionGrant{}, fmt.Errorf("%w: %s", ErrPermissionNotGranted, permission)
+	}
+	pending := false
+	for _, grant := range grants {
+		if grant.Pending {
+			pending = true
+			continue
+		}
+		if grant.Scope.Covers(required) {
+			return grant, nil
+		}
+	}
+	if pending && len(activeGrantsLocked(state, permission)) == 0 {
+		return domainplugin.PermissionGrant{}, fmt.Errorf("%w: %s", ErrScopeRequired, permission)
+	}
+	return domainplugin.PermissionGrant{}, fmt.Errorf("%w: %s", ErrScopeDenied, permission)
 }

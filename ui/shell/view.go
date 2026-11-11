@@ -158,6 +158,12 @@ func shellLayout(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme,
 	if dialogs := s.ScriptDialog(); dialogs != nil {
 		sessionui.ScriptDialogView(dialogs)(c)
 	}
+	if prompt := s.GrantPrompt(); prompt != nil {
+		sessionui.GrantConsentView(prompt)(c)
+	}
+	if picker := s.GrantPicker(); picker != nil {
+		sessionui.GrantPickerView(picker)(c)
+	}
 	if serial := s.SerialView(); serial != nil {
 		serial(c)
 	}

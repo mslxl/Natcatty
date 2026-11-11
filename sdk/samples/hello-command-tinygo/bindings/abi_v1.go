@@ -9,7 +9,7 @@ package natcatty
 
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.16.0"
+	IDLVersion = "1.17.0"
 	// ABIVersion is the wire ABI major these bindings speak.
 	ABIVersion int32 = 1
 	// HostModuleName is the imported v1 host module.
@@ -660,146 +660,153 @@ func (h WebviewHandle) Generation() uint32 { return uint32(h >> 32) }
 
 // Host service names, import modules, and stable method ids.
 const (
-	ServiceStorage                           = "storage"
-	ServiceStorageModule                     = "natcatty:svc/storage_v1"
-	ServiceStorageMethodGet           uint32 = 1
-	ServiceStorageMethodSet           uint32 = 2
-	ServiceStorageMethodDelete        uint32 = 3
-	ServiceStorageMethodList          uint32 = 4
-	ServiceClipboard                         = "clipboard"
-	ServiceClipboardModule                   = "natcatty:svc/clipboard_v1"
-	ServiceClipboardMethodRead        uint32 = 1
-	ServiceClipboardMethodWrite       uint32 = 2
-	ServiceNotifications                     = "notifications"
-	ServiceNotificationsModule               = "natcatty:svc/notifications_v1"
-	ServiceNotificationsMethodPost    uint32 = 1
-	ServiceNotificationsMethodDismiss uint32 = 2
-	ServiceEvents                            = "events"
-	ServiceEventsModule                      = "natcatty:svc/events_v1"
-	ServiceEventsMethodSubscribe      uint32 = 1
-	ServiceEventsMethodPoll           uint32 = 2
-	ServiceEventsMethodUnsubscribe    uint32 = 3
-	ServiceSettings                          = "settings"
-	ServiceSettingsModule                    = "natcatty:svc/settings_v1"
-	ServiceSettingsMethodRead         uint32 = 1
-	ServiceSystempanel                       = "systempanel"
-	ServiceSystempanelModule                 = "natcatty:svc/systempanel_v1"
-	ServiceSystempanelMethodSnapshot  uint32 = 1
-	ServiceSystempanelMethodUpdate    uint32 = 2
-	ServiceI18n                              = "i18n"
-	ServiceI18nModule                        = "natcatty:svc/i18n_v1"
-	ServiceI18nMethodLocale           uint32 = 1
-	ServiceI18nMethodDirection        uint32 = 2
-	ServiceI18nMethodTranslate        uint32 = 3
-	ServiceI18nMethodCatalog          uint32 = 4
-	ServiceI18nMethodNumber           uint32 = 5
-	ServiceI18nMethodDate             uint32 = 6
-	ServiceI18nMethodRelativeTime     uint32 = 7
-	ServiceI18nMethodPlural           uint32 = 8
-	ServiceUi                                = "ui"
-	ServiceUiModule                          = "natcatty:svc/ui_v1"
-	ServiceUiMethodOpenView           uint32 = 1
-	ServiceUiMethodClose              uint32 = 2
-	ServiceUiMethodFocus              uint32 = 3
-	ServiceUiMethodRestore            uint32 = 4
-	ServiceUiMethodDialog             uint32 = 5
-	ServiceUiMethodTheme              uint32 = 6
-	ServiceUiMethodLocale             uint32 = 7
-	ServiceUiMethodApply              uint32 = 8
-	ServiceUiMethodListen             uint32 = 9
-	ServiceUiMethodUnlisten           uint32 = 10
-	ServiceUiMethodPoll               uint32 = 11
-	ServiceUiMethodWebviewRespond     uint32 = 12
-	ServiceFiles                             = "files"
-	ServiceFilesModule                       = "natcatty:svc/files_v1"
-	ServiceFilesMethodOpen            uint32 = 1
-	ServiceFilesMethodRead            uint32 = 2
-	ServiceFilesMethodWrite           uint32 = 3
-	ServiceFilesMethodTruncate        uint32 = 4
-	ServiceFilesMethodSync            uint32 = 5
-	ServiceFilesMethodStat            uint32 = 6
-	ServiceFilesMethodRename          uint32 = 7
-	ServiceFilesMethodUnlink          uint32 = 8
-	ServiceFilesMethodClose           uint32 = 9
-	ServiceFilesMethodLock            uint32 = 10
-	ServiceFilesMethodUnlock          uint32 = 11
-	ServiceFilesMethodPreopens        uint32 = 12
-	ServiceFilesMethodList            uint32 = 13
-	ServiceFilesMethodRemoteList      uint32 = 14
-	ServiceFilesMethodRemoteStat      uint32 = 15
-	ServiceFilesMethodRemoteRead      uint32 = 16
-	ServiceFilesMethodRemoteWrite     uint32 = 17
-	ServiceFilesMethodRemoteRename    uint32 = 18
-	ServiceFilesMethodRemoteDelete    uint32 = 19
-	ServiceFilesMethodRemoteMkdir     uint32 = 20
-	ServiceHosts                             = "hosts"
-	ServiceHostsModule                       = "natcatty:svc/hosts_v1"
-	ServiceHostsMethodList            uint32 = 1
-	ServiceHostsMethodGet             uint32 = 2
-	ServiceHostsMethodCreate          uint32 = 3
-	ServiceHostsMethodUpdate          uint32 = 4
-	ServiceHostsMethodImport          uint32 = 5
-	ServiceHostsMethodTest            uint32 = 6
-	ServiceSessions                          = "sessions"
-	ServiceSessionsModule                    = "natcatty:svc/sessions_v1"
-	ServiceSessionsMethodList         uint32 = 1
-	ServiceSessionsMethodGet          uint32 = 2
-	ServiceSessionsMethodConnect      uint32 = 3
-	ServiceSessionsMethodReconnect    uint32 = 4
-	ServiceSessionsMethodDisconnect   uint32 = 5
-	ServiceTerminal                          = "terminal"
-	ServiceTerminalModule                    = "natcatty:svc/terminal_v1"
-	ServiceTerminalMethodObserve      uint32 = 1
-	ServiceTerminalMethodRead         uint32 = 2
-	ServiceTerminalMethodClose        uint32 = 3
-	ServiceTerminalMethodWrite        uint32 = 4
-	ServiceTerminalMethodInfo         uint32 = 5
-	ServiceServices                          = "services"
-	ServiceServicesModule                    = "natcatty:svc/services_v1"
-	ServiceServicesMethodInvoke       uint32 = 1
-	ServiceServicesMethodStreamOpen   uint32 = 2
-	ServiceServicesMethodStreamRead   uint32 = 3
-	ServiceServicesMethodStreamWrite  uint32 = 4
-	ServiceServicesMethodStreamClose  uint32 = 5
-	ServiceServicesMethodSubscribe    uint32 = 6
-	ServiceServicesMethodPoll         uint32 = 7
-	ServiceServicesMethodUnsubscribe  uint32 = 8
-	ServiceServicesMethodRegister     uint32 = 9
-	ServiceServicesMethodUnregister   uint32 = 10
-	ServiceServicesMethodProviders    uint32 = 11
-	ServiceServicesMethodStatus       uint32 = 12
-	ServiceServicesMethodEmit         uint32 = 13
-	ServiceNetwork                           = "network"
-	ServiceNetworkModule                     = "natcatty:svc/network_v1"
-	ServiceNetworkMethodDial          uint32 = 1
-	ServiceNetworkMethodRead          uint32 = 2
-	ServiceNetworkMethodWrite         uint32 = 3
-	ServiceNetworkMethodShutdown      uint32 = 4
-	ServiceNetworkMethodClose         uint32 = 5
-	ServiceNetworkMethodTlsUpgrade    uint32 = 6
-	ServiceAuth                              = "auth"
-	ServiceAuthModule                        = "natcatty:svc/auth_v1"
-	ServiceAuthMethodBegin            uint32 = 1
-	ServiceAuthMethodRespond          uint32 = 2
-	ServiceAuthMethodCancel           uint32 = 3
-	ServiceTrust                             = "trust"
-	ServiceTrustModule                       = "natcatty:svc/trust_v1"
-	ServiceTrustMethodVerify          uint32 = 1
-	ServiceVault                             = "vault"
-	ServiceVaultModule                       = "natcatty:svc/vault_v1"
-	ServiceVaultMethodMetadata        uint32 = 1
-	ServiceVaultMethodFields          uint32 = 2
-	ServiceVaultMethodLeaseIssue      uint32 = 3
-	ServiceVaultMethodLeaseRead       uint32 = 4
-	ServiceVaultMethodLeaseRelease    uint32 = 5
-	ServiceDataProfiles                      = "data_profiles"
-	ServiceDataProfilesModule                = "natcatty:svc/data_profiles_v1"
-	ServiceDataProfilesMethodList     uint32 = 1
-	ServiceDataProfilesMethodGet      uint32 = 2
-	ServiceDataProfilesMethodCreate   uint32 = 3
-	ServiceDataProfilesMethodUpdate   uint32 = 4
-	ServiceDataProfilesMethodDelete   uint32 = 5
-	ServiceDataProfilesMethodResolve  uint32 = 6
+	ServiceStorage                            = "storage"
+	ServiceStorageModule                      = "natcatty:svc/storage_v1"
+	ServiceStorageMethodGet            uint32 = 1
+	ServiceStorageMethodSet            uint32 = 2
+	ServiceStorageMethodDelete         uint32 = 3
+	ServiceStorageMethodList           uint32 = 4
+	ServiceClipboard                          = "clipboard"
+	ServiceClipboardModule                    = "natcatty:svc/clipboard_v1"
+	ServiceClipboardMethodRead         uint32 = 1
+	ServiceClipboardMethodWrite        uint32 = 2
+	ServiceNotifications                      = "notifications"
+	ServiceNotificationsModule                = "natcatty:svc/notifications_v1"
+	ServiceNotificationsMethodPost     uint32 = 1
+	ServiceNotificationsMethodDismiss  uint32 = 2
+	ServiceEvents                             = "events"
+	ServiceEventsModule                       = "natcatty:svc/events_v1"
+	ServiceEventsMethodSubscribe       uint32 = 1
+	ServiceEventsMethodPoll            uint32 = 2
+	ServiceEventsMethodUnsubscribe     uint32 = 3
+	ServiceSettings                           = "settings"
+	ServiceSettingsModule                     = "natcatty:svc/settings_v1"
+	ServiceSettingsMethodRead          uint32 = 1
+	ServiceSystempanel                        = "systempanel"
+	ServiceSystempanelModule                  = "natcatty:svc/systempanel_v1"
+	ServiceSystempanelMethodSnapshot   uint32 = 1
+	ServiceSystempanelMethodUpdate     uint32 = 2
+	ServiceI18n                               = "i18n"
+	ServiceI18nModule                         = "natcatty:svc/i18n_v1"
+	ServiceI18nMethodLocale            uint32 = 1
+	ServiceI18nMethodDirection         uint32 = 2
+	ServiceI18nMethodTranslate         uint32 = 3
+	ServiceI18nMethodCatalog           uint32 = 4
+	ServiceI18nMethodNumber            uint32 = 5
+	ServiceI18nMethodDate              uint32 = 6
+	ServiceI18nMethodRelativeTime      uint32 = 7
+	ServiceI18nMethodPlural            uint32 = 8
+	ServiceUi                                 = "ui"
+	ServiceUiModule                           = "natcatty:svc/ui_v1"
+	ServiceUiMethodOpenView            uint32 = 1
+	ServiceUiMethodClose               uint32 = 2
+	ServiceUiMethodFocus               uint32 = 3
+	ServiceUiMethodRestore             uint32 = 4
+	ServiceUiMethodDialog              uint32 = 5
+	ServiceUiMethodTheme               uint32 = 6
+	ServiceUiMethodLocale              uint32 = 7
+	ServiceUiMethodApply               uint32 = 8
+	ServiceUiMethodListen              uint32 = 9
+	ServiceUiMethodUnlisten            uint32 = 10
+	ServiceUiMethodPoll                uint32 = 11
+	ServiceUiMethodWebviewRespond      uint32 = 12
+	ServiceFiles                              = "files"
+	ServiceFilesModule                        = "natcatty:svc/files_v1"
+	ServiceFilesMethodOpen             uint32 = 1
+	ServiceFilesMethodRead             uint32 = 2
+	ServiceFilesMethodWrite            uint32 = 3
+	ServiceFilesMethodTruncate         uint32 = 4
+	ServiceFilesMethodSync             uint32 = 5
+	ServiceFilesMethodStat             uint32 = 6
+	ServiceFilesMethodRename           uint32 = 7
+	ServiceFilesMethodUnlink           uint32 = 8
+	ServiceFilesMethodClose            uint32 = 9
+	ServiceFilesMethodLock             uint32 = 10
+	ServiceFilesMethodUnlock           uint32 = 11
+	ServiceFilesMethodPreopens         uint32 = 12
+	ServiceFilesMethodList             uint32 = 13
+	ServiceFilesMethodRemoteList       uint32 = 14
+	ServiceFilesMethodRemoteStat       uint32 = 15
+	ServiceFilesMethodRemoteRead       uint32 = 16
+	ServiceFilesMethodRemoteWrite      uint32 = 17
+	ServiceFilesMethodRemoteRename     uint32 = 18
+	ServiceFilesMethodRemoteDelete     uint32 = 19
+	ServiceFilesMethodRemoteMkdir      uint32 = 20
+	ServiceFilesMethodPick             uint32 = 21
+	ServiceFilesMethodRemotePick       uint32 = 22
+	ServiceHosts                              = "hosts"
+	ServiceHostsModule                        = "natcatty:svc/hosts_v1"
+	ServiceHostsMethodList             uint32 = 1
+	ServiceHostsMethodGet              uint32 = 2
+	ServiceHostsMethodCreate           uint32 = 3
+	ServiceHostsMethodUpdate           uint32 = 4
+	ServiceHostsMethodImport           uint32 = 5
+	ServiceHostsMethodTest             uint32 = 6
+	ServiceHostsMethodPick             uint32 = 7
+	ServiceHostsProcess                       = "hosts_process"
+	ServiceHostsProcessModule                 = "natcatty:svc/hosts_process_v1"
+	ServiceHostsProcessMethodAuthorize uint32 = 1
+	ServiceSessions                           = "sessions"
+	ServiceSessionsModule                     = "natcatty:svc/sessions_v1"
+	ServiceSessionsMethodList          uint32 = 1
+	ServiceSessionsMethodGet           uint32 = 2
+	ServiceSessionsMethodConnect       uint32 = 3
+	ServiceSessionsMethodReconnect     uint32 = 4
+	ServiceSessionsMethodDisconnect    uint32 = 5
+	ServiceTerminal                           = "terminal"
+	ServiceTerminalModule                     = "natcatty:svc/terminal_v1"
+	ServiceTerminalMethodObserve       uint32 = 1
+	ServiceTerminalMethodRead          uint32 = 2
+	ServiceTerminalMethodClose         uint32 = 3
+	ServiceTerminalMethodWrite         uint32 = 4
+	ServiceTerminalMethodInfo          uint32 = 5
+	ServiceServices                           = "services"
+	ServiceServicesModule                     = "natcatty:svc/services_v1"
+	ServiceServicesMethodInvoke        uint32 = 1
+	ServiceServicesMethodStreamOpen    uint32 = 2
+	ServiceServicesMethodStreamRead    uint32 = 3
+	ServiceServicesMethodStreamWrite   uint32 = 4
+	ServiceServicesMethodStreamClose   uint32 = 5
+	ServiceServicesMethodSubscribe     uint32 = 6
+	ServiceServicesMethodPoll          uint32 = 7
+	ServiceServicesMethodUnsubscribe   uint32 = 8
+	ServiceServicesMethodRegister      uint32 = 9
+	ServiceServicesMethodUnregister    uint32 = 10
+	ServiceServicesMethodProviders     uint32 = 11
+	ServiceServicesMethodStatus        uint32 = 12
+	ServiceServicesMethodEmit          uint32 = 13
+	ServiceNetwork                            = "network"
+	ServiceNetworkModule                      = "natcatty:svc/network_v1"
+	ServiceNetworkMethodDial           uint32 = 1
+	ServiceNetworkMethodRead           uint32 = 2
+	ServiceNetworkMethodWrite          uint32 = 3
+	ServiceNetworkMethodShutdown       uint32 = 4
+	ServiceNetworkMethodClose          uint32 = 5
+	ServiceNetworkMethodTlsUpgrade     uint32 = 6
+	ServiceNetworkMethodAuthorize      uint32 = 7
+	ServiceAuth                               = "auth"
+	ServiceAuthModule                         = "natcatty:svc/auth_v1"
+	ServiceAuthMethodBegin             uint32 = 1
+	ServiceAuthMethodRespond           uint32 = 2
+	ServiceAuthMethodCancel            uint32 = 3
+	ServiceTrust                              = "trust"
+	ServiceTrustModule                        = "natcatty:svc/trust_v1"
+	ServiceTrustMethodVerify           uint32 = 1
+	ServiceVault                              = "vault"
+	ServiceVaultModule                        = "natcatty:svc/vault_v1"
+	ServiceVaultMethodMetadata         uint32 = 1
+	ServiceVaultMethodFields           uint32 = 2
+	ServiceVaultMethodLeaseIssue       uint32 = 3
+	ServiceVaultMethodLeaseRead        uint32 = 4
+	ServiceVaultMethodLeaseRelease     uint32 = 5
+	ServiceDataProfiles                       = "data_profiles"
+	ServiceDataProfilesModule                 = "natcatty:svc/data_profiles_v1"
+	ServiceDataProfilesMethodList      uint32 = 1
+	ServiceDataProfilesMethodGet       uint32 = 2
+	ServiceDataProfilesMethodCreate    uint32 = 3
+	ServiceDataProfilesMethodUpdate    uint32 = 4
+	ServiceDataProfilesMethodDelete    uint32 = 5
+	ServiceDataProfilesMethodResolve   uint32 = 6
 )
 
 // ServiceReply is one host-service call result. Payload points into the
@@ -1092,6 +1099,16 @@ func FilesRemoteMkdir(request, response []byte) int32 {
 	return FilesCall(ServiceFilesMethodRemoteMkdir, request, response)
 }
 
+// FilesPick calls files.pick with the generated method id.
+func FilesPick(request, response []byte) int32 {
+	return FilesCall(ServiceFilesMethodPick, request, response)
+}
+
+// FilesRemotePick calls files.remote_pick with the generated method id.
+func FilesRemotePick(request, response []byte) int32 {
+	return FilesCall(ServiceFilesMethodRemotePick, request, response)
+}
+
 // HostsList calls hosts.list with the generated method id.
 func HostsList(request, response []byte) int32 {
 	return HostsCall(ServiceHostsMethodList, request, response)
@@ -1120,6 +1137,16 @@ func HostsImport(request, response []byte) int32 {
 // HostsTest calls hosts.test with the generated method id.
 func HostsTest(request, response []byte) int32 {
 	return HostsCall(ServiceHostsMethodTest, request, response)
+}
+
+// HostsPick calls hosts.pick with the generated method id.
+func HostsPick(request, response []byte) int32 {
+	return HostsCall(ServiceHostsMethodPick, request, response)
+}
+
+// HostsProcessAuthorize calls hosts_process.authorize with the generated method id.
+func HostsProcessAuthorize(request, response []byte) int32 {
+	return HostsProcessCall(ServiceHostsProcessMethodAuthorize, request, response)
 }
 
 // SessionsList calls sessions.list with the generated method id.
@@ -1265,6 +1292,11 @@ func NetworkClose(request, response []byte) int32 {
 // NetworkTlsUpgrade calls network.tls_upgrade with the generated method id.
 func NetworkTlsUpgrade(request, response []byte) int32 {
 	return NetworkCall(ServiceNetworkMethodTlsUpgrade, request, response)
+}
+
+// NetworkAuthorize calls network.authorize with the generated method id.
+func NetworkAuthorize(request, response []byte) int32 {
+	return NetworkCall(ServiceNetworkMethodAuthorize, request, response)
 }
 
 // AuthBegin calls auth.begin with the generated method id.

@@ -12,26 +12,30 @@ import (
 // sessions.connect, and the Sessions its connection provider created. A
 // provider-created Session needs no per-session grant.
 func (s *ServiceSession) SessionsList() ([]SessionSummary, error) {
-	grant, err := s.requireGrant(ServiceSessions, "list", domainplugin.PermissionSessionsRead)
-	if err != nil {
+	if _, err := s.requireGrant(ServiceSessions, "list",
+		domainplugin.PermissionSessionsRead); err != nil {
 		return nil, err
 	}
+	// Every active sessions.read grant contributes its Session. The list has no
+	// single exact resource, so it records a scope-less success after filtering.
+	grants := s.host.authority.GrantsFor(s.subject, domainplugin.PermissionSessionsRead)
 	if s.host.sessionCatalog == nil {
 		return nil, s.recordFailure(ServiceSessions, "list", domainplugin.PermissionSessionsRead,
-			grant.Scope, unavailableSessionCatalog())
+			domainplugin.Scope{}, unavailableSessionCatalog())
 	}
 	sessions, err := s.host.sessionCatalog.List(context.Background())
 	if err != nil {
 		return nil, s.recordFailure(ServiceSessions, "list", domainplugin.PermissionSessionsRead,
-			grant.Scope, err)
+			domainplugin.Scope{}, err)
 	}
 	out := make([]SessionSummary, 0, len(sessions))
 	for _, session := range sessions {
-		if s.sessionAccessible(session, grant) {
+		if s.sessionAccessible(session, grants) {
 			out = append(out, session)
 		}
 	}
-	s.recordSuccess(ServiceSessions, "list", domainplugin.PermissionSessionsRead, grant.Scope)
+	s.recordSuccess(ServiceSessions, "list", domainplugin.PermissionSessionsRead,
+		domainplugin.Scope{})
 	return out, nil
 }
 
@@ -192,8 +196,8 @@ func (s *ServiceSession) authorizeConnectHost(hostID string, controlGrant domain
 		return s.recordFailure(ServiceSessions, "connect", domainplugin.PermissionSessionsControl,
 			hostScope(hostID), workspaceNotFound("host does not exist"))
 	}
-	readGrant, granted := s.host.authority.Granted(s.subject, domainplugin.PermissionHostsRead)
-	if !granted || !s.hostVisible(host, readGrant) {
+	readGrants := s.host.authority.GrantsFor(s.subject, domainplugin.PermissionHostsRead)
+	if len(readGrants) == 0 || !s.hostVisible(host, readGrants) {
 		cause := workspaceDenied("host is outside the granted Host scope")
 		return s.recordFailure(ServiceSessions, "connect", domainplugin.PermissionHostsRead,
 			hostScope(hostID), cause)
@@ -224,16 +228,24 @@ func (s *ServiceSession) checkSession(service, method string,
 	return scope, nil
 }
 
-// sessionAccessible is the list filter. It never returns a Session outside the
-// exact scope, provider-created by this plugin, or created by this fiber.
-func (s *ServiceSession) sessionAccessible(session SessionSummary, grant domainplugin.PermissionGrant) bool {
+// sessionAccessible is the list filter. It never returns a Session outside
+// every active exact scope, provider-created by this plugin, or created by this
+// fiber.
+func (s *ServiceSession) sessionAccessible(session SessionSummary,
+	grants []domainplugin.PermissionGrant) bool {
 	if session.ProviderCreatedBy != "" && session.ProviderCreatedBy == s.ref.ID {
 		return true
 	}
 	if s.fiberCreatedSession(session.ID) {
 		return true
 	}
-	return grant.Scope.Kind == domainplugin.ScopeSession && grant.Scope.Session == session.ID
+	for _, grant := range grants {
+		if !grant.Pending && grant.Scope.Kind == domainplugin.ScopeSession &&
+			grant.Scope.Session == session.ID {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *ServiceSession) fiberCreatedSession(id string) bool {

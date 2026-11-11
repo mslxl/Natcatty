@@ -33817,3 +33817,213 @@ func SettingsPluginsSourceAppDirectory() string {
 func (msgs Messages) SettingsPluginsSourceAppDirectory() string {
 	return Catalog.Format(msgs.locale, "settingsPluginsSourceAppDirectory", nil)
 }
+
+// GrantConsentAllowAlways says "Allow always"
+// in the language the app shows.
+func GrantConsentAllowAlways() string { return In(i18n.Locale()).GrantConsentAllowAlways() }
+
+// GrantConsentAllowAlways says "Allow always"
+// in the language of msgs.
+func (msgs Messages) GrantConsentAllowAlways() string {
+	return Catalog.Format(msgs.locale, "grantConsentAllowAlways", nil)
+}
+
+// GrantConsentAllowOnce says "Allow once"
+// in the language the app shows.
+func GrantConsentAllowOnce() string { return In(i18n.Locale()).GrantConsentAllowOnce() }
+
+// GrantConsentAllowOnce says "Allow once"
+// in the language of msgs.
+func (msgs Messages) GrantConsentAllowOnce() string {
+	return Catalog.Format(msgs.locale, "grantConsentAllowOnce", nil)
+}
+
+// GrantConsentBody says "Review the exact resource, the risk, and how long the grant lasts."
+// in the language the app shows.
+func GrantConsentBody() string { return In(i18n.Locale()).GrantConsentBody() }
+
+// GrantConsentBody says "Review the exact resource, the risk, and how long the grant lasts."
+// in the language of msgs.
+func (msgs Messages) GrantConsentBody() string {
+	return Catalog.Format(msgs.locale, "grantConsentBody", nil)
+}
+
+// GrantConsentDeny says "Deny"
+// in the language the app shows.
+func GrantConsentDeny() string { return In(i18n.Locale()).GrantConsentDeny() }
+
+// GrantConsentDeny says "Deny"
+// in the language of msgs.
+func (msgs Messages) GrantConsentDeny() string {
+	return Catalog.Format(msgs.locale, "grantConsentDeny", nil)
+}
+
+// GrantConsentPermission says "Permission: {permission}"
+// in the language the app shows.
+func GrantConsentPermission(permission string) string {
+	return In(i18n.Locale()).GrantConsentPermission(permission)
+}
+
+// GrantConsentPermission says "Permission: {permission}"
+// in the language of msgs.
+func (msgs Messages) GrantConsentPermission(permission string) string {
+	return Catalog.Format(msgs.locale, "grantConsentPermission", map[string]any{"permission": permission})
+}
+
+// GrantConsentPersistence says "Duration: {persistence}"
+// in the language the app shows.
+func GrantConsentPersistence(persistence string) string {
+	return In(i18n.Locale()).GrantConsentPersistence(persistence)
+}
+
+// GrantConsentPersistence says "Duration: {persistence}"
+// in the language of msgs.
+func (msgs Messages) GrantConsentPersistence(persistence string) string {
+	return Catalog.Format(msgs.locale, "grantConsentPersistence", map[string]any{"persistence": persistence})
+}
+
+// GrantConsentPersistencePersistent says "Until revoked"
+// in the language the app shows.
+func GrantConsentPersistencePersistent() string {
+	return In(i18n.Locale()).GrantConsentPersistencePersistent()
+}
+
+// GrantConsentPersistencePersistent says "Until revoked"
+// in the language of msgs.
+func (msgs Messages) GrantConsentPersistencePersistent() string {
+	return Catalog.Format(msgs.locale, "grantConsentPersistencePersistent", nil)
+}
+
+// GrantConsentPersistenceSession says "This session only"
+// in the language the app shows.
+func GrantConsentPersistenceSession() string {
+	return In(i18n.Locale()).GrantConsentPersistenceSession()
+}
+
+// GrantConsentPersistenceSession says "This session only"
+// in the language of msgs.
+func (msgs Messages) GrantConsentPersistenceSession() string {
+	return Catalog.Format(msgs.locale, "grantConsentPersistenceSession", nil)
+}
+
+// GrantConsentResource says "Resource: {resource}"
+// in the language the app shows.
+func GrantConsentResource(resource string) string {
+	return In(i18n.Locale()).GrantConsentResource(resource)
+}
+
+// GrantConsentResource says "Resource: {resource}"
+// in the language of msgs.
+func (msgs Messages) GrantConsentResource(resource string) string {
+	return Catalog.Format(msgs.locale, "grantConsentResource", map[string]any{"resource": resource})
+}
+
+// GrantConsentRisk says "Risk: {risk}"
+// in the language the app shows.
+func GrantConsentRisk(risk string) string { return In(i18n.Locale()).GrantConsentRisk(risk) }
+
+// GrantConsentRisk says "Risk: {risk}"
+// in the language of msgs.
+func (msgs Messages) GrantConsentRisk(risk string) string {
+	return Catalog.Format(msgs.locale, "grantConsentRisk", map[string]any{"risk": risk})
+}
+
+// GrantConsentTitle says "{name} requests access"
+// in the language the app shows.
+func GrantConsentTitle(name string) string { return In(i18n.Locale()).GrantConsentTitle(name) }
+
+// GrantConsentTitle says "{name} requests access"
+// in the language of msgs.
+func (msgs Messages) GrantConsentTitle(name string) string {
+	return Catalog.Format(msgs.locale, "grantConsentTitle", map[string]any{"name": name})
+}
+
+// GrantPickArgPolicy says "Argument policy"
+// in the language the app shows.
+func GrantPickArgPolicy() string { return In(i18n.Locale()).GrantPickArgPolicy() }
+
+// GrantPickArgPolicy says "Argument policy"
+// in the language of msgs.
+func (msgs Messages) GrantPickArgPolicy() string {
+	return Catalog.Format(msgs.locale, "grantPickArgPolicy", nil)
+}
+
+// GrantPickArguments says "Arguments"
+// in the language the app shows.
+func GrantPickArguments() string { return In(i18n.Locale()).GrantPickArguments() }
+
+// GrantPickArguments says "Arguments"
+// in the language of msgs.
+func (msgs Messages) GrantPickArguments() string {
+	return Catalog.Format(msgs.locale, "grantPickArguments", nil)
+}
+
+// GrantPickCancel says "Cancel"
+// in the language the app shows.
+func GrantPickCancel() string { return In(i18n.Locale()).GrantPickCancel() }
+
+// GrantPickCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) GrantPickCancel() string {
+	return Catalog.Format(msgs.locale, "grantPickCancel", nil)
+}
+
+// GrantPickConfirm says "Select"
+// in the language the app shows.
+func GrantPickConfirm() string { return In(i18n.Locale()).GrantPickConfirm() }
+
+// GrantPickConfirm says "Select"
+// in the language of msgs.
+func (msgs Messages) GrantPickConfirm() string {
+	return Catalog.Format(msgs.locale, "grantPickConfirm", nil)
+}
+
+// GrantPickDigest says "Digest"
+// in the language the app shows.
+func GrantPickDigest() string { return In(i18n.Locale()).GrantPickDigest() }
+
+// GrantPickDigest says "Digest"
+// in the language of msgs.
+func (msgs Messages) GrantPickDigest() string {
+	return Catalog.Format(msgs.locale, "grantPickDigest", nil)
+}
+
+// GrantPickHost says "Host"
+// in the language the app shows.
+func GrantPickHost() string { return In(i18n.Locale()).GrantPickHost() }
+
+// GrantPickHost says "Host"
+// in the language of msgs.
+func (msgs Messages) GrantPickHost() string {
+	return Catalog.Format(msgs.locale, "grantPickHost", nil)
+}
+
+// GrantPickPath says "Path"
+// in the language the app shows.
+func GrantPickPath() string { return In(i18n.Locale()).GrantPickPath() }
+
+// GrantPickPath says "Path"
+// in the language of msgs.
+func (msgs Messages) GrantPickPath() string {
+	return Catalog.Format(msgs.locale, "grantPickPath", nil)
+}
+
+// GrantPickProgram says "Program"
+// in the language the app shows.
+func GrantPickProgram() string { return In(i18n.Locale()).GrantPickProgram() }
+
+// GrantPickProgram says "Program"
+// in the language of msgs.
+func (msgs Messages) GrantPickProgram() string {
+	return Catalog.Format(msgs.locale, "grantPickProgram", nil)
+}
+
+// GrantPickTitle says "{name} needs a resource"
+// in the language the app shows.
+func GrantPickTitle(name string) string { return In(i18n.Locale()).GrantPickTitle(name) }
+
+// GrantPickTitle says "{name} needs a resource"
+// in the language of msgs.
+func (msgs Messages) GrantPickTitle(name string) string {
+	return Catalog.Format(msgs.locale, "grantPickTitle", map[string]any{"name": name})
+}

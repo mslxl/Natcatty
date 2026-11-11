@@ -252,6 +252,14 @@ func HostsCall(methodID uint32, request, response []byte) int32 {
 	return rawHostsCall(methodID, bytesPtr(request), uint32(len(request)), bytesPtr(response), uint32(len(response)))
 }
 
+//go:wasmimport natcatty:svc/hosts_process_v1 call
+func rawHostsProcessCall(methodID uint32, reqPtr uint32, reqLen uint32, respPtr uint32, respCap uint32) int32
+
+// HostsProcessCall invokes one hosts_process method with opaque request and response bytes.
+func HostsProcessCall(methodID uint32, request, response []byte) int32 {
+	return rawHostsProcessCall(methodID, bytesPtr(request), uint32(len(request)), bytesPtr(response), uint32(len(response)))
+}
+
 //go:wasmimport natcatty:svc/sessions_v1 call
 func rawSessionsCall(methodID uint32, reqPtr uint32, reqLen uint32, respPtr uint32, respCap uint32) int32
 

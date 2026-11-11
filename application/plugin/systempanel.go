@@ -1129,7 +1129,7 @@ func (p *SystemPanel) auditAction(ref PluginRef, request domainplugin.PanelActio
 		Source:     ref.Source,
 		Version:    ref.Version,
 		Permission: domainplugin.PermissionSystemPanel,
-		Scope:      &scope,
+		Scope:      auditScopePointer(scope),
 		Reason:     reason,
 	})
 }

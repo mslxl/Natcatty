@@ -229,6 +229,7 @@ func (m *Manager) SaveSettings(ctx context.Context, id string, values map[string
 	}
 	// The plugin is enabled but has no live fiber, usually because the stored
 	// configuration was invalid at activation. Retry activation now.
+	record.NormalizeGrants(string(installedSubject(record)))
 	m.authority.SetGrants(installedSubject(record), record.Grants)
 	dir, err := m.store.PackageDir(ctx, id)
 	if err != nil {

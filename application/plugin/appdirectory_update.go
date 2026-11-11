@@ -350,7 +350,7 @@ func (m *Manager) ApplyAppDirectoryUpdate(ctx context.Context, plan UpdatePlan,
 			return &PermissionDeniedError{Permission: request.Permission}
 		}
 	}
-	grants, err := m.updateGrants(record, approved, index, now)
+	grants, err := m.updateGrants(record, index, now)
 	if err != nil {
 		discard()
 		return err
@@ -438,7 +438,11 @@ func (m *Manager) ApplyAppDirectoryUpdate(ctx context.Context, plan UpdatePlan,
 func updateRequiredConsent(record domainplugin.InstallRecord, approved bool,
 	newRequired []domainplugin.PermissionRequest,
 	diff domainplugin.PermissionDiff) []domainplugin.PermissionRequest {
-	required := diff.RequiringConsent()
+	consentRows := diff.RequiringConsent()
+	if approved {
+		consentRows = filterGrantedRequests(record, consentRows)
+	}
+	required := append([]domainplugin.PermissionRequest(nil), consentRows...)
 	seen := make(map[domainplugin.Permission]bool, len(required))
 	for _, request := range required {
 		seen[request.Permission] = true
@@ -447,11 +451,8 @@ func updateRequiredConsent(record domainplugin.InstallRecord, approved bool,
 		if seen[request.Permission] {
 			continue
 		}
-		if approved {
-			if grant, ok := record.Grant(request.Permission); ok &&
-				!grant.Pending && grant.Scope.Equal(request.Scope) {
-				continue
-			}
+		if approved && record.HasScopeGrant(request.Permission, request.Scope) {
+			continue
 		}
 		required = append(required, request)
 		seen[request.Permission] = true
@@ -459,53 +460,22 @@ func updateRequiredConsent(record domainplugin.InstallRecord, approved bool,
 	return required
 }
 
-// updateGrants keeps every existing grant that still matches the new manifest
-// and turns the review's decisions into grants for the new rows. Optional rows
-// the user left unchecked stay ungranted.
-func (m *Manager) updateGrants(record domainplugin.InstallRecord, approved bool,
+// updateGrants preserves every persistent grant and merges the new manifest
+// rows into that list. Optional rows the user left unchecked stay ungranted;
+// a required row that is neither already granted nor allowed aborts the
+// update.
+func (m *Manager) updateGrants(record domainplugin.InstallRecord,
 	index map[domainplugin.Permission]domainplugin.PermissionDecision,
 	now time.Time) ([]domainplugin.PermissionGrant, error) {
-	out := make([]domainplugin.PermissionGrant, 0,
-		len(record.Required)+len(record.Optional))
-	for _, request := range record.Required {
-		if approved {
-			if grant, ok := record.Grant(request.Permission); ok &&
-				!grant.Pending && grant.Scope.Equal(request.Scope) {
-				grant.Optional = false
-				out = append(out, grant)
-				continue
-			}
-		}
-		decision, provided := index[request.Permission]
-		if !provided || !decision.Allow {
-			return nil, &PermissionDeniedError{Permission: request.Permission}
-		}
-		grant, err := m.grantFor(request, decision, provided, false, now)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, grant)
+	grants, denied, err := m.mergeManifestGrants(
+		record.Grants, record.Required, record.Optional, index, now)
+	if err != nil {
+		return nil, err
 	}
-	for _, request := range record.Optional {
-		if approved {
-			if grant, ok := record.Grant(request.Permission); ok &&
-				!grant.Pending && grant.Scope.Equal(request.Scope) {
-				grant.Optional = true
-				out = append(out, grant)
-				continue
-			}
-		}
-		decision, provided := index[request.Permission]
-		if !provided || !decision.Allow {
-			continue
-		}
-		grant, err := m.grantFor(request, decision, provided, true, now)
-		if err != nil {
-			return nil, err
-		}
-		out = append(out, grant)
+	if len(denied) > 0 {
+		return nil, &PermissionDeniedError{Permission: denied[0]}
 	}
-	return out, nil
+	return grants, nil
 }
 
 // DiscardAppDirectoryUpdate removes a staged replacement and closes its

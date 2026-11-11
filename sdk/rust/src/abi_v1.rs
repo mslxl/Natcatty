@@ -3,7 +3,7 @@
 //! Generated host bindings for the Natcatty plugin ABI.
 
 pub const IDL_NAME: &str = "natcatty";
-pub const IDL_VERSION: &str = "1.16.0";
+pub const IDL_VERSION: &str = "1.17.0";
 pub const ABI_VERSION: i32 = 1;
 
 #[repr(i32)]
@@ -1957,6 +1957,8 @@ pub mod service {
         pub const METHOD_REMOTE_RENAME: u32 = 18;
         pub const METHOD_REMOTE_DELETE: u32 = 19;
         pub const METHOD_REMOTE_MKDIR: u32 = 20;
+        pub const METHOD_PICK: u32 = 21;
+        pub const METHOD_REMOTE_PICK: u32 = 22;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/files_v1")]
@@ -2116,6 +2118,18 @@ pub mod service {
             -> super::super::ServiceReply<'a> {
             call(METHOD_REMOTE_MKDIR, request, response)
         }
+
+        /// Calls `files.pick`.
+        pub fn pick<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_PICK, request, response)
+        }
+
+        /// Calls `files.remote_pick`.
+        pub fn remote_pick<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_REMOTE_PICK, request, response)
+        }
     }
 
     pub mod hosts {
@@ -2127,6 +2141,7 @@ pub mod service {
         pub const METHOD_UPDATE: u32 = 4;
         pub const METHOD_IMPORT: u32 = 5;
         pub const METHOD_TEST: u32 = 6;
+        pub const METHOD_PICK: u32 = 7;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/hosts_v1")]
@@ -2201,6 +2216,63 @@ pub mod service {
         pub fn test<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_TEST, request, response)
+        }
+
+        /// Calls `hosts.pick`.
+        pub fn pick<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_PICK, request, response)
+        }
+    }
+
+    pub mod hosts_process {
+        pub const NAME: &str = "hosts_process";
+        pub const MODULE: &str = "natcatty:svc/hosts_process_v1";
+        pub const METHOD_AUTHORIZE: u32 = 1;
+
+        #[cfg(target_arch = "wasm32")]
+        #[link(wasm_import_module = "natcatty:svc/hosts_process_v1")]
+        extern "C" {
+            #[link_name = "call"]
+            fn host_call(method_id: u32, req_ptr: u32, req_len: u32, resp_ptr: u32, resp_cap: u32) -> i32;
+        }
+
+        /// Calls one method with a request and fills the caller's response buffer.
+        pub fn call_method(method_id: u32, request: &[u8], response: &mut [u8]) -> i32 {
+            #[cfg(target_arch = "wasm32")]
+            {
+                unsafe {
+                    host_call(method_id, request.as_ptr() as u32, request.len() as u32,
+                         response.as_mut_ptr() as u32, response.len() as u32)
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                super::super::host::with(|host| {
+                    host.service_call(NAME, method_id, request, response)
+                })
+                .unwrap_or(super::super::ServiceStatus::Unavailable.code())
+            }
+        }
+
+        /// Calls one method and returns the transport status with the
+        /// response bytes the host copied.
+        pub fn call<'a>(method_id: u32, request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            let status = call_method(method_id, request, response);
+            let length = if status == 0 {
+                let declared = super::super::service_response_len() as usize;
+                declared.min(response.len())
+            } else {
+                0
+            };
+            super::super::ServiceReply { status, payload: &response[..length] }
+        }
+
+        /// Calls `hosts_process.authorize`.
+        pub fn authorize<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_AUTHORIZE, request, response)
         }
     }
 
@@ -2506,6 +2578,7 @@ pub mod service {
         pub const METHOD_SHUTDOWN: u32 = 4;
         pub const METHOD_CLOSE: u32 = 5;
         pub const METHOD_TLS_UPGRADE: u32 = 6;
+        pub const METHOD_AUTHORIZE: u32 = 7;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/network_v1")]
@@ -2580,6 +2653,12 @@ pub mod service {
         pub fn tls_upgrade<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_TLS_UPGRADE, request, response)
+        }
+
+        /// Calls `network.authorize`.
+        pub fn authorize<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_AUTHORIZE, request, response)
         }
     }
 

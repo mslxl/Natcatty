@@ -645,18 +645,18 @@ func appDirectoryPermissionStatuses(manifest domainplugin.Manifest,
 	out := make([]PermissionStatus, 0, len(required)+len(optional))
 	for _, request := range required {
 		grant, ok := record.Grant(request.Permission)
-		granted := ok && !grant.Pending && grant.Scope.Equal(request.Scope)
+		granted := record.HasScopeGrant(request.Permission, request.Scope)
 		out = append(out, PermissionStatus{
 			Permission: request.Permission, Scope: grantedScope(grant, request.Scope),
-			Required: true, Granted: granted, Pending: ok && grant.Pending,
+			Required: true, Granted: granted, Pending: ok && grant.Pending && !granted,
 		})
 	}
 	for _, request := range optional {
 		grant, ok := record.Grant(request.Permission)
-		granted := ok && !grant.Pending && grant.Scope.Equal(request.Scope)
+		granted := record.HasScopeGrant(request.Permission, request.Scope)
 		out = append(out, PermissionStatus{
 			Permission: request.Permission, Scope: grantedScope(grant, request.Scope),
-			Granted: granted, Pending: ok && grant.Pending,
+			Granted: granted, Pending: ok && grant.Pending && !granted,
 		})
 	}
 	return out
@@ -846,7 +846,8 @@ func (m *Manager) enableAppDirectory(ctx context.Context, id string,
 				CurrentDigest: entry.Digest,
 			}
 		}
-		record.Grants = currentGrants(record, entry.Manifest)
+		record.Grants = m.currentGrants(record, entry.Manifest)
+		record.NormalizeGrants(string(SubjectForInstalled(domainplugin.SourceAppDirectory, id)))
 		record.Enabled = true
 		record.Reason = ""
 		if err := m.saveAppDirectoryRecord(ctx, record); err != nil {
@@ -921,7 +922,23 @@ func (m *Manager) enableAppDirectory(ctx context.Context, id string,
 	}
 	firstApproval := !approved || record.PackageSHA256 == ""
 	digestChanged := approved && record.PackageSHA256 != entry.Digest
-	record.Grants = grants
+	// Merge the reviewed rows into the stored persistent grants instead of
+	// replacing them: a grant added at runtime for a sibling scope and a grant
+	// for a permission the manifest does not declare both survive a
+	// re-approval. AddGrant replaces only the grant with the same stable id, so
+	// reviewing the same resource again never duplicates it.
+	instance := string(SubjectForInstalled(domainplugin.SourceAppDirectory, id))
+	record.Grants = persistentGrants(record.Grants)
+	record.NormalizeGrants(instance)
+	for i := range grants {
+		grants[i].Instance = instance
+		grants[i] = grants[i].Normalize()
+	}
+	for _, grant := range grants {
+		record.AddGrant(grant)
+	}
+	record.NormalizeGrants(instance)
+	grants = record.Grants
 	record.Enabled = true
 	record.Reason = ""
 	record.PackageSHA256 = entry.Digest
@@ -963,30 +980,21 @@ func (m *Manager) enableAppDirectory(ctx context.Context, id string,
 	return m.loadAppDirectory(ctx, id, entry.Directory)
 }
 
-// currentGrants retains the recorded grants that still match the current
-// manifest. It is how a direct re-enable avoids a second permission prompt.
-func currentGrants(record domainplugin.InstallRecord,
+// currentGrants keeps every persistent grant and marks the manifest's required
+// and optional rows. It is how a direct re-enable avoids a second permission
+// prompt without discarding grants the user added through a consent or picker.
+func (m *Manager) currentGrants(record domainplugin.InstallRecord,
 	manifest domainplugin.Manifest) []domainplugin.PermissionGrant {
 	required, optional, err := manifest.Permissions.Requests()
 	if err != nil {
 		return nil
 	}
-	out := make([]domainplugin.PermissionGrant, 0, len(required)+len(optional))
-	for _, request := range required {
-		if grant, ok := record.Grant(request.Permission); ok &&
-			grant.Scope.Equal(request.Scope) && !grant.Pending {
-			grant.Optional = false
-			out = append(out, grant)
-		}
+	grants, _, err := m.mergeManifestGrants(
+		record.Grants, required, optional, nil, m.now().UTC())
+	if err != nil {
+		return nil
 	}
-	for _, request := range optional {
-		if grant, ok := record.Grant(request.Permission); ok &&
-			grant.Scope.Equal(request.Scope) && !grant.Pending {
-			grant.Optional = true
-			out = append(out, grant)
-		}
-	}
-	return out
+	return grants
 }
 
 func (m *Manager) loadAppDirectory(ctx context.Context, id, directory string) error {
@@ -1133,8 +1141,10 @@ func (m *Manager) requestOptionalAppDirectory(ctx context.Context, id string,
 	if record.WasRemembered(permission, scope) {
 		grant := domainplugin.PermissionGrant{
 			Permission: permission, Scope: scope, Optional: true, GrantedAt: now,
+			Persistence: domainplugin.GrantPersistencePersistent,
+			Origin:      domainplugin.GrantOriginConsent, Instance: string(subject),
 		}
-		record.SetGrant(grant)
+		record.AddGrant(grant)
 		if err := m.saveAppDirectoryRecord(ctx, record); err != nil {
 			return err
 		}
@@ -1161,8 +1171,10 @@ func (m *Manager) requestOptionalAppDirectory(ctx context.Context, id string,
 	}
 	grant := domainplugin.PermissionGrant{
 		Permission: permission, Scope: scope, Optional: true, GrantedAt: now,
+		Persistence: domainplugin.GrantPersistencePersistent,
+		Origin:      domainplugin.GrantOriginConsent, Instance: string(subject),
 	}
-	record.SetGrant(grant)
+	record.AddGrant(grant)
 	if remember {
 		record.Remember(domainplugin.RememberedGrant{
 			Permission: permission, Scope: scope, GrantedAt: now,
@@ -1308,6 +1320,7 @@ func (m *Manager) RestoreAppDirectory(ctx context.Context) error {
 		if unavailable, _ := m.appDirectoryUnavailable(); unavailable {
 			continue
 		}
+		record.NormalizeGrants(string(SubjectForInstalled(domainplugin.SourceAppDirectory, id)))
 		m.authority.SetGrants(
 			SubjectForInstalled(domainplugin.SourceAppDirectory, id), record.Grants)
 		if _, loadErr := m.container.LoadAppDirectory(ctx, entry.Directory); loadErr != nil {
@@ -1540,6 +1553,7 @@ func (m *Manager) saveAppDirectorySettings(ctx context.Context, id string,
 	if !ok {
 		return fmt.Errorf("%w: %s", ErrNotInstalled, id)
 	}
+	record.NormalizeGrants(string(SubjectForInstalled(domainplugin.SourceAppDirectory, id)))
 	m.authority.SetGrants(
 		SubjectForInstalled(domainplugin.SourceAppDirectory, id), record.Grants)
 	if _, err := m.container.LoadAppDirectory(ctx, entry.Directory); err != nil {

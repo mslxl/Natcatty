@@ -807,7 +807,7 @@ func (b *ServiceBroker) auditDynamic(ref PluginRef, declaration domainplugin.Pro
 		Source:     ref.Source,
 		Version:    ref.Version,
 		Permission: domainplugin.PermissionServicesProvide,
-		Scope:      &scope,
+		Scope:      auditScopePointer(scope),
 		Provider:   ref.ID,
 		Method:     action,
 		Reason:     domainplugin.ServiceAuditReason(declaration.Service, action, ServiceCallOK),

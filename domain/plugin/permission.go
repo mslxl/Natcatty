@@ -51,6 +51,7 @@ const (
 	PermissionFilesWrite         Permission = "files.write"
 	PermissionFilesRemoteRead    Permission = "files.remote.read"
 	PermissionFilesRemoteWrite   Permission = "files.remote.write"
+	PermissionHostsProcess       Permission = "hosts.process"
 	PermissionNetworkDial        Permission = "network.dial"
 	PermissionEventsSubscribe    Permission = "events.subscribe"
 	PermissionSettingsRead       Permission = "settings.read"
@@ -90,10 +91,13 @@ var permissionDefinitions = []PermissionInfo{
 	{Permission: PermissionVaultSecrets, Scope: ScopeVault},
 	{Permission: PermissionFilesRead, Scope: ScopeFiles},
 	{Permission: PermissionFilesWrite, Scope: ScopeFiles},
-	// Remote file grants are Host-scoped: the consent names the one Host whose
-	// files the plugin may reach. The remote path never widens that grant.
-	{Permission: PermissionFilesRemoteRead, Scope: ScopeHost},
-	{Permission: PermissionFilesRemoteWrite, Scope: ScopeHost},
+	// Remote file grants name one exact Host and one exact remote path or
+	// directory on it. The Host is the trust boundary; the path narrows it.
+	{Permission: PermissionFilesRemoteRead, Scope: ScopeRemoteFiles},
+	{Permission: PermissionFilesRemoteWrite, Scope: ScopeRemoteFiles},
+	// Remote process execution is bound to one exact Host, program artifact
+	// digest, and argument policy. There is no shell command line.
+	{Permission: PermissionHostsProcess, Scope: ScopeProcess},
 	{Permission: PermissionNetworkDial, Scope: ScopeNetwork},
 	{Permission: PermissionEventsSubscribe, Scope: ScopeEvents},
 	{Permission: PermissionSettingsRead, Scope: ScopeSettings},

@@ -12,8 +12,8 @@ import (
 // of Vault records.
 const maxHostImport = 256
 
-// HostsList returns the Hosts this plugin may read: the exact Host named by
-// its hosts.read grant, plus Hosts it created through the service. Secrets are
+// HostsList returns the Hosts this plugin may read: every Host named by any of
+// its hosts.read grants, plus Hosts it created through the service. Secrets are
 // never part of a HostSummary.
 func (s *ServiceSession) HostsList() ([]HostSummary, error) {
 	grant, err := s.requireGrant(ServiceHosts, "list", domainplugin.PermissionHostsRead)
@@ -28,14 +28,52 @@ func (s *ServiceSession) HostsList() ([]HostSummary, error) {
 	if err != nil {
 		return nil, s.recordFailure(ServiceHosts, "list", domainplugin.PermissionHostsRead, grant.Scope, err)
 	}
+	grants := s.host.authority.GrantsFor(s.subject, domainplugin.PermissionHostsRead)
 	out := make([]HostSummary, 0, len(hosts))
 	for _, host := range hosts {
-		if s.hostVisible(host, grant) {
+		if s.hostVisible(host, grants) {
 			out = append(out, cloneHostSummary(host))
 		}
 	}
 	s.recordSuccess(ServiceHosts, "list", domainplugin.PermissionHostsRead, grant.Scope)
 	return out, nil
+}
+
+// HostsPick asks the host picker for one exact existing Host and adds a
+// hosts.read grant for it. It never replaces another Host grant.
+func (s *ServiceSession) HostsPick(ctx context.Context) (HostSummary, domainplugin.PermissionGrant, error) {
+	picked, err := s.pickResource(ctx, ServiceHosts, "pick", domainplugin.PickRequest{
+		Permission: domainplugin.PermissionHostsRead,
+		Kind:       domainplugin.ScopeHost,
+		Reason:     "hosts.pick",
+	})
+	if err != nil {
+		return HostSummary{}, domainplugin.PermissionGrant{}, err
+	}
+	if strings.TrimSpace(picked.Host) == "" {
+		return HostSummary{}, domainplugin.PermissionGrant{},
+			s.recordFailure(ServiceHosts, "pick", domainplugin.PermissionHostsRead,
+				domainplugin.Scope{}, workspaceDenied("the picker returned no Host"))
+	}
+	host, ok, lookupErr := s.lookupHost(picked.Host)
+	if lookupErr != nil {
+		return HostSummary{}, domainplugin.PermissionGrant{},
+			s.recordFailure(ServiceHosts, "pick", domainplugin.PermissionHostsRead,
+				hostScope(picked.Host), lookupErr)
+	}
+	if !ok {
+		return HostSummary{}, domainplugin.PermissionGrant{},
+			s.recordFailure(ServiceHosts, "pick", domainplugin.PermissionHostsRead,
+				hostScope(picked.Host), workspaceNotFound("Host does not exist"))
+	}
+	scope := hostScope(host.ID)
+	grant, err := s.authorizeGrant(ctx, ServiceHosts, "pick",
+		domainplugin.PermissionHostsRead, scope, domainplugin.GrantOriginPicker,
+		domainplugin.ConsentRiskRead, "hosts.pick")
+	if err != nil {
+		return HostSummary{}, domainplugin.PermissionGrant{}, err
+	}
+	return cloneHostSummary(host), grant, nil
 }
 
 // HostsGet returns one Host this plugin may read. A Host outside the grant and
@@ -218,31 +256,39 @@ func (s *ServiceSession) lookupHost(id string) (HostSummary, bool, error) {
 }
 
 // checkHost authorizes one fetched Host. Plugin-created Hosts need the
-// permission granted but no exact Host scope; every other Host needs the exact
-// scope. A denial is audited by check.
+// permission granted but no exact Host scope; every other Host needs a grant
+// covering its exact id. A denial is audited by requireScope.
 func (s *ServiceSession) checkHost(service, method string,
 	permission domainplugin.Permission, host HostSummary) (domainplugin.Scope, error) {
-	grant, err := s.requireGrant(service, method, permission)
-	if err != nil {
-		return domainplugin.Scope{}, err
-	}
 	if host.CreatedBy != "" && host.CreatedBy == s.ref.ID {
+		grant, err := s.requireGrant(service, method, permission)
+		if err != nil {
+			return domainplugin.Scope{}, err
+		}
 		return grant.Scope, nil
 	}
 	scope := hostScope(host.ID)
-	if err := s.check(service, method, permission, scope); err != nil {
+	if _, err := s.requireScope(service, method, permission, scope); err != nil {
 		return domainplugin.Scope{}, err
 	}
 	return scope, nil
 }
 
-// hostVisible is the list filter. It never returns a Host outside the exact
-// grant or created by this plugin.
-func (s *ServiceSession) hostVisible(host HostSummary, grant domainplugin.PermissionGrant) bool {
+// hostVisible is the list filter. It never returns a Host outside any exact
+// Host grant or created by this plugin.
+func (s *ServiceSession) hostVisible(host HostSummary, grants []domainplugin.PermissionGrant) bool {
 	if host.CreatedBy != "" && host.CreatedBy == s.ref.ID {
 		return true
 	}
-	return grant.Scope.Kind == domainplugin.ScopeHost && grant.Scope.Host == host.ID
+	for _, grant := range grants {
+		if grant.Pending {
+			continue
+		}
+		if grant.Scope.Kind == domainplugin.ScopeHost && grant.Scope.Host == host.ID {
+			return true
+		}
+	}
+	return false
 }
 
 func unavailableHostCatalog() error {

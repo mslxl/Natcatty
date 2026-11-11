@@ -748,6 +748,12 @@ func run(options runOptions) error {
 	// The unencrypted-VNC confirmation is both the transport factory's
 	// post-negotiation gate and the shell modal that answers it.
 	plaintextPrompt := sessionui.NewVNCPlaintextPrompt(sessionui.WithVNCPlaintextRedrawRequest(invalidate))
+	// The grant consent and picker prompts bridge a blocking plugin host-service
+	// call and the UI thread. A timeout is a denial; the guest cannot answer.
+	grantPrompt := sessionui.NewGrantPrompt(
+		sessionui.WithGrantPromptRedrawRequest(invalidate))
+	grantPicker := sessionui.NewGrantPicker(
+		sessionui.WithGrantPickerRedrawRequest(invalidate))
 
 	// A persisted host-key trust decision marks the Vault's Known Host list
 	// stale through this pointer, which is declared with the app's other
@@ -1785,6 +1791,8 @@ func run(options runOptions) error {
 		state.WithAuthPrompt(authPrompt),
 		state.WithVNCPlaintextPrompt(plaintextPrompt),
 		state.WithScriptDialog(scriptDialogHost),
+		state.WithGrantPrompt(grantPrompt),
+		state.WithGrantPicker(grantPicker),
 		// The shell clears a stale ET pair when no live Session owns it: a
 		// restored Pane a legacy server refuses to reattach, or one closed
 		// while its Open never produced a Session.
@@ -2018,6 +2026,10 @@ func run(options runOptions) error {
 		),
 		appplugin.WithAuthBroker(newPluginAuthBroker(vaultService)),
 		appplugin.WithVaultFields(newPluginVaultFields(vaultService)),
+		// Runtime grants are host-rendered: the user names the exact resource
+		// through the consent prompt or the picker, never the guest.
+		appplugin.WithGrantConsent(grantPrompt),
+		appplugin.WithResourcePicker(grantPicker),
 		// The plugin webview sandbox. The port creates only the platform
 		// page; origin, CSP, bridge verification, and lifecycle stay in the
 		// application layer. DevTools follow the development build flag.

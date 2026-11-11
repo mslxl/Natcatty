@@ -415,6 +415,18 @@ func TestNetworkViaHostUsesTheHostSSHStack(t *testing.T) {
 		Kind: domainplugin.ScopeHost, Host: "jump",
 	})
 
+	// A direct grant is exact: it never authorizes the same endpoint through an
+	// arbitrary Host. Only a grant that names the via-Host may tunnel.
+	if _, err := fixture.session.NetworkDial(context.Background(), appplugin.NetworkDialSpec{
+		Host: "10.0.0.5", Port: 5432, Protocol: domainplugin.NetworkProtocolTCP,
+		ViaHost: "jump",
+	}); err == nil || serviceErrorCode(t, err) != appplugin.ServiceCodeDenied {
+		t.Fatalf("direct grant authorized a via-host dial: %v", err)
+	}
+	fixture.grant(domainplugin.PermissionNetworkDial, domainplugin.Scope{
+		Kind: domainplugin.ScopeNetwork, Host: "10.0.0.5", Ports: []int{5432},
+		Protocol: domainplugin.NetworkProtocolTCP, ViaHost: "jump",
+	})
 	if _, err := fixture.session.NetworkDial(context.Background(), appplugin.NetworkDialSpec{
 		Host: "10.0.0.5", Port: 5432, Protocol: domainplugin.NetworkProtocolTCP,
 		ViaHost: "jump",
@@ -430,7 +442,11 @@ func TestNetworkViaHostUsesTheHostSSHStack(t *testing.T) {
 		t.Fatalf("via target = %+v", via)
 	}
 
-	// A non-SSH Host can never tunnel.
+	// A non-SSH Host can never tunnel, even when a grant names that exact route.
+	fixture.grant(domainplugin.PermissionNetworkDial, domainplugin.Scope{
+		Kind: domainplugin.ScopeNetwork, Host: "10.0.0.5", Ports: []int{5432},
+		Protocol: domainplugin.NetworkProtocolTCP, ViaHost: "web",
+	})
 	if _, err := fixture.session.NetworkDial(context.Background(), appplugin.NetworkDialSpec{
 		Host: "10.0.0.5", Port: 5432, Protocol: domainplugin.NetworkProtocolTCP,
 		ViaHost: "web",

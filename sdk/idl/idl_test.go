@@ -15,7 +15,7 @@ func TestParseCurrentIDL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if definition.Name != "natcatty" || definition.Version != "1.16.0" || definition.ABI != 1 {
+	if definition.Name != "natcatty" || definition.Version != "1.17.0" || definition.ABI != 1 {
 		t.Fatalf("identity = %q %q abi %d", definition.Name, definition.Version, definition.ABI)
 	}
 	host := definition.HostModule()
@@ -126,7 +126,8 @@ func TestParseCurrentIDL(t *testing.T) {
 	}
 	wantServices := []string{
 		"storage", "clipboard", "notifications", "events", "settings",
-		"systempanel", "i18n", "ui", "files", "hosts", "sessions", "terminal", "services",
+		"systempanel", "i18n", "ui", "files", "hosts", "hosts_process",
+		"sessions", "terminal", "services",
 		"network", "auth", "trust", "vault", "data_profiles",
 	}
 	if len(definition.Services) != len(wantServices) {
@@ -161,11 +162,11 @@ func TestParseCurrentIDL(t *testing.T) {
 		}
 	}
 	files := definition.Services[8]
-	if len(files.Methods) != 20 || files.Methods[19].Name != "remote_mkdir" ||
-		files.Methods[19].ID != 20 {
+	if len(files.Methods) != 22 || files.Methods[21].Name != "remote_pick" ||
+		files.Methods[21].ID != 22 {
 		t.Fatalf("files methods = %#v", files.Methods)
 	}
-	terminal := definition.Services[11]
+	terminal := definition.Services[12]
 	if len(terminal.Methods) != 5 || terminal.Methods[4].Name != "info" ||
 		terminal.Methods[4].ID != 5 {
 		t.Fatalf("terminal methods = %#v", terminal.Methods)
@@ -175,11 +176,11 @@ func TestParseCurrentIDL(t *testing.T) {
 		name    string
 		methods []string
 	}{
-		{13, "network", []string{"dial", "read", "write", "shutdown", "close", "tls_upgrade"}},
-		{14, "auth", []string{"begin", "respond", "cancel"}},
-		{15, "trust", []string{"verify"}},
-		{16, "vault", []string{"metadata", "fields", "lease_issue", "lease_read", "lease_release"}},
-		{17, "data_profiles", []string{"list", "get", "create", "update", "delete", "resolve"}},
+		{14, "network", []string{"dial", "read", "write", "shutdown", "close", "tls_upgrade", "authorize"}},
+		{15, "auth", []string{"begin", "respond", "cancel"}},
+		{16, "trust", []string{"verify"}},
+		{17, "vault", []string{"metadata", "fields", "lease_issue", "lease_read", "lease_release"}},
+		{18, "data_profiles", []string{"list", "get", "create", "update", "delete", "resolve"}},
 	}
 	for _, want := range wantExternal {
 		service := definition.Services[want.index]

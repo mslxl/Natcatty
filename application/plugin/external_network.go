@@ -30,7 +30,10 @@ type NetworkDialSpec struct {
 	TLS      string
 	DNS      string
 	ViaHost  string
-	Timeout  time.Duration
+	// ALPN is the optional ordered application protocol list offered during a
+	// TLS or starttls handshake. An empty list leaves negotiation to the peer.
+	ALPN    []string
+	Timeout time.Duration
 }
 
 // NetworkDialResult is the non-secret projection of one established
@@ -71,11 +74,16 @@ type NetworkTLSUpgradeResult struct {
 // consume encrypted bytes as plaintext. The credit window bounds each
 // direction; the handle table bounds the connection's lifetime.
 type networkConnection struct {
-	handle  Handle
-	scope   domainplugin.Scope
-	socket  ExternalSocket
-	viaHost string
-	tlsDone bool
+	handle Handle
+	// grantIDs names every grant that covered the endpoint when the dial
+	// started. It is guarded by the owning ServiceSession mutex, which
+	// serializes the per-grant revocation sweep with connection creation.
+	grantIDs []string
+	scope    domainplugin.Scope
+	socket   ExternalSocket
+	viaHost  string
+	alpn     []string
+	tlsDone  bool
 	// upgrading reserves the single TLS upgrade while the broker handshake
 	// runs without conn.mu, so a revocation can close the connection and
 	// cancel the handshake instead of blocking behind it.
@@ -106,28 +114,43 @@ func (s *ServiceSession) NetworkDial(ctx context.Context, spec NetworkDialSpec) 
 	host := canonicalNetworkHost(spec.Host)
 	protocol := strings.ToLower(strings.TrimSpace(spec.Protocol))
 	tlsPolicy := strings.ToLower(strings.TrimSpace(spec.TLS))
-	if err := validateNetworkDial(host, spec.Port, protocol, tlsPolicy, spec.DNS); err != nil {
+	alpn := normalizeALPN(spec.ALPN)
+	if err := validateNetworkDial(host, spec.Port, protocol, tlsPolicy, spec.DNS, alpn); err != nil {
 		return NetworkDialResult{}, s.recordFailure(ServiceNetwork, "dial",
 			domainplugin.PermissionNetworkDial, domainplugin.Scope{}, err)
 	}
-	if protocol == domainplugin.NetworkProtocolTLS && tlsPolicy == "" {
-		// An unqualified TLS dial applies host verification. The exact scope
-		// carries the policy that is actually in force, so a grant never
-		// silently weakens verification.
+	if (protocol == domainplugin.NetworkProtocolTLS ||
+		protocol == domainplugin.NetworkProtocolStartTLS) && tlsPolicy == "" {
+		// An unqualified TLS or starttls dial applies host verification. The
+		// exact scope carries the policy that is actually in force, so a grant
+		// never silently weakens verification.
 		tlsPolicy = domainplugin.TLSPolicyVerify
 	}
+	viaHost := strings.TrimSpace(spec.ViaHost)
 	scope := domainplugin.Scope{
 		Kind:     domainplugin.ScopeNetwork,
 		Host:     host,
 		Ports:    []int{spec.Port},
 		Protocol: protocol,
 		TLS:      tlsPolicy,
+		ViaHost:  viaHost,
+		ALPN:     append([]string(nil), alpn...),
 	}
-	if err := s.checkNetwork(ServiceNetwork, "dial", domainplugin.PermissionNetworkDial, scope); err != nil {
+	if _, err := s.requireScope(ServiceNetwork, "dial",
+		domainplugin.PermissionNetworkDial, scope); err != nil {
 		return NetworkDialResult{}, err
 	}
+	grantIDs := s.coveringGrantIDs(domainplugin.PermissionNetworkDial, scope)
+	if len(grantIDs) == 0 {
+		// The covering grant disappeared between the check and this capture; a
+		// connection must never be created under a revoked grant.
+		return NetworkDialResult{}, s.recordFailure(ServiceNetwork, "dial",
+			domainplugin.PermissionNetworkDial, scope,
+			revokedServiceError(ServiceNetwork, "dial", s.subject,
+				domainplugin.PermissionNetworkDial, scope,
+				"the plugin capability was revoked while dialing"))
+	}
 
-	viaHost := strings.TrimSpace(spec.ViaHost)
 	if viaHost != "" {
 		if err := s.checkNetworkViaHost(viaHost); err != nil {
 			return NetworkDialResult{}, err
@@ -162,7 +185,7 @@ func (s *ServiceSession) NetworkDial(ctx context.Context, spec NetworkDialSpec) 
 	addresses, resolveErr := s.resolvePinned(dialCtx, host, dnsPolicy)
 	if resolveErr != nil {
 		s.releaseNetworkSlot()
-		if revoked := s.networkCapabilityRevoked(epoch, scope); revoked != nil {
+		if revoked := s.networkCapabilityRevoked(epoch, grantIDs, scope); revoked != nil {
 			return NetworkDialResult{}, s.recordFailure(ServiceNetwork, "dial",
 				domainplugin.PermissionNetworkDial, scope,
 				revokedServiceError(ServiceNetwork, "dial", s.subject,
@@ -189,6 +212,7 @@ func (s *ServiceSession) NetworkDial(ctx context.Context, spec NetworkDialSpec) 
 			TLS: TLSClientPolicy{
 				Mode:       tlsPolicy,
 				ServerName: host,
+				ALPN:       append([]string(nil), alpn...),
 			},
 			ViaHost: viaHost,
 			Timeout: timeout,
@@ -205,7 +229,7 @@ func (s *ServiceSession) NetworkDial(ctx context.Context, spec NetworkDialSpec) 
 	}
 	if dialErr != nil {
 		s.releaseNetworkSlot()
-		if revoked := s.networkCapabilityRevoked(epoch, scope); revoked != nil {
+		if revoked := s.networkCapabilityRevoked(epoch, grantIDs, scope); revoked != nil {
 			return NetworkDialResult{}, s.recordFailure(ServiceNetwork, "dial",
 				domainplugin.PermissionNetworkDial, scope,
 				revokedServiceError(ServiceNetwork, "dial", s.subject,
@@ -216,9 +240,11 @@ func (s *ServiceSession) NetworkDial(ctx context.Context, spec NetworkDialSpec) 
 	}
 
 	conn := &networkConnection{
+		grantIDs:    grantIDs,
 		scope:       scope,
 		socket:      socket,
 		viaHost:     viaHost,
+		alpn:        append([]string(nil), alpn...),
 		tlsDone:     protocol == domainplugin.NetworkProtocolTLS,
 		readCredit:  s.host.limits.NetworkCreditBytes,
 		writeCredit: s.host.limits.NetworkCreditBytes,
@@ -234,7 +260,7 @@ func (s *ServiceSession) NetworkDial(ctx context.Context, spec NetworkDialSpec) 
 		// landed; the epoch mismatch is a capability revocation, not a generic
 		// fault. Return the recorded typed error so direct callers and the
 		// guest envelope both see the spec's revoked status.
-		if revoked := s.networkCapabilityRevoked(epoch, scope); revoked != nil {
+		if revoked := s.networkCapabilityRevoked(epoch, grantIDs, scope); revoked != nil {
 			return NetworkDialResult{}, s.recordFailure(ServiceNetwork, "dial",
 				domainplugin.PermissionNetworkDial, scope,
 				revokedServiceError(ServiceNetwork, "dial", s.subject,
@@ -256,7 +282,43 @@ func (s *ServiceSession) NetworkDial(ctx context.Context, spec NetworkDialSpec) 
 	}, nil
 }
 
-func validateNetworkDial(host string, port int, protocol, tlsPolicy, dns string) error {
+// NetworkAuthorize is the pre-authorization method for one exact endpoint. It
+// validates the descriptor, asks the host-rendered consent surface, and adds a
+// grant without replacing any other network grant. Data-path dials never call
+// it.
+func (s *ServiceSession) NetworkAuthorize(ctx context.Context,
+	spec NetworkDialSpec) (domainplugin.PermissionGrant, error) {
+	host := canonicalNetworkHost(spec.Host)
+	protocol := strings.ToLower(strings.TrimSpace(spec.Protocol))
+	tlsPolicy := strings.ToLower(strings.TrimSpace(spec.TLS))
+	alpn := normalizeALPN(spec.ALPN)
+	if err := validateNetworkDial(host, spec.Port, protocol, tlsPolicy, spec.DNS, alpn); err != nil {
+		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceNetwork, "authorize",
+			domainplugin.PermissionNetworkDial, domainplugin.Scope{}, err)
+	}
+	if (protocol == domainplugin.NetworkProtocolTLS ||
+		protocol == domainplugin.NetworkProtocolStartTLS) && tlsPolicy == "" {
+		tlsPolicy = domainplugin.TLSPolicyVerify
+	}
+	scope := domainplugin.Scope{
+		Kind:     domainplugin.ScopeNetwork,
+		Host:     host,
+		Ports:    []int{spec.Port},
+		Protocol: protocol,
+		TLS:      tlsPolicy,
+		ViaHost:  strings.TrimSpace(spec.ViaHost),
+		ALPN:     append([]string(nil), alpn...),
+	}
+	risk := domainplugin.ConsentRiskNetwork
+	if protocol == domainplugin.NetworkProtocolTCP || tlsPolicy == domainplugin.TLSPolicyNone {
+		risk = domainplugin.ConsentRiskTLSDisabled
+	}
+	return s.authorizeGrant(ctx, ServiceNetwork, "authorize",
+		domainplugin.PermissionNetworkDial, scope, domainplugin.GrantOriginConsent,
+		risk, "network.authorize")
+}
+
+func validateNetworkDial(host string, port int, protocol, tlsPolicy, dns string, alpn []string) error {
 	if host == "" {
 		return workspaceInvalid("network.dial requires a host")
 	}
@@ -271,22 +333,49 @@ func validateNetworkDial(host string, port int, protocol, tlsPolicy, dns string)
 		if tlsPolicy != "" && tlsPolicy != domainplugin.TLSPolicyNone {
 			return workspaceInvalid("tcp dial cannot declare TLS policy %q", tlsPolicy)
 		}
-	case domainplugin.NetworkProtocolTLS:
+		if len(alpn) > 0 {
+			return workspaceInvalid("plaintext tcp dial cannot declare ALPN")
+		}
+	case domainplugin.NetworkProtocolTLS, domainplugin.NetworkProtocolStartTLS:
 		switch tlsPolicy {
 		case "":
 			// Default the policy to verify; the grant must still match the
 			// resolved scope exactly.
 		case domainplugin.TLSPolicyVerify, domainplugin.TLSPolicySystem, domainplugin.TLSPolicyNone:
 		default:
-			return workspaceInvalid("tls dial requires a TLS policy of verify, system, or none")
+			return workspaceInvalid("%s dial requires a TLS policy of verify, system, or none", protocol)
 		}
 	default:
-		return workspaceInvalid("network.dial protocol must be tcp or tls; UDP is not offered")
+		return workspaceInvalid("network.dial protocol must be tcp, tls, or starttls; UDP is not offered")
 	}
 	if policy := strings.ToLower(strings.TrimSpace(dns)); policy != "" && policy != string(DNSPolicyAddress) {
 		return workspaceInvalid("network.dial dns policy %q is not available", dns)
 	}
+	for _, value := range alpn {
+		if value == "" || strings.ContainsAny(value, " \t\r\n\x00*/?\\,") {
+			return workspaceInvalid("network.dial ALPN protocol %q is not an exact protocol name", value)
+		}
+	}
 	return nil
+}
+
+// normalizeALPN trims and de-duplicates the requested ALPN list while keeping
+// its order. An empty result means the host offers no ALPN.
+func normalizeALPN(values []string) []string {
+	if len(values) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, raw := range values {
+		value := strings.TrimSpace(raw)
+		if value == "" || seen[value] {
+			continue
+		}
+		seen[value] = true
+		out = append(out, value)
+	}
+	return out
 }
 
 func (s *ServiceSession) checkNetworkViaHost(viaHost string) error {
@@ -304,7 +393,8 @@ func (s *ServiceSession) checkNetworkViaHost(viaHost string) error {
 		return s.recordFailure(ServiceNetwork, "dial", domainplugin.PermissionHostsRead,
 			hostScope(viaHost), workspaceInvalid("via_host must name an ssh Host"))
 	}
-	if _, err := s.checkHost(ServiceNetwork, "dial", domainplugin.PermissionHostsRead, host); err != nil {
+	if _, err := s.requireScope(ServiceNetwork, "dial", domainplugin.PermissionHostsRead,
+		domainplugin.Scope{Kind: domainplugin.ScopeHost, Host: host.ID}); err != nil {
 		return err
 	}
 	return nil
@@ -374,8 +464,11 @@ func (s *ServiceSession) releaseNetworkSlot() {
 }
 
 // commitNetworkConnection inserts a finished connection only when the
-// authority epoch captured before dialing is still current. A revocation that
-// races the dial closes the socket instead of leaking a live capability.
+// authority epoch captured before dialing is still current and at least one
+// grant captured at dial start is still active. A per-grant revocation does
+// not bump the epoch, so the grant set is revalidated inside the same critical
+// section that inserts the connection: its sweep cannot see a connection that
+// does not exist yet.
 func (s *ServiceSession) commitNetworkConnection(epoch uint64,
 	conn *networkConnection) (Handle, error) {
 	s.mu.Lock()
@@ -385,6 +478,10 @@ func (s *ServiceSession) commitNetworkConnection(epoch uint64,
 	}
 	if s.closed || s.handleEpoch != epoch {
 		return 0, workspaceInvalid("the plugin instance was revoked while dialing")
+	}
+	if !s.networkConnectionAuthorizedLocked(conn) {
+		return 0, &CapabilityRevokedError{Subject: s.subject,
+			Permission: domainplugin.PermissionNetworkDial}
 	}
 	if s.handles == nil {
 		return 0, &workspaceFailure{Code: ServiceCodeFault,
@@ -398,6 +495,95 @@ func (s *ServiceSession) commitNetworkConnection(epoch uint64,
 	return handle, nil
 }
 
+// networkConnectionAuthorizedLocked reports whether at least one grant
+// captured when the dial started is still active and covers the endpoint. The
+// caller holds s.mu, so a per-grant revocation cannot remove the last grant and
+// run its sweep between this check and the caller's state change.
+func (s *ServiceSession) networkConnectionAuthorizedLocked(conn *networkConnection) bool {
+	if conn == nil || s.host == nil || s.host.authority == nil {
+		return false
+	}
+	for _, grantID := range conn.grantIDs {
+		grant, ok := s.host.authority.GrantByID(s.subject, grantID)
+		if !ok || grant.Pending ||
+			grant.Permission != domainplugin.PermissionNetworkDial {
+			continue
+		}
+		if grant.Scope.Covers(conn.scope) {
+			return true
+		}
+	}
+	return false
+}
+
+// networkConnectionAuthorized rechecks the connection's grants at data time.
+func (s *ServiceSession) networkConnectionAuthorized(conn *networkConnection) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.networkConnectionAuthorizedLocked(conn)
+}
+
+// connectionGrantIDs snapshots the grant ids that authorize one connection.
+func (s *ServiceSession) connectionGrantIDs(conn *networkConnection) []string {
+	if s == nil || conn == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), conn.grantIDs...)
+}
+
+// authorizedBy reports whether one grant authorized this connection. The
+// caller holds the owning ServiceSession mutex.
+func (c *networkConnection) authorizedBy(grantID string) bool {
+	for _, id := range c.grantIDs {
+		if id == grantID {
+			return true
+		}
+	}
+	return false
+}
+
+// removeGrant forgets one authorizing grant and reports whether no grant
+// authorizes the connection anymore. The caller holds the owning
+// ServiceSession mutex.
+func (c *networkConnection) removeGrant(grantID string) bool {
+	kept := c.grantIDs[:0]
+	for _, id := range c.grantIDs {
+		if id != grantID {
+			kept = append(kept, id)
+		}
+	}
+	c.grantIDs = kept
+	return len(c.grantIDs) == 0
+}
+
+// dropNetworkConnection removes one connection whose last granting authority
+// is gone, closes its socket, and expires connection-bound leases. A
+// connection a concurrent sweep already removed is left alone.
+func (s *ServiceSession) dropNetworkConnection(handle Handle, conn *networkConnection) {
+	if s == nil || conn == nil {
+		return
+	}
+	s.mu.Lock()
+	current, ok := s.network[handle]
+	if !ok || current != conn {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.network, handle)
+	handles := s.handles
+	s.mu.Unlock()
+	conn.close()
+	if handles != nil {
+		_ = handles.Release(handle)
+	}
+	s.expireConnectionLeases(handle)
+}
+
 // NetworkRead reads at most maxBytes from one connection.
 func (s *ServiceSession) NetworkRead(ctx context.Context, handle Handle,
 	maxBytes int) (NetworkReadResult, error) {
@@ -405,6 +591,16 @@ func (s *ServiceSession) NetworkRead(ctx context.Context, handle Handle,
 	if err != nil {
 		return NetworkReadResult{}, s.recordFailure(ServiceNetwork, "read",
 			domainplugin.PermissionNetworkDial, domainplugin.Scope{}, err)
+	}
+	// A per-grant revocation does not change the epoch, so every data path
+	// proves at least one authorizing grant is still present.
+	if !s.networkConnectionAuthorized(conn) {
+		s.dropNetworkConnection(handle, conn)
+		return NetworkReadResult{}, s.recordFailure(ServiceNetwork, "read",
+			domainplugin.PermissionNetworkDial, conn.scope,
+			revokedServiceError(ServiceNetwork, "read", s.subject,
+				domainplugin.PermissionNetworkDial, conn.scope,
+				"the network connection grant was revoked"))
 	}
 	if maxBytes <= 0 {
 		maxBytes = conn.chunkLimit
@@ -479,6 +675,14 @@ func (s *ServiceSession) NetworkWrite(ctx context.Context, handle Handle,
 	if err != nil {
 		return NetworkWriteResult{}, s.recordFailure(ServiceNetwork, "write",
 			domainplugin.PermissionNetworkDial, domainplugin.Scope{}, err)
+	}
+	if !s.networkConnectionAuthorized(conn) {
+		s.dropNetworkConnection(handle, conn)
+		return NetworkWriteResult{}, s.recordFailure(ServiceNetwork, "write",
+			domainplugin.PermissionNetworkDial, conn.scope,
+			revokedServiceError(ServiceNetwork, "write", s.subject,
+				domainplugin.PermissionNetworkDial, conn.scope,
+				"the network connection grant was revoked"))
 	}
 	if len(data) > conn.chunkLimit {
 		err := workspaceLimit("network write accepts at most %d bytes", conn.chunkLimit)
@@ -631,9 +835,10 @@ func (s *ServiceSession) NetworkTLSUpgrade(ctx context.Context,
 	policy := TLSClientPolicy{Mode: domainplugin.TLSPolicyVerify, ServerName: conn.scope.Host}
 	// The handshake is host work: it may outlive one guest compute slice, but
 	// it must stop when the fiber unloads or the capability is revoked. The
-	// epoch captured before the broker call is rechecked before any TLS state
-	// is committed.
+	// epoch and authorizing grants captured before the broker call are
+	// rechecked before any TLS state is committed.
 	epoch := s.handleEpochSnapshot()
+	grantIDs := s.connectionGrantIDs(conn)
 	workCtx, cancelWork := s.workContext(ctx)
 	defer cancelWork()
 	socket, err := conn.beginTLSUpgrade()
@@ -648,7 +853,7 @@ func (s *ServiceSession) NetworkTLSUpgrade(ctx context.Context,
 	// cancels workCtx while the handshake is in flight, so it never blocks
 	// behind the handshake.
 	upgraded, upgradeErr := s.host.network.UpgradeTLS(workCtx, socket, policy)
-	if revoked := s.networkCapabilityRevoked(epoch, conn.scope); revoked != nil {
+	if revoked := s.networkCapabilityRevoked(epoch, grantIDs, conn.scope); revoked != nil {
 		// The upgrade is abandoned before commit: discard the broker's socket,
 		// fail the connection closed, and never report success.
 		conn.abortTLSUpgrade()
@@ -704,7 +909,7 @@ func (s *ServiceSession) NetworkTLSUpgrade(ctx context.Context,
 	}
 	// A revocation may also land between the pre-commit check and the commit;
 	// the committed connection is closed and the call never reports success.
-	if revoked := s.networkCapabilityRevoked(epoch, conn.scope); revoked != nil {
+	if revoked := s.networkCapabilityRevoked(epoch, grantIDs, conn.scope); revoked != nil {
 		conn.close()
 		s.expireConnectionLeases(handle)
 		return NetworkTLSUpgradeResult{}, s.recordFailure(ServiceNetwork, "tls_upgrade",

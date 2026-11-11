@@ -75,9 +75,14 @@ idl "natcatty" {
   // written through create or update and returned only as references; resolve
   // returns non-secret fields and one short-lived, fiber-bound Vault lease per
   // secret reference.
+  // 1.17.0 adds multi-grant pre-authorization and process scopes: files.pick
+  // and files.remote_pick, hosts.pick, network.authorize, and the
+  // hosts_process module with process.authorize. A grant is one exact resource
+  // descriptor; data-path calls never prompt and report consent-required when
+  // no grant covers the resource.
   // Every earlier name, signature, and numeric value is unchanged, so the
   // wire ABI major stays 1.
-  version "1.16.0"
+  version "1.17.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -710,6 +715,10 @@ idl "natcatty" {
     method remote_rename = 18
     method remote_delete = 19
     method remote_mkdir = 20
+    // Pre-authorization picks one exact local or remote resource and adds a
+    // grant. Data-path methods never prompt.
+    method pick = 21
+    method remote_pick = 22
   }
 
   // Hosts are resource-scoped by opaque Host ID. Read covers list/get and
@@ -721,6 +730,15 @@ idl "natcatty" {
     method update = 4
     method import = 5
     method test = 6
+    // pick asks the host picker for one exact existing Host and adds a
+    // hosts.read grant for it without replacing another grant.
+    method pick = 7
+  }
+
+  // Remote process authorization binds one exact Host, program artifact
+  // digest, and argument policy. Execution is a separate capability.
+  service "hosts_process" {
+    method authorize = 1
   }
 
   // Sessions are resource-scoped by opaque Session ID. Provider-created and
@@ -778,6 +796,9 @@ idl "natcatty" {
     method shutdown = 4
     method close = 5
     method tls_upgrade = 6
+    // authorize is the pre-authorization method for one exact endpoint. It
+    // adds a grant; dial never prompts.
+    method authorize = 7
   }
 
   // Authentication is host-owned. A plugin may begin, respond to, or cancel a

@@ -157,6 +157,11 @@ func HostsCall(methodID uint32, request, response []byte) int32 {
 	return 0
 }
 
+// HostsProcessCall is the native stub of the generated hosts_process call.
+func HostsProcessCall(methodID uint32, request, response []byte) int32 {
+	return 0
+}
+
 // SessionsCall is the native stub of the generated sessions call.
 func SessionsCall(methodID uint32, request, response []byte) int32 {
 	return 0

@@ -23,8 +23,10 @@ import (
 //	{"code":"ok","data":{...}}
 //	{"code":"denied","message":"...","permission":"clipboard.read","scope":{...}}
 //
-// The closed code set is ok, denied, not-found, conflict, invalid, limit, and
-// fault. fault reports an unexpected host-side failure, never a caller error.
+// The closed code set is ok, denied, consent-required, not-found, conflict,
+// invalid, limit, and fault. consent-required reports a data-path call whose
+// resource has no covering grant. fault reports an unexpected host-side
+// failure, never a caller error.
 
 type serviceEnvelope struct {
 	Code       string                  `json:"code"`
@@ -81,6 +83,8 @@ func (d serviceDispatcher) dispatch(ctx context.Context, call ServiceCall) servi
 		return d.files(ctx, call)
 	case ServiceHosts:
 		return d.hosts(ctx, call)
+	case ServiceHostsProcess:
+		return d.hostsProcess(ctx, call)
 	case ServiceSessions:
 		return d.sessions(ctx, call)
 	case ServiceTerminal:
@@ -605,9 +609,40 @@ func (d serviceDispatcher) files(ctx context.Context, call ServiceCall) serviceE
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]any{})
+	case domainpluginabi.FilesMethodPick:
+		var request struct {
+			Permission string `json:"permission"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		grant, err := d.session.FilesPick(ctx, domainplugin.Permission(request.Permission))
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(grantResponse(grant))
+	case domainpluginabi.FilesMethodRemotePick:
+		var request struct {
+			Permission string `json:"permission"`
+			Host       string `json:"host"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		grant, err := d.session.FilesRemotePick(ctx,
+			domainplugin.Permission(request.Permission), request.Host)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(grantResponse(grant))
 	default:
 		return unknownMethodEnvelope(call)
 	}
+}
+
+// grantResponse is the non-secret projection of one created or reused grant.
+func grantResponse(grant domainplugin.PermissionGrant) map[string]any {
+	return map[string]any{"grant": grant, "grant_id": grant.StableID()}
 }
 
 // hostDraftRequest is the guest-facing Host draft. CreatedBy is deliberately
@@ -629,7 +664,7 @@ func (r hostDraftRequest) hostDraft() HostDraft {
 	}
 }
 
-func (d serviceDispatcher) hosts(_ context.Context, call ServiceCall) serviceEnvelope {
+func (d serviceDispatcher) hosts(ctx context.Context, call ServiceCall) serviceEnvelope {
 	switch call.Method {
 	case domainpluginabi.HostsMethodList:
 		var request struct{}
@@ -722,6 +757,46 @@ func (d serviceDispatcher) hosts(_ context.Context, call ServiceCall) serviceEnv
 			"latencyMs": result.LatencyMS,
 			"detail":    result.Detail,
 		})
+	case domainpluginabi.HostsMethodPick:
+		var request struct{}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		host, grant, err := d.session.HostsPick(ctx)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		response := grantResponse(grant)
+		response["host"] = host
+		return okEnvelope(response)
+	default:
+		return unknownMethodEnvelope(call)
+	}
+}
+
+// hostsProcess dispatches the remote process authorization surface. It grants
+// one exact process descriptor and never executes it.
+func (d serviceDispatcher) hostsProcess(ctx context.Context, call ServiceCall) serviceEnvelope {
+	switch call.Method {
+	case domainpluginabi.HostsProcessMethodAuthorize:
+		var request struct {
+			Host      string   `json:"host"`
+			Program   string   `json:"program"`
+			Digest    string   `json:"digest"`
+			ArgPolicy string   `json:"arg_policy"`
+			Arguments []string `json:"arguments"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		grant, err := d.session.HostsProcessAuthorize(ctx, ProcessAuthorizeSpec{
+			Host: request.Host, Program: request.Program, Digest: request.Digest,
+			ArgPolicy: request.ArgPolicy, Arguments: append([]string(nil), request.Arguments...),
+		})
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(grantResponse(grant))
 	default:
 		return unknownMethodEnvelope(call)
 	}
@@ -1066,13 +1141,14 @@ func (d serviceDispatcher) network(ctx context.Context, call ServiceCall) servic
 	switch call.Method {
 	case domainpluginabi.NetworkMethodDial:
 		var request struct {
-			Host      string `json:"host"`
-			Port      int    `json:"port"`
-			Protocol  string `json:"protocol"`
-			TLS       string `json:"tls"`
-			DNS       string `json:"dns"`
-			ViaHost   string `json:"via_host"`
-			TimeoutMS int64  `json:"timeout_ms"`
+			Host      string   `json:"host"`
+			Port      int      `json:"port"`
+			Protocol  string   `json:"protocol"`
+			TLS       string   `json:"tls"`
+			DNS       string   `json:"dns"`
+			ViaHost   string   `json:"via_host"`
+			ALPN      []string `json:"alpn"`
+			TimeoutMS int64    `json:"timeout_ms"`
 		}
 		if err := decodeServiceRequest(call, &request); err != nil {
 			return invalidEnvelope(call, err.Error())
@@ -1087,7 +1163,7 @@ func (d serviceDispatcher) network(ctx context.Context, call ServiceCall) servic
 		result, err := d.session.NetworkDial(ctx, NetworkDialSpec{
 			Host: request.Host, Port: request.Port, Protocol: request.Protocol,
 			TLS: request.TLS, DNS: request.DNS, ViaHost: request.ViaHost,
-			Timeout: timeout,
+			ALPN: append([]string(nil), request.ALPN...), Timeout: timeout,
 		})
 		if err != nil {
 			return errorEnvelope(call, err)
@@ -1196,6 +1272,28 @@ func (d serviceDispatcher) network(ctx context.Context, call ServiceCall) servic
 			"mode":        result.Mode,
 			"server_name": result.ServerName,
 		})
+	case domainpluginabi.NetworkMethodAuthorize:
+		var request struct {
+			Host     string   `json:"host"`
+			Port     int      `json:"port"`
+			Protocol string   `json:"protocol"`
+			TLS      string   `json:"tls"`
+			DNS      string   `json:"dns"`
+			ViaHost  string   `json:"via_host"`
+			ALPN     []string `json:"alpn"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		grant, err := d.session.NetworkAuthorize(ctx, NetworkDialSpec{
+			Host: request.Host, Port: request.Port, Protocol: request.Protocol,
+			TLS: request.TLS, DNS: request.DNS, ViaHost: request.ViaHost,
+			ALPN: append([]string(nil), request.ALPN...),
+		})
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(grantResponse(grant))
 	default:
 		return unknownMethodEnvelope(call)
 	}

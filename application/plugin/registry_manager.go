@@ -375,7 +375,7 @@ func (m *Manager) PlanUpdate(ctx context.Context, id string) (UpdatePlan, error)
 		To:              target.Version,
 		Channel:         channel,
 		Diff:            diff,
-		RequiresConsent: diff.RequiringConsent(),
+		RequiresConsent: filterGrantedRequests(record, diff.RequiringConsent()),
 		Warnings:        target.Warnings(),
 		SourceChanged:   pinned != source,
 		PinnedSource:    pinned,
@@ -478,7 +478,7 @@ func (m *Manager) ApplyUpdate(ctx context.Context, plan UpdatePlan,
 	newRecord.Dependencies = append([]domainplugin.Dependency(nil), pkg.Manifest.Dependencies...)
 	newRecord.Previous = nil
 
-	grants, denied, err := updatedGrants(record, required, optional, decisions, m.now().UTC())
+	grants, denied, err := m.updatedGrants(record, required, optional, decisions, m.now().UTC())
 	if err != nil {
 		return domainplugin.InstallRecord{}, err
 	}
@@ -492,6 +492,7 @@ func (m *Manager) ApplyUpdate(ctx context.Context, plan UpdatePlan,
 		newRecord.Enabled = record.Enabled
 		newRecord.Reason = ""
 	}
+	newRecord.NormalizeGrants(string(installedSubject(newRecord)))
 
 	// Unload before the swap so a running instance never executes a package
 	// whose version directory was just replaced.
@@ -614,6 +615,7 @@ func (m *Manager) Rollback(ctx context.Context, id string,
 	} else {
 		restored.Reason = ""
 	}
+	restored.NormalizeGrants(string(installedSubject(restored)))
 	if err := m.store.SaveRecord(ctx, restored); err != nil {
 		return domainplugin.InstallRecord{}, m.revertRollback(ctx, record, err, wasEnabled)
 	}
@@ -1177,11 +1179,28 @@ func newerVersion(candidate, current string) bool {
 	return next.Compare(existing) > 0
 }
 
-// updatedGrants computes the grants for an update. Unchanged permissions keep
-// their grant, a scope change or a newly required permission needs an explicit
-// allow decision, and removed permissions lose their grant. denied names the
-// first newly required permission the user did not allow.
-func updatedGrants(record domainplugin.InstallRecord,
+// filterGrantedRequests drops review rows the record already grants at the
+// exact declared scope. A persistent grant survives upgrades, so asking again
+// would prompt for a resource the user already approved.
+func filterGrantedRequests(record domainplugin.InstallRecord,
+	requests []domainplugin.PermissionRequest) []domainplugin.PermissionRequest {
+	out := make([]domainplugin.PermissionRequest, 0, len(requests))
+	for _, request := range requests {
+		if record.HasScopeGrant(request.Permission, request.Scope) {
+			continue
+		}
+		out = append(out, request)
+	}
+	return out
+}
+
+// updatedGrants computes the grants for an update. Every persistent grant is
+// preserved, including permissions the new manifest no longer declares and
+// additional grants for a declared permission. The reviewed manifest rows are
+// merged into that list: an exact-scope grant satisfies a row without a new
+// decision, and a missing required row is denied unless the review allowed it.
+// denied names the first newly required permission the user did not allow.
+func (m *Manager) updatedGrants(record domainplugin.InstallRecord,
 	required, optional []domainplugin.PermissionRequest,
 	decisions []domainplugin.PermissionDecision, now time.Time) (
 	[]domainplugin.PermissionGrant, []domainplugin.Permission, error) {
@@ -1189,59 +1208,7 @@ func updatedGrants(record domainplugin.InstallRecord,
 	if err != nil {
 		return nil, nil, err
 	}
-	oldRequired := make(map[domainplugin.Permission]domainplugin.PermissionRequest,
-		len(record.Required))
-	for _, request := range record.Required {
-		oldRequired[request.Permission] = request
-	}
-	oldOptional := make(map[domainplugin.Permission]domainplugin.PermissionRequest,
-		len(record.Optional))
-	for _, request := range record.Optional {
-		oldOptional[request.Permission] = request
-	}
-	var grants []domainplugin.PermissionGrant
-	var denied []domainplugin.Permission
-	for _, request := range required {
-		// Only a permission that was already required at the same scope keeps
-		// its grant. Moving optional to required is a new required permission
-		// and needs a fresh decision.
-		if grant, ok := record.Grant(request.Permission); ok {
-			if previous, wasRequired := oldRequired[request.Permission]; wasRequired &&
-				previous.Scope.Equal(request.Scope) {
-				grant.Optional = false
-				grants = append(grants, grant)
-				continue
-			}
-		}
-		decision, provided := index[request.Permission]
-		if provided && decision.Allow {
-			grants = append(grants, domainplugin.PermissionGrant{
-				Permission: request.Permission, Scope: request.Scope, GrantedAt: now,
-			})
-			continue
-		}
-		denied = append(denied, request.Permission)
-	}
-	for _, request := range optional {
-		// Moving required to optional revokes the required grant; the user
-		// must grant the optional permission explicitly.
-		if grant, ok := record.Grant(request.Permission); ok {
-			if previous, wasOptional := oldOptional[request.Permission]; wasOptional &&
-				previous.Scope.Equal(request.Scope) {
-				grant.Optional = true
-				grants = append(grants, grant)
-				continue
-			}
-		}
-		decision, provided := index[request.Permission]
-		if provided && decision.Allow {
-			grants = append(grants, domainplugin.PermissionGrant{
-				Permission: request.Permission, Scope: request.Scope,
-				Optional: true, GrantedAt: now,
-			})
-		}
-	}
-	return grants, denied, nil
+	return m.mergeManifestGrants(record.Grants, required, optional, index, now)
 }
 
 func decisionIndexFor(required, optional []domainplugin.PermissionRequest,
@@ -1305,7 +1272,11 @@ func declaredPermissionRequest(required, optional []domainplugin.PermissionReque
 }
 
 // applyConsentToRestored reconciles the retained grants with the permission
-// diff of a rollback. It returns the first required permission left ungranted.
+// diff of a rollback. Every persistent grant retained by the restored version
+// is kept, including a permission neither manifest declares and a sibling
+// scope for a declared permission; the diff only adds consent for newly
+// required requests and revokes a permission the user denies. It returns the
+// first required permission left ungranted.
 func applyConsentToRestored(record domainplugin.InstallRecord,
 	diff domainplugin.PermissionDiff, decisions []domainplugin.PermissionDecision,
 	now time.Time) (domainplugin.InstallRecord, string, error) {
@@ -1313,25 +1284,16 @@ func applyConsentToRestored(record domainplugin.InstallRecord,
 	if err != nil {
 		return domainplugin.InstallRecord{}, "", err
 	}
-	declared := make(map[domainplugin.Permission]bool, len(record.Required)+len(record.Optional))
-	for _, request := range record.Required {
-		declared[request.Permission] = true
-	}
-	for _, request := range record.Optional {
-		declared[request.Permission] = true
-	}
-	var kept []domainplugin.PermissionGrant
-	for _, grant := range record.Grants {
-		if declared[grant.Permission] {
-			kept = append(kept, grant)
-		}
-	}
-	record.Grants = kept
+	record.Grants = persistentGrants(record.Grants)
+	record.NormalizeGrants(string(installedSubject(record)))
 	for _, request := range diff.RequiringConsent() {
 		decision, provided := index[request.Permission]
 		if provided && decision.Allow {
-			record.SetGrant(domainplugin.PermissionGrant{
+			// Add rather than replace: the retained version may already carry
+			// other persistent grants for the same permission.
+			record.AddGrant(domainplugin.PermissionGrant{
 				Permission: request.Permission, Scope: request.Scope, GrantedAt: now,
+				Instance: string(installedSubject(record)),
 			})
 		} else {
 			record.RemoveGrant(request.Permission)
@@ -1343,9 +1305,10 @@ func applyConsentToRestored(record domainplugin.InstallRecord,
 			continue
 		}
 		if _, ok := record.Grant(request.Permission); !ok {
-			record.SetGrant(domainplugin.PermissionGrant{
+			record.AddGrant(domainplugin.PermissionGrant{
 				Permission: request.Permission, Scope: request.Scope,
 				Optional: true, GrantedAt: now,
+				Instance: string(installedSubject(record)),
 			})
 		}
 	}
@@ -1377,6 +1340,11 @@ func (m *Manager) auditUpdate(previous, updated domainplugin.InstallRecord,
 	})
 	for _, request := range append(append([]domainplugin.PermissionRequest(nil),
 		diff.RemovedRequired...), diff.RemovedOptional...) {
+		// A persistent runtime grant survives its manifest declaration. Only a
+		// permission with no remaining grant is actually revoked by the update.
+		if _, kept := updated.Grant(request.Permission); kept {
+			continue
+		}
 		m.audit.Record(domainplugin.AuditEvent{
 			Time: now, Event: domainplugin.AuditRevoke, PluginID: updated.ID,
 			Source: updated.Source, Version: updated.Version,
@@ -1386,11 +1354,11 @@ func (m *Manager) auditUpdate(previous, updated domainplugin.InstallRecord,
 	for _, request := range append(append([]domainplugin.PermissionRequest(nil),
 		diff.AddedRequired...), diff.AddedOptional...) {
 		if grant, ok := updated.Grant(request.Permission); ok {
-			scope := grant.Scope
 			m.audit.Record(domainplugin.AuditEvent{
 				Time: now, Event: domainplugin.AuditGrant, PluginID: updated.ID,
 				Source: updated.Source, Version: updated.Version,
-				Permission: request.Permission, Scope: &scope, Reason: "update consent",
+				Permission: request.Permission, Scope: scopePointer(grant.Scope),
+				Reason: "update consent",
 			})
 		}
 	}
@@ -1505,6 +1473,7 @@ func (m *Manager) revertRollback(ctx context.Context, before domainplugin.Instal
 	if err != nil {
 		return errors.Join(cause, err)
 	}
+	back.NormalizeGrants(string(installedSubject(back)))
 	m.authority.SetGrants(installedSubject(back), back.Grants)
 	if wasEnabled {
 		m.reloadInstalled(ctx, back)

@@ -119,6 +119,11 @@ type eventSubscription struct {
 	owner     AuthoritySubject
 	eventType domainplugin.EventType
 
+	// grantIDs names every grant that authorized this subscription. It is
+	// guarded by the owning ServiceSession mutex, which serializes the
+	// per-grant revocation sweep with subscription creation.
+	grantIDs []string
+
 	mu      sync.Mutex
 	queue   *BoundedQueue[HostEvent]
 	next    uint64
@@ -129,13 +134,39 @@ type eventSubscription struct {
 }
 
 func newEventSubscription(bus *eventBus, owner AuthoritySubject,
-	eventType domainplugin.EventType) *eventSubscription {
+	eventType domainplugin.EventType, grantIDs []string) *eventSubscription {
 	return &eventSubscription{
 		bus:       bus,
 		owner:     owner,
 		eventType: eventType,
+		grantIDs:  grantIDs,
 		queue:     NewBoundedQueue[HostEvent](bus.depth),
 	}
+}
+
+// authorizedBy reports whether one grant authorized this subscription. The
+// caller holds the owning ServiceSession mutex.
+func (s *eventSubscription) authorizedBy(grantID string) bool {
+	for _, id := range s.grantIDs {
+		if id == grantID {
+			return true
+		}
+	}
+	return false
+}
+
+// removeGrant forgets one authorizing grant and reports whether no grant
+// authorizes the subscription anymore. The caller holds the owning
+// ServiceSession mutex.
+func (s *eventSubscription) removeGrant(grantID string) bool {
+	kept := s.grantIDs[:0]
+	for _, id := range s.grantIDs {
+		if id != grantID {
+			kept = append(kept, id)
+		}
+	}
+	s.grantIDs = kept
+	return len(s.grantIDs) == 0
 }
 
 // push enqueues one event. When the queue is full the oldest event is dropped
@@ -236,6 +267,11 @@ func (s *ServiceSession) EventsSubscribe(eventType string) (Handle, error) {
 		domainplugin.PermissionEventsSubscribe, scope); err != nil {
 		return 0, err
 	}
+	grantIDs, err := s.requireCoveringGrantIDs(ServiceEvents, "subscribe",
+		domainplugin.PermissionEventsSubscribe, scope)
+	if err != nil {
+		return 0, err
+	}
 	s.mu.Lock()
 	if s.handles == nil {
 		s.mu.Unlock()
@@ -252,7 +288,8 @@ func (s *ServiceSession) EventsSubscribe(eventType string) (Handle, error) {
 			serviceError(ServiceEvents, "subscribe", domainplugin.PermissionEventsSubscribe,
 				scope, limited))
 	}
-	sub := newEventSubscription(s.host.bus, s.subject, domainplugin.EventType(eventType))
+	sub := newEventSubscription(s.host.bus, s.subject,
+		domainplugin.EventType(eventType), grantIDs)
 	handle, err := s.handles.Issue(sub)
 	if err != nil {
 		s.mu.Unlock()

@@ -76,10 +76,17 @@ func (s *ServiceSession) requireGrant(service, method string,
 	}
 	grant, ok := s.host.authority.Granted(s.subject, permission)
 	if !ok {
-		s.record(service, method, permission, domainplugin.Scope{}, ServiceCodeDenied)
 		cause := fmt.Errorf("%w: %s", ErrPermissionNotGranted, permission)
+		code := ServiceCodeDenied
+		if s.host.consent != nil {
+			code = ServiceCodeConsentRequired
+			s.record(service, method, permission, domainplugin.Scope{}, code)
+			return domainplugin.PermissionGrant{}, consentRequiredError(service, method,
+				permission, domainplugin.Scope{}, cause)
+		}
+		s.record(service, method, permission, domainplugin.Scope{}, code)
 		return domainplugin.PermissionGrant{}, &ServiceError{
-			Service: service, Method: method, Code: ServiceCodeDenied,
+			Service: service, Method: method, Code: code,
 			Permission: permission, Message: cause.Error(), Cause: cause,
 		}
 	}

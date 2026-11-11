@@ -18,7 +18,7 @@ func (s *ServiceSession) TerminalObserve(sessionID string) (Handle, error) {
 			domainplugin.PermissionTerminalObserve, domainplugin.Scope{},
 			workspaceInvalid("session id must not be empty"))
 	}
-	scope, err := s.checkTerminalSession(ServiceTerminal, "observe",
+	scope, grantIDs, providerCreated, err := s.checkTerminalSession(ServiceTerminal, "observe",
 		domainplugin.PermissionTerminalObserve, sessionID)
 	if err != nil {
 		return 0, err
@@ -32,8 +32,16 @@ func (s *ServiceSession) TerminalObserve(sessionID string) (Handle, error) {
 		return 0, s.recordFailure(ServiceTerminal, "observe",
 			domainplugin.PermissionTerminalObserve, scope, err)
 	}
-	tap := newTerminalTap(sessionID, observation, s.host.limits.TerminalQueueBytes)
+	tap := newTerminalTap(sessionID, grantIDs, providerCreated, observation,
+		s.host.limits.TerminalQueueBytes)
 	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		tap.close()
+		return 0, s.recordFailure(ServiceTerminal, "observe",
+			domainplugin.PermissionTerminalObserve, scope,
+			workspaceInvalid("the plugin instance was closed while observing"))
+	}
 	if len(s.terminals) >= s.host.limits.TerminalObservations {
 		s.mu.Unlock()
 		tap.close()
@@ -50,6 +58,23 @@ func (s *ServiceSession) TerminalObserve(sessionID string) (Handle, error) {
 			&workspaceFailure{Code: ServiceCodeFault, Problem: "handle table is not bound",
 				Cause: ErrServiceUnavailable})
 	}
+	// A per-grant revocation can land while the slow host Observe call above
+	// runs. Its sweep cannot see this tap yet, so re-resolve the authorizing
+	// grants inside the same critical section that inserts the tap. A tap is
+	// never inserted without a live grant, and the revoked grant can never
+	// authorize data.
+	grantIDs = s.liveTerminalGrantIDsLocked(
+		domainplugin.PermissionTerminalObserve, sessionID, providerCreated)
+	if len(grantIDs) == 0 {
+		s.mu.Unlock()
+		tap.close()
+		return 0, s.recordFailure(ServiceTerminal, "observe",
+			domainplugin.PermissionTerminalObserve, scope,
+			revokedServiceError(ServiceTerminal, "observe", s.subject,
+				domainplugin.PermissionTerminalObserve, scope,
+				"the terminal observation grant was revoked while observing"))
+	}
+	tap.grantIDs = grantIDs
 	handle, err := s.handles.Issue(tap)
 	if err != nil {
 		s.mu.Unlock()
@@ -75,6 +100,17 @@ func (s *ServiceSession) TerminalRead(ctx context.Context, handle Handle, limit 
 	if err != nil {
 		return nil, 0, false, s.recordFailure(ServiceTerminal, "read",
 			domainplugin.PermissionTerminalObserve, domainplugin.Scope{}, err)
+	}
+	// A tap must still be authorized at every read. The per-grant sweep closes
+	// it atomically, but a read that raced that sweep must never observe data
+	// under a grant that is already gone.
+	if !s.terminalTapAuthorized(tap) {
+		s.dropTerminalTap(handle, tap)
+		return nil, 0, false, s.recordFailure(ServiceTerminal, "read",
+			domainplugin.PermissionTerminalObserve, sessionScope(tap.sessionID),
+			revokedServiceError(ServiceTerminal, "read", s.subject,
+				domainplugin.PermissionTerminalObserve, sessionScope(tap.sessionID),
+				"the terminal observation grant was revoked"))
 	}
 	if limit < 0 || limit > s.host.limits.TerminalQueueBytes {
 		return nil, 0, false, s.recordFailure(ServiceTerminal, "read",
@@ -177,31 +213,119 @@ func (s *ServiceSession) TerminalInfo(sessionID string) (TerminalInfo, error) {
 // checkTerminalSession authorizes one Session for a terminal operation. A
 // Session created by the calling plugin's connection provider needs no
 // per-session grant; every other Session must be named by the exact scope.
+// The returned grant ids are every active grant that authorizes the Session,
+// so revoking one grant closes only the taps it exclusively authorized.
 func (s *ServiceSession) checkTerminalSession(service, method string,
-	permission domainplugin.Permission, sessionID string) (domainplugin.Scope, error) {
+	permission domainplugin.Permission, sessionID string) (domainplugin.Scope, []string, bool, error) {
 	grant, err := s.requireGrant(service, method, permission)
 	if err != nil {
-		return domainplugin.Scope{}, err
+		return domainplugin.Scope{}, nil, false, err
 	}
 	if s.host.sessionCatalog != nil {
 		session, ok, err := s.host.sessionCatalog.Get(context.Background(), sessionID)
 		if err != nil {
-			return domainplugin.Scope{}, s.recordFailure(service, method, permission,
+			return domainplugin.Scope{}, nil, false, s.recordFailure(service, method, permission,
 				sessionScope(sessionID), err)
 		}
 		if !ok {
-			return domainplugin.Scope{}, s.recordFailure(service, method, permission,
+			return domainplugin.Scope{}, nil, false, s.recordFailure(service, method, permission,
 				sessionScope(sessionID), workspaceNotFound("session does not exist"))
 		}
 		if session.ProviderCreatedBy != "" && session.ProviderCreatedBy == s.ref.ID {
-			return grant.Scope, nil
+			return grant.Scope, s.activeGrantIDs(permission), true, nil
 		}
 	}
 	scope := sessionScope(sessionID)
 	if err := s.check(service, method, permission, scope); err != nil {
-		return domainplugin.Scope{}, err
+		return domainplugin.Scope{}, nil, false, err
 	}
-	return scope, nil
+	grantIDs, err := s.requireCoveringGrantIDs(service, method, permission, scope)
+	if err != nil {
+		return domainplugin.Scope{}, nil, false, err
+	}
+	return scope, grantIDs, false, nil
+}
+
+// liveTerminalGrantIDsLocked re-resolves the grants that authorize one
+// terminal operation. The caller holds s.mu, so the per-grant revocation sweep
+// cannot interleave between this check and the tap insertion it guards.
+func (s *ServiceSession) liveTerminalGrantIDsLocked(permission domainplugin.Permission,
+	sessionID string, providerCreated bool) []string {
+	if providerCreated {
+		return s.activeGrantIDs(permission)
+	}
+	return s.coveringGrantIDs(permission, sessionScope(sessionID))
+}
+
+// terminalTapAuthorized reports whether at least one grant that authorized the
+// tap is still present. A pending grant never authorizes data.
+func (s *ServiceSession) terminalTapAuthorized(tap *terminalTap) bool {
+	if s == nil || tap == nil {
+		return false
+	}
+	s.mu.Lock()
+	grantIDs := append([]string(nil), tap.grantIDs...)
+	s.mu.Unlock()
+	if len(grantIDs) == 0 || s.host == nil || s.host.authority == nil {
+		return false
+	}
+	for _, grantID := range grantIDs {
+		grant, ok := s.host.authority.GrantByID(s.subject, grantID)
+		if !ok || grant.Pending || grant.Permission != domainplugin.PermissionTerminalObserve {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// dropTerminalTap removes one revoked tap from the handle table and closes its
+// host observation. A tap a concurrent sweep already removed is left alone.
+func (s *ServiceSession) dropTerminalTap(handle Handle, tap *terminalTap) {
+	if s == nil || tap == nil {
+		return
+	}
+	s.mu.Lock()
+	current, ok := s.terminals[handle]
+	if !ok || current != tap {
+		s.mu.Unlock()
+		return
+	}
+	delete(s.terminals, handle)
+	handles := s.handles
+	s.mu.Unlock()
+	if handles != nil {
+		_ = handles.Release(handle)
+	}
+	tap.close()
+}
+
+// activeGrantIDs lists every active grant id for one permission. A
+// provider-created Session needs no per-session scope, so any active grant of
+// the permission authorizes a tap on it.
+func (s *ServiceSession) activeGrantIDs(permission domainplugin.Permission) []string {
+	grants := s.host.authority.GrantsFor(s.subject, permission)
+	ids := make([]string, 0, len(grants))
+	for _, grant := range grants {
+		if !grant.Pending {
+			ids = append(ids, grant.ID)
+		}
+	}
+	return ids
+}
+
+// coveringGrantIDs lists every active grant whose scope covers the required
+// resource. The tap it authorizes stays live while at least one remains.
+func (s *ServiceSession) coveringGrantIDs(permission domainplugin.Permission,
+	required domainplugin.Scope) []string {
+	grants := s.host.authority.GrantsFor(s.subject, permission)
+	ids := make([]string, 0, len(grants))
+	for _, grant := range grants {
+		if !grant.Pending && grant.Scope.Covers(required) {
+			ids = append(ids, grant.ID)
+		}
+	}
+	return ids
 }
 
 func (s *ServiceSession) terminalTap(handle Handle) (*terminalTap, error) {
@@ -230,6 +354,12 @@ type terminalTap struct {
 	observation TerminalObservation
 	limit       int
 
+	// grantIDs names every active grant that authorized this tap. It is
+	// guarded by the owning ServiceSession mutex, which serializes the
+	// per-grant revocation sweep with tap creation.
+	grantIDs        []string
+	providerCreated bool
+
 	mu      sync.Mutex
 	buffer  []byte
 	dropped uint64
@@ -239,16 +369,43 @@ type terminalTap struct {
 	once    sync.Once
 }
 
-func newTerminalTap(sessionID string, observation TerminalObservation, limit int) *terminalTap {
+func newTerminalTap(sessionID string, grantIDs []string, providerCreated bool,
+	observation TerminalObservation, limit int) *terminalTap {
 	tap := &terminalTap{
-		sessionID:   sessionID,
-		observation: observation,
-		limit:       limit,
-		notify:      make(chan struct{}, 1),
-		done:        make(chan struct{}),
+		sessionID:       sessionID,
+		observation:     observation,
+		limit:           limit,
+		grantIDs:        grantIDs,
+		providerCreated: providerCreated,
+		notify:          make(chan struct{}, 1),
+		done:            make(chan struct{}),
 	}
 	go tap.pump()
 	return tap
+}
+
+// authorizedBy reports whether one grant authorized this tap. The caller holds
+// the ServiceSession mutex.
+func (t *terminalTap) authorizedBy(grantID string) bool {
+	for _, id := range t.grantIDs {
+		if id == grantID {
+			return true
+		}
+	}
+	return false
+}
+
+// removeGrant forgets one authorizing grant and reports whether no grant
+// authorizes the tap anymore. The caller holds the ServiceSession mutex.
+func (t *terminalTap) removeGrant(grantID string) bool {
+	kept := t.grantIDs[:0]
+	for _, id := range t.grantIDs {
+		if id != grantID {
+			kept = append(kept, id)
+		}
+	}
+	t.grantIDs = kept
+	return len(t.grantIDs) == 0
 }
 
 func (t *terminalTap) pump() {

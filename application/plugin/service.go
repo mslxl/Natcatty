@@ -25,6 +25,7 @@ const (
 	ServiceUI            = domainpluginabi.ServiceUi
 	ServiceFiles         = domainpluginabi.ServiceFiles
 	ServiceHosts         = domainpluginabi.ServiceHosts
+	ServiceHostsProcess  = domainpluginabi.ServiceHostsProcess
 	ServiceSessions      = domainpluginabi.ServiceSessions
 	ServiceTerminal      = domainpluginabi.ServiceTerminal
 	// ServiceServices is the cross-plugin broker host module.
@@ -41,17 +42,20 @@ const (
 	ServiceDataProfiles = domainpluginabi.ServiceDataProfiles
 )
 
-// Usage: response codes. The first five are the closed service-level
-// vocabulary from the host-service contract; fault reports an unexpected
-// host-side failure that is neither a caller error nor a quota.
+// Usage: response codes. The closed service-level vocabulary from the
+// host-service contract; fault reports an unexpected host-side failure that is
+// neither a caller error nor a quota. consent-required reports a data-path call
+// whose resource has no covering grant yet; the caller must use a
+// pre-authorization method, and the data path never prompts.
 const (
-	ServiceCodeOK       = "ok"
-	ServiceCodeDenied   = "denied"
-	ServiceCodeNotFound = "not-found"
-	ServiceCodeConflict = "conflict"
-	ServiceCodeInvalid  = "invalid"
-	ServiceCodeLimit    = "limit"
-	ServiceCodeFault    = "fault"
+	ServiceCodeOK              = "ok"
+	ServiceCodeDenied          = "denied"
+	ServiceCodeNotFound        = "not-found"
+	ServiceCodeConflict        = "conflict"
+	ServiceCodeInvalid         = "invalid"
+	ServiceCodeLimit           = "limit"
+	ServiceCodeFault           = "fault"
+	ServiceCodeConsentRequired = "consent-required"
 )
 
 // ServiceError is a typed host-service failure. Every denial is a
@@ -86,6 +90,14 @@ func (e *ServiceError) Unwrap() error { return e.Cause }
 func IsDenied(err error) bool {
 	var service *ServiceError
 	return errors.As(err, &service) && service.Code == ServiceCodeDenied
+}
+
+// IsConsentRequired reports whether err is the typed data-path status for a
+// resource that has no covering grant yet. The caller answers it by invoking
+// the matching pre-authorization method, not by retrying the data path.
+func IsConsentRequired(err error) bool {
+	var service *ServiceError
+	return errors.As(err, &service) && service.Code == ServiceCodeConsentRequired
 }
 
 // ServiceUnavailableError reports a service whose host port was not wired.
@@ -150,6 +162,9 @@ type ServiceLimits struct {
 	// separate from the guest compute deadline because the host user, not the
 	// plugin, decides how long the review takes.
 	TrustConfirmTimeout time.Duration
+	// ConsentTimeout bounds one host-rendered grant consent or picker prompt. A
+	// consent timeout is a denial; a picker timeout is a cancelled pick.
+	ConsentTimeout time.Duration
 }
 
 // DefaultServiceLimits returns the contract defaults.
@@ -175,6 +190,7 @@ func DefaultServiceLimits() ServiceLimits {
 		SecretLeaseTTL:       DefaultSecretLeaseTTL,
 		SecretValueBytes:     DefaultSecretValueBytes,
 		TrustConfirmTimeout:  DefaultTrustConfirmTimeout,
+		ConsentTimeout:       DefaultConsentTimeout,
 	}
 }
 
@@ -241,6 +257,9 @@ func (l ServiceLimits) normalize() ServiceLimits {
 	if l.TrustConfirmTimeout <= 0 {
 		l.TrustConfirmTimeout = defaults.TrustConfirmTimeout
 	}
+	if l.ConsentTimeout <= 0 {
+		l.ConsentTimeout = defaults.ConsentTimeout
+	}
 	return l
 }
 
@@ -273,7 +292,18 @@ type ServiceDeps struct {
 	// DataProfiles is the owner-scoped data-profile port. A nil port makes
 	// every data_profiles service call return a typed unavailable error.
 	DataProfiles DataProfileService
-	Limits       ServiceLimits
+	// Consent is the host-rendered grant consent surface. When it is nil,
+	// data-path calls without a covering grant keep the legacy typed denial
+	// instead of reporting consent-required, and pre-authorization methods
+	// report that no consent surface is available.
+	Consent domainplugin.ConsentPrompter
+	// Picker is the host-rendered exact-resource picker. When it is nil, picker
+	// methods return a typed unavailable error.
+	Picker domainplugin.ResourcePicker
+	// Grants persists allow-always runtime grants. A nil store keeps grants for
+	// the life of the process only.
+	Grants GrantStore
+	Limits ServiceLimits
 	// ReservedPaths are host filesystem paths that remain inaccessible even
 	// when a granted file root contains them. The composition root names the
 	// append-only audit directory here.
@@ -318,6 +348,9 @@ type HostServices struct {
 	auth              AuthBroker
 	vault             VaultFieldSource
 	dataProfiles      DataProfileService
+	consent           domainplugin.ConsentPrompter
+	picker            domainplugin.ResourcePicker
+	grantStore        GrantStore
 	webview           WebviewPort
 	webviewDevTools   bool
 	limits            ServiceLimits
@@ -373,6 +406,9 @@ func NewHostServices(deps ServiceDeps) *HostServices {
 		auth:              deps.Auth,
 		vault:             deps.Vault,
 		dataProfiles:      deps.DataProfiles,
+		consent:           deps.Consent,
+		picker:            deps.Picker,
+		grantStore:        deps.Grants,
 		webview:           deps.Webview,
 		webviewDevTools:   deps.WebviewDevTools,
 		limits:            limits,
@@ -392,6 +428,7 @@ func NewHostServices(deps ServiceDeps) *HostServices {
 	// destroyed here rather than only failing the next permission check.
 	if deps.Authority != nil {
 		deps.Authority.SetEpochHook(h.invalidateSubject)
+		deps.Authority.SetGrantRevokedHook(h.invalidateGrant)
 	}
 	return h
 }
@@ -413,6 +450,27 @@ func (h *HostServices) invalidateSubject(subject AuthoritySubject) {
 	h.mu.Unlock()
 	for _, session := range sessions {
 		session.revokeHandles()
+	}
+}
+
+// invalidateGrant closes every live resource tagged with one revoked grant
+// across the subject's sessions. The authority has already removed the grant;
+// this sweep is what closes matching live connections and file handles rather
+// than only failing the next permission check.
+func (h *HostServices) invalidateGrant(subject AuthoritySubject, grant domainplugin.PermissionGrant) {
+	if h == nil || grant.ID == "" {
+		return
+	}
+	h.mu.Lock()
+	sessions := make([]*ServiceSession, 0, len(h.sessions))
+	for _, session := range h.sessions {
+		if session.subject == subject {
+			sessions = append(sessions, session)
+		}
+	}
+	h.mu.Unlock()
+	for _, session := range sessions {
+		session.revokeGrant(grant.ID)
 	}
 }
 
@@ -920,12 +978,13 @@ func (s *ServiceSession) capabilityRevoked(epoch uint64,
 }
 
 // networkCapabilityRevoked is capabilityRevoked for the network.dial
-// capability. Network authorization deliberately accepts a grant that lists
-// several ports, so the recheck uses CheckNetwork with the connection's host,
-// protocol, TLS policy, and single dialed port instead of exact Scope.Equal.
-// An exact check would report a live multi-port grant as revoked.
+// capability. A dial captures every grant that covered its endpoint, so the
+// recheck only fails once none of them is still active and covering. Network
+// authorization deliberately accepts a grant that lists several ports, so a
+// covering grant can authorize the single dialed port without granting every
+// other port.
 func (s *ServiceSession) networkCapabilityRevoked(epoch uint64,
-	scope domainplugin.Scope) error {
+	grantIDs []string, scope domainplugin.Scope) error {
 	permission := domainplugin.PermissionNetworkDial
 	if s == nil {
 		return &CapabilityRevokedError{Permission: permission}
@@ -940,10 +999,15 @@ func (s *ServiceSession) networkCapabilityRevoked(epoch uint64,
 	if s.host == nil || s.host.authority == nil {
 		return &CapabilityRevokedError{Subject: s.subject, Permission: permission}
 	}
-	if err := s.host.authority.CheckNetwork(s.subject, permission, scope); err != nil {
-		return &CapabilityRevokedError{Subject: s.subject, Permission: permission}
+	for _, grantID := range grantIDs {
+		grant, ok := s.host.authority.GrantByID(s.subject, grantID)
+		if !ok || grant.Pending || grant.Permission != permission ||
+			!grant.Scope.Covers(scope) {
+			continue
+		}
+		return nil
 	}
-	return nil
+	return &CapabilityRevokedError{Subject: s.subject, Permission: permission}
 }
 
 // revokedServiceError builds the capability-revoked status an in-flight call
@@ -974,10 +1038,7 @@ func (s *ServiceSession) record(service, method string,
 		Permission: permission,
 		Reason:     domainplugin.ServiceAuditReason(service, method, result),
 	}
-	if !scope.IsZero() {
-		copy := scope
-		event.Scope = &copy
-	}
+	event.Scope = auditScopePointer(scope)
 	s.host.audit.Record(event)
 }
 

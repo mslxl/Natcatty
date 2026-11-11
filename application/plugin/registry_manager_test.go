@@ -493,7 +493,7 @@ func TestUpdateShowsPermissionDiffAndNewRequiredPermissionStaysInactive(t *testi
 	}
 }
 
-func TestUpdateRevokesRemovedPermissionsAutomatically(t *testing.T) {
+func TestUpdatePreservesPersistentGrantsForRemovedPermissions(t *testing.T) {
 	registry, validator := newFakeRegistry(t, "fixture-registry",
 		registryPluginSpec{
 			id: "acme.notes", name: "Acme Notes", description: "Notebook",
@@ -527,15 +527,21 @@ func TestUpdateRevokesRemovedPermissionsAutomatically(t *testing.T) {
 	if !updated.Enabled {
 		t.Fatal("an update with no new required permission disabled the plugin")
 	}
-	if len(updated.Grants) != 1 || updated.Grants[0].Permission != domainplugin.PermissionCommands {
-		t.Fatalf("grants after update = %+v, want only commands", updated.Grants)
+	if len(updated.Grants) != 2 {
+		t.Fatalf("grants after update = %+v, want both persistent grants preserved", updated.Grants)
 	}
-	if !audit.has(domainplugin.AuditRevoke) {
-		t.Fatal("removed permission revocation was not audited")
+	if _, ok := updated.Grant(domainplugin.PermissionClipboardRead); !ok {
+		t.Fatalf("grants after update = %+v, want the removed permission's persistent grant preserved", updated.Grants)
+	}
+	if _, ok := updated.Grant(domainplugin.PermissionCommands); !ok {
+		t.Fatalf("grants after update = %+v, want the unchanged required grant kept", updated.Grants)
+	}
+	if audit.has(domainplugin.AuditRevoke) {
+		t.Fatal("a preserved grant was audited as revoked")
 	}
 }
 
-func TestUpdateTreatsAnOptionalPermissionBecomingRequiredAsFreshConsent(t *testing.T) {
+func TestUpdateKeepsAnOptionalPermissionThatBecomesRequired(t *testing.T) {
 	registry, validator := newFakeRegistry(t, "fixture-registry",
 		registryPluginSpec{
 			id: "acme.notes", name: "Acme Notes", description: "Notebook",
@@ -560,29 +566,29 @@ func TestUpdateTreatsAnOptionalPermissionBecomingRequiredAsFreshConsent(t *testi
 	if err != nil {
 		t.Fatalf("PlanUpdate: %v", err)
 	}
-	if len(plan.RequiresConsent) != 1 ||
-		plan.RequiresConsent[0].Permission != domainplugin.PermissionClipboardRead {
-		t.Fatalf("requiring consent = %+v", plan.RequiresConsent)
+	if len(plan.RequiresConsent) != 0 {
+		t.Fatalf("requiring consent = %+v, want the existing exact grant reused", plan.RequiresConsent)
 	}
 	updated, err := manager.ApplyUpdate(ctx, plan, nil)
 	if err != nil {
 		t.Fatalf("ApplyUpdate: %v", err)
 	}
-	if updated.Enabled {
-		t.Fatal("an optional permission that became required kept the plugin active")
+	if !updated.Enabled {
+		t.Fatalf("an already-granted required permission disabled the plugin: %s", updated.Reason)
 	}
-	if !strings.Contains(updated.Reason, string(domainplugin.PermissionClipboardRead)) {
-		t.Fatalf("reason = %q, want the ungranted required permission", updated.Reason)
+	grant, ok := updated.Grant(domainplugin.PermissionClipboardRead)
+	if !ok {
+		t.Fatalf("grants = %+v, want the persistent optional grant preserved", updated.Grants)
 	}
-	if _, ok := updated.Grant(domainplugin.PermissionClipboardRead); ok {
-		t.Fatalf("grants = %+v, want the old optional grant revoked", updated.Grants)
+	if grant.Optional {
+		t.Fatalf("grant = %+v, want it marked required", grant)
 	}
 	if _, ok := updated.Grant(domainplugin.PermissionCommands); !ok {
 		t.Fatalf("grants = %+v, want the unchanged required grant kept", updated.Grants)
 	}
 }
 
-func TestUpdateRevokesARequiredPermissionThatBecomesOptional(t *testing.T) {
+func TestUpdateKeepsARequiredPermissionThatBecomesOptional(t *testing.T) {
 	registry, validator := newFakeRegistry(t, "fixture-registry",
 		registryPluginSpec{
 			id: "acme.notes", name: "Acme Notes", description: "Notebook",
@@ -617,8 +623,12 @@ func TestUpdateRevokesARequiredPermissionThatBecomesOptional(t *testing.T) {
 	if !updated.Enabled {
 		t.Fatal("an update with no new required permission disabled the plugin")
 	}
-	if _, ok := updated.Grant(domainplugin.PermissionClipboardWrite); ok {
-		t.Fatalf("grants = %+v, want the old required grant revoked", updated.Grants)
+	grant, ok := updated.Grant(domainplugin.PermissionClipboardWrite)
+	if !ok {
+		t.Fatalf("grants = %+v, want the persistent required grant preserved", updated.Grants)
+	}
+	if !grant.Optional {
+		t.Fatalf("grant = %+v, want it marked optional", grant)
 	}
 	if _, ok := updated.Grant(domainplugin.PermissionCommands); !ok {
 		t.Fatalf("grants = %+v, want the unchanged required grant kept", updated.Grants)
@@ -1217,4 +1227,120 @@ func TestRollbackRejectsInvalidDecisionsBeforeUnloading(t *testing.T) {
 	if restored.Version != "1.0.0" || !restored.Enabled {
 		t.Fatalf("restored = %+v", restored)
 	}
+}
+
+func TestUpdatePreservesEveryPersistentGrantAcrossAPermissionChange(t *testing.T) {
+	rootA := t.TempDir()
+	rootB := t.TempDir()
+	scopes := map[string]domainplugin.Scope{
+		"files.read": {
+			Kind: domainplugin.ScopeFiles, Path: rootA,
+			Access: domainplugin.FileAccessRead,
+		},
+	}
+	registry, validator := newFakeRegistry(t, "fixture-registry",
+		registryPluginSpec{
+			id: "acme.notes", name: "Acme Notes", description: "Notebook",
+			versions: []registryVersionSpec{
+				{version: "1.0.0", channel: domainplugin.ChannelStable,
+					required: []string{"commands", "files.read"}, scopes: scopes},
+				{version: "1.1.0", channel: domainplugin.ChannelStable,
+					required: []string{"commands", "files.read"}, scopes: scopes},
+			},
+		},
+	)
+	audit := &recordingAudit{}
+	manager, store := registryManager(t, registry, validator,
+		managerManifest("acme.notes", []string{"commands", "files.read"}, nil, scopes),
+		audit)
+	ctx := context.Background()
+	if _, err := manager.InstallFromRegistry(ctx, "acme.notes", "1.0.0", nil); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	enableAll(t, manager, "acme.notes")
+	subject := appplugin.SubjectForInstalled(domainplugin.SourceRegistry, "acme.notes")
+
+	// One runtime grant widens the declared files.read permission to another
+	// root; the other belongs to a permission the manifest never declares.
+	extraRoot := domainplugin.PermissionGrant{
+		Permission: domainplugin.PermissionFilesRead,
+		Scope: domainplugin.Scope{
+			Kind: domainplugin.ScopeFiles, Path: rootB,
+			Access: domainplugin.FileAccessRead,
+		},
+		Persistence: domainplugin.GrantPersistencePersistent,
+		Origin:      domainplugin.GrantOriginConsent,
+		Instance:    string(subject),
+	}
+	if err := manager.SaveGrant(ctx, subject, extraRoot); err != nil {
+		t.Fatalf("SaveGrant extra files.read: %v", err)
+	}
+	undeclared := domainplugin.PermissionGrant{
+		Permission:  domainplugin.PermissionClipboardRead,
+		Persistence: domainplugin.GrantPersistencePersistent,
+		Origin:      domainplugin.GrantOriginConsent,
+		Instance:    string(subject),
+	}
+	if err := manager.SaveGrant(ctx, subject, undeclared); err != nil {
+		t.Fatalf("SaveGrant undeclared permission: %v", err)
+	}
+	before, ok, err := store.Record(ctx, "acme.notes")
+	if err != nil || !ok {
+		t.Fatalf("record before update: ok %v, err %v", ok, err)
+	}
+	if len(before.Grants) != 4 {
+		t.Fatalf("grants before update = %+v, want four persistent grants", before.Grants)
+	}
+
+	plan, err := manager.PlanUpdate(ctx, "acme.notes")
+	if err != nil {
+		t.Fatalf("PlanUpdate: %v", err)
+	}
+	if len(plan.RequiresConsent) != 0 {
+		t.Fatalf("requiring consent = %+v, want no new consent", plan.RequiresConsent)
+	}
+	updated, err := manager.ApplyUpdate(ctx, plan, nil)
+	if err != nil {
+		t.Fatalf("ApplyUpdate: %v", err)
+	}
+	if !updated.Enabled {
+		t.Fatal("the update disabled a plugin whose grants all still cover the manifest")
+	}
+	if len(updated.Grants) != 4 {
+		t.Fatalf("grants after update = %+v, want all four preserved", updated.Grants)
+	}
+	for _, grant := range before.Grants {
+		if _, kept := updated.GrantByID(grant.StableID()); !kept {
+			t.Fatalf("grant %s (%s) was dropped by the update", grant.StableID(), grant.Permission)
+		}
+	}
+	var fileRoots []string
+	sawUndeclared := false
+	for _, grant := range updated.Grants {
+		switch grant.Permission {
+		case domainplugin.PermissionFilesRead:
+			fileRoots = append(fileRoots, grant.Scope.Path)
+		case domainplugin.PermissionClipboardRead:
+			sawUndeclared = true
+		}
+	}
+	if len(fileRoots) != 2 || !containsStringValue(fileRoots, rootA) ||
+		!containsStringValue(fileRoots, rootB) {
+		t.Fatalf("files.read roots after update = %v, want %s and %s", fileRoots, rootA, rootB)
+	}
+	if !sawUndeclared {
+		t.Fatalf("grants after update = %+v, want the undeclared permission's grant", updated.Grants)
+	}
+	if audit.has(domainplugin.AuditRevoke) {
+		t.Fatal("a preserved grant was audited as revoked")
+	}
+}
+
+func containsStringValue(values []string, value string) bool {
+	for _, candidate := range values {
+		if candidate == value {
+			return true
+		}
+	}
+	return false
 }

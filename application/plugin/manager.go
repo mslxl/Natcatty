@@ -90,6 +90,8 @@ type managerOptions struct {
 	trustConfirmer   TrustConfirmer
 	authBroker       AuthBroker
 	vaultFields      VaultFieldSource
+	consent          domainplugin.ConsentPrompter
+	picker           domainplugin.ResourcePicker
 	webview          WebviewPort
 	webviewDevTools  bool
 	reservedPaths    []string
@@ -327,6 +329,19 @@ func WithVaultFields(source VaultFieldSource) ManagerOption {
 	return func(o *managerOptions) { o.vaultFields = source }
 }
 
+// WithGrantConsent attaches the host-rendered consent surface used by the
+// pre-authorization methods. Without it, a resource without a covering grant
+// reports the legacy typed denial instead of asking the user.
+func WithGrantConsent(prompter domainplugin.ConsentPrompter) ManagerOption {
+	return func(o *managerOptions) { o.consent = prompter }
+}
+
+// WithResourcePicker attaches the host-rendered exact-resource picker used by
+// the pick family. The guest never supplies the picked resource.
+func WithResourcePicker(picker domainplugin.ResourcePicker) ManagerOption {
+	return func(o *managerOptions) { o.picker = picker }
+}
+
 // WithWebviewPort attaches the platform webview port. Without it, plugin
 // webview surfaces report a typed unavailable error.
 func WithWebviewPort(port WebviewPort) ManagerOption {
@@ -475,6 +490,8 @@ type Manager struct {
 	appDirReviews  map[string]string
 	appDirUpdateMu sync.Mutex
 
+	grantStoreMu sync.Mutex
+
 	mu           sync.Mutex
 	dev          map[string]*DevelopmentPlugin
 	order        []string
@@ -581,6 +598,9 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 		TrustConfirmer:  o.trustConfirmer,
 		Auth:            o.authBroker,
 		Vault:           o.vaultFields,
+		Consent:         o.consent,
+		Picker:          o.picker,
+		Grants:          m,
 		DataProfiles:    dataProfiles,
 		Webview:         o.webview,
 		WebviewDevTools: o.webviewDevTools,
@@ -829,16 +849,18 @@ func permissionStatuses(record domainplugin.InstallRecord) []PermissionStatus {
 	out := make([]PermissionStatus, 0, len(record.Required)+len(record.Optional))
 	for _, request := range record.Required {
 		grant, ok := record.Grant(request.Permission)
+		granted := record.HasScopeGrant(request.Permission, request.Scope)
 		out = append(out, PermissionStatus{
 			Permission: request.Permission, Scope: grantedScope(grant, request.Scope),
-			Required: true, Granted: ok, Pending: ok && grant.Pending,
+			Required: true, Granted: granted, Pending: ok && grant.Pending && !granted,
 		})
 	}
 	for _, request := range record.Optional {
 		grant, ok := record.Grant(request.Permission)
+		granted := record.HasScopeGrant(request.Permission, request.Scope)
 		out = append(out, PermissionStatus{
 			Permission: request.Permission, Scope: grantedScope(grant, request.Scope),
-			Granted: ok, Pending: ok && grant.Pending,
+			Granted: granted, Pending: ok && grant.Pending && !granted,
 		})
 	}
 	return out
@@ -1017,6 +1039,11 @@ func (m *Manager) Enable(ctx context.Context, id string,
 		record.Remember(remember)
 	}
 	record.Grants = grants
+	// Install consent is a persistent grant. Normalize fills the stable id,
+	// instance, persistence, and origin, preserving the exact descriptor of
+	// every grant written by an older one-grant-per-permission build.
+	record.NormalizeGrants(string(installedSubject(record)))
+	grants = append([]domainplugin.PermissionGrant(nil), record.Grants...)
 	record.Enabled = true
 	record.Reason = ""
 	if err := m.store.SaveRecord(ctx, record); err != nil {
@@ -1091,11 +1118,109 @@ func (m *Manager) grantFor(request domainplugin.PermissionRequest,
 		}
 	}
 	return domainplugin.PermissionGrant{
-		Permission: request.Permission,
-		Scope:      scope,
-		Optional:   optional,
-		GrantedAt:  now,
+		Permission:  request.Permission,
+		Scope:       scope,
+		Optional:    optional,
+		Persistence: domainplugin.GrantPersistencePersistent,
+		Origin:      domainplugin.GrantOriginConsent,
+		GrantedAt:   now,
 	}, nil
+}
+
+// mergeManifestGrants keeps every persistent grant already stored for the
+// plugin and merges the reviewed manifest rows into that list. A persistent
+// grant survives an upgrade even when the new manifest no longer declares its
+// permission, and extra grants for a declared permission survive alongside the
+// manifest grant. A required or optional row already satisfied by an
+// exact-scope grant is not duplicated; a missing row is created only from an
+// explicit allow decision. Required rows with neither are reported as denied.
+func (m *Manager) mergeManifestGrants(existing []domainplugin.PermissionGrant,
+	required, optional []domainplugin.PermissionRequest,
+	index map[domainplugin.Permission]domainplugin.PermissionDecision,
+	now time.Time) ([]domainplugin.PermissionGrant, []domainplugin.Permission, error) {
+	// Pending rows written by older builds authorize nothing and are replaced
+	// by this review. Session grants never enter a record, but a stray one
+	// would not be a durable approval either.
+	out := persistentGrants(existing)
+	find := func(permission domainplugin.Permission, scope domainplugin.Scope) int {
+		for i := range out {
+			if out[i].Permission == permission && out[i].Scope.Equal(scope) {
+				return i
+			}
+		}
+		return -1
+	}
+	var denied []domainplugin.Permission
+	for _, request := range required {
+		decision, provided := index[request.Permission]
+		if provided && decision.Allow {
+			grant, err := m.grantFor(request, decision, true, false, now)
+			if err != nil {
+				return nil, nil, err
+			}
+			if at := find(grant.Permission, grant.Scope); at >= 0 {
+				out[at].Optional = false
+				continue
+			}
+			out = append(out, grant)
+			continue
+		}
+		if at := find(request.Permission, request.Scope); at >= 0 {
+			out[at].Optional = false
+			continue
+		}
+		denied = append(denied, request.Permission)
+	}
+	for _, request := range optional {
+		decision, provided := index[request.Permission]
+		if provided && decision.Allow {
+			grant, err := m.grantFor(request, decision, true, true, now)
+			if err != nil {
+				return nil, nil, err
+			}
+			if at := find(grant.Permission, grant.Scope); at >= 0 {
+				out[at].Optional = true
+				continue
+			}
+			out = append(out, grant)
+			continue
+		}
+		if at := find(request.Permission, request.Scope); at >= 0 {
+			out[at].Optional = true
+		}
+	}
+	if len(denied) > 0 {
+		// An explicitly denied required permission loses every grant, matching
+		// the denial semantics of a fresh installation. A successful merge
+		// never reaches this branch and preserves all persistent grants.
+		blocked := make(map[domainplugin.Permission]bool, len(denied))
+		for _, permission := range denied {
+			blocked[permission] = true
+		}
+		kept := out[:0]
+		for _, grant := range out {
+			if !blocked[grant.Permission] {
+				kept = append(kept, grant)
+			}
+		}
+		out = kept
+	}
+	return out, denied, nil
+}
+
+// persistentGrants returns every stored grant an upgrade must keep. Pending
+// rows authorize nothing and session grants are not durable approvals, so
+// neither is preserved. Legacy rows without a persistence class were already
+// normalized to persistent when the record loaded.
+func persistentGrants(grants []domainplugin.PermissionGrant) []domainplugin.PermissionGrant {
+	out := make([]domainplugin.PermissionGrant, 0, len(grants))
+	for _, grant := range grants {
+		if grant.Pending || grant.Persistence == domainplugin.GrantPersistenceSession {
+			continue
+		}
+		out = append(out, grant)
+	}
+	return out
 }
 
 // installedSubject returns the authority subject for one install record. The
@@ -1130,12 +1255,11 @@ func decisionIndex(record domainplugin.InstallRecord,
 	return index, nil
 }
 
+// scopePointer returns a copy of a scope for embedding in an audit event.
+// Process arguments are omitted because they may carry secret material; every
+// lifecycle path records scopes through this function, so none can leak.
 func scopePointer(scope domainplugin.Scope) *domainplugin.Scope {
-	if scope.IsZero() {
-		return nil
-	}
-	copy := scope
-	return &copy
+	return auditScopePointer(scope)
 }
 
 // Disable unloads an enabled plugin and revokes every capability immediately.
@@ -1366,11 +1490,14 @@ func (m *Manager) RequestOptional(ctx context.Context, id string,
 		return nil
 	}
 	now := m.now().UTC()
+	instance := string(installedSubject(record))
 	if record.WasRemembered(permission, scope) {
 		grant := domainplugin.PermissionGrant{
 			Permission: permission, Scope: scope, Optional: true, GrantedAt: now,
+			Persistence: domainplugin.GrantPersistencePersistent,
+			Origin:      domainplugin.GrantOriginConsent, Instance: instance,
 		}
-		record.SetGrant(grant)
+		record.AddGrant(grant)
 		if err := m.store.SaveRecord(ctx, record); err != nil {
 			return err
 		}
@@ -1396,8 +1523,10 @@ func (m *Manager) RequestOptional(ctx context.Context, id string,
 	}
 	grant := domainplugin.PermissionGrant{
 		Permission: permission, Scope: scope, Optional: true, GrantedAt: now,
+		Persistence: domainplugin.GrantPersistencePersistent,
+		Origin:      domainplugin.GrantOriginConsent, Instance: instance,
 	}
-	record.SetGrant(grant)
+	record.AddGrant(grant)
 	if remember {
 		record.Remember(domainplugin.RememberedGrant{
 			Permission: permission, Scope: scope, GrantedAt: now,
@@ -1599,9 +1728,12 @@ func (m *Manager) LoadDevelopment(ctx context.Context, directory string) (*Devel
 	manifest := fiber.Manifest()
 	scope := domainplugin.Scope{Kind: domainplugin.ScopeFiles, Path: filepath.ToSlash(canonical)}
 	pathGrant := domainplugin.PermissionGrant{
-		Permission: domainplugin.PermissionFilesRead,
-		Scope:      scope,
-		GrantedAt:  m.now().UTC(),
+		Permission:  domainplugin.PermissionFilesRead,
+		Scope:       scope,
+		Persistence: domainplugin.GrantPersistenceSession,
+		Origin:      domainplugin.GrantOriginConsent,
+		Instance:    string(SubjectForDevelopment(manifest.ID)),
+		GrantedAt:   m.now().UTC(),
 	}
 	m.authority.Grant(SubjectForDevelopment(manifest.ID), pathGrant)
 	dev := &DevelopmentPlugin{Directory: canonical, Fiber: fiber, PathGrant: scope}
@@ -1614,7 +1746,7 @@ func (m *Manager) LoadDevelopment(ctx context.Context, directory string) (*Devel
 	m.audit.Record(domainplugin.AuditEvent{
 		Time: m.now().UTC(), Event: domainplugin.AuditDevelopment, PluginID: manifest.ID,
 		Source: domainplugin.SourceDevelopment, Version: manifest.Version,
-		Scope: &scope, Reason: "path-scoped grant",
+		Scope: scopePointer(scope), Reason: "path-scoped grant",
 	})
 	return dev, nil
 }
@@ -1759,6 +1891,9 @@ func (m *Manager) Restore(ctx context.Context) error {
 		if !record.Enabled {
 			continue
 		}
+		// Migrate a record written by an older one-grant-per-permission build
+		// before the authority sees it: the exact scopes are preserved.
+		record.NormalizeGrants(string(installedSubject(record)))
 		m.authority.SetGrants(installedSubject(record), record.Grants)
 		dir, err := m.store.PackageDir(ctx, record.ID)
 		if err != nil {
