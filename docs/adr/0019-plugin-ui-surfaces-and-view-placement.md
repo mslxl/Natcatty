@@ -30,11 +30,34 @@ rich text, virtual lists, custom fonts, animations, and an embedded WebView node
   host browser session. The host-routed browser remains the only WebView outside that
   sandbox.
 - Placements are `pane`, `tab`, `page`, `window`, and `aside`. Moving a view preserves
-  the same View Instance and its logical state; `page` is singleton per view; view tabs
-  share the work-tab strip under the `view:<instanceId>` namespace and are not editor
-  tabs.
+  the same View Instance and its logical state. `page` supports both policies: a
+  singleton View Contribution keeps one page, while a multi-instance View Contribution
+  may open one page per page/tab/window with a stable instance id and restore every
+  instance by id. View tabs share the work-tab strip under the `view:<instanceId>`
+  namespace and are not editor tabs.
+- View Contributions declare a context kind (`global` or `host`). `page` requires
+  `global`; `aside`, `pane`, `tab`, and `window` may be host-scoped, and the host
+  derives the Host id from the Host target or active Host Tab. A View target (Host Tab
+  id plus split slot) lets an open or move place a pane beside the active Tab's
+  terminal. Home-sidebar metadata adds each Page contribution once, including
+  multi-instance pages.
+- Each View Instance has its own UI session, native tree, focus, and event routing.
+  `ui.open_view`/`ui.restore` return an instance handle and `ui.attach(handle)` selects
+  the session for subsequent `ui.*` calls; the plugin fiber still serializes calls. A
+  plugin with no View keeps a default session. A guest trap or deadline fails the fibers
+  and closes all of the plugin's Views with a host-rendered error; a host-side protocol,
+  patch, or target error closes only the affected instance.
+- The native UI ABI adds a code editor with range-based chunked text (≤64 KiB per
+  chunk, a 1 MiB buffer per editor, cursor/diagnostic mapping to the full buffer), real
+  tabs, anchored popup/modal/context menus, editable multi-select grids, split layouts,
+  status/progress, toast, and local/remote file pickers. The host's built-in SQL
+  language id, keyword table, comment rule, and `.sql` mapping are removed; language
+  grammar and semantic spans are supplied by the View's plugin through the generic
+  language-provider surface.
 - Plugin strings resolve through the host i18n service at display time. The UI ABI gains
-  logical `start`/`end` layout mirrored under RTL and a `locale_changed` event.
+  logical `start`/`end` layout mirrored under RTL and a `locale_changed` event. There is
+  no per-plugin locale override; numbers, dates, and relative times follow the host
+  locale.
 - The Home page, home sidebar, and side tool become contribution-driven registries; the
   main window's fixed root surface set is unchanged.
 - System panel and System manager contributions are data-only typed descriptors rendered

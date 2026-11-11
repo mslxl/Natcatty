@@ -25,6 +25,12 @@ and external products are treated as capability probes, never parity targets.
   call per instance, scalar host imports, no sockets, threads, or ambient authority.
   First-party plugins are compiled-in Go packages using the same contribution and
   lifecycle model.
+- A host-owned remote process service may run a declared program or a digest-verified
+  plugin-package asset on an exact saved Host, with an exact permission, user consent,
+  stdio streaming, timeout, cleanup, and audit. It runs on the remote Host, not on the
+  Natcatty machine; it is not a local sidecar, JVM, or external driver runtime, and the
+  prohibition on local external runtimes remains. Arbitrary remote shells, manifest-
+  supplied commands without consent, and local process execution remain prohibited.
 - Permissions are a closed, resource-scoped, user-granted set enforced at the host
   boundary and audited. Unsigned installation relies on install/activation consent, the
   sandbox and resource caps, integrity hashes with TOFU, no silent updates, and

@@ -488,6 +488,13 @@ The versioned artifact the user installs: a manifest, code, and assets, identifi
 Plugin ID and version. Package identity is not a running identity.
 _Avoid_: install, bundle, archive
 
+**App Directory Plugin**:
+A Plugin discovered read-only in the install-relative `plugins/` directory, with source
+class `app-directory`. Its first enable requires user approval and records a TOFU digest;
+a changed digest requires re-approval. It is not a built-in and has no separate trust
+tier. When the install directory is read-only it can be disabled but not uninstalled.
+_Avoid_: bundled plugin, preinstalled plugin, built-in plugin
+
 **Plugin Manifest**:
 The declarative description inside a Plugin Package: identity, version, compatibility,
 requested permissions, contributions, and catalogs. The host reads it before any code
@@ -519,12 +526,14 @@ _Avoid_: hook, extension point, registration
 
 **View Contribution**:
 A Plugin Contribution describing a named view the host may present, including its
-allowed placements and whether it is singleton or multi-instance.
+allowed placements, whether it is singleton or multi-instance, its context kind
+(`global` or `host`), and optional home-sidebar metadata.
 _Avoid_: panel, widget, screen
 
 **View Instance**:
-One live presentation of a View Contribution for a fixed context. The same View Instance
-keeps its logical state when moved between placements; it is not recreated.
+One live presentation of a View Contribution for a fixed context, with its own UI
+session, native tree, focus, and event routing. The same View Instance keeps its logical
+state when moved between placements; it is not recreated.
 _Avoid_: view, tab, window
 
 **View Surface**:
@@ -535,6 +544,8 @@ _Avoid_: host, container, mount
 **Placement**:
 Where a View Instance is shown: pane, tab, page, window, or aside. Placement is a
 property of the instance's current surface, not of the View Contribution's identity.
+`page` holds one instance for a singleton contribution and one instance per open
+page/tab/window for a multi-instance contribution.
 _Avoid_: location, slot, position
 
 **Connection Provider**:
@@ -553,16 +564,52 @@ references into the Vault, and an access mode. It is distinct from a Host, a Ses
 a Data Connection, and a Data Provider.
 _Avoid_: connection string, data source, DSN
 
+**Connection Profile**:
+The user-facing name for a Data Profile owned by a DataDeck provider. One Connection
+Profile names one target; profiles, not databases, are children of a Host.
+_Avoid_: database, connection, data source
+
+**Driver Support Level**:
+A data-provider plugin's declaration of how much of its provider it implements: `full`,
+`partial`, `minimal`, or `unsupported`, with capability flags. It is plugin metadata
+rendered by the plugin, not a host contract.
+_Avoid_: tier, compatibility, feature matrix
+
+**DataDeck**:
+The first-party database workbench Plugin (`natcatty.datadeck`) that owns database
+providers, Connection Profiles, the in-guest engine, and the workbench views. The app and
+plugin system contain no database features.
+_Avoid_: DBX, database plugin, DB client
+
+**Workbench**:
+The shared DataDeck surface for a connection: connection rail, object explorer, editor,
+result/messages/plan area, inspector, and status strip. It is used by both the Database
+page and the Host view.
+_Avoid_: database window, query window, IDE
+
 **Plugin Data**:
 The host-opaque, schema-versioned namespace a Plugin owns on a Host or Data Profile. The
 host preserves, exports, backs up, restores, and syncs it verbatim without interpreting
 its fields; while the owning Plugin is not ACTIVE it is dormant and read-only.
 _Avoid_: custom fields, provider fields, extra metadata
 
+**Plugin Private Storage**:
+A per-plugin local key/value store under the application data directory, with per-value
+and per-plugin quotas. It is not Vault-synced Plugin Data; clearing it never deletes
+user-owned files on disk.
+_Avoid_: cache, plugin data, scratch space
+
 **Host Service**:
 A capability the host exposes to Plugin Instances through the runtime boundary, mediated
 by Plugin Permissions. Plugins never call each other directly.
 _Avoid_: API, SDK, syscall
+
+**Remote Runtime**:
+A declared program or digest-verified plugin-package asset run by the host-owned remote
+process service on an exact saved Host, with user consent, stdio streaming, timeout,
+cleanup, and audit. It runs on the Host, not on the Natcatty machine, and is not a local
+sidecar, JVM, or external driver runtime.
+_Avoid_: sidecar, helper process, remote shell
 
 **Plugin Service**:
 A service a Plugin offers to other Plugin Instances through the host broker, declared by
