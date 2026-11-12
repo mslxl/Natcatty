@@ -29,13 +29,18 @@ import (
 type pluginSurface struct {
 	registry *command.Registry
 
-	mu       sync.Mutex
-	commands map[command.ID]pluginCommandInfo
-	menus    []pluginMenuEntry
-	keys     []pluginKeyEntry
-	chords   map[pluginChord]bool
-	views    *appview.Registry
-	openView func(string) error
+	mu          sync.Mutex
+	commands    map[command.ID]pluginCommandInfo
+	menus       []pluginMenuEntry
+	keys        []pluginKeyEntry
+	chords      map[pluginChord]bool
+	views       *appview.Registry
+	openView    func(string) error
+	viewFocused func(string) bool
+	// reserved reports a terminal-owned chord. A conditional ("when") plugin
+	// binding must not claim one window-wide: the terminal keeps copy, paste,
+	// and signal chords even while another View holds focus.
+	reserved func(ui.Modifiers, ui.Key) bool
 	next     uint64
 	onChange func()
 	// localize resolves a manifest *_key at display time. It is set after the
@@ -64,6 +69,11 @@ type pluginKeyEntry struct {
 	accelerator string
 	mods        ui.Modifiers
 	key         ui.Key
+	// pluginID and when limit a view-focus binding. Empty when binds
+	// unconditionally; a view binding runs only while that plugin's View has
+	// keyboard focus.
+	pluginID string
+	when     string
 }
 
 type pluginChord struct {
@@ -148,10 +158,21 @@ func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.
 		return newPluginWebviewSurface(instance, current, host, invalidate)
 	}
 	ref := pluginRefForInstance(instance)
-	ui, ok := current.Container().NativeUI(ref)
+	// Every View Instance has its own UI session, so two multi-instance Views
+	// of one plugin keep independent trees, focus, and event queues.
+	ui, ok := current.Container().NativeUIFor(ref, instance.ID())
 	if !ok {
 		return nil, fmt.Errorf("plugin view %q: the plugin is not active", instance.ViewID())
 	}
+	// The shell can close a View without the guest asking (a Tab, Page, aside,
+	// or window close). Keep the plugin session in step: its per-instance UI
+	// session is forgotten, so ui.attach goes stale, and a later guest
+	// ui.close is a clean no-op. Embedded webview pages close with it.
+	closers := []func(){func() {
+		if container := current.Container(); container != nil {
+			container.CloseUIView(ref, instance.ID())
+		}
+	}}
 	options := []pluginview.Option{pluginview.WithUpdate(invalidate)}
 	if host.Environment != nil {
 		options = append(options, pluginview.WithEnvironment(host.Environment))
@@ -161,7 +182,13 @@ func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.
 	}
 	if host.Poll != nil {
 		poll := host.Poll
-		options = append(options, pluginview.WithPoll(func() { poll(ref) }))
+		options = append(options, pluginview.WithPoll(func() {
+			// The guest poll export drains whichever session it attached; select
+			// this instance before polling so a sibling View's events stay in
+			// their own queue.
+			current.Container().AttachUI(ref, instance.ID())
+			poll(ref)
+		}))
 	}
 	if host.ResetOnClose != nil {
 		options = append(options, pluginview.WithResetOnClose(host.ResetOnClose))
@@ -175,8 +202,8 @@ func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.
 				contribution := instance.Contribution()
 				embedded := newPluginEmbeddedWebviews(webviews, target,
 					contribution.Bridge, instance.Title(), invalidate)
-				options = append(options, pluginview.WithWebview(embedded.render),
-					pluginview.WithOnClose(embedded.close))
+				options = append(options, pluginview.WithWebview(embedded.render))
+				closers = append(closers, embedded.close)
 				embedded.subscribe(ui)
 			}
 		}
@@ -187,6 +214,11 @@ func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.
 		assets := pluginview.NewPackagedAssets(fiber.Directory())
 		options = append(options, pluginview.WithAssets(assets.Resolve), pluginview.WithFonts(assets.ResolveFont))
 	}
+	options = append(options, pluginview.WithOnClose(func() {
+		for _, close := range closers {
+			close()
+		}
+	}))
 	return pluginview.New(ui, options...), nil
 }
 
@@ -240,6 +272,26 @@ func (s *pluginSurface) SetViewRegistry(registry *appview.Registry) {
 func (s *pluginSurface) SetViewOpener(fn func(string) error) {
 	s.mu.Lock()
 	s.openView = fn
+	s.mu.Unlock()
+}
+
+// SetViewFocus gives the surface the predicate that reports whether a View of
+// the plugin currently holds keyboard focus. Keybindings with a "when"
+// context dispatch only while it holds; OS-global shortcuts, app quit, host
+// close, and terminal shortcuts stay outside it.
+func (s *pluginSurface) SetViewFocus(fn func(string) bool) {
+	s.mu.Lock()
+	s.viewFocused = fn
+	s.mu.Unlock()
+}
+
+// SetReservedShortcuts gives the surface the predicate that reports a chord
+// the terminal owns. A keybinding gated by "when" never claims such a chord in
+// the window table, because the window accelerator would shadow the terminal
+// even while the binding's own View lacks focus.
+func (s *pluginSurface) SetReservedShortcuts(fn func(ui.Modifiers, ui.Key) bool) {
+	s.mu.Lock()
+	s.reserved = fn
 	s.mu.Unlock()
 }
 
@@ -403,6 +455,8 @@ func (s *pluginSurface) RegisterKeybinding(ref appplugin.PluginRef,
 		accelerator: contribution.Accelerator,
 		mods:        mods,
 		key:         key,
+		pluginID:    ref.ID,
+		when:        contribution.When,
 	}
 	s.keys = append(s.keys, entry)
 	if info, ok := s.commands[qualified]; ok {
@@ -567,16 +621,38 @@ func (s *pluginSurface) Shortcuts() []keyShortcut {
 	}
 	s.mu.Lock()
 	entries := append([]pluginKeyEntry(nil), s.keys...)
+	reserved := s.reserved
 	s.mu.Unlock()
 	shortcuts := make([]keyShortcut, 0, len(entries))
 	for _, entry := range entries {
 		entry := entry
+		if entry.when != "" && reserved != nil && reserved(entry.mods, entry.key) {
+			// A conditional binding must never take a terminal chord away from
+			// the terminal window-wide; the terminal keeps it.
+			continue
+		}
+		run := func() {
+			_ = s.registry.Dispatch(context.Background(), entry.command)
+		}
+		if entry.when != "" {
+			run = func() {
+				// The window-level chord is claimed only while a View of the
+				// binding's plugin holds keyboard focus. Host-global
+				// shortcuts, app quit, host close, and terminal shortcuts stay
+				// outside this predicate.
+				s.mu.Lock()
+				focused := s.viewFocused
+				s.mu.Unlock()
+				if focused == nil || !focused(entry.pluginID) {
+					return
+				}
+				_ = s.registry.Dispatch(context.Background(), entry.command)
+			}
+		}
 		shortcuts = append(shortcuts, keyShortcut{
 			mods: entry.mods,
 			key:  entry.key,
-			run: func() {
-				_ = s.registry.Dispatch(context.Background(), entry.command)
-			},
+			run:  run,
 		})
 	}
 	return shortcuts

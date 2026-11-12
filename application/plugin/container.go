@@ -1944,6 +1944,78 @@ func (c *Container) NativeUI(ref PluginRef) (*UISession, bool) {
 	return ui, ui != nil
 }
 
+// NativeUIFor returns the native UI session of one View Instance. The session
+// is created on first use with the default session's environment, so the
+// renderer and poll path resolve the instance's own tree even when the guest
+// has not attached it yet.
+func (c *Container) NativeUIFor(ref PluginRef, instanceID string) (*UISession, bool) {
+	if c == nil || c.services == nil || instanceID == "" {
+		return nil, false
+	}
+	fiber, ok := c.FiberByRef(ref)
+	if !ok || fiber == nil {
+		return nil, false
+	}
+	session, ok := c.services.Session(fiber.id)
+	if !ok || session == nil {
+		return nil, false
+	}
+	ui, ok := session.NativeUIFor(instanceID)
+	return ui, ok && ui != nil
+}
+
+// AttachUI selects one View Instance's native UI session for the guest's next
+// apply, listen, unlisten, and poll calls.
+func (c *Container) AttachUI(ref PluginRef, instanceID string) bool {
+	if c == nil || c.services == nil {
+		return false
+	}
+	fiber, ok := c.FiberByRef(ref)
+	if !ok || fiber == nil {
+		return false
+	}
+	session, ok := c.services.Session(fiber.id)
+	if !ok || session == nil {
+		return false
+	}
+	return session.AttachUI(instanceID)
+}
+
+// CloseUIView forgets one View Instance's native UI session after the shell
+// closed its surface. The entry leaves the per-instance map, so the handle
+// becomes stale for ui.attach; a late guest close is a no-op.
+func (c *Container) CloseUIView(ref PluginRef, instanceID string) {
+	if c == nil || c.services == nil || instanceID == "" {
+		return
+	}
+	fiber, ok := c.FiberByRef(ref)
+	if !ok || fiber == nil {
+		return
+	}
+	session, ok := c.services.Session(fiber.id)
+	if !ok || session == nil {
+		return
+	}
+	session.CloseUIView(instanceID)
+}
+
+// UIViewClosed reports whether the shell already closed one View Instance of a
+// live fiber.
+func (c *Container) UIViewClosed(ref PluginRef, instanceID string) bool {
+	if c == nil || c.services == nil || instanceID == "" {
+		return false
+	}
+	fiber, ok := c.FiberByRef(ref)
+	if !ok || fiber == nil {
+		return false
+	}
+	session, ok := c.services.Session(fiber.id)
+	if !ok || session == nil {
+		return false
+	}
+	return session.UIViewClosed(instanceID)
+}
+
 // Webviews returns the sandboxed-webview session of one live fiber. It is
 // non-nil only after AttachWebview ran and the host configured a port.
 func (c *Container) Webviews(ref PluginRef) (*WebviewSession, bool) {

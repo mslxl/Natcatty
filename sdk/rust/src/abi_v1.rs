@@ -3,7 +3,7 @@
 //! Generated host bindings for the Natcatty plugin ABI.
 
 pub const IDL_NAME: &str = "natcatty";
-pub const IDL_VERSION: &str = "1.17.0";
+pub const IDL_VERSION: &str = "1.18.0";
 pub const ABI_VERSION: i32 = 1;
 
 #[repr(i32)]
@@ -1821,6 +1821,7 @@ pub mod service {
         pub const METHOD_UNLISTEN: u32 = 10;
         pub const METHOD_POLL: u32 = 11;
         pub const METHOD_WEBVIEW_RESPOND: u32 = 12;
+        pub const METHOD_ATTACH: u32 = 13;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/ui_v1")]
@@ -1931,6 +1932,12 @@ pub mod service {
         pub fn webview_respond<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_WEBVIEW_RESPOND, request, response)
+        }
+
+        /// Calls `ui.attach`.
+        pub fn attach<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_ATTACH, request, response)
         }
     }
 

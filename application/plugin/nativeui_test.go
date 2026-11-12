@@ -2,6 +2,7 @@ package plugin_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	appplugin "github.com/mslxl/natcatty/application/plugin"
@@ -129,11 +130,24 @@ func TestNativeUIServiceAppliesBatchesAndRejectsInvalidOnes(t *testing.T) {
 		t.Fatalf("destroyed handle = %+v", got)
 	}
 
-	// Reserved view-management methods are not served yet, and unknown method
-	// ids are invalid rather than silently accepted.
+	// The view-management methods are served; this fixture has no View host,
+	// so a valid request reports unavailable, a malformed one is invalid, and
+	// unknown method ids are invalid rather than silently accepted.
 	if got := decodeUIStatus(t, dispatchUI(t, fixture,
-		domainpluginabi.UiMethodOpenView, nil)); got.Status != domainnativeui.StatusUnavailable {
-		t.Fatalf("open_view = %+v", got)
+		domainpluginabi.UiMethodOpenView, nil)); got.Status != domainnativeui.StatusInvalid {
+		t.Fatalf("malformed open_view = %+v", got)
+	}
+	if got := decodeUIStatus(t, dispatchUI(t, fixture,
+		domainpluginabi.UiMethodOpenView,
+		domainnativeui.EncodeViewOpenRequest(domainnativeui.ViewOpenRequest{
+			ViewID: "plugin.acme.view.counter", Placement: "pane",
+		}))); got.Status != domainnativeui.StatusUnavailable {
+		t.Fatalf("open_view without a host = %+v", got)
+	}
+	if got := decodeUIStatus(t, dispatchUI(t, fixture,
+		domainpluginabi.UiMethodAttach,
+		domainnativeui.EncodeViewControlRequest("missing"))); got.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("attach unknown handle = %+v", got)
 	}
 	if got := decodeUIStatus(t, dispatchUI(t, fixture, 99, nil)); got.Status != domainnativeui.StatusInvalid {
 		t.Fatalf("unknown method = %+v", got)
@@ -429,5 +443,453 @@ func TestNativeUIUnloadAndRevocationClearTheHandleTable(t *testing.T) {
 	}
 	if freshSession.Tree() != nil {
 		t.Fatal("closed session kept a tree")
+	}
+}
+
+// fakeViewHost records the shell View port calls and issues stable handles.
+type fakeViewHost struct {
+	opens        []appplugin.ViewOpenRequest
+	openCallers  []appplugin.PluginRef
+	closed       []string
+	closeCallers []appplugin.PluginRef
+	focused      []string
+	focusCallers []appplugin.PluginRef
+	openErr      error
+	closeErr     error
+	focusErr     error
+}
+
+func (h *fakeViewHost) OpenView(caller appplugin.PluginRef,
+	request appplugin.ViewOpenRequest) (string, error) {
+	h.opens = append(h.opens, request)
+	h.openCallers = append(h.openCallers, caller)
+	if h.openErr != nil {
+		return "", h.openErr
+	}
+	if request.InstanceID != "" {
+		return request.InstanceID, nil
+	}
+	return "view-" + string(rune('0'+len(h.opens))), nil
+}
+
+func (h *fakeViewHost) CloseView(caller appplugin.PluginRef, instanceID string) error {
+	h.closed = append(h.closed, instanceID)
+	h.closeCallers = append(h.closeCallers, caller)
+	return h.closeErr
+}
+
+func (h *fakeViewHost) FocusView(caller appplugin.PluginRef, instanceID string) error {
+	h.focused = append(h.focused, instanceID)
+	h.focusCallers = append(h.focusCallers, caller)
+	return h.focusErr
+}
+
+func newViewSessionFixture(t *testing.T) (*serviceFixture, *fakeViewHost) {
+	t.Helper()
+	viewHost := &fakeViewHost{}
+	fixture := newServiceFixture(t, defaultServiceLimits(), func(deps *appplugin.ServiceDeps) {
+		deps.ViewHost = viewHost
+	})
+	fixture.grant(domainplugin.PermissionUINative, domainplugin.Scope{})
+	return fixture, viewHost
+}
+
+func openUIView(t *testing.T, fixture *serviceFixture, method uint32,
+	request domainnativeui.ViewOpenRequest) domainnativeui.ViewResponse {
+	t.Helper()
+	response, err := domainnativeui.DecodeViewResponse(
+		dispatchUI(t, fixture, method, domainnativeui.EncodeViewOpenRequest(request)))
+	if err != nil {
+		t.Fatalf("DecodeViewResponse: %v", err)
+	}
+	return response
+}
+
+// openUIViewStatus reads the binary status envelope a failed open or restore
+// returns instead of a ViewResponse.
+func openUIViewStatus(t *testing.T, fixture *serviceFixture, method uint32,
+	request domainnativeui.ViewOpenRequest) domainnativeui.Status {
+	t.Helper()
+	return decodeUIStatus(t, dispatchUI(t, fixture, method,
+		domainnativeui.EncodeViewOpenRequest(request))).Status
+}
+
+// secondViewTree is a two-node tree applied to a second instance session.
+func secondViewTree() domainnativeui.Batch {
+	return domainnativeui.Batch{
+		Root: domainnativeui.IDFromNode(1),
+		Ops: []domainnativeui.Op{
+			{Kind: domainnativeui.OpCreate, ID: 1, NodeKind: domainnativeui.NodeContainer},
+			{Kind: domainnativeui.OpCreate, ID: 2, NodeKind: domainnativeui.NodeText},
+			{Kind: domainnativeui.OpSetText, Node: domainnativeui.IDFromNode(2), Text: "second"},
+			{Kind: domainnativeui.OpSetChildren, Node: domainnativeui.IDFromNode(1),
+				Children: []domainnativeui.NodeRef{domainnativeui.IDFromNode(2)}},
+		},
+	}
+}
+
+// TestNativeUIViewSessionsArePerInstance proves every View Instance owns its
+// own retained tree, apply targets only the attached session, and ui.attach
+// switches between them without copying nodes.
+func TestNativeUIViewSessionsArePerInstance(t *testing.T) {
+	fixture, viewHost := newViewSessionFixture(t)
+
+	first := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	})
+	if first.Status != domainnativeui.StatusOK || first.Handle != "view-1" {
+		t.Fatalf("first open_view = %+v", first)
+	}
+	if fixture.session.AttachedUI() != first.Handle {
+		t.Fatalf("attached = %q after open_view", fixture.session.AttachedUI())
+	}
+	firstSession, ok := fixture.session.NativeUIFor(first.Handle)
+	if !ok || firstSession != fixture.session.NativeUI() {
+		t.Fatal("the first View did not adopt the default session")
+	}
+	if got := decodeUIStatus(t, dispatchUI(t, fixture,
+		domainpluginabi.UiMethodApply, domainnativeui.EncodeBatch(uiCounterTree()))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("apply to the first instance = %+v", got)
+	}
+	if got := firstSession.Tree().Len(); got != 4 {
+		t.Fatalf("first instance tree = %d nodes, want 4", got)
+	}
+
+	second := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane", Mode: "new-instance",
+	})
+	if second.Status != domainnativeui.StatusOK || second.Handle != "view-2" ||
+		second.Handle == first.Handle {
+		t.Fatalf("second open_view = %+v", second)
+	}
+	if fixture.session.AttachedUI() != second.Handle {
+		t.Fatalf("attached = %q after the second open_view", fixture.session.AttachedUI())
+	}
+	secondSession, ok := fixture.session.NativeUIFor(second.Handle)
+	if !ok || secondSession == firstSession {
+		t.Fatal("the second View did not get its own session")
+	}
+	if got := secondSession.Tree().Len(); got != 0 {
+		t.Fatalf("the second instance started with %d nodes", got)
+	}
+
+	// Apply targets only the attached session.
+	if got := decodeUIStatus(t, dispatchUI(t, fixture,
+		domainpluginabi.UiMethodApply, domainnativeui.EncodeBatch(secondViewTree()))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("apply to the second instance = %+v", got)
+	}
+	if got := secondSession.Tree().Len(); got != 2 {
+		t.Fatalf("second instance tree = %d nodes, want 2", got)
+	}
+	if got := firstSession.Tree().Len(); got != 4 {
+		t.Fatalf("the first instance tree changed to %d nodes", got)
+	}
+
+	// Attaching the first instance routes subsequent applies back to it.
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodAttach,
+		domainnativeui.EncodeViewControlRequest(first.Handle))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("attach first = %+v", got)
+	}
+	if fixture.session.AttachedUI() != first.Handle {
+		t.Fatalf("attached = %q after attach", fixture.session.AttachedUI())
+	}
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodApply,
+		domainnativeui.EncodeBatch(domainnativeui.Batch{Ops: []domainnativeui.Op{{
+			Kind: domainnativeui.OpSetText, Node: domainnativeui.IDFromNode(2), Text: "Count: 1",
+		}}}))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("apply to the first instance = %+v", got)
+	}
+	if got := firstSession.Tree().Nodes[2].Text; got != "Count: 1" {
+		t.Fatalf("first instance text = %q", got)
+	}
+	if got := secondSession.Tree().Nodes[2].Text; got != "second" {
+		t.Fatalf("second instance text = %q", got)
+	}
+	if len(viewHost.opens) != 2 {
+		t.Fatalf("host opens = %d, want 2", len(viewHost.opens))
+	}
+}
+
+// TestNativeUITheFirstViewAdoptsTheStartupTree proves a single-View plugin
+// that never attaches keeps the tree it applied before open_view, while a
+// later View starts empty.
+func TestNativeUITheFirstViewAdoptsTheStartupTree(t *testing.T) {
+	fixture, _ := newViewSessionFixture(t)
+	if got := decodeUIStatus(t, dispatchUI(t, fixture,
+		domainpluginabi.UiMethodApply, domainnativeui.EncodeBatch(uiCounterTree()))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("startup apply = %+v", got)
+	}
+	first := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	})
+	firstSession, ok := fixture.session.NativeUIFor(first.Handle)
+	if !ok || firstSession.Tree().Len() != 4 {
+		t.Fatalf("the first View lost the startup tree: %d nodes", firstSession.Tree().Len())
+	}
+	second := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	})
+	secondSession, ok := fixture.session.NativeUIFor(second.Handle)
+	if !ok || secondSession == firstSession {
+		t.Fatal("the second View reused the adopted session")
+	}
+	if got := secondSession.Tree().Len(); got != 0 {
+		t.Fatalf("the second View inherited %d nodes", got)
+	}
+}
+
+// TestNativeUIClosingTheAdoptedViewResetsTheDefaultSession proves closing the
+// View that owned the default session leaves an empty, usable tree for the
+// next View and for calls made without an attachment.
+func TestNativeUIClosingTheAdoptedViewResetsTheDefaultSession(t *testing.T) {
+	fixture, viewHost := newViewSessionFixture(t)
+	first := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	})
+	adopted := fixture.session.NativeUI()
+	if got := decodeUIStatus(t, dispatchUI(t, fixture,
+		domainpluginabi.UiMethodApply, domainnativeui.EncodeBatch(uiCounterTree()))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("apply = %+v", got)
+	}
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodClose,
+		domainnativeui.EncodeViewControlRequest(first.Handle))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("close = %+v", got)
+	}
+	if len(viewHost.closed) != 1 || viewHost.closed[0] != first.Handle {
+		t.Fatalf("host closes = %v", viewHost.closed)
+	}
+	if adopted.Closed() {
+		t.Fatal("closing a View closed the plugin's default session")
+	}
+	if fixture.session.AttachedUI() != "" {
+		t.Fatalf("attached = %q after closing the attached View", fixture.session.AttachedUI())
+	}
+	fresh := fixture.session.NativeUI()
+	if fresh != adopted {
+		t.Fatal("the default session was replaced instead of reset")
+	}
+	if tree := fresh.Tree(); tree == nil || tree.Len() != 0 {
+		t.Fatalf("the reset default session has %+v", tree)
+	}
+	// A later View adopts the reset default session and starts empty.
+	second := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	})
+	secondSession, ok := fixture.session.NativeUIFor(second.Handle)
+	if !ok || secondSession != fixture.session.NativeUI() {
+		t.Fatal("the next View did not adopt the reset default session")
+	}
+	if got := secondSession.Tree().Len(); got != 0 {
+		t.Fatalf("the next View inherited %d nodes", got)
+	}
+}
+
+// TestNativeUIAViewRequestCannotChooseTheInstancePolicy proves the guest can
+// only name a declared open mode: a policy-like mode is rejected, and restore
+// carries its stable instance id and state to the host unchanged.
+func TestNativeUIAViewRequestCannotChooseTheInstancePolicy(t *testing.T) {
+	fixture, viewHost := newViewSessionFixture(t)
+
+	invalid := openUIViewStatus(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane", Mode: "singleton",
+	})
+	if invalid != domainnativeui.StatusInvalid {
+		t.Fatalf("policy-like mode status = %v, want invalid", invalid)
+	}
+	if len(viewHost.opens) != 0 {
+		t.Fatalf("an invalid request reached the host: %+v", viewHost.opens)
+	}
+	if got := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane", Mode: "new-instance",
+	}); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("new-instance open = %+v", got)
+	}
+	restored := openUIView(t, fixture, domainpluginabi.UiMethodRestore, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "page", Mode: "focus-existing",
+		ContextKey: "global", InstanceID: "vi-restored", State: []byte("saved"),
+	})
+	if restored.Status != domainnativeui.StatusOK || restored.Handle != "vi-restored" {
+		t.Fatalf("restore = %+v", restored)
+	}
+	if len(viewHost.opens) != 2 {
+		t.Fatalf("host opens = %d, want 2", len(viewHost.opens))
+	}
+	if got := viewHost.opens[0]; got.Mode != "new-instance" || got.InstanceID != "" {
+		t.Fatalf("first host request = %+v", got)
+	}
+	if got := viewHost.opens[1]; got.Mode != "focus-existing" || got.InstanceID != "vi-restored" ||
+		string(got.State) != "saved" || got.ContextKey != "global" {
+		t.Fatalf("restore host request = %+v", got)
+	}
+
+	// A host failure surfaces as the matching binary status.
+	viewHost.openErr = appplugin.ErrViewHostUnavailable
+	if got := openUIViewStatus(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	}); got != domainnativeui.StatusUnavailable {
+		t.Fatalf("unavailable host status = %v", got)
+	}
+	viewHost.openErr = errors.New("boom")
+	if got := openUIViewStatus(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	}); got != domainnativeui.StatusInvalid {
+		t.Fatalf("host rejection status = %v", got)
+	}
+}
+
+// TestNativeUIViewControlsDriveTheHostPort proves focus, attach, and close
+// reach the shell port and that an unknown handle is stale rather than
+// silently accepted.
+func TestNativeUIViewControlsDriveTheHostPort(t *testing.T) {
+	fixture, viewHost := newViewSessionFixture(t)
+	first := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	})
+	second := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	})
+
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodFocus,
+		domainnativeui.EncodeViewControlRequest(first.Handle))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("focus first = %+v", got)
+	}
+	if len(viewHost.focused) != 1 || viewHost.focused[0] != first.Handle {
+		t.Fatalf("host focuses = %v", viewHost.focused)
+	}
+	if fixture.session.AttachedUI() != first.Handle {
+		t.Fatalf("attached = %q after focus", fixture.session.AttachedUI())
+	}
+
+	// The fake host accepts the unknown handle, but no session exists for it,
+	// so the guest sees a stale handle and the attachment is unchanged.
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodFocus,
+		domainnativeui.EncodeViewControlRequest("missing"))); got.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("focus unknown = %+v", got)
+	}
+	if fixture.session.AttachedUI() != first.Handle {
+		t.Fatalf("attached = %q after a rejected focus", fixture.session.AttachedUI())
+	}
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodAttach,
+		domainnativeui.EncodeViewControlRequest("missing"))); got.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("attach unknown = %+v", got)
+	}
+
+	// A host close failure is reported and keeps the session attached.
+	viewHost.closeErr = appplugin.ErrViewTargetUnavailable
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodClose,
+		domainnativeui.EncodeViewControlRequest(second.Handle))); got.Status != domainnativeui.StatusUnavailable {
+		t.Fatalf("close unavailable = %+v", got)
+	}
+	if fixture.session.AttachedUI() != first.Handle {
+		t.Fatalf("attached = %q after a rejected close", fixture.session.AttachedUI())
+	}
+	viewHost.closeErr = nil
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodClose,
+		domainnativeui.EncodeViewControlRequest(second.Handle))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("close second = %+v", got)
+	}
+	if len(viewHost.closed) != 2 || viewHost.closed[1] != second.Handle {
+		t.Fatalf("host closes = %v", viewHost.closed)
+	}
+
+	// Every host call carries the guest plugin identity, so the host can refuse
+	// another plugin's Views.
+	for _, caller := range append(append([]appplugin.PluginRef(nil), viewHost.openCallers...), viewHost.closeCallers...) {
+		if caller != fixture.ref {
+			t.Fatalf("host caller = %+v, want %+v", caller, fixture.ref)
+		}
+	}
+	for _, caller := range viewHost.focusCallers {
+		if caller != fixture.ref {
+			t.Fatalf("host focus caller = %+v, want %+v", caller, fixture.ref)
+		}
+	}
+}
+
+// TestNativeUIAttachRejectsAnotherPluginsHandle proves the per-instance UI
+// sessions are plugin-local: a handle another plugin opened cannot be attached
+// here, and the rejection is a stale handle rather than a hint that it exists.
+func TestNativeUIAttachRejectsAnotherPluginsHandle(t *testing.T) {
+	owner, _ := newViewSessionFixture(t)
+	other, _ := newViewSessionFixture(t)
+	handle := openUIView(t, owner, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	}).Handle
+
+	if got := decodeUIStatus(t, dispatchUI(t, other, domainpluginabi.UiMethodAttach,
+		domainnativeui.EncodeViewControlRequest(handle))); got.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("cross-plugin attach = %+v", got)
+	}
+	if other.session.AttachedUI() != "" {
+		t.Fatalf("a foreign handle attached: %q", other.session.AttachedUI())
+	}
+	// The owner still holds the instance.
+	if got := decodeUIStatus(t, dispatchUI(t, owner, domainpluginabi.UiMethodAttach,
+		domainnativeui.EncodeViewControlRequest(handle))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("owner attach = %+v", got)
+	}
+	if owner.session.AttachedUI() != handle {
+		t.Fatalf("owner attached = %q", owner.session.AttachedUI())
+	}
+}
+
+// TestNativeUIHostRefusalIsStale proves a host that refuses a foreign or
+// unknown View target surfaces as a stale handle, never as an existence hint.
+func TestNativeUIHostRefusalIsStale(t *testing.T) {
+	fixture, viewHost := newViewSessionFixture(t)
+	handle := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	}).Handle
+
+	viewHost.focusErr = appplugin.ErrViewTargetUnknown
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodFocus,
+		domainnativeui.EncodeViewControlRequest(handle))); got.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("refused focus = %+v", got)
+	}
+	viewHost.closeErr = appplugin.ErrViewTargetUnknown
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodClose,
+		domainnativeui.EncodeViewControlRequest(handle))); got.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("refused close = %+v", got)
+	}
+	if fixture.session.AttachedUI() != handle {
+		t.Fatalf("a refused close detached %q", fixture.session.AttachedUI())
+	}
+}
+
+// TestNativeUIShellCloseMakesAttachStaleAndCloseANoOp proves the UI-initiated
+// close path: after the shell closes the View, attach is stale and the guest's
+// late close succeeds as a no-op instead of failing.
+func TestNativeUIShellCloseMakesAttachStaleAndCloseANoOp(t *testing.T) {
+	fixture, viewHost := newViewSessionFixture(t)
+	handle := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", Placement: "pane",
+	}).Handle
+
+	// The shell's surface Close runs the service close path.
+	fixture.session.CloseUIView(handle)
+	if !fixture.session.UIViewClosed(handle) || fixture.session.AttachedUI() != "" {
+		t.Fatalf("shell close left attached=%q closed=%v",
+			fixture.session.AttachedUI(), fixture.session.UIViewClosed(handle))
+	}
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodAttach,
+		domainnativeui.EncodeViewControlRequest(handle))); got.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("attach after shell close = %+v", got)
+	}
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodFocus,
+		domainnativeui.EncodeViewControlRequest(handle))); got.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("focus after shell close = %+v", got)
+	}
+
+	// The shell already closed the instance, so its port reports the target as
+	// unknown. The guest's close is a clean no-op.
+	viewHost.closeErr = appplugin.ErrViewTargetUnknown
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodClose,
+		domainnativeui.EncodeViewControlRequest(handle))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("late guest close = %+v, want a no-op", got)
+	}
+	// A handle this plugin never had stays stale even with the same host error.
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodClose,
+		domainnativeui.EncodeViewControlRequest("never-opened"))); got.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("unknown close = %+v", got)
 	}
 }

@@ -9,7 +9,7 @@ package natcatty
 
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.17.0"
+	IDLVersion = "1.18.0"
 	// ABIVersion is the wire ABI major these bindings speak.
 	ABIVersion int32 = 1
 	// HostModuleName is the imported v1 host module.
@@ -710,6 +710,7 @@ const (
 	ServiceUiMethodUnlisten            uint32 = 10
 	ServiceUiMethodPoll                uint32 = 11
 	ServiceUiMethodWebviewRespond      uint32 = 12
+	ServiceUiMethodAttach              uint32 = 13
 	ServiceFiles                              = "files"
 	ServiceFilesModule                        = "natcatty:svc/files_v1"
 	ServiceFilesMethodOpen             uint32 = 1
@@ -997,6 +998,11 @@ func UiPoll(request, response []byte) int32 {
 // UiWebviewRespond calls ui.webview_respond with the generated method id.
 func UiWebviewRespond(request, response []byte) int32 {
 	return UiCall(ServiceUiMethodWebviewRespond, request, response)
+}
+
+// UiAttach calls ui.attach with the generated method id.
+func UiAttach(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodAttach, request, response)
 }
 
 // FilesOpen calls files.open with the generated method id.

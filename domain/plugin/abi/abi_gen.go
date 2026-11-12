@@ -12,7 +12,7 @@ import (
 // IDL identity and wire version.
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.17.0"
+	IDLVersion = "1.18.0"
 	// Version is the wire ABI major the host and its bindings speak.
 	Version = 1
 )
@@ -1557,6 +1557,7 @@ const (
 	UiMethodUnlisten            uint32 = 10
 	UiMethodPoll                uint32 = 11
 	UiMethodWebviewRespond      uint32 = 12
+	UiMethodAttach              uint32 = 13
 	ServiceFiles                       = "files"
 	ServiceFilesModule                 = "natcatty:svc/files_v1"
 	FilesMethodOpen             uint32 = 1
@@ -1707,6 +1708,7 @@ var Services = []Service{
 		{Name: "unlisten", ID: 10},
 		{Name: "poll", ID: 11},
 		{Name: "webview_respond", ID: 12},
+		{Name: "attach", ID: 13},
 	}},
 	{Name: "files", Module: "natcatty:svc/files_v1", Methods: []ServiceMethod{
 		{Name: "open", ID: 1},

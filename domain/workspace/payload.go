@@ -129,6 +129,11 @@ const (
 // the restore payload. Oversized state is dropped, not the Pane.
 const MaxViewStateBytes = 64 << 10
 
+// MaxViewInstancesPerPlugin bounds how many non-Tab View Instances (Pages,
+// Windows, and Asides) one plugin may restore. A corrupt or malicious payload
+// cannot force an unbounded number of guest surfaces to open at startup.
+const MaxViewInstancesPerPlugin = 32
+
 // ViewPlacement is the placement a restored View Instance occupied. It mirrors
 // the host's closed placement vocabulary without making the pure Workspace
 // model depend on the plugin domain.
@@ -139,7 +144,8 @@ const (
 	ViewPlacementPane ViewPlacement = "pane"
 	// ViewPlacementTab is a work Tab whose whole content is one View.
 	ViewPlacementTab ViewPlacement = "tab"
-	// ViewPlacementPage is a singleton Home page entry.
+	// ViewPlacementPage is one Home page entry. A multi-instance Page
+	// contribution may have several, each with its own stable instance id.
 	ViewPlacementPage ViewPlacement = "page"
 	// ViewPlacementWindow is a detached window that hosts one View.
 	ViewPlacementWindow ViewPlacement = "window"
@@ -169,10 +175,16 @@ func (p ViewPlacement) Valid() bool {
 // carries the placement so a View Tab and a View Pane restore into the right
 // surface, and per-instance state capped at MaxViewStateBytes.
 type ViewPaneDescriptor struct {
+	// InstanceID is the stable identity of this View Instance. It survives a
+	// restart so a multi-instance Page reopens as the same instance.
+	InstanceID string        `json:"instanceId,omitempty"`
 	ViewID     string        `json:"viewId,omitempty"`
 	ContextKey string        `json:"contextKey,omitempty"`
 	Placement  ViewPlacement `json:"placement,omitempty"`
 	State      []byte        `json:"state,omitempty"`
+	// StateDropped reports that State exceeded MaxViewStateBytes and was
+	// dropped. The surface opens empty with a visible warning.
+	StateDropped bool `json:"stateDropped,omitempty"`
 }
 
 // PlacementOrDefault returns the descriptor's placement, treating an unwritten
@@ -188,15 +200,24 @@ func (d ViewPaneDescriptor) PlacementOrDefault() ViewPlacement {
 // stored inside a work Tab: a Home page, a detached window, or a side panel.
 // Pane and Tab placements are restored from their Tab's Pane descriptor.
 type RestoredView struct {
-	Placement  ViewPlacement `json:"placement"`
-	ViewID     string        `json:"viewId,omitempty"`
-	ContextKey string        `json:"contextKey,omitempty"`
+	Placement ViewPlacement `json:"placement"`
+	// InstanceID is the stable instance identity. Every Page keeps its own;
+	// restore reopens the same instance rather than collapsing pages by view.
+	InstanceID string `json:"instanceId,omitempty"`
+	// PluginID groups the per-plugin restore cap. It is additive so v1/v2
+	// payloads without it still restore.
+	PluginID   string `json:"pluginId,omitempty"`
+	ViewID     string `json:"viewId,omitempty"`
+	ContextKey string `json:"contextKey,omitempty"`
 	// Title is the last displayed title. An unavailable surface uses it
 	// instead of inventing a name for a View this build cannot resolve.
 	Title string `json:"title,omitempty"`
 	// Order is the restore order inside the placement's own container.
 	Order int    `json:"order,omitempty"`
 	State []byte `json:"state,omitempty"`
+	// StateDropped reports that oversized State was dropped. The instance
+	// still opens, empty, with a visible warning.
+	StateDropped bool `json:"stateDropped,omitempty"`
 }
 
 // PaneDescriptor is the discriminated union describing what a Pane holds. An
@@ -377,14 +398,19 @@ func SanitizePayload(payload Payload) Payload {
 // sanitizeViews validates the per-placement descriptors outside work Tabs.
 // Pane and Tab placements belong to a Tab and are ignored here. An unknown
 // placement or an entry without a view id is dropped; oversized state is
-// dropped, never the entry. Only the first Page per view survives, because a
-// Page is a singleton slot.
+// dropped, never the entry, and the entry records that it did. Every Page
+// descriptor is retained: a multi-instance Page has one per open instance,
+// and each restores by its stable instance id. At most
+// MaxViewInstancesPerPlugin instances of one plugin restore.
 func sanitizeViews(views []RestoredView) []RestoredView {
 	var out []RestoredView
-	pages := make(map[string]bool)
+	seenInstances := make(map[string]bool)
+	perPlugin := make(map[string]int)
 	for _, view := range views {
 		view.Title = strings.TrimSpace(view.Title)
 		view.ContextKey = strings.TrimSpace(view.ContextKey)
+		view.PluginID = strings.TrimSpace(view.PluginID)
+		view.InstanceID = strings.TrimSpace(view.InstanceID)
 		if strings.TrimSpace(view.ViewID) == "" || !view.Placement.Valid() {
 			continue
 		}
@@ -393,14 +419,24 @@ func sanitizeViews(views []RestoredView) []RestoredView {
 			// Stored inside a Tab's Pane descriptor; a second copy here would
 			// resurrect a closed surface.
 			continue
-		case ViewPlacementPage:
-			if pages[view.ViewID] {
+		}
+		if view.InstanceID != "" {
+			if seenInstances[view.InstanceID] {
 				continue
 			}
-			pages[view.ViewID] = true
+			seenInstances[view.InstanceID] = true
 		}
+		group := view.PluginID
+		if group == "" {
+			group = view.ViewID
+		}
+		if perPlugin[group] >= MaxViewInstancesPerPlugin {
+			continue
+		}
+		perPlugin[group]++
 		if len(view.State) > MaxViewStateBytes {
 			view.State = nil
+			view.StateDropped = true
 		} else {
 			view.State = append([]byte(nil), view.State...)
 		}
@@ -441,6 +477,7 @@ func sanitizePaneDescriptor(descriptor PaneDescriptor) (PaneDescriptor, bool) {
 			descriptor.View.Placement = placement
 			if len(descriptor.View.State) > MaxViewStateBytes {
 				descriptor.View.State = nil
+				descriptor.View.StateDropped = true
 			}
 		}
 	default:

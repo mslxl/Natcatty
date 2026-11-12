@@ -9,6 +9,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	adapterpluginmanifest "github.com/mslxl/natcatty/adapters/pluginmanifest"
 	adapterwasm "github.com/mslxl/natcatty/adapters/wasm"
@@ -334,6 +335,72 @@ func TestKeybindingDisposerKeepsASurvivingBinding(t *testing.T) {
 	}
 }
 
+// TestReservedTerminalChordsAreNotClaimedByViewKeybindings proves a
+// conditional plugin binding never enters the window shortcut table for a
+// chord the terminal owns, while a conditional binding on a free chord and an
+// unconditional binding stay in the table.
+func TestReservedTerminalChordsAreNotClaimedByViewKeybindings(t *testing.T) {
+	registry := command.NewRegistry()
+	surface := newPluginSurface(registry)
+	ref := appplugin.PluginRef{ID: "acme.reserved", Name: "Reserved", Development: true}
+	disposeCommand, err := surface.RegisterCommand(ref,
+		domainplugin.Command{ID: "run", Title: "Run"},
+		func(context.Context) error { return nil })
+	if err != nil {
+		t.Fatalf("RegisterCommand: %v", err)
+	}
+	t.Cleanup(func() { _ = disposeCommand(context.Background()) })
+
+	chordOf := func(spec string) pluginChord {
+		t.Helper()
+		mods, key, ok := parseAccelerator(spec)
+		if !ok {
+			t.Fatalf("accelerator %q does not parse", spec)
+		}
+		return pluginChord{mods: mods, key: key}
+	}
+	register := func(spec, when string) {
+		t.Helper()
+		dispose, err := surface.RegisterKeybinding(ref, domainplugin.Keybinding{
+			Command: "run", Accelerator: spec, When: when,
+		})
+		if err != nil {
+			t.Fatalf("RegisterKeybinding(%s): %v", spec, err)
+		}
+		t.Cleanup(func() { _ = dispose(context.Background()) })
+	}
+	whenFocus := domainplugin.ViewFocusContext(ref.ID)
+	register("Ctrl+Alt+K", whenFocus) // terminal-reserved
+	register("Ctrl+Alt+L", whenFocus) // free
+	register("Ctrl+Alt+M", "")        // unconditional
+
+	reservedWhen := chordOf("Ctrl+Alt+K")
+	reservedAlways := chordOf("Ctrl+Alt+M")
+	freeWhen := chordOf("Ctrl+Alt+L")
+	surface.SetReservedShortcuts(func(mods ui.Modifiers, key ui.Key) bool {
+		chord := pluginChord{mods: mods, key: key}
+		return chord == reservedWhen || chord == reservedAlways
+	})
+
+	shortcuts := surface.Shortcuts()
+	got := make(map[pluginChord]bool, len(shortcuts))
+	for _, shortcut := range shortcuts {
+		got[pluginChord{mods: shortcut.mods, key: shortcut.key}] = true
+	}
+	if got[reservedWhen] {
+		t.Fatal("a when-binding claimed a terminal-reserved chord window-wide")
+	}
+	if !got[freeWhen] {
+		t.Fatal("the free when-binding was dropped")
+	}
+	if !got[reservedAlways] {
+		t.Fatal("the unconditional binding was dropped")
+	}
+	if len(shortcuts) != 2 {
+		t.Fatalf("shortcuts = %d, want 2", len(shortcuts))
+	}
+}
+
 func TestTruncateUTF8KeepsWholeRunes(t *testing.T) {
 	text := strings.Repeat("世", 2000) // 6000 bytes; 4000 is mid-rune
 	got := truncateUTF8(text, 4000)
@@ -363,5 +430,82 @@ func TestMenuItemsOmitsAnEmptyPluginSection(t *testing.T) {
 	surface.SetViewOpener(func(string) error { return nil })
 	if items := surface.MenuItems(); len(items) != 0 {
 		t.Fatalf("empty View menu items = %+v", items)
+	}
+}
+
+// TestViewFocusKeybindingDispatchesOnlyWhileItsViewHoldsFocus proves a
+// keybinding with a when-context runs only while that plugin's View owns the
+// keyboard, while an unconditional binding for the same command stays live.
+func TestViewFocusKeybindingDispatchesOnlyWhileItsViewHoldsFocus(t *testing.T) {
+	registry := command.NewRegistry()
+	surface := newPluginSurface(registry)
+	ref := appplugin.PluginRef{ID: "acme.focus", Name: "Focus", Development: true}
+	dispatches := 0
+	disposeCommand, err := surface.RegisterCommand(ref,
+		domainplugin.Command{ID: "save", Title: "Save"},
+		func(context.Context) error { dispatches++; return nil })
+	if err != nil {
+		t.Fatalf("RegisterCommand: %v", err)
+	}
+	t.Cleanup(func() { _ = disposeCommand(context.Background()) })
+	whenDispose, err := surface.RegisterKeybinding(ref, domainplugin.Keybinding{
+		Command: "save", Accelerator: "Ctrl+Alt+K",
+		When: domainplugin.ViewFocusContext(ref.ID),
+	})
+	if err != nil {
+		t.Fatalf("RegisterKeybinding(when): %v", err)
+	}
+	t.Cleanup(func() { _ = whenDispose(context.Background()) })
+	alwaysDispose, err := surface.RegisterKeybinding(ref, domainplugin.Keybinding{
+		Command: "save", Accelerator: "Ctrl+Alt+L",
+	})
+	if err != nil {
+		t.Fatalf("RegisterKeybinding(always): %v", err)
+	}
+	t.Cleanup(func() { _ = alwaysDispose(context.Background()) })
+
+	shortcuts := surface.Shortcuts()
+	if len(shortcuts) != 2 {
+		t.Fatalf("shortcuts = %d, want 2", len(shortcuts))
+	}
+	whenShortcut, alwaysShortcut := shortcuts[0], shortcuts[1]
+
+	focused := false
+	var asked []string
+	surface.SetViewFocus(func(pluginID string) bool {
+		asked = append(asked, pluginID)
+		return pluginID == ref.ID && focused
+	})
+
+	// The binding is claimed at the window level but runs nothing while the
+	// plugin's View does not hold focus.
+	whenShortcut.run()
+	if dispatches != 0 {
+		t.Fatalf("an unfocused view binding dispatched %d times", dispatches)
+	}
+	if len(asked) != 1 || asked[0] != ref.ID {
+		t.Fatalf("focus predicate calls = %v", asked)
+	}
+	alwaysShortcut.run()
+	if dispatches != 1 {
+		t.Fatalf("the unconditional binding dispatched %d times", dispatches)
+	}
+
+	focused = true
+	whenShortcut.run()
+	if dispatches != 2 {
+		t.Fatalf("the focused view binding dispatched %d times", dispatches)
+	}
+
+	// Without a predicate nothing can prove focus, so the gated binding stays
+	// inert while the unconditional one keeps working.
+	surface.SetViewFocus(nil)
+	whenShortcut.run()
+	if dispatches != 2 {
+		t.Fatalf("a binding without a focus predicate dispatched %d times", dispatches)
+	}
+	alwaysShortcut.run()
+	if dispatches != 3 {
+		t.Fatalf("the unconditional binding after clearing focus dispatched %d times", dispatches)
 	}
 }

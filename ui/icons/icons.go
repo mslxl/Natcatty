@@ -45,6 +45,12 @@ func Lucide(name string) *ui.SVG {
 	return svg
 }
 
+// Has reports whether name is a bundled Lucide icon. Unlike Lucide it does not
+// panic, so host-rendered contribution metadata can fall back to a text glyph.
+func Has(name string) bool {
+	return load("lucide/"+name+".svg") != nil
+}
+
 // Distro returns the logo of a distribution or network vendor, or nil when
 // none is bundled for it.
 func Distro(id string) *ui.SVG {

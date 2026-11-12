@@ -94,6 +94,7 @@ type managerOptions struct {
 	picker           domainplugin.ResourcePicker
 	webview          WebviewPort
 	webviewDevTools  bool
+	viewHost         ViewHost
 	reservedPaths    []string
 	serviceLimits    ServiceLimits
 	serviceDataDir   func(pluginID string) string
@@ -346,6 +347,14 @@ func WithResourcePicker(picker domainplugin.ResourcePicker) ManagerOption {
 // webview surfaces report a typed unavailable error.
 func WithWebviewPort(port WebviewPort) ManagerOption {
 	return func(o *managerOptions) { o.webview = port }
+}
+
+// WithViewHost attaches the shell port that opens and controls View
+// Instances for ui.open_view, ui.restore, ui.close, ui.focus, and ui.attach.
+// Without it those methods report unavailable; the Pane UI methods keep
+// serving the default session.
+func WithViewHost(host ViewHost) ManagerOption {
+	return func(o *managerOptions) { o.viewHost = host }
 }
 
 // WithWebviewDevTools enables the sandboxed page inspector. The app passes
@@ -604,6 +613,7 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 		DataProfiles:    dataProfiles,
 		Webview:         o.webview,
 		WebviewDevTools: o.webviewDevTools,
+		ViewHost:        o.viewHost,
 		ReservedPaths:   o.reservedPaths,
 		Limits:          o.serviceLimits,
 		Locale:          o.locale,

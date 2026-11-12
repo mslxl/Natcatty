@@ -1195,11 +1195,22 @@ func paneContent(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme,
 		if setter, ok := info.Surface.(state.FocusEpochSetter); ok {
 			setter.SetFocusEpoch(ref.focusEpoch)
 		}
-		if target, ok := info.Surface.(state.FocusedSurface); ok {
-			target.ViewFocused(c, info.Focused)
+		// Oversized restore state is reported above the empty View.
+		content := func() {
+			if target, ok := info.Surface.(state.FocusedSurface); ok {
+				target.ViewFocused(c, info.Focused)
+				return
+			}
+			info.Surface.View(c)
+		}
+		if info.StateDropped {
+			ui.Column(c).FillWidth().FillHeight().Gap(8).Children(func() {
+				kit.Notice(c, icons.TriangleAlert, t.Warning, m.ViewStateDropped(), nil)
+				content()
+			})
 			return
 		}
-		info.Surface.View(c)
+		content()
 	default:
 		// A Pane whose Session is still opening shows the state, the endpoint,
 		// and the dial's stages so far, so the Tab is useful while the dial

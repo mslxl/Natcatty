@@ -126,6 +126,7 @@ const METHODS: &[(&str, u32, &str)] = &[
     ("ui", 10, "unlisten"),
     ("ui", 11, "poll"),
     ("ui", 12, "webview_respond"),
+    ("ui", 13, "attach"),
     ("files", 1, "open"),
     ("files", 2, "read"),
     ("files", 3, "write"),

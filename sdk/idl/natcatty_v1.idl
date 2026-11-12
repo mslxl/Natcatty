@@ -80,9 +80,15 @@ idl "natcatty" {
   // hosts_process module with process.authorize. A grant is one exact resource
   // descriptor; data-path calls never prompt and report consent-required when
   // no grant covers the resource.
+  // 1.18.0 serves per-View UI sessions and multi-instance pages:
+  // open_view and restore return a stable instance handle, close and focus
+  // take one, and attach selects the session that apply, listen, unlisten,
+  // and poll use. open_view carries an open mode and, for pane and tab
+  // placement, a target Host Tab with a split side; it never carries an
+  // instance policy.
   // Every earlier name, signature, and numeric value is unchanged, so the
   // wire ABI major stays 1.
-  version "1.17.0"
+  version "1.18.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -668,9 +674,10 @@ idl "natcatty" {
   // requires ui.native. listen for a native tree event requires ui.native;
   // listen for the session-wide webview event requires ui.webview. unlisten
   // and poll use ui.native when the plugin holds it, otherwise ui.webview, so
-  // a webview-only plugin can drain the webview event pipeline. Methods 1-7
-  // are the view-management surface reserved for the placements work and are
-  // not served yet.
+  // a webview-only plugin can drain the webview event pipeline. open_view,
+  // close, focus, restore, and attach are the per-instance view-management
+  // surface; a plugin without Views keeps one default session, and attach
+  // selects a View Instance's session for the following tree calls.
   service "ui" {
     method open_view = 1
     method close = 2
@@ -687,6 +694,10 @@ idl "natcatty" {
     // handle u64 (the event's related handle), request u64, status u32, and
     // payload string. The page never calls this method directly.
     method webview_respond = 12
+    // Selects the session of one View Instance, identified by the handle an
+    // earlier open_view or restore returned, for the following apply,
+    // listen, unlisten, and poll calls.
+    method attach = 13
   }
 
   // Local file access is confined to the preopens the host mounts from the

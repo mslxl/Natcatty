@@ -4255,5 +4255,6 @@
   "grantPickHost": "Host",
   "grantPickPath": "Ruta",
   "grantPickProgram": "Programa",
-  "grantPickTitle": "{name} necesita un recurso"
+  "grantPickTitle": "{name} necesita un recurso",
+  "viewStateDropped": "El estado guardado de esta vista era demasiado grande y se descartó. Se volvió a abrir con un estado vacío."
 }

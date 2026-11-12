@@ -51,4 +51,15 @@ type Menu struct {
 type Keybinding struct {
 	Command     string `toml:"command"`
 	Accelerator string `toml:"accelerator"`
+	// When limits the binding to one host context. Empty binds unconditionally.
+	// The view context is view.plugin.<pluginId>.focused: the chord reaches the
+	// command only while one of that plugin's Views holds keyboard focus.
+	// Host-global shortcuts, app quit, and terminal shortcuts are never
+	// overridden by this context.
+	When string `toml:"when"`
+}
+
+// ViewFocusContext returns the when-context of a plugin's Views.
+func ViewFocusContext(pluginID string) string {
+	return "view.plugin." + pluginID + ".focused"
 }

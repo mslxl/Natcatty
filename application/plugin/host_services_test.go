@@ -39,7 +39,8 @@ func defaultServiceLimits() appplugin.ServiceLimits {
 	}
 }
 
-func newServiceFixture(t *testing.T, limits appplugin.ServiceLimits) *serviceFixture {
+func newServiceFixture(t *testing.T, limits appplugin.ServiceLimits,
+	customize ...func(*appplugin.ServiceDeps)) *serviceFixture {
 	t.Helper()
 	root := t.TempDir()
 	now := time.Date(2026, 11, 6, 12, 0, 0, 0, time.UTC)
@@ -54,7 +55,7 @@ func newServiceFixture(t *testing.T, limits appplugin.ServiceLimits) *serviceFix
 		Source:  domainplugin.SourceLocalFile,
 	}
 	fiber := domainplugin.NewFiberID("installed", ref.ID, 1)
-	host := appplugin.NewHostServices(appplugin.ServiceDeps{
+	deps := appplugin.ServiceDeps{
 		Authority:     authority,
 		Audit:         audit,
 		Now:           func() time.Time { return now },
@@ -66,7 +67,11 @@ func newServiceFixture(t *testing.T, limits appplugin.ServiceLimits) *serviceFix
 			"app.platform": "darwin/arm64",
 		}},
 		Limits: limits,
-	})
+	}
+	for _, customize := range customize {
+		customize(&deps)
+	}
+	host := appplugin.NewHostServices(deps)
 	session := host.Open(ref, fiber, map[string]any{"greeting": "hello"})
 	session.BindHandles(appplugin.NewHandleTable(appplugin.MaxHandles))
 	t.Cleanup(func() { host.CloseAll() })

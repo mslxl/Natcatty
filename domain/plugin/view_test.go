@@ -245,3 +245,175 @@ func asValidationError(err error, target **ValidationError) bool {
 	}
 	return ok
 }
+
+// TestViewContextValidation proves a host-scoped Pane, Aside, Tab, or Window
+// is accepted while a Page requires the global context and unknown context
+// kinds are rejected.
+func TestViewContextValidation(t *testing.T) {
+	global := validView()
+	global.Placements = []Placement{PlacementPage}
+	global.Context = ViewContextGlobal
+	if err := manifestWithView(global).Validate(); err != nil {
+		t.Fatalf("global page: %v", err)
+	}
+	if ViewContextGlobal.Effective() != ViewContextGlobal ||
+		ViewContextKind("").Effective() != ViewContextGlobal {
+		t.Fatal("empty context does not default to global")
+	}
+
+	host := validView()
+	host.Placements = []Placement{PlacementPane, PlacementTab, PlacementWindow, PlacementAside}
+	host.Context = ViewContextHost
+	if err := manifestWithView(host).Validate(); err != nil {
+		t.Fatalf("host placements: %v", err)
+	}
+	for name, context := range map[string]ViewContextKind{
+		"page host": ViewContextHost, "unknown": "window",
+	} {
+		view := validView()
+		if name == "page host" {
+			view.Placements = []Placement{PlacementPage, PlacementAside}
+		}
+		view.Context = context
+		err := manifestWithView(view).Validate()
+		var validation *ValidationError
+		if err == nil || !asValidationError(err, &validation) ||
+			validation.Field != "contributions.views[0].context" {
+			t.Fatalf("%s: error = %v", name, err)
+		}
+	}
+	if ViewContextHost.Valid() != true || ViewContextKind("hostile").Valid() {
+		t.Fatal("context vocabulary is not closed")
+	}
+}
+
+// TestViewHomeMetadataValidation proves Home metadata is page-only, bounded,
+// control-character free, and carries a valid message key.
+func TestViewHomeMetadataValidation(t *testing.T) {
+	page := validView()
+	page.Placements = []Placement{PlacementPage}
+	page.Home = ViewHome{Icon: "▦", Order: 2, LabelKey: "home_counter"}
+	if err := manifestWithView(page).Validate(); err != nil {
+		t.Fatalf("valid Home: %v", err)
+	}
+
+	tests := []struct {
+		name  string
+		field string
+		edit  func(*ViewContribution)
+	}{
+		{"home on a pane", "contributions.views[0].home", func(v *ViewContribution) {
+			v.Home = ViewHome{Icon: "▦"}
+		}},
+		{"order on a pane", "contributions.views[0].home", func(v *ViewContribution) {
+			v.Home = ViewHome{Order: 1}
+		}},
+		{"too many glyphs", "contributions.views[0].home.icon", func(v *ViewContribution) {
+			v.Placements = []Placement{PlacementPage}
+			v.Home = ViewHome{Icon: "123456789"}
+		}},
+		{"control character", "contributions.views[0].home.icon", func(v *ViewContribution) {
+			v.Placements = []Placement{PlacementPage}
+			v.Home = ViewHome{Icon: "a\x00b"}
+		}},
+		{"bad label key", "contributions.views[0].home.label_key", func(v *ViewContribution) {
+			v.Placements = []Placement{PlacementPage}
+			v.Home = ViewHome{LabelKey: "Home Counter"}
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			view := validView()
+			test.edit(&view)
+			err := manifestWithView(view).Validate()
+			var validation *ValidationError
+			if err == nil || !asValidationError(err, &validation) || validation.Field != test.field {
+				t.Fatalf("error = %v, want field %q", err, test.field)
+			}
+		})
+	}
+	if got := MaxHomeIconRunes; got != 8 {
+		t.Fatalf("MaxHomeIconRunes = %d", got)
+	}
+}
+
+// TestViewSideAndMinimumSizeValidation proves the preferred split side and the
+// bounded minimum size are validated per contribution.
+func TestViewSideAndMinimumSizeValidation(t *testing.T) {
+	view := validView()
+	view.Placements = []Placement{PlacementPane, PlacementTab}
+	view.Side = ViewSideRight
+	view.MinWidth = 320
+	view.MinHeight = MaxViewMinSize
+	if err := manifestWithView(view).Validate(); err != nil {
+		t.Fatalf("valid side and size: %v", err)
+	}
+	if !ViewSideLeft.Valid() || !ViewSideBottom.Valid() || ViewSide("middle").Valid() {
+		t.Fatal("side vocabulary is not closed")
+	}
+
+	tests := []struct {
+		name  string
+		field string
+		edit  func(*ViewContribution)
+	}{
+		{"unknown side", "contributions.views[0].side", func(v *ViewContribution) {
+			v.Side = "middle"
+		}},
+		{"negative width", "contributions.views[0].min_width", func(v *ViewContribution) {
+			v.MinWidth = -1
+		}},
+		{"width too large", "contributions.views[0].min_width", func(v *ViewContribution) {
+			v.MinWidth = MaxViewMinSize + 1
+		}},
+		{"height too large", "contributions.views[0].min_height", func(v *ViewContribution) {
+			v.MinHeight = MaxViewMinSize + 1
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			view := validView()
+			test.edit(&view)
+			err := manifestWithView(view).Validate()
+			var validation *ValidationError
+			if err == nil || !asValidationError(err, &validation) || validation.Field != test.field {
+				t.Fatalf("error = %v, want field %q", err, test.field)
+			}
+		})
+	}
+}
+
+// TestViewFocusKeybindingContextValidation proves a keybinding may name only
+// its own plugin's View-focus context, and only while the views permission is
+// declared.
+func TestViewFocusKeybindingContextValidation(t *testing.T) {
+	if got := ViewFocusContext("acme.hello"); got != "view.plugin.acme.hello.focused" {
+		t.Fatalf("ViewFocusContext = %q", got)
+	}
+
+	manifest := validManifest()
+	manifest.Permissions.Required = []string{string(PermissionViews)}
+	manifest.Contributions.Keybindings[0].When = ViewFocusContext(manifest.ID)
+	if err := manifest.Validate(); err != nil {
+		t.Fatalf("valid view-focus binding: %v", err)
+	}
+
+	wrong := validManifest()
+	wrong.Permissions.Required = []string{string(PermissionViews)}
+	wrong.Contributions.Keybindings[0].When = ViewFocusContext("acme.other")
+	err := wrong.Validate()
+	var validation *ValidationError
+	if err == nil || !asValidationError(err, &validation) ||
+		validation.Field != "contributions.keybindings[0].when" {
+		t.Fatalf("wrong context error = %v", err)
+	}
+
+	denied := validManifest()
+	denied.Contributions.Keybindings[0].When = ViewFocusContext(denied.ID)
+	err = denied.Validate()
+	if err == nil || !asValidationError(err, &validation) ||
+		validation.Field != "contributions.keybindings[0].when" ||
+		!strings.Contains(err.Error(), string(PermissionViews)) {
+		t.Fatalf("missing permission error = %v", err)
+	}
+}

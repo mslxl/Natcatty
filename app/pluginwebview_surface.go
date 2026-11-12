@@ -21,6 +21,9 @@ import (
 type pluginWebviewStateSurface struct {
 	renderer *pluginwebview.Surface
 	surface  *appplugin.WebviewSurface
+	// closeSession forgets the View Instance's native UI session, so a View
+	// the user closed is stale for ui.attach and a late ui.close is a no-op.
+	closeSession func()
 }
 
 func (s *pluginWebviewStateSurface) View(c *ui.Context) ui.Element {
@@ -36,6 +39,9 @@ func (s *pluginWebviewStateSurface) Close() {
 	}
 	if s.surface != nil {
 		_ = s.surface.Close()
+	}
+	if s.closeSession != nil {
+		s.closeSession()
 	}
 }
 
@@ -93,7 +99,12 @@ func newPluginWebviewSurface(instance *appview.Instance, manager *appplugin.Mana
 		native, _ := surface.Native().(ui.NativeWebView)
 		return native
 	}, optionList...)
-	return &pluginWebviewStateSurface{renderer: renderer, surface: surface}, nil
+	closeSession := func() {
+		if container := manager.Container(); container != nil {
+			container.CloseUIView(ref, instance.ID())
+		}
+	}
+	return &pluginWebviewStateSurface{renderer: renderer, surface: surface, closeSession: closeSession}, nil
 }
 
 // webviewWake asks for a host frame when a page bridge request is queued. The

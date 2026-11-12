@@ -112,8 +112,110 @@ func (d serviceDispatcher) uiCall(call ServiceCall) (response []byte) {
 			Status: domainnativeui.StatusOK,
 			Events: ui.Poll(max),
 		})
+	case domainpluginabi.UiMethodOpenView, domainpluginabi.UiMethodRestore:
+		if denied := d.uiDenied(method, d.uiEventPipelinePermission()); denied != nil {
+			return denied
+		}
+		request, err := domainnativeui.DecodeViewOpenRequest(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		host := d.session.viewHost()
+		if host == nil {
+			return uiStatus(domainnativeui.StatusUnavailable, ErrViewHostUnavailable.Error())
+		}
+		open := ViewOpenRequest{
+			ViewID:      request.ViewID,
+			ContextKey:  request.ContextKey,
+			Placement:   request.Placement,
+			Mode:        request.Mode,
+			TargetTabID: request.TargetTabID,
+			TargetSide:  request.TargetSide,
+			InstanceID:  request.InstanceID,
+			State:       request.State,
+		}
+		if err := ValidateViewOpen(open); err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		handle, err := host.OpenView(d.session.Ref(), open)
+		if err != nil {
+			return uiStatus(viewHostStatus(err), err.Error())
+		}
+		if _, ok := d.session.OpenUIView(handle); !ok {
+			return uiStatus(domainnativeui.StatusUnavailable, "native ui is not configured")
+		}
+		return domainnativeui.EncodeViewResponse(domainnativeui.ViewResponse{
+			Status: domainnativeui.StatusOK, Handle: handle,
+		})
+	case domainpluginabi.UiMethodClose:
+		if denied := d.uiDenied(method, d.uiEventPipelinePermission()); denied != nil {
+			return denied
+		}
+		request, err := domainnativeui.DecodeViewControlRequest(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		host := d.session.viewHost()
+		if host == nil {
+			return uiStatus(domainnativeui.StatusUnavailable, ErrViewHostUnavailable.Error())
+		}
+		if err := host.CloseView(d.session.Ref(), request.Handle); err != nil {
+			// The user may have closed the View in the shell first. That close
+			// already ran the service close path, so the guest's late close is a
+			// clean no-op rather than a stale-handle error.
+			if errors.Is(err, ErrViewTargetUnknown) && d.session.UIViewClosed(request.Handle) {
+				return uiStatus(domainnativeui.StatusOK, "")
+			}
+			return uiStatus(viewHostStatus(err), err.Error())
+		}
+		d.session.CloseUIView(request.Handle)
+		return uiStatus(domainnativeui.StatusOK, "")
+	case domainpluginabi.UiMethodFocus:
+		if denied := d.uiDenied(method, d.uiEventPipelinePermission()); denied != nil {
+			return denied
+		}
+		request, err := domainnativeui.DecodeViewControlRequest(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		host := d.session.viewHost()
+		if host == nil {
+			return uiStatus(domainnativeui.StatusUnavailable, ErrViewHostUnavailable.Error())
+		}
+		if err := host.FocusView(d.session.Ref(), request.Handle); err != nil {
+			return uiStatus(viewHostStatus(err), err.Error())
+		}
+		if !d.session.AttachUI(request.Handle) {
+			return uiStatus(domainnativeui.StatusStaleHandle, "unknown view instance")
+		}
+		return uiStatus(domainnativeui.StatusOK, "")
+	case domainpluginabi.UiMethodAttach:
+		if denied := d.uiDenied(method, d.uiEventPipelinePermission()); denied != nil {
+			return denied
+		}
+		request, err := domainnativeui.DecodeViewControlRequest(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		if !d.session.AttachUI(request.Handle) {
+			return uiStatus(domainnativeui.StatusStaleHandle, "unknown view instance")
+		}
+		return uiStatus(domainnativeui.StatusOK, "")
 	}
 	return uiStatus(domainnativeui.StatusInvalid, "unhandled native ui method")
+}
+
+// viewHostStatus maps a shell View port error to the binary status.
+func viewHostStatus(err error) domainnativeui.Status {
+	switch {
+	case err == nil:
+		return domainnativeui.StatusOK
+	case errors.Is(err, ErrViewHostUnavailable), errors.Is(err, ErrViewTargetUnavailable):
+		return domainnativeui.StatusUnavailable
+	case errors.Is(err, ErrViewTargetUnknown):
+		return domainnativeui.StatusStaleHandle
+	}
+	return domainnativeui.StatusInvalid
 }
 
 // uiDenied returns a binary denial response, or nil when the permission is
@@ -166,6 +268,8 @@ func uiMethodName(method uint32) (string, bool) {
 		return "poll", true
 	case domainpluginabi.UiMethodWebviewRespond:
 		return "webview_respond", true
+	case domainpluginabi.UiMethodAttach:
+		return "attach", true
 	}
 	return "", false
 }
@@ -174,8 +278,11 @@ func uiMethodName(method uint32) (string, bool) {
 // core. The view-management ids stay reserved until the placements work.
 func uiNativeMethod(method uint32) bool {
 	switch method {
-	case domainpluginabi.UiMethodApply, domainpluginabi.UiMethodListen,
-		domainpluginabi.UiMethodUnlisten, domainpluginabi.UiMethodPoll:
+	case domainpluginabi.UiMethodOpenView, domainpluginabi.UiMethodClose,
+		domainpluginabi.UiMethodFocus, domainpluginabi.UiMethodRestore,
+		domainpluginabi.UiMethodApply, domainpluginabi.UiMethodListen,
+		domainpluginabi.UiMethodUnlisten, domainpluginabi.UiMethodPoll,
+		domainpluginabi.UiMethodAttach:
 		return true
 	}
 	return false

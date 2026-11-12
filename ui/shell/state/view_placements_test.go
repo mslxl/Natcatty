@@ -163,11 +163,12 @@ func TestOpeningAPageMovesTheExistingSingleton(t *testing.T) {
 	if fixture.state.TabCount() != 0 || first == "" {
 		t.Fatalf("tabs = %d after the instance moved to the page", fixture.state.TabCount())
 	}
-	if !fixture.state.PageVisible() || fixture.state.ShownPageViewID() != counterViewID {
-		t.Fatalf("page visible = %v id = %q", fixture.state.PageVisible(), fixture.state.ShownPageViewID())
+	if !fixture.state.PageVisible() || fixture.state.ShownPageViewID() != instance.ID() {
+		t.Fatalf("page visible = %v id = %q, want instance %q",
+			fixture.state.PageVisible(), fixture.state.ShownPageViewID(), instance.ID())
 	}
-	if info, ok := fixture.state.PageView(counterViewID); !ok || info.Surface == nil ||
-		info.Title != "Counter" || info.Err != nil {
+	if info, ok := fixture.state.PageView(instance.ID()); !ok || info.Surface == nil ||
+		info.Title != "Counter" || info.Err != nil || info.InstanceID != instance.ID() {
 		t.Fatalf("page info = %+v ok=%v", info, ok)
 	}
 	if instance.Placement() != domainplugin.PlacementPage || fixture.factory != 1 {
@@ -186,19 +187,37 @@ func TestOpeningAPageMovesTheExistingSingleton(t *testing.T) {
 	}
 }
 
-func TestPageRejectsMultiInstanceViews(t *testing.T) {
+// TestMultiInstancePageKeepsEachInstance proves the removed singleton gate:
+// a multi Page opens a second instance instead of rejecting it, while the
+// original Pane instance stays where it is.
+func TestMultiInstancePageKeepsEachInstance(t *testing.T) {
 	fixture := newPlacementFixture(t, domainplugin.InstanceMulti)
 	if _, err := fixture.state.OpenView(appview.OpenRequest{ViewID: counterViewID}); err != nil {
 		t.Fatalf("OpenView: %v", err)
 	}
-	instance := onlyInstance(t, fixture)
 	if _, err := fixture.state.OpenView(appview.OpenRequest{
 		ViewID: counterViewID, Placement: domainplugin.PlacementPage,
-	}); !errors.Is(err, appview.ErrPageRequiresSingleton) {
-		t.Fatalf("multi page open = %v", err)
+	}); err != nil {
+		t.Fatalf("multi page open: %v", err)
 	}
-	if _, err := fixture.state.DuplicateView(instance.ID(), domainplugin.PlacementPage); !errors.Is(err, appview.ErrPageRequiresSingleton) {
-		t.Fatalf("multi page duplicate = %v", err)
+	instances := fixture.registry.Instances()
+	if len(instances) != 2 || fixture.factory != 2 {
+		t.Fatalf("instances = %d factories = %d, want one Pane and one Page",
+			len(instances), fixture.factory)
+	}
+	pages := fixture.registry.PageInstances(counterViewID)
+	if len(pages) != 1 || fixture.state.ShownPageViewID() != pages[0].ID() {
+		t.Fatalf("page instances = %+v shown = %q", pages, fixture.state.ShownPageViewID())
+	}
+	duplicate, err := fixture.state.DuplicateView(pages[0].ID(), domainplugin.PlacementPage)
+	if err != nil {
+		t.Fatalf("multi page duplicate: %v", err)
+	}
+	if duplicate == pages[0].ID() {
+		t.Fatal("the duplicate reused the source instance")
+	}
+	if got := len(fixture.registry.PageInstances(counterViewID)); got != 2 {
+		t.Fatalf("page instances after duplicate = %d, want 2", got)
 	}
 }
 

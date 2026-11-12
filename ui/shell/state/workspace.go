@@ -148,6 +148,9 @@ type pane struct {
 	surface     Surface
 	err         error
 	pending     bool
+	// stateDropped reports that oversized View restore state was dropped. The
+	// Pane opens empty and renders a visible warning.
+	stateDropped bool
 }
 
 func newSessionPane(id model.PaneID, descriptor domainworkspace.SessionDescriptor) *pane {
@@ -309,6 +312,9 @@ type PaneInfo struct {
 	// keeps the terminal toolbar. A pixel Session (VNC) never has one: capture,
 	// broadcast, compose, and terminal resize do not apply.
 	ByteStream bool
+	// StateDropped reports that oversized View restore state was dropped and
+	// the surface opened empty.
+	StateDropped bool
 	// ViewInstanceID is set for a live View Pane. The Pane menu uses it to
 	// move the same instance between placements, and to disable session-only
 	// commands that a View Pane cannot honour.
@@ -988,6 +994,37 @@ func (s *State) ActiveSurface() Surface {
 		return nil
 	}
 	return value.surface
+}
+
+// FocusedViewPlugin returns the plugin id of the View that owns keyboard
+// focus: the shown Page's View, else the focused Pane's View. It is the
+// predicate behind the view.plugin.<id>.focused when-context. Host-global
+// shortcuts, app quit, host close, and terminal shortcuts are not filtered by
+// it.
+func (s *State) FocusedViewPlugin() string {
+	if s == nil {
+		return ""
+	}
+	if s.PageVisible() {
+		if entry := s.pages[s.pageShown]; entry != nil && entry.instance != nil && !entry.instance.Closed() {
+			return entry.instance.Owner().PluginID
+		}
+	}
+	tab, _ := s.activeTab()
+	if tab == nil {
+		return ""
+	}
+	value, _ := tab.focusedPane()
+	if instance := liveViewInstance(value); instance != nil {
+		return instance.Owner().PluginID
+	}
+	return ""
+}
+
+// ViewFocused reports whether a View of pluginID currently holds keyboard
+// focus.
+func (s *State) ViewFocused(pluginID string) bool {
+	return pluginID != "" && s.FocusedViewPlugin() == pluginID
 }
 
 // ActiveSnapshot returns the Session snapshot of the focused Pane in the
@@ -1995,13 +2032,14 @@ func (s *State) paneInfo(tab *Tab, id model.PaneID) (PaneInfo, bool) {
 		connect = []appsession.ConnectProgress{{Stage: appsession.ConnectStageStarting}}
 	}
 	info := PaneInfo{
-		ID:      id,
-		Kind:    value.contentKind(),
-		Focused: id == focusedID && focused != nil,
-		Pending: value.pending,
-		Err:     value.err,
-		Connect: connect,
-		Surface: value.surface,
+		ID:           id,
+		Kind:         value.contentKind(),
+		Focused:      id == focusedID && focused != nil,
+		Pending:      value.pending,
+		Err:          value.err,
+		Connect:      connect,
+		Surface:      value.surface,
+		StateDropped: value.stateDropped,
 	}
 	if descriptor := value.sessionDescriptor(); descriptor != nil {
 		// The kind is known as soon as the Pane exists, while the Session is

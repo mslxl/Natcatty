@@ -4255,5 +4255,6 @@
   "grantPickHost": "主机",
   "grantPickPath": "路径",
   "grantPickProgram": "程序",
-  "grantPickTitle": "{name} 需要资源"
+  "grantPickTitle": "{name} 需要资源",
+  "viewStateDropped": "此视图的已保存状态过大，已被丢弃。该视图已以空状态重新打开。"
 }

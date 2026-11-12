@@ -5,6 +5,9 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	appview "github.com/mslxl/natcatty/application/view"
+	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 )
 
 type sideProbe struct {
@@ -187,5 +190,44 @@ func TestEachTabRemembersItsToolAndAHiddenToolIsTold(t *testing.T) {
 	s.SetSideTool("local", "gone")
 	if s.SideTool("local") != SideSFTP {
 		t.Fatalf("a Tab that chose a missing tool shows %q", s.SideTool("local"))
+	}
+}
+
+// TestHostScopedAsidesAreHiddenOnALocalTab proves the side panel only offers a
+// Host-scoped View where there is a Host; a global View is offered everywhere.
+func TestHostScopedAsidesAreHiddenOnALocalTab(t *testing.T) {
+	registry := appview.NewRegistry()
+	t.Cleanup(registry.Close)
+	register := func(pluginID, localID string, context domainplugin.ViewContextKind) string {
+		t.Helper()
+		if _, err := registry.Register(appview.Owner{PluginID: pluginID},
+			domainplugin.ViewContribution{
+				ID:         localID,
+				Title:      localID,
+				Placements: []domainplugin.Placement{domainplugin.PlacementAside},
+				Instances:  domainplugin.InstanceSingleton,
+				Context:    context,
+			}); err != nil {
+			t.Fatalf("Register %s: %v", localID, err)
+		}
+		return domainplugin.QualifiedViewID(pluginID, localID)
+	}
+	hostView := register("acme.host", "hostaside", domainplugin.ViewContextHost)
+	globalView := register("acme.global", "globalaside", domainplugin.ViewContextGlobal)
+	s := NewState(WithViews(registry, func(*appview.Instance) (Surface, error) {
+		return &fakeViewSurface{}, nil
+	}))
+	if !s.FilesAvailable() {
+		t.Fatal("the aside contributions did not make the panel available")
+	}
+	s.ToggleFiles("remote-tab", "host-1", "Host one")
+	s.ToggleFiles("local-tab", "", "")
+
+	if got := s.SideTools("local-tab"); !slices.Equal(got, []SideToolID{viewToolID(globalView)}) {
+		t.Fatalf("local Tab tools = %v, want only the global aside", got)
+	}
+	if got := s.SideTools("remote-tab"); !slices.Equal(got,
+		[]SideToolID{viewToolID(globalView), viewToolID(hostView)}) {
+		t.Fatalf("remote Tab tools = %v, want both asides", got)
 	}
 }

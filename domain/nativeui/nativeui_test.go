@@ -1005,3 +1005,85 @@ func TestWebviewReplyWireRoundTrips(t *testing.T) {
 		t.Fatal("oversized reply payload was accepted")
 	}
 }
+
+// TestViewOpenRequestWireRoundTrip proves the open/restore payload carries
+// every View field and that the decoder copies the state buffer, rejects
+// trailing or truncated bytes, and enforces the state limit on read.
+func TestViewOpenRequestWireRoundTrip(t *testing.T) {
+	request := ViewOpenRequest{
+		ViewID: "plugin.acme.view.counter", ContextKey: "host-1",
+		Placement: "pane", Mode: "focus-existing",
+		TargetTabID: "tab-2", TargetSide: "right",
+		InstanceID: "vi-7", State: []byte("state"),
+	}
+	encoded := EncodeViewOpenRequest(request)
+	decoded, err := DecodeViewOpenRequest(encoded)
+	if err != nil {
+		t.Fatalf("DecodeViewOpenRequest: %v", err)
+	}
+	if !reflect.DeepEqual(decoded, request) {
+		t.Fatalf("decoded = %+v, want %+v", decoded, request)
+	}
+	decoded.State[0] = 'X'
+	if got := string(request.State); got != "state" {
+		t.Fatalf("decoded state aliased the caller's bytes: %q", got)
+	}
+	if _, err := DecodeViewOpenRequest(append(encoded, 0)); err == nil {
+		t.Fatal("trailing bytes were accepted")
+	}
+	if _, err := DecodeViewOpenRequest(encoded[:len(encoded)-1]); err == nil {
+		t.Fatal("a truncated state was accepted")
+	}
+	if _, err := DecodeViewOpenRequest(nil); err == nil {
+		t.Fatal("an empty payload was accepted")
+	}
+
+	oversized := request
+	oversized.State = make([]byte, MaxViewStateBytes+1)
+	if _, err := DecodeViewOpenRequest(EncodeViewOpenRequest(oversized)); err == nil {
+		t.Fatal("oversized state was accepted")
+	}
+	limit := request
+	limit.State = make([]byte, MaxViewStateBytes)
+	if _, err := DecodeViewOpenRequest(EncodeViewOpenRequest(limit)); err != nil {
+		t.Fatalf("max-size state: %v", err)
+	}
+
+	empty, err := DecodeViewOpenRequest(EncodeViewOpenRequest(ViewOpenRequest{}))
+	if err != nil || !reflect.DeepEqual(empty, ViewOpenRequest{}) {
+		t.Fatalf("empty request = %+v, %v", empty, err)
+	}
+}
+
+// TestViewControlAndResponseWireRoundTrip proves the close/focus/attach handle
+// payload and the open result envelope survive the wire and reject trailing or
+// truncated bytes.
+func TestViewControlAndResponseWireRoundTrip(t *testing.T) {
+	control, err := DecodeViewControlRequest(EncodeViewControlRequest("vi-7"))
+	if err != nil || control.Handle != "vi-7" {
+		t.Fatalf("control = %+v, %v", control, err)
+	}
+	if _, err := DecodeViewControlRequest(append(EncodeViewControlRequest("vi-7"), 0)); err == nil {
+		t.Fatal("trailing control bytes were accepted")
+	}
+	if _, err := DecodeViewControlRequest(nil); err == nil {
+		t.Fatal("an empty control payload was accepted")
+	}
+
+	response := ViewResponse{Status: StatusOK, Handle: "vi-7", Message: "opened"}
+	encoded := EncodeViewResponse(response)
+	decoded, err := DecodeViewResponse(encoded)
+	if err != nil || !reflect.DeepEqual(decoded, response) {
+		t.Fatalf("response = %+v, %v", decoded, err)
+	}
+	if _, err := DecodeViewResponse(append(encoded, 0)); err == nil {
+		t.Fatal("trailing response bytes were accepted")
+	}
+	if _, err := DecodeViewResponse(encoded[:len(encoded)-1]); err == nil {
+		t.Fatal("a truncated response was accepted")
+	}
+	empty, err := DecodeViewResponse(EncodeViewResponse(ViewResponse{}))
+	if err != nil || empty != (ViewResponse{}) {
+		t.Fatalf("empty response = %+v, %v", empty, err)
+	}
+}

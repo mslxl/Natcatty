@@ -4255,5 +4255,6 @@
   "grantPickHost": "主機",
   "grantPickPath": "路徑",
   "grantPickProgram": "程式",
-  "grantPickTitle": "{name} 需要資源"
+  "grantPickTitle": "{name} 需要資源",
+  "viewStateDropped": "此外觀的已儲存狀態過大，已被捨棄。此外觀已以空白狀態重新開啟。"
 }

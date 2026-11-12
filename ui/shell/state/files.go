@@ -8,6 +8,7 @@ import (
 
 	appsession "github.com/mslxl/natcatty/application/session"
 	"github.com/mslxl/natcatty/domain/model"
+	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 )
 
 // FilesPanel is the SFTP panel a Session Tab shows beside its terminal. The
@@ -234,6 +235,11 @@ func (s *State) SideTools(tab model.TabID) []SideToolID {
 	// so the strip shows one tool per view and context.
 	contextKey := asideContext(SideTarget{Host: target.HostID, Label: target.Label})
 	for _, contribution := range s.viewAsideContributions() {
+		// A Host-scoped View has no context on a local Tab, so its aside must
+		// not be offered there. A global (or undeclared-context) aside still is.
+		if target.HostID == "" && contribution.Context.Effective() == domainplugin.ViewContextHost {
+			continue
+		}
 		if s.asideForViewContext(contribution.ID, contextKey) != nil {
 			continue
 		}

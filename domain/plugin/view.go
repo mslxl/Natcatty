@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 )
 
 // ViewSurface is how a View's content is rendered. A native View is the
@@ -71,10 +72,72 @@ func WebviewURL(pluginID, entry string) string {
 	return WebviewOrigin(pluginID) + "/" + strings.TrimPrefix(entry, "/")
 }
 
+// ViewContextKind is the host context a View Contribution accepts. A global
+// view belongs to the whole app; a host view is scoped to one saved Host.
+// Empty means global.
+type ViewContextKind string
+
+const (
+	// ViewContextGlobal is the app-wide context. Its context key is "global".
+	ViewContextGlobal ViewContextKind = "global"
+	// ViewContextHost is a context scoped to one saved Host. The Host id comes
+	// from the host target or the active Host Tab, never from a guest key.
+	ViewContextHost ViewContextKind = "host"
+)
+
+// Valid reports whether c is a declared context kind. Empty is valid and
+// means global.
+func (c ViewContextKind) Valid() bool {
+	return c == "" || c == ViewContextGlobal || c == ViewContextHost
+}
+
+// Effective returns the declared context kind, defaulting to global.
+func (c ViewContextKind) Effective() ViewContextKind {
+	if c == "" {
+		return ViewContextGlobal
+	}
+	return c
+}
+
+// ViewSide is the preferred side of a split for pane and tab placements.
+type ViewSide string
+
+const (
+	ViewSideLeft   ViewSide = "left"
+	ViewSideRight  ViewSide = "right"
+	ViewSideTop    ViewSide = "top"
+	ViewSideBottom ViewSide = "bottom"
+)
+
+// Valid reports whether s is a declared side. Empty means the host default.
+func (s ViewSide) Valid() bool {
+	return s == "" || s == ViewSideLeft || s == ViewSideRight || s == ViewSideTop || s == ViewSideBottom
+}
+
+// ViewHome is optional Home navigation metadata. It is valid only for a View
+// that declares the Page placement; a multi-instance Page opens one new
+// instance per navigation and is listed once.
+type ViewHome struct {
+	// Icon is a short display glyph, such as an emoji. Empty uses the host's
+	// default page icon.
+	Icon string `toml:"icon"`
+	// Order places the entry among Home pages. Lower values come first.
+	Order int `toml:"order"`
+	// LabelKey names a catalog message for the Home label, resolved in the
+	// host locale. An empty key uses the view title.
+	LabelKey string `toml:"label_key"`
+}
+
+// MaxHomeIconRunes bounds the display glyph of a Home entry.
+const MaxHomeIconRunes = 8
+
+// MaxViewMinSize bounds the declared minimum width and height in logical
+// pixels. Zero means the host default.
+const MaxViewMinSize = 4096
+
 // ViewContribution is one named view declaration. The host opens it as a Pane
-// content kind when the placement is allowed; the other placements are
-// rendered by the placements work. ID is local to the plugin; the host
-// registers it under QualifiedViewID(pluginID, ID).
+// content kind when the placement is allowed. ID is local to the plugin; the
+// host registers it under QualifiedViewID(pluginID, ID).
 type ViewContribution struct {
 	ID    string `toml:"id"`
 	Title string `toml:"title"`
@@ -83,6 +146,18 @@ type ViewContribution struct {
 	TitleKey   string         `toml:"title_key"`
 	Placements []Placement    `toml:"placements"`
 	Instances  InstancePolicy `toml:"instances"`
+	// Context is the host context the view accepts. Empty means global. The
+	// Page placement requires the global context.
+	Context ViewContextKind `toml:"context"`
+	// Home is the optional Home navigation metadata of a Page view.
+	Home ViewHome `toml:"home"`
+	// Side is the preferred split side for Pane and Tab placements. Empty uses
+	// the host default.
+	Side ViewSide `toml:"side"`
+	// MinWidth and MinHeight are the preferred minimum surface size in logical
+	// pixels. Zero uses the host default.
+	MinWidth  int `toml:"min_width"`
+	MinHeight int `toml:"min_height"`
 	// Surface is the presentation of the view. Empty means native.
 	Surface ViewSurface `toml:"surface"`
 	// Entry is the packaged HTML page of a webview View. It is relative to
@@ -211,6 +286,25 @@ func (c Contributions) validateViews(permissions Permissions) error {
 		if !view.Instances.Valid() {
 			return invalid(field+".instances", "unknown policy %q", view.Instances)
 		}
+		if !view.Context.Valid() {
+			return invalid(field+".context", "unknown context %q", view.Context)
+		}
+		if seen[PlacementPage] && view.Context.Effective() != ViewContextGlobal {
+			return invalid(field+".context",
+				"the page placement requires the %q context", ViewContextGlobal)
+		}
+		if !view.Side.Valid() {
+			return invalid(field+".side", "unknown side %q", view.Side)
+		}
+		if view.MinWidth < 0 || view.MinWidth > MaxViewMinSize {
+			return invalid(field+".min_width", "must be between 0 and %d", MaxViewMinSize)
+		}
+		if view.MinHeight < 0 || view.MinHeight > MaxViewMinSize {
+			return invalid(field+".min_height", "must be between 0 and %d", MaxViewMinSize)
+		}
+		if err := validateHome(field+".home", view); err != nil {
+			return err
+		}
 		if !view.Surface.Valid() {
 			return invalid(field+".surface", "unknown surface %q", view.Surface)
 		}
@@ -249,6 +343,28 @@ func (c Contributions) validateViews(permissions Permissions) error {
 		return invalid("permissions", "contributions.views requires the %q permission", PermissionViews)
 	}
 	return nil
+}
+
+// validateHome checks the optional Home metadata. It is meaningful only for a
+// Page View; a view without the Page placement cannot appear on Home.
+func validateHome(field string, view ViewContribution) error {
+	if view.Home.Icon == "" && view.Home.Order == 0 && view.Home.LabelKey == "" {
+		return nil
+	}
+	if !view.Allows(PlacementPage) {
+		return invalid(field, "is only valid with the page placement")
+	}
+	if view.Home.Icon != "" {
+		if utf8.RuneCountInString(view.Home.Icon) > MaxHomeIconRunes {
+			return invalid(field+".icon", "must be at most %d characters", MaxHomeIconRunes)
+		}
+		for _, r := range view.Home.Icon {
+			if r == 0 || unicode.IsControl(r) {
+				return invalid(field+".icon", "must not contain control characters")
+			}
+		}
+	}
+	return validateMessageKey(field+".label_key", view.Home.LabelKey)
 }
 
 // ValidWebviewEntry reports whether entry is a packaged HTML page under ui/.

@@ -259,10 +259,11 @@ func TestMoveRejectsAnUndeclaredPlacementAtomically(t *testing.T) {
 	}
 }
 
-// TestPageIsSingletonPerView covers both halves of the page rule: opening an
-// existing page view moves the same instance, and a second context cannot
-// steal the slot.
-func TestPageIsSingletonPerView(t *testing.T) {
+// TestPageIsSingletonPerContext covers the singleton page rule: opening an
+// existing page view with the same context moves the same instance, while a
+// second context is its own singleton instance and owns its own Page slot
+// keyed by instance id.
+func TestPageIsSingletonPerContext(t *testing.T) {
 	registry := appview.NewRegistry()
 	register(t, registry, declaration("counter", domainplugin.InstanceSingleton,
 		domainplugin.PlacementPane, domainplugin.PlacementPage))
@@ -290,39 +291,44 @@ func TestPageIsSingletonPerView(t *testing.T) {
 	if err != nil || !created {
 		t.Fatalf("second context = %+v created=%v err=%v", other, created, err)
 	}
-	if _, err := registry.Move(other.ID(), domainplugin.PlacementPage); !errors.Is(err, appview.ErrPageOccupied) {
-		t.Fatalf("occupied page move = %v", err)
-	}
-	if other.Placement() != domainplugin.PlacementPane {
-		t.Fatalf("occupied page move changed the source to %s", other.Placement())
-	}
-	// Once the slot empties, another instance may enter it.
-	if err := first.Close(); err != nil {
-		t.Fatal(err)
-	}
+	// Pages are keyed by instance id, so another context may enter the page
+	// beside the first instead of stealing a singleton slot.
 	if _, err := registry.Move(other.ID(), domainplugin.PlacementPage); err != nil {
-		t.Fatalf("move into the freed page: %v", err)
+		t.Fatalf("second page move: %v", err)
+	}
+	if pages := registry.PageInstances("plugin.acme.counter.counter"); len(pages) != 2 {
+		t.Fatalf("page instances = %d, want both contexts", len(pages))
 	}
 }
 
-func TestMultiInstanceCannotUsePageNorBeDuplicatedIntoIt(t *testing.T) {
+func TestMultiInstancePageOpensOneInstancePerOpen(t *testing.T) {
 	registry := appview.NewRegistry()
 	register(t, registry, declaration("gallery", domainplugin.InstanceMulti,
 		domainplugin.PlacementPane, domainplugin.PlacementPage, domainplugin.PlacementWindow))
-	if _, _, err := registry.Open(appview.OpenRequest{
+	first, created, err := registry.Open(appview.OpenRequest{
 		ViewID: "plugin.acme.counter.gallery", Placement: domainplugin.PlacementPage,
-	}); !errors.Is(err, appview.ErrPageRequiresSingleton) {
-		t.Fatalf("multi page open = %v", err)
+	})
+	if err != nil || !created {
+		t.Fatalf("multi page open = %+v created=%v err=%v", first, created, err)
 	}
-	instance, _, err := registry.Open(appview.OpenRequest{ViewID: "plugin.acme.counter.gallery"})
+	second, created, err := registry.Open(appview.OpenRequest{
+		ViewID: "plugin.acme.counter.gallery", Placement: domainplugin.PlacementPage,
+	})
+	if err != nil || !created || second.ID() == first.ID() {
+		t.Fatalf("second page open = %+v created=%v err=%v", second, created, err)
+	}
+	if pages := registry.PageInstances("plugin.acme.counter.gallery"); len(pages) != 2 {
+		t.Fatalf("page instances = %d, want 2", len(pages))
+	}
+	if _, err := registry.Move(first.ID(), domainplugin.PlacementPane); err != nil {
+		t.Fatalf("multi page move: %v", err)
+	}
+	duplicate, err := registry.Duplicate(second.ID(), domainplugin.PlacementPage)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("multi page duplicate: %v", err)
 	}
-	if _, err := registry.Move(instance.ID(), domainplugin.PlacementPage); !errors.Is(err, appview.ErrPageRequiresSingleton) {
-		t.Fatalf("multi page move = %v", err)
-	}
-	if _, err := registry.Duplicate(instance.ID(), domainplugin.PlacementPage); !errors.Is(err, appview.ErrPageRequiresSingleton) {
-		t.Fatalf("multi page duplicate = %v", err)
+	if duplicate.ID() == second.ID() || duplicate.Placement() != domainplugin.PlacementPage {
+		t.Fatalf("duplicate = %+v", duplicate)
 	}
 }
 
@@ -454,5 +460,192 @@ func TestRegistryCloseRejectsLaterOpens(t *testing.T) {
 	}
 	if _, _, err := registry.Open(appview.OpenRequest{ViewID: "x"}); !errors.Is(err, appview.ErrClosed) {
 		t.Fatalf("open after close = %v", err)
+	}
+}
+
+// TestOpenModeNeverChangesTheInstancePolicy proves the open mode only chooses
+// between focusing a live instance and opening another one; the contribution's
+// singleton or multi policy always wins, so a guest cannot force a singleton
+// onto a multi View.
+func TestOpenModeNeverChangesTheInstancePolicy(t *testing.T) {
+	registry := appview.NewRegistry()
+	t.Cleanup(registry.Close)
+	register(t, registry, declaration("gallery", domainplugin.InstanceMulti,
+		domainplugin.PlacementPane, domainplugin.PlacementPage))
+	viewID := "plugin.acme.counter.gallery"
+
+	// Empty and new-instance both open a fresh instance.
+	first, created, err := registry.Open(appview.OpenRequest{ViewID: viewID,
+		Placement: domainplugin.PlacementPane})
+	if err != nil || !created {
+		t.Fatalf("first open = %+v created=%v err=%v", first, created, err)
+	}
+	second, created, err := registry.Open(appview.OpenRequest{ViewID: viewID,
+		Placement: domainplugin.PlacementPane, Mode: appview.OpenNewInstance})
+	if err != nil || !created || second.ID() == first.ID() {
+		t.Fatalf("new-instance open = %+v created=%v err=%v", second, created, err)
+	}
+
+	// Focus-existing returns the live instance, preferring the requested
+	// placement; the same placement falls back to the lowest id.
+	focused, created, err := registry.Open(appview.OpenRequest{ViewID: viewID,
+		Placement: domainplugin.PlacementPane, Mode: appview.OpenFocusExisting})
+	if err != nil || created || focused.ID() != first.ID() {
+		t.Fatalf("focus-existing pane = %+v created=%v err=%v", focused, created, err)
+	}
+	if _, err := registry.Move(second.ID(), domainplugin.PlacementPage); err != nil {
+		t.Fatalf("Move: %v", err)
+	}
+	focused, created, err = registry.Open(appview.OpenRequest{ViewID: viewID,
+		Placement: domainplugin.PlacementPage, Mode: appview.OpenFocusExisting})
+	if err != nil || created || focused.ID() != second.ID() {
+		t.Fatalf("focus-existing page = %+v created=%v err=%v", focused, created, err)
+	}
+
+	// An undeclared mode is rejected without creating an instance.
+	if _, _, err := registry.Open(appview.OpenRequest{ViewID: viewID,
+		Mode: appview.OpenMode("singleton")}); !errors.Is(err, appview.ErrOpenModeInvalid) {
+		t.Fatalf("policy-like mode error = %v", err)
+	}
+
+	// A singleton contribution ignores new-instance and returns its live
+	// instance, so a guest cannot bypass the policy either.
+	register(t, registry, declaration("counter", domainplugin.InstanceSingleton))
+	single, _, err := registry.Open(appview.OpenRequest{ViewID: "plugin.acme.counter.counter"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, created, err := registry.Open(appview.OpenRequest{
+		ViewID: "plugin.acme.counter.counter", Mode: appview.OpenNewInstance,
+	})
+	if err != nil || created || again.ID() != single.ID() {
+		t.Fatalf("singleton new-instance = %+v created=%v err=%v", again, created, err)
+	}
+}
+
+// TestRestoredInstanceIDIsStableAndRejectsCollisions proves restore reopens
+// the same instance id, keeps independent instances ordered by id, and refuses
+// to reuse an id for a different View.
+func TestRestoredInstanceIDIsStableAndRejectsCollisions(t *testing.T) {
+	registry := appview.NewRegistry()
+	t.Cleanup(registry.Close)
+	register(t, registry, declaration("gallery", domainplugin.InstanceMulti,
+		domainplugin.PlacementPage))
+	register(t, registry, declaration("other", domainplugin.InstanceMulti,
+		domainplugin.PlacementPage))
+	viewID := "plugin.acme.counter.gallery"
+
+	first, created, err := registry.Open(appview.OpenRequest{
+		ViewID: viewID, Placement: domainplugin.PlacementPage,
+		InstanceID: "vi-restored-b", State: []byte("first"),
+	})
+	if err != nil || !created || first.ID() != "vi-restored-b" {
+		t.Fatalf("restored open = %+v created=%v err=%v", first, created, err)
+	}
+	second, created, err := registry.Open(appview.OpenRequest{
+		ViewID: viewID, Placement: domainplugin.PlacementPage,
+		InstanceID: "vi-restored-a", State: []byte("second"),
+	})
+	if err != nil || !created || second.ID() != "vi-restored-a" {
+		t.Fatalf("second restored open = %+v created=%v err=%v", second, created, err)
+	}
+	pages := registry.PageInstances(viewID)
+	if len(pages) != 2 || pages[0].ID() != "vi-restored-a" || pages[1].ID() != "vi-restored-b" {
+		t.Fatalf("page instances = %+v", pages)
+	}
+
+	// Reopening a live instance id returns that instance and its state.
+	reopened, created, err := registry.Open(appview.OpenRequest{
+		ViewID: viewID, Placement: domainplugin.PlacementPage,
+		InstanceID: "vi-restored-b",
+	})
+	if err != nil || created || reopened != first || string(reopened.State()) != "first" {
+		t.Fatalf("reopened = %+v created=%v err=%v", reopened, created, err)
+	}
+
+	// The same id cannot name a different View.
+	if _, _, err := registry.Open(appview.OpenRequest{
+		ViewID: "plugin.acme.counter.other", Placement: domainplugin.PlacementPage,
+		InstanceID: "vi-restored-a",
+	}); !errors.Is(err, appview.ErrInstanceCollision) {
+		t.Fatalf("collision error = %v", err)
+	}
+	// An id a persistence key cannot carry is rejected.
+	if _, _, err := registry.Open(appview.OpenRequest{
+		ViewID: viewID, InstanceID: "not valid!",
+	}); err == nil {
+		t.Fatal("an invalid instance id was accepted")
+	}
+
+	// A closed id can be restored again as a fresh instance.
+	if err := first.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	restored, created, err := registry.Open(appview.OpenRequest{
+		ViewID: viewID, Placement: domainplugin.PlacementPage,
+		InstanceID: "vi-restored-b", State: []byte("again"),
+	})
+	if err != nil || !created || restored.ID() != "vi-restored-b" ||
+		string(restored.State()) != "again" {
+		t.Fatalf("restore after close = %+v created=%v err=%v", restored, created, err)
+	}
+}
+
+// TestGeneratedInstanceIDsNeverOverwriteRestoredInstances is the restart
+// case: a closed generated id stays retired, a restored id is live and keeps
+// its session, and the next generated id is new and above both. Duplicate
+// follows the same allocation rule.
+func TestGeneratedInstanceIDsNeverOverwriteRestoredInstances(t *testing.T) {
+	registry := appview.NewRegistry()
+	t.Cleanup(registry.Close)
+	register(t, registry, declaration("gallery", domainplugin.InstanceMulti,
+		domainplugin.PlacementPage))
+	viewID := "plugin.acme.counter.gallery"
+
+	closed, created, err := registry.Open(appview.OpenRequest{
+		ViewID: viewID, Placement: domainplugin.PlacementPage, State: []byte("closed"),
+	})
+	if err != nil || !created || closed.ID() != "vi-1" {
+		t.Fatalf("first open = %+v created=%v err=%v", closed, created, err)
+	}
+	if err := closed.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	restored, created, err := registry.Open(appview.OpenRequest{
+		ViewID: viewID, Placement: domainplugin.PlacementPage,
+		InstanceID: "vi-2", State: []byte("restored"),
+	})
+	if err != nil || !created || restored.ID() != "vi-2" {
+		t.Fatalf("restored open = %+v created=%v err=%v", restored, created, err)
+	}
+
+	opened, created, err := registry.Open(appview.OpenRequest{
+		ViewID: viewID, Placement: domainplugin.PlacementPage, State: []byte("new"),
+	})
+	if err != nil || !created {
+		t.Fatalf("second generated open = %+v created=%v err=%v", opened, created, err)
+	}
+	if opened.ID() == "vi-2" || opened.ID() == closed.ID() || opened.ID() != "vi-3" {
+		t.Fatalf("generated id = %q, want a fresh vi-3", opened.ID())
+	}
+	// The restored instance still holds its own identity and state.
+	if live, ok := registry.Instance("vi-2"); !ok || live != restored ||
+		string(live.State()) != "restored" || live.Closed() {
+		t.Fatalf("restored instance after a new open = %+v ok=%v", live, ok)
+	}
+	pages := registry.PageInstances(viewID)
+	if len(pages) != 2 || pages[0].ID() != "vi-2" || pages[1].ID() != "vi-3" {
+		t.Fatalf("page instances = %+v", pages)
+	}
+
+	copied, err := registry.Duplicate(restored.ID(), domainplugin.PlacementPage)
+	if err != nil {
+		t.Fatalf("Duplicate: %v", err)
+	}
+	if copied.ID() == restored.ID() || copied.ID() == opened.ID() || copied.ID() != "vi-4" {
+		t.Fatalf("duplicated id = %q, want a fresh vi-4", copied.ID())
+	}
+	if live, ok := registry.Instance("vi-2"); !ok || live != restored || live.Closed() {
+		t.Fatalf("duplicate disturbed the source instance: %+v ok=%v", live, ok)
 	}
 }

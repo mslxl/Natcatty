@@ -421,6 +421,116 @@ func DecodeListenResponse(data []byte) (ListenResponse, error) {
 	return response, nil
 }
 
+// ViewOpenRequest is one open_view or restore request. The guest names a
+// registered view, a placement, an open mode, and an optional View target; it
+// never supplies an instance policy or Host id.
+type ViewOpenRequest struct {
+	ViewID      string
+	ContextKey  string
+	Placement   string
+	Mode        string
+	TargetTabID string
+	TargetSide  string
+	InstanceID  string
+	State       []byte
+}
+
+// MaxViewStateBytes bounds per-instance restore state on the wire.
+const MaxViewStateBytes = 64 << 10
+
+// EncodeViewOpenRequest encodes one open_view or restore request.
+func EncodeViewOpenRequest(request ViewOpenRequest) []byte {
+	out := appendString(nil, request.ViewID)
+	out = appendString(out, request.ContextKey)
+	out = appendString(out, request.Placement)
+	out = appendString(out, request.Mode)
+	out = appendString(out, request.TargetTabID)
+	out = appendString(out, request.TargetSide)
+	out = appendString(out, request.InstanceID)
+	out = appendU32(out, uint32(len(request.State)))
+	return append(out, request.State...)
+}
+
+// DecodeViewOpenRequest decodes one open_view or restore request.
+func DecodeViewOpenRequest(data []byte) (ViewOpenRequest, error) {
+	reader := &wireReader{data: data}
+	request := ViewOpenRequest{
+		ViewID:      reader.str(),
+		ContextKey:  reader.str(),
+		Placement:   reader.str(),
+		Mode:        reader.str(),
+		TargetTabID: reader.str(),
+		TargetSide:  reader.str(),
+		InstanceID:  reader.str(),
+	}
+	size := reader.u32()
+	if reader.err != nil {
+		return request, reader.err
+	}
+	if size > MaxViewStateBytes {
+		return request, fmt.Errorf("native ui: view state of %d bytes exceeds %d", size, MaxViewStateBytes)
+	}
+	if !reader.need(int(size)) {
+		return request, reader.err
+	}
+	request.State = append([]byte(nil), reader.data[reader.pos:reader.pos+int(size)]...)
+	reader.pos += int(size)
+	if reader.remaining() != 0 {
+		return request, errors.New("native ui: trailing bytes in view open request")
+	}
+	return request, nil
+}
+
+// ViewControlRequest addresses one View Instance handle.
+type ViewControlRequest struct {
+	Handle string
+}
+
+// EncodeViewControlRequest encodes a close, focus, or attach request.
+func EncodeViewControlRequest(handle string) []byte {
+	return appendString(nil, handle)
+}
+
+// DecodeViewControlRequest decodes a close, focus, or attach request.
+func DecodeViewControlRequest(data []byte) (ViewControlRequest, error) {
+	reader := &wireReader{data: data}
+	request := ViewControlRequest{Handle: reader.str()}
+	if reader.err != nil {
+		return request, reader.err
+	}
+	if reader.remaining() != 0 {
+		return request, errors.New("native ui: trailing bytes in view control request")
+	}
+	return request, nil
+}
+
+// ViewResponse carries the stable instance handle of open_view and restore.
+type ViewResponse struct {
+	Status  Status
+	Handle  string
+	Message string
+}
+
+// EncodeViewResponse encodes one view response.
+func EncodeViewResponse(response ViewResponse) []byte {
+	out := appendU32(nil, uint32(response.Status))
+	out = appendString(out, response.Handle)
+	return appendString(out, response.Message)
+}
+
+// DecodeViewResponse decodes one view response.
+func DecodeViewResponse(data []byte) (ViewResponse, error) {
+	reader := &wireReader{data: data}
+	response := ViewResponse{Status: Status(reader.u32()), Handle: reader.str(), Message: reader.str()}
+	if reader.err != nil {
+		return response, reader.err
+	}
+	if reader.remaining() != 0 {
+		return response, errors.New("native ui: trailing bytes in view response")
+	}
+	return response, nil
+}
+
 // --- primitive helpers ---
 
 func appendU32(out []byte, value uint32) []byte {

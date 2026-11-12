@@ -345,25 +345,40 @@ func homeSidebar(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme)
 				if title == "" {
 					title = viewID
 				}
-				nav("nav-view-"+viewID, icons.AppWindow, title,
-					s.PageVisible() && s.ShownPageViewID() == viewID,
-					func() {
-						// An already-open page, including a restored page
-						// whose contribution is missing, is focused by its
-						// stored entry. Only a closed contribution page goes
-						// through OpenView.
-						if s.ShowPage(viewID) {
-							c.Invalidate()
-							return
-						}
-						_, err := s.OpenView(appview.OpenRequest{
-							ViewID:    viewID,
-							Placement: domainplugin.PlacementPage,
-						})
-						if err == nil {
-							c.Invalidate()
-						}
-					})
+				icon := icons.AppWindow
+				if page.Icon != "" {
+					icon = page.Icon
+				}
+				// A multi-instance Page is listed once by its contribution and
+				// choosing it opens a new instance instead of focusing an
+				// existing one; an open instance is listed and focused by its
+				// stored entry.
+				key := viewID
+				active := s.PageVisibleFor(viewID)
+				if page.InstanceID != "" {
+					key = page.InstanceID
+					active = s.PageVisible() && s.ShownPageViewID() == page.InstanceID
+				}
+				nav("nav-view-"+key, icon, title, active, func() {
+					// An already-open page, including a restored page whose
+					// contribution is missing, is focused by its stored entry.
+					// A contribution entry with no instance opens a fresh one,
+					// which multi Pages always do.
+					if page.InstanceID != "" && s.ShowPage(page.InstanceID) {
+						c.Invalidate()
+						return
+					}
+					request := appview.OpenRequest{
+						ViewID:    viewID,
+						Placement: domainplugin.PlacementPage,
+					}
+					if page.Multi {
+						request.Mode = appview.OpenNewInstance
+					}
+					if _, err := s.OpenView(request); err == nil {
+						c.Invalidate()
+					}
+				})
 			}
 		},
 		SettingsLabel: m.NavSettings(),
@@ -403,7 +418,24 @@ func homeSurface(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme)
 	if s.PageVisible() {
 		info, _ := s.PageView(s.ShownPageViewID())
 		if info.Surface != nil {
-			info.Surface.View(c)
+			// The shown Page owns the home area, so its View holds the
+			// keyboard. The warning above it reports restore state that was
+			// dropped without hiding the empty instance.
+			page := func() {
+				if info.StateDropped {
+					kit.Notice(c, icons.TriangleAlert, t.Warning, m.ViewStateDropped(), nil)
+				}
+				if target, ok := info.Surface.(state.FocusedSurface); ok {
+					target.ViewFocused(c, true)
+					return
+				}
+				info.Surface.View(c)
+			}
+			if info.StateDropped {
+				ui.Column(c).FillWidth().FillHeight().Gap(8).Children(page)
+				return
+			}
+			page()
 			return
 		}
 		// A missing or unknown View keeps the page reachable and explains what

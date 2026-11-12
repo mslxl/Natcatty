@@ -320,6 +320,9 @@ type ServiceDeps struct {
 	// plural categories, and reports writing direction for plugin text. Nil
 	// keeps the language-neutral defaults.
 	LocaleFormatter LocaleFormatter
+	// ViewHost is the shell port that opens and controls View Instances. A nil
+	// port makes ui.open_view, ui.restore, ui.close, and ui.focus unavailable.
+	ViewHost ViewHost
 }
 
 // HostServices owns the host-side implementation of the baseline services.
@@ -353,6 +356,7 @@ type HostServices struct {
 	grantStore        GrantStore
 	webview           WebviewPort
 	webviewDevTools   bool
+	viewHost          ViewHost
 	limits            ServiceLimits
 
 	localeMu          sync.RWMutex
@@ -411,6 +415,7 @@ func NewHostServices(deps ServiceDeps) *HostServices {
 		grantStore:        deps.Grants,
 		webview:           deps.Webview,
 		webviewDevTools:   deps.WebviewDevTools,
+		viewHost:          deps.ViewHost,
 		limits:            limits,
 		locale:            normalizeLocale(deps.Locale),
 		formatter:         deps.LocaleFormatter,
@@ -536,6 +541,7 @@ func (h *HostServices) Open(ref PluginRef, fiber domainplugin.FiberID,
 		settings:          cloneSettings(settings),
 		events:            make(map[Handle]*eventSubscription),
 		ui:                ui,
+		views:             make(map[string]*UISession),
 		files:             make(map[Handle]*localFileHandle),
 		terminals:         make(map[Handle]*terminalTap),
 		network:           make(map[Handle]*networkConnection),
@@ -620,11 +626,20 @@ type ServiceSession struct {
 	subject   AuthoritySubject
 	createdAt time.Time
 
-	mu             sync.Mutex
-	handles        *HandleTable
-	settings       map[string]any
-	events         map[Handle]*eventSubscription
-	ui             *UISession
+	mu       sync.Mutex
+	handles  *HandleTable
+	settings map[string]any
+	events   map[Handle]*eventSubscription
+	ui       *UISession
+	// views holds one native UI session per live View Instance. The default
+	// session serves plugins without Views and any call made before
+	// ui.attach selects one.
+	views map[string]*UISession
+	// closedUI remembers handles whose View the shell closed. The entry is
+	// gone from views, so attach stays stale, but a late guest close is a
+	// no-op instead of an error: the user already closed the View.
+	closedUI       map[string]struct{}
+	attachedUI     string
 	webview        *WebviewSession
 	files          map[Handle]*localFileHandle
 	terminals      map[Handle]*terminalTap
@@ -652,8 +667,9 @@ type ServiceSession struct {
 	closed     bool
 }
 
-// NativeUI returns the native UI session for this fiber. It is non-nil even
-// before a tree exists; calls fail with a typed status once the session
+// NativeUI returns the native UI session for this fiber: the session selected
+// by ui.attach when one is attached, else the default session. It is non-nil
+// even before a tree exists; calls fail with a typed status once the session
 // closes.
 func (s *ServiceSession) NativeUI() *UISession {
 	if s == nil {
@@ -661,7 +677,144 @@ func (s *ServiceSession) NativeUI() *UISession {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if session := s.views[s.attachedUI]; session != nil {
+		return session
+	}
 	return s.ui
+}
+
+// NativeUIFor returns the native UI session of one View Instance, creating it
+// lazily with the default session's environment. The shell uses it to render
+// and poll an instance independently of whichever session the guest has
+// attached. The first View of a plugin adopts the default session, so a
+// single-View plugin that never calls ui.attach keeps the tree it applied at
+// startup; every later View gets its own session.
+func (s *ServiceSession) NativeUIFor(instanceID string) (*UISession, bool) {
+	if s == nil || instanceID == "" {
+		return nil, false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	// A View that reopens with an explicit restored id becomes live again, so
+	// its earlier shell close no longer makes a guest close a no-op.
+	delete(s.closedUI, instanceID)
+	if session := s.views[instanceID]; session != nil {
+		return session, true
+	}
+	session := s.ui
+	if session == nil {
+		return nil, false
+	}
+	if len(s.views) == 0 {
+		s.views[instanceID] = session
+		return session, true
+	}
+	created := newUISession(s.host.now)
+	created.initEnvironment(session.Environment())
+	s.views[instanceID] = created
+	return created, true
+}
+
+// AttachUI selects the session subsequent apply, listen, unlisten, and poll
+// calls use. An empty handle selects the default session; an unknown handle
+// leaves the current selection unchanged and reports false.
+func (s *ServiceSession) AttachUI(instanceID string) bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if instanceID == "" {
+		s.attachedUI = ""
+		return true
+	}
+	if s.views[instanceID] == nil {
+		return false
+	}
+	s.attachedUI = instanceID
+	return true
+}
+
+// AttachedUI reports the instance handle currently selected, or an empty
+// string for the default session.
+func (s *ServiceSession) AttachedUI() string {
+	if s == nil {
+		return ""
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.attachedUI
+}
+
+// OpenUIView creates or reuses the session of one View Instance and attaches
+// it, so the guest can apply its tree immediately after open_view.
+func (s *ServiceSession) OpenUIView(instanceID string) (*UISession, bool) {
+	session, ok := s.NativeUIFor(instanceID)
+	if !ok {
+		return nil, false
+	}
+	s.AttachUI(instanceID)
+	return session, true
+}
+
+// CloseUIView forgets one instance session and resets it. The session stays
+// usable, so a later View reusing the adopted default starts from an empty
+// tree; the attached handle falls back to the default session.
+func (s *ServiceSession) CloseUIView(instanceID string) {
+	if s == nil || instanceID == "" {
+		return
+	}
+	s.mu.Lock()
+	session := s.views[instanceID]
+	delete(s.views, instanceID)
+	if s.closedUI == nil {
+		s.closedUI = make(map[string]struct{})
+	}
+	s.closedUI[instanceID] = struct{}{}
+	if s.attachedUI == instanceID {
+		s.attachedUI = ""
+	}
+	s.mu.Unlock()
+	if session != nil {
+		session.Reset()
+	}
+}
+
+// UIViewClosed reports whether the shell already closed this View Instance's
+// session. The handle stays stale for ui.attach, but ui.close is a no-op.
+func (s *ServiceSession) UIViewClosed(instanceID string) bool {
+	if s == nil || instanceID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ok := s.closedUI[instanceID]
+	return ok
+}
+
+// closeUIViews closes every per-instance session.
+func (s *ServiceSession) closeUIViews() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	sessions := s.views
+	s.views = make(map[string]*UISession)
+	s.attachedUI = ""
+	s.mu.Unlock()
+	for _, session := range sessions {
+		if session != nil {
+			session.close()
+		}
+	}
+}
+
+// viewHost returns the shell View port of this session's host.
+func (s *ServiceSession) viewHost() ViewHost {
+	if s == nil || s.host == nil {
+		return nil
+	}
+	return s.host.viewHost
 }
 
 // Webview returns the sandboxed-webview half of this fiber, or nil when the
@@ -765,6 +918,7 @@ func (s *ServiceSession) close() {
 	if ui != nil {
 		ui.close()
 	}
+	s.closeUIViews()
 	if webview != nil {
 		webview.close()
 	}
@@ -789,7 +943,10 @@ func (s *ServiceSession) revokeHandles() {
 	challenges := s.challenges
 	handles := s.handles
 	ui := s.ui
+	views := s.views
 	webview := s.webview
+	s.views = make(map[string]*UISession)
+	s.attachedUI = ""
 	s.webview = nil
 	s.events = make(map[Handle]*eventSubscription)
 	s.files = make(map[Handle]*localFileHandle)
@@ -812,6 +969,11 @@ func (s *ServiceSession) revokeHandles() {
 	}
 	if ui != nil {
 		ui.close()
+	}
+	for _, session := range views {
+		if session != nil {
+			session.close()
+		}
 	}
 	if webview != nil {
 		webview.close()

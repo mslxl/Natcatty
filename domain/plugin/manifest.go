@@ -493,6 +493,17 @@ func (c Contributions) validate(pluginID string, permissions Permissions) error 
 		if len(binding.Accelerator) > 64 {
 			return invalid(field+".accelerator", "must be at most 64 characters")
 		}
+		if binding.When != "" {
+			if binding.When != ViewFocusContext(pluginID) {
+				return invalid(field+".when",
+					"unsupported context %q; the view context is %q",
+					binding.When, ViewFocusContext(pluginID))
+			}
+			if !permissions.Declares(PermissionViews) {
+				return invalid(field+".when",
+					"the view focus context requires the %q permission", PermissionViews)
+			}
+		}
 	}
 	if err := c.validateViews(permissions); err != nil {
 		return err

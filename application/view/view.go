@@ -12,7 +12,10 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
+	"unicode"
 
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	domainworkspace "github.com/mslxl/natcatty/domain/workspace"
@@ -37,6 +40,15 @@ type Contribution struct {
 	TitleKey   string
 	Placements []domainplugin.Placement
 	Instances  domainplugin.InstancePolicy
+	// Context is global or Host-scoped. Empty means global.
+	Context domainplugin.ViewContextKind
+	// Home is the optional Home navigation metadata of a Page view.
+	Home domainplugin.ViewHome
+	// Side is the preferred split side for Pane and Tab placements.
+	Side domainplugin.ViewSide
+	// MinWidth and MinHeight are the preferred minimum size in logical pixels.
+	MinWidth  int
+	MinHeight int
 	// Surface is native or the sandboxed webview. Empty means native.
 	Surface domainplugin.ViewSurface
 	// Entry is the packaged HTML entry of a webview View.
@@ -74,11 +86,12 @@ var (
 	// ErrUnknownInstance reports a move, duplicate, or lookup for an instance
 	// id that is not live.
 	ErrUnknownInstance = errors.New("view: unknown view instance")
-	// ErrPageRequiresSingleton reports a Page placement for a multi-instance
-	// contribution. A Page holds at most one instance of a view.
+	// ErrPageRequiresSingleton is kept for callers compiled against the
+	// singleton-Page host. Multi-instance Pages are opened now; each instance
+	// owns its own Page slot.
 	ErrPageRequiresSingleton = errors.New("view: the page placement requires a singleton view")
-	// ErrPageOccupied reports a Page move when another instance of the same
-	// view already occupies the page. The source is left unchanged.
+	// ErrPageOccupied is kept for callers compiled against the one-Page-per-view
+	// host. Page slots are keyed by instance id now.
 	ErrPageOccupied = errors.New("view: the view page is occupied by another instance")
 	// ErrDuplicateSingleton reports a duplicate of a singleton contribution.
 	ErrDuplicateSingleton = errors.New("view: only multi-instance views can be duplicated")
@@ -86,6 +99,15 @@ var (
 	ErrInstanceClosed = errors.New("view: the instance is closed")
 	// ErrStateTooLarge reports restore state above MaxViewStateBytes.
 	ErrStateTooLarge = errors.New("view: restore state exceeds the 64 KiB limit")
+	// ErrContextInvalid reports a context key the contribution cannot accept.
+	// A global view accepts only "global"; a Host view needs the Host id the
+	// host derived, never an arbitrary guest key.
+	ErrContextInvalid = errors.New("view: context is not allowed by the contribution")
+	// ErrOpenModeInvalid reports an unknown open mode.
+	ErrOpenModeInvalid = errors.New("view: unknown open mode")
+	// ErrInstanceCollision reports a requested stable instance id already used
+	// by a different live instance.
+	ErrInstanceCollision = errors.New("view: instance id is already in use")
 	// ErrClosed reports a registration or open on a closed registry.
 	ErrClosed = errors.New("view: registry is closed")
 )
@@ -97,10 +119,15 @@ type Registry struct {
 	contributions map[string]*registered
 	instances     map[string]*Instance
 	singletons    map[string]*Instance
-	// pages holds the instance occupying each view's Page slot. A Page is
-	// single per view, not per (view, context): two contexts of one singleton
-	// view still share one page.
-	pages    map[string]*Instance
+	// pages holds every instance occupying a Page slot, keyed by the stable
+	// instance id. A multi-instance Page contribution may have several open
+	// pages at once; each one restores by its own id.
+	pages map[string]*Instance
+	// issued records every instance id this registry ever handed out, including
+	// restored and explicit ids and ids whose instance has since closed. A
+	// generated id never repeats one, so a new instance can never alias the
+	// session or restore descriptor of an older one.
+	issued   map[string]bool
 	next     uint64
 	closed   bool
 	localize func(Owner, string, string) string
@@ -118,6 +145,39 @@ func NewRegistry() *Registry {
 		instances:     make(map[string]*Instance),
 		singletons:    make(map[string]*Instance),
 		pages:         make(map[string]*Instance),
+		issued:        make(map[string]bool),
+	}
+}
+
+// nextInstanceID allocates a generated instance id that has never been issued
+// in this session. The caller holds r.mu.
+func (r *Registry) nextInstanceID() string {
+	for {
+		r.next++
+		id := fmt.Sprintf("vi-%d", r.next)
+		if r.issued[id] {
+			continue
+		}
+		r.issued[id] = true
+		return id
+	}
+}
+
+// reserveInstanceID records an explicit or restored id. A numeric vi-N id
+// advances the generator past it, so a later generated id is both unused and
+// monotonically above every id already restored. The caller holds r.mu.
+func (r *Registry) reserveInstanceID(id string) {
+	r.issued[id] = true
+	number, ok := strings.CutPrefix(id, "vi-")
+	if !ok {
+		return
+	}
+	value, err := strconv.ParseUint(number, 10, 64)
+	if err != nil {
+		return
+	}
+	if value > r.next {
+		r.next = value
 	}
 }
 
@@ -170,6 +230,20 @@ func (r *Registry) Register(owner Owner, declaration domainplugin.ViewContributi
 	if declaration.Instances == "" {
 		declaration.Instances = domainplugin.InstanceSingleton
 	}
+	if !declaration.Context.Valid() {
+		return nil, fmt.Errorf("view: %s declares unknown context %q", declaration.ID, declaration.Context)
+	}
+	if !declaration.Side.Valid() {
+		return nil, fmt.Errorf("view: %s declares unknown side %q", declaration.ID, declaration.Side)
+	}
+	if declaration.MinWidth < 0 || declaration.MinWidth > domainplugin.MaxViewMinSize ||
+		declaration.MinHeight < 0 || declaration.MinHeight > domainplugin.MaxViewMinSize {
+		return nil, fmt.Errorf("view: %s declares an out-of-range minimum size", declaration.ID)
+	}
+	if declaration.Context.Effective() != domainplugin.ViewContextGlobal && declaration.Allows(domainplugin.PlacementPage) {
+		return nil, fmt.Errorf("view: %s may not declare the page placement with the %q context",
+			declaration.ID, declaration.Context)
+	}
 	qualified := domainplugin.QualifiedViewID(owner.PluginID, declaration.ID)
 
 	r.mu.Lock()
@@ -189,6 +263,11 @@ func (r *Registry) Register(owner Owner, declaration domainplugin.ViewContributi
 			TitleKey:   declaration.TitleKey,
 			Placements: append([]domainplugin.Placement(nil), declaration.Placements...),
 			Instances:  declaration.Instances,
+			Context:    declaration.Context,
+			Home:       declaration.Home,
+			Side:       declaration.Side,
+			MinWidth:   declaration.MinWidth,
+			MinHeight:  declaration.MinHeight,
 			Surface:    declaration.Surface,
 			Entry:      declaration.Entry,
 			Bridge:     append([]string(nil), declaration.Bridge...),
@@ -218,9 +297,7 @@ func (r *Registry) unregister(qualified string) {
 	for _, instance := range instances {
 		delete(r.instances, instance.id)
 		delete(r.singletons, singletonKey(instance.viewID, instance.contextKey))
-		if r.pages[instance.viewID] == instance {
-			delete(r.pages, instance.viewID)
-		}
+		delete(r.pages, instance.id)
 	}
 	r.mu.Unlock()
 	for _, instance := range instances {
@@ -259,6 +336,28 @@ func (r *Registry) ResolveTitle(qualified string) (string, bool) {
 	return r.localizeTitle(contribution.Owner, contribution.TitleKey, contribution.Title), true
 }
 
+// ResolveHomeTitle returns a contribution's Home navigation title: its Home
+// label key when present, else the ordinary localized title. The manifest
+// literal remains the fallback.
+func (r *Registry) ResolveHomeTitle(qualified string) (string, bool) {
+	if r == nil {
+		return "", false
+	}
+	r.mu.Lock()
+	registeredView := r.contributions[qualified]
+	if registeredView == nil {
+		r.mu.Unlock()
+		return "", false
+	}
+	contribution := registeredView.contribution
+	r.mu.Unlock()
+	title := r.localizeTitle(contribution.Owner, contribution.TitleKey, contribution.Title)
+	if contribution.Home.LabelKey != "" {
+		title = r.localizeTitle(contribution.Owner, contribution.Home.LabelKey, title)
+	}
+	return title, true
+}
+
 // Contributions returns every registered contribution ordered by qualified id.
 func (r *Registry) Contributions() []Contribution {
 	if r == nil {
@@ -274,25 +373,81 @@ func (r *Registry) Contributions() []Contribution {
 	return out
 }
 
+// OpenMode selects what opening an already-live instance of a multi-instance
+// view does. Empty and OpenNewInstance both open a new instance.
+type OpenMode string
+
+const (
+	// OpenFocusExisting focuses the matching live instance instead of opening
+	// another one. A singleton contribution always behaves this way.
+	OpenFocusExisting OpenMode = "focus-existing"
+	// OpenNewInstance always opens a new multi-instance instance.
+	OpenNewInstance OpenMode = "new-instance"
+)
+
+// Valid reports whether m is a declared open mode. Empty is valid.
+func (m OpenMode) Valid() bool {
+	return m == "" || m == OpenFocusExisting || m == OpenNewInstance
+}
+
+// ViewTarget is the host surface an open request prefers: the active Host Tab
+// and the split side inside it. It is meaningful for Pane and Tab placements;
+// the host shell resolves an empty TabID to the active Tab. A guest never
+// supplies the Host id, and the target can never move a View to another
+// plugin's surface.
+type ViewTarget struct {
+	TabID string
+	Side  domainworkspace.Side
+}
+
+// Valid reports whether the target shape is acceptable.
+func (t ViewTarget) Valid() bool {
+	if len(t.TabID) > 128 {
+		return false
+	}
+	for _, r := range t.TabID {
+		if r == 0 || r < 0x20 {
+			return false
+		}
+	}
+	return t.Side == "" || t.Side.Valid()
+}
+
 // OpenRequest asks for one View Instance.
 type OpenRequest struct {
 	ViewID     string
 	ContextKey string
 	Placement  domainplugin.Placement
 	State      []byte
+	// Mode is focus-existing or new-instance. It never changes the
+	// contribution's instance policy: a guest cannot downgrade a multi view to
+	// a singleton.
+	Mode OpenMode
+	// Target is the active Host Tab and split side for Pane and Tab
+	// placements. Zero values use the host's defaults.
+	Target ViewTarget
+	// InstanceID is the stable id a restored instance had in a previous run.
+	// Empty allocates a fresh id. Reusing a live id returns that instance.
+	InstanceID string
 }
 
 // Open returns a live View Instance for the request. A singleton contribution
 // returns the existing instance for the same (viewId, contextKey) and reports
-// created=false; opening it in the Page placement moves that instance into the
-// page slot. A multi-instance contribution always creates one, and cannot use
-// Page.
+// created=false. A multi-instance contribution creates one per request; with
+// OpenFocusExisting it returns a matching live instance instead. Every Page
+// instance owns its own Page slot keyed by instance id.
 func (r *Registry) Open(request OpenRequest) (*Instance, bool, error) {
 	if r == nil {
 		return nil, false, ErrClosed
 	}
 	if request.Placement == "" {
 		request.Placement = domainplugin.PlacementPane
+	}
+	if !request.Mode.Valid() {
+		return nil, false, fmt.Errorf("%w: %s", ErrOpenModeInvalid, request.Mode)
+	}
+	if !request.Target.Valid() {
+		return nil, false, fmt.Errorf("view: invalid open target")
 	}
 	if len(request.State) > domainworkspace.MaxViewStateBytes {
 		return nil, false, ErrStateTooLarge
@@ -309,18 +464,30 @@ func (r *Registry) Open(request OpenRequest) (*Instance, bool, error) {
 	if !request.Placement.Valid() || !registeredView.contribution.Allows(request.Placement) {
 		return nil, false, fmt.Errorf("%w: %s for %s", ErrPlacementDenied, request.Placement, request.ViewID)
 	}
+	contextKey, err := normalizeContext(registeredView.contribution, request.ContextKey)
+	if err != nil {
+		return nil, false, err
+	}
+	request.ContextKey = contextKey
 	multi := registeredView.contribution.Instances.Multi()
-	if request.Placement == domainplugin.PlacementPage {
-		if multi {
-			return nil, false, fmt.Errorf("%w: %s", ErrPageRequiresSingleton, request.ViewID)
+	if request.InstanceID != "" {
+		if !validInstanceID(request.InstanceID) {
+			return nil, false, fmt.Errorf("view: invalid instance id %q", request.InstanceID)
 		}
-		if holder := r.livePage(request.ViewID); holder != nil {
-			// The slot may only be entered by the instance already in it; a
-			// different context's singleton would otherwise steal the page.
-			key := singletonKey(request.ViewID, request.ContextKey)
-			if r.singletons[key] != holder {
-				return nil, false, fmt.Errorf("%w: %s", ErrPageOccupied, request.ViewID)
+		if existing := r.instances[request.InstanceID]; existing != nil && !existing.isClosed() {
+			if existing.viewID != request.ViewID {
+				return nil, false, fmt.Errorf("%w: %s", ErrInstanceCollision, request.InstanceID)
 			}
+			r.reserveInstanceID(request.InstanceID)
+			if request.Placement == domainplugin.PlacementPage {
+				r.pages[existing.id] = existing
+			}
+			return existing, false, nil
+		}
+	}
+	if multi && request.Mode == OpenFocusExisting {
+		if existing := r.focusCandidate(request.ViewID, request.ContextKey, request.Placement); existing != nil {
+			return existing, false, nil
 		}
 	}
 	key := singletonKey(request.ViewID, request.ContextKey)
@@ -328,19 +495,21 @@ func (r *Registry) Open(request OpenRequest) (*Instance, bool, error) {
 		if existing := r.singletons[key]; existing != nil && !existing.isClosed() {
 			if request.Placement == domainplugin.PlacementPage &&
 				existing.Placement() != domainplugin.PlacementPage {
-				if holder := r.livePage(request.ViewID); holder != nil && holder != existing {
-					return nil, false, fmt.Errorf("%w: %s", ErrPageOccupied, request.ViewID)
-				}
 				existing.setPlacement(domainplugin.PlacementPage)
-				r.pages[request.ViewID] = existing
+				r.pages[existing.id] = existing
 			}
 			return existing, false, nil
 		}
 	}
-	r.next++
+	id := request.InstanceID
+	if id == "" {
+		id = r.nextInstanceID()
+	} else {
+		r.reserveInstanceID(id)
+	}
 	instance := &Instance{
 		registry:     r,
-		id:           fmt.Sprintf("vi-%d", r.next),
+		id:           id,
 		viewID:       request.ViewID,
 		contextKey:   request.ContextKey,
 		contribution: registeredView.contribution,
@@ -352,10 +521,88 @@ func (r *Registry) Open(request OpenRequest) (*Instance, bool, error) {
 		r.singletons[key] = instance
 	}
 	if request.Placement == domainplugin.PlacementPage {
-		r.pages[request.ViewID] = instance
+		r.pages[instance.id] = instance
 	}
 	registeredView.instances[instance] = true
 	return instance, true, nil
+}
+
+// focusCandidate returns a live multi-instance instance for a view and
+// context, preferring the requested placement. The lowest id wins so focus is
+// deterministic.
+func (r *Registry) focusCandidate(viewID, contextKey string, placement domainplugin.Placement) *Instance {
+	var candidates []*Instance
+	for _, instance := range r.instances {
+		if instance.viewID != viewID || instance.contextKey != contextKey || instance.isClosed() {
+			continue
+		}
+		candidates = append(candidates, instance)
+	}
+	if len(candidates) == 0 {
+		return nil
+	}
+	sort.Slice(candidates, func(i, j int) bool { return candidates[i].id < candidates[j].id })
+	for _, instance := range candidates {
+		if instance.Placement() == placement {
+			return instance
+		}
+	}
+	return candidates[0]
+}
+
+// normalizeContext validates the context key against the contribution's
+// declared kind. A global view accepts only "global"; a Host view accepts the
+// Host id the host derived, never a guest-supplied arbitrary key.
+func normalizeContext(contribution Contribution, key string) (string, error) {
+	key = strings.TrimSpace(key)
+	if len(key) > 128 {
+		return "", fmt.Errorf("%w: the context is too long", ErrContextInvalid)
+	}
+	for _, r := range key {
+		if r == 0 || unicode.IsControl(r) {
+			return "", fmt.Errorf("%w: the context contains control characters", ErrContextInvalid)
+		}
+	}
+	switch contribution.Context.Effective() {
+	case domainplugin.ViewContextHost:
+		if key == "" || key == "global" {
+			return "", fmt.Errorf("%w: a host view needs a host context, got %q", ErrContextInvalid, key)
+		}
+		return key, nil
+	default:
+		// An undeclared context stays permissive so a single-View plugin from
+		// an older package keeps opening with whatever host context it already
+		// persisted. A declared global view accepts only "global"; the host
+		// never hands a guest-chosen key to either kind.
+		if contribution.Context == "" {
+			if key == "" {
+				return "global", nil
+			}
+			return key, nil
+		}
+		if key == "" || key == "global" {
+			return "global", nil
+		}
+		return "", fmt.Errorf("%w: a global view accepts only the global context, got %q",
+			ErrContextInvalid, key)
+	}
+}
+
+// validInstanceID bounds a restored instance id: short, printable, and free of
+// separators that a persistence key cannot carry.
+func validInstanceID(id string) bool {
+	if id == "" || len(id) > 64 {
+		return false
+	}
+	for index, r := range id {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9':
+		case (r == '.' || r == '_' || r == '-' || r == ':') && index > 0:
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // Move relocates a live instance to another declared placement. The instance
@@ -386,23 +633,15 @@ func (r *Registry) Move(id string, target domainplugin.Placement) (*Instance, er
 	}
 	if target == instance.Placement() {
 		if target == domainplugin.PlacementPage {
-			r.pages[instance.viewID] = instance
+			r.pages[instance.id] = instance
 		}
 		return instance, nil
 	}
-	if target == domainplugin.PlacementPage {
-		if instance.contribution.Instances.Multi() {
-			return nil, fmt.Errorf("%w: %s", ErrPageRequiresSingleton, instance.viewID)
-		}
-		if holder := r.livePage(instance.viewID); holder != nil && holder != instance {
-			return nil, fmt.Errorf("%w: %s", ErrPageOccupied, instance.viewID)
-		}
-	}
 	instance.setPlacement(target)
 	if target == domainplugin.PlacementPage {
-		r.pages[instance.viewID] = instance
-	} else if r.pages[instance.viewID] == instance {
-		delete(r.pages, instance.viewID)
+		r.pages[instance.id] = instance
+	} else if r.pages[instance.id] == instance {
+		delete(r.pages, instance.id)
 	}
 	return instance, nil
 }
@@ -435,54 +674,69 @@ func (r *Registry) Duplicate(id string, target domainplugin.Placement) (*Instanc
 	if !target.Valid() || !source.contribution.Allows(target) {
 		return nil, fmt.Errorf("%w: %s for %s", ErrPlacementDenied, target, source.viewID)
 	}
-	if target == domainplugin.PlacementPage {
-		return nil, fmt.Errorf("%w: %s", ErrPageRequiresSingleton, source.viewID)
-	}
 	registeredView := r.contributions[source.viewID]
 	if registeredView == nil {
 		return nil, fmt.Errorf("%w: %s", ErrUnknownView, source.viewID)
 	}
-	r.next++
 	instance := &Instance{
 		registry:     r,
-		id:           fmt.Sprintf("vi-%d", r.next),
+		id:           r.nextInstanceID(),
 		viewID:       source.viewID,
 		contextKey:   source.contextKey,
 		contribution: source.contribution,
 		placement:    target,
 	}
 	r.instances[instance.id] = instance
+	if target == domainplugin.PlacementPage {
+		r.pages[instance.id] = instance
+	}
 	registeredView.instances[instance] = true
 	return instance, nil
 }
 
-// PageInstance returns the instance occupying a view's Page slot.
+// PageInstance returns one instance occupying a view's Page slot. A
+// multi-instance Page may have several; use PageInstances to enumerate them.
 func (r *Registry) PageInstance(viewID string) (*Instance, bool) {
-	if r == nil {
+	instances := r.PageInstances(viewID)
+	if len(instances) == 0 {
 		return nil, false
+	}
+	return instances[0], true
+}
+
+// PageInstances returns every live instance occupying a view's Page slots,
+// ordered by instance id.
+func (r *Registry) PageInstances(viewID string) []*Instance {
+	if r == nil {
+		return nil
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	instance := r.livePage(viewID)
-	return instance, instance != nil
-}
-
-func (r *Registry) livePage(viewID string) *Instance {
-	instance := r.pages[viewID]
-	if instance == nil || instance.isClosed() {
-		return nil
+	out := make([]*Instance, 0, len(r.pages))
+	for _, instance := range r.pages {
+		if instance.viewID == viewID && !instance.isClosed() {
+			out = append(out, instance)
+		}
 	}
-	return instance
+	sort.Slice(out, func(i, j int) bool { return out[i].id < out[j].id })
+	return out
 }
 
 // SingletonForContext returns the live singleton instance for a view and
-// context. Multi-instance contributions have no singleton entry.
+// context. The context is normalized the same way Open normalizes it, so an
+// empty key finds the app-wide instance. Multi-instance contributions have no
+// singleton entry.
 func (r *Registry) SingletonForContext(viewID, contextKey string) (*Instance, bool) {
 	if r == nil {
 		return nil, false
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if registeredView := r.contributions[viewID]; registeredView != nil {
+		if normalized, err := normalizeContext(registeredView.contribution, contextKey); err == nil {
+			contextKey = normalized
+		}
+	}
 	instance := r.singletons[singletonKey(viewID, contextKey)]
 	if instance == nil || instance.isClosed() {
 		return nil, false
@@ -533,6 +787,7 @@ func (r *Registry) Close() {
 	r.instances = make(map[string]*Instance)
 	r.singletons = make(map[string]*Instance)
 	r.pages = make(map[string]*Instance)
+	r.issued = make(map[string]bool)
 	r.contributions = make(map[string]*registered)
 	r.mu.Unlock()
 	for _, instance := range instances {
@@ -602,6 +857,7 @@ func (i *Instance) Descriptor() domainworkspace.ViewPaneDescriptor {
 	i.mu.Lock()
 	defer i.mu.Unlock()
 	return domainworkspace.ViewPaneDescriptor{
+		InstanceID: i.id,
 		ViewID:     i.viewID,
 		ContextKey: i.contextKey,
 		Placement:  domainworkspace.ViewPlacement(i.placement),
@@ -680,9 +936,7 @@ func (r *Registry) remove(instance *Instance) {
 			delete(r.singletons, key)
 		}
 	}
-	if r.pages[instance.viewID] == instance {
-		delete(r.pages, instance.viewID)
-	}
+	delete(r.pages, instance.id)
 	if registeredView := r.contributions[instance.viewID]; registeredView != nil {
 		delete(registeredView.instances, instance)
 	}

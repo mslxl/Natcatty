@@ -1860,6 +1860,19 @@ func run(options runOptions) error {
 	// ready.
 	pluginSurfaceState = newPluginSurface(registry)
 	pluginSurfaceState.SetViewRegistry(pluginViewRegistry)
+	pluginSurfaceState.SetViewFocus(func(pluginID string) bool {
+		if shellState == nil {
+			return false
+		}
+		return shellState.ViewFocused(pluginID)
+	})
+	// The terminal owns its copy, paste, and signal chords. A conditional View
+	// binding never claims one at window scope, so the terminal keeps them.
+	pluginSurfaceState.SetReservedShortcuts(func(mods ui.Modifiers, key ui.Key) bool {
+		reserved := terminalReservedChords(keybindingService.Scheme(),
+			keybindingService.State().Overrides)
+		return reserved[chordKey{mods: mods, key: key}]
+	})
 	pluginSurfaceState.SetViewOpener(func(viewID string) error {
 		if shellState == nil {
 			return state.ErrNoViews
@@ -1992,6 +2005,11 @@ func run(options runOptions) error {
 		// The same coordinator the two System surfaces draw; the manager binds
 		// it to the live plugin fibers and routes systempanel through it.
 		appplugin.WithSystemPanel(systemPanel),
+		// The shell owns View placement and the stable instance handle. The
+		// guest names the view and open mode; the host derives the context.
+		appplugin.WithViewHost(pluginViewHostPort{shell: func() *state.State {
+			return shellState
+		}}),
 		// Workspace services share the Vault, session manager, and transfer
 		// service with the first-party UI. Authorization stays in the plugin
 		// authority; these adapters only execute an already-authorized call.

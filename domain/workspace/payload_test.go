@@ -3,6 +3,7 @@ package workspace
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 
@@ -585,23 +586,69 @@ func TestSanitizePayloadKeepsPerPlacementViewDescriptors(t *testing.T) {
 	}
 }
 
-// TestSanitizePayloadKeepsOnlyTheFirstPagePerView proves the page singleton
-// rule is repaired on load instead of letting two instances claim the slot.
-func TestSanitizePayloadKeepsOnlyTheFirstPagePerView(t *testing.T) {
+// TestSanitizePayloadRetainsEveryPageInstance proves page descriptors survive
+// restore per instance: several pages of one view stay, while a repeated
+// stable instance id and a blank descriptor are dropped.
+func TestSanitizePayloadRetainsEveryPageInstance(t *testing.T) {
 	payload := Payload{
 		Version: PayloadVersion,
 		Views: []RestoredView{
 			{Placement: ViewPlacementPage, ViewID: "acme.notes", ContextKey: "one"},
 			{Placement: ViewPlacementPage, ViewID: "acme.notes", ContextKey: "two"},
+			{Placement: ViewPlacementPage, InstanceID: "vi-1", ViewID: "acme.notes", ContextKey: "three"},
+			{Placement: ViewPlacementPage, InstanceID: "vi-1", ViewID: "acme.notes", ContextKey: "four"},
+			{Placement: ViewPlacementPage, ViewID: " "},
 			{Placement: ViewPlacementPage, ViewID: "acme.other"},
 		},
 	}
 	got := SanitizePayload(payload)
-	if len(got.Views) != 2 {
-		t.Fatalf("views = %+v, want the first page per view", got.Views)
+	if len(got.Views) != 4 {
+		t.Fatalf("views = %+v, want every distinct page instance", got.Views)
 	}
-	if got.Views[0].ContextKey != "one" || got.Views[1].ViewID != "acme.other" {
+	wantContexts := []string{"one", "two", "three", ""}
+	for index, want := range wantContexts {
+		if got.Views[index].ContextKey != want {
+			t.Fatalf("view %d = %+v, want context %q", index, got.Views[index], want)
+		}
+	}
+	if got.Views[2].InstanceID != "vi-1" || got.Views[3].ViewID != "acme.other" {
 		t.Fatalf("views = %+v", got.Views)
+	}
+}
+
+// TestSanitizePayloadCapsRestoredViewInstancesPerPlugin proves a corrupt or
+// malicious payload cannot make restore open unbounded guest surfaces: only
+// the first MaxViewInstancesPerPlugin entries of one plugin survive, in order,
+// and another plugin's entries still restore.
+func TestSanitizePayloadCapsRestoredViewInstancesPerPlugin(t *testing.T) {
+	var views []RestoredView
+	for index := 1; index <= MaxViewInstancesPerPlugin+4; index++ {
+		views = append(views, RestoredView{
+			Placement:  ViewPlacementPage,
+			PluginID:   "acme.notes",
+			ViewID:     "acme.notes.page",
+			InstanceID: fmt.Sprintf("vi-%d", index),
+			Order:      index,
+		})
+	}
+	views = append(views, RestoredView{
+		Placement: ViewPlacementAside, PluginID: "acme.other",
+		ViewID: "acme.other.tools",
+	})
+	got := SanitizePayload(Payload{Version: PayloadVersion, Views: views})
+	if len(got.Views) != MaxViewInstancesPerPlugin+1 {
+		t.Fatalf("views = %d, want %d plus the other plugin",
+			len(got.Views), MaxViewInstancesPerPlugin)
+	}
+	for index := 0; index < MaxViewInstancesPerPlugin; index++ {
+		if got.Views[index].InstanceID != fmt.Sprintf("vi-%d", index+1) ||
+			got.Views[index].Order != index+1 {
+			t.Fatalf("view %d = %+v, want the first instances in order",
+				index, got.Views[index])
+		}
+	}
+	if last := got.Views[len(got.Views)-1]; last.ViewID != "acme.other.tools" {
+		t.Fatalf("the other plugin's view was trimmed: %+v", last)
 	}
 }
 

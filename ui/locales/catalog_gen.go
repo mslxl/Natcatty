@@ -34027,3 +34027,19 @@ func GrantPickTitle(name string) string { return In(i18n.Locale()).GrantPickTitl
 func (msgs Messages) GrantPickTitle(name string) string {
 	return Catalog.Format(msgs.locale, "grantPickTitle", map[string]any{"name": name})
 }
+
+// ViewStateDropped says "This view's saved state was too large and was discarded. It reopened with an empty state."
+// in the language the app shows.
+//
+// Warns that a View Instance reopened with an empty state because its saved
+// state exceeded the size limit.
+func ViewStateDropped() string { return In(i18n.Locale()).ViewStateDropped() }
+
+// ViewStateDropped says "This view's saved state was too large and was discarded. It reopened with an empty state."
+// in the language of msgs.
+//
+// Warns that a View Instance reopened with an empty state because its saved
+// state exceeded the size limit.
+func (msgs Messages) ViewStateDropped() string {
+	return Catalog.Format(msgs.locale, "viewStateDropped", nil)
+}

@@ -1,7 +1,6 @@
 package state
 
 import (
-	"errors"
 	"sort"
 	"strings"
 
@@ -22,42 +21,64 @@ type pageEntry struct {
 	descriptor  domainworkspace.ViewPaneDescriptor
 	unavailable *domainworkspace.RestoredView
 	err         error
+	// stateDropped reports that oversized restore state was dropped. The page
+	// opens empty and the shell shows a visible warning.
+	stateDropped bool
 }
 
 // asideEntry is one View Instance placed in a side slot.
 type asideEntry struct {
-	instance    *appview.Instance
-	surface     Surface
-	descriptor  domainworkspace.ViewPaneDescriptor
-	unavailable *domainworkspace.RestoredView
-	err         error
+	instance     *appview.Instance
+	surface      Surface
+	descriptor   domainworkspace.ViewPaneDescriptor
+	unavailable  *domainworkspace.RestoredView
+	err          error
+	stateDropped bool
 }
 
 // PageViewInfo describes one open View Page for the shell.
 type PageViewInfo struct {
-	ViewID     string
-	ContextKey string
-	Title      string
-	Surface    Surface
-	Err        error
-	Visible    bool
-}
-
-// AsideViewInfo describes one View Instance placed in a side slot.
-type AsideViewInfo struct {
+	// InstanceID is the stable instance identity. It is also the page key.
 	InstanceID string
 	ViewID     string
 	ContextKey string
 	Title      string
 	Surface    Surface
 	Err        error
+	Visible    bool
+	// StateDropped reports that oversized restore state was dropped.
+	StateDropped bool
+}
+
+// AsideViewInfo describes one View Instance placed in a side slot.
+type AsideViewInfo struct {
+	InstanceID   string
+	ViewID       string
+	ContextKey   string
+	Title        string
+	Surface      Surface
+	Err          error
+	StateDropped bool
 }
 
 // HomePageInfo is one contribution-driven Home page. Built-in Vault pages stay
-// in the HomePage enum; a plugin page is listed from its View Contribution.
+// in the HomePage enum; a plugin page is listed from its View Contribution. A
+// multi-instance Page is listed once; choosing it opens a new instance.
 type HomePageInfo struct {
 	ViewID string
-	Title  string
+	// InstanceID identifies an open page entry, including an unavailable
+	// restored page whose contribution is gone. Empty for a contribution that
+	// opens a fresh instance.
+	InstanceID string
+	Title      string
+	// Icon is the contribution's Home glyph, empty for the host default.
+	Icon string
+	// Order places the entry among Home pages; lower values come first.
+	Order int
+	// LabelKey is the contribution's localized Home label key.
+	LabelKey string
+	// Multi reports that choosing the entry opens a new instance.
+	Multi bool
 }
 
 // placedView is a View Instance detached from its current container. remove
@@ -101,8 +122,26 @@ func pluginPlacement(placement domainworkspace.ViewPlacement) domainplugin.Place
 // instance instead of creating a duplicate. Other placements return their
 // work Tab id; Page, Window, and Aside return the container's identity.
 func (s *State) OpenView(request appview.OpenRequest) (model.TabID, error) {
+	_, tabID, err := s.openView(request)
+	return tabID, err
+}
+
+// OpenViewHandle opens a View Instance and returns its stable instance id. The
+// guest ui.open_view and ui.restore paths use it as the attach handle.
+func (s *State) OpenViewHandle(request appview.OpenRequest) (string, error) {
+	instance, _, err := s.openView(request)
+	if err != nil {
+		return "", err
+	}
+	if instance == nil {
+		return "", ErrViewNotPlaced
+	}
+	return instance.ID(), nil
+}
+
+func (s *State) openView(request appview.OpenRequest) (*appview.Instance, model.TabID, error) {
 	if s == nil || s.views == nil || s.viewSurfaces == nil {
-		return "", ErrNoViews
+		return nil, "", ErrNoViews
 	}
 	if request.Placement == "" {
 		request.Placement = domainplugin.PlacementPane
@@ -117,31 +156,106 @@ func (s *State) OpenView(request appview.OpenRequest) (model.TabID, error) {
 	}
 	instance, created, err := s.views.Open(request)
 	if err != nil {
-		// The page slot belongs to another context of this view. The move is
-		// rejected, but the existing page is focused so the user sees it.
-		if errors.Is(err, appview.ErrPageOccupied) {
-			if page, ok := s.views.PageInstance(request.ViewID); ok {
-				s.focusExistingView(page)
-			}
-		}
-		return "", err
+		return nil, "", err
 	}
 	if !created {
-		if request.Placement == domainplugin.PlacementPage &&
-			s.pageShowing(instance) == false {
-			return "", s.moveExistingToPage(instance, previous)
+		if request.Placement == domainplugin.PlacementPage {
+			if key := s.pageKeyForInstance(instance); key != "" {
+				if instance.Placement() != domainplugin.PlacementPage {
+					rollback := previous
+					if rollback == "" {
+						rollback = instance.Placement()
+					}
+					return instance, "", s.moveExistingToPage(instance, rollback)
+				}
+				s.showPage(key)
+				return instance, "", nil
+			}
+			// The registry accepted the instance into a Page slot, but the
+			// shell has no Page entry for it. Relocating the container it does
+			// show either succeeds or rolls the registry placement back.
+			rollback := previous
+			if rollback == "" {
+				rollback = instance.Placement()
+			}
+			return instance, "", s.moveExistingToPage(instance, rollback)
 		}
 		if tabID, ok := s.focusExistingView(instance); ok {
-			return tabID, nil
+			return instance, tabID, nil
 		}
-		return "", nil
+		return instance, "", nil
 	}
 	surface, err := s.viewSurfaces(instance)
 	if err != nil {
 		_ = instance.Close()
-		return "", err
+		return nil, "", err
 	}
-	return s.placeView(&placedView{instance: instance, surface: surface}, request.Placement), nil
+	content := &placedView{instance: instance, surface: surface}
+	if request.Placement == domainplugin.PlacementPane &&
+		(request.Target.TabID != "" || request.Target.Side != "") {
+		// A Pane request with an explicit View target splits the target or
+		// active Host Tab beside the terminal instead of creating a separate
+		// Tab. A request without a target keeps the ordinary View Tab.
+		if tabID, ok := s.placeViewInTargetTab(content, request.Target); ok {
+			return instance, tabID, nil
+		}
+	}
+	return instance, s.placeView(content, request.Placement), nil
+}
+
+// pageKeyForInstance returns the page key that holds exactly this instance.
+func (s *State) pageKeyForInstance(instance *appview.Instance) string {
+	if instance == nil {
+		return ""
+	}
+	for key, entry := range s.pages {
+		if entry != nil && entry.instance == instance {
+			return key
+		}
+	}
+	return ""
+}
+
+// pageKeyForView returns the page key of a view: the visible entry first, then
+// the lowest key. Multi-instance views may have several entries; a caller that
+// means one specific instance passes its instance id.
+func (s *State) pageKeyForView(viewID string) string {
+	if s.pages == nil {
+		return ""
+	}
+	keys := make([]string, 0, len(s.pages))
+	for key, entry := range s.pages {
+		if entry == nil || !s.pageEntryMatchesView(key, entry, viewID) {
+			continue
+		}
+		keys = append(keys, key)
+	}
+	if len(keys) == 0 {
+		return ""
+	}
+	sort.Strings(keys)
+	for _, key := range keys {
+		if key == s.pageShown {
+			return key
+		}
+	}
+	return keys[0]
+}
+
+func (s *State) pageEntryMatchesView(key string, entry *pageEntry, viewID string) bool {
+	if entry == nil {
+		return false
+	}
+	if key == viewID {
+		return true
+	}
+	if entry.instance != nil && !entry.instance.Closed() {
+		return entry.instance.ViewID() == viewID
+	}
+	if entry.unavailable != nil {
+		return entry.unavailable.ViewID == viewID
+	}
+	return entry.descriptor.ViewID == viewID
 }
 
 // pageShowing reports whether the instance already owns the visible page slot.
@@ -149,9 +263,87 @@ func (s *State) pageShowing(instance *appview.Instance) bool {
 	if instance == nil {
 		return false
 	}
-	entry := s.pages[instance.ViewID()]
-	return entry != nil && entry.instance == instance &&
-		s.pageShown == instance.ViewID()
+	key := s.pageKeyForInstance(instance)
+	return key != "" && s.pageShown == key
+}
+
+// placeViewInTargetTab splits target's Tab beside its focused Pane. It reports
+// false when there is no Tab to split, so the caller falls back to a new Tab.
+func (s *State) placeViewInTargetTab(content *placedView, target appview.ViewTarget) (model.TabID, bool) {
+	if content == nil || content.instance == nil {
+		return "", false
+	}
+	contribution := content.instance.Contribution()
+	if !contributionAllows(contribution, domainplugin.PlacementPane) {
+		return "", false
+	}
+	var tab *Tab
+	index := -1
+	if target.TabID != "" {
+		tab, index = s.tabByAnyID(model.TabID(target.TabID))
+	} else {
+		tab, index = s.activeTab()
+	}
+	if tab == nil || len(tab.panes) == 0 {
+		return "", false
+	}
+	targetPane, targetPaneID := tab.focusedPane()
+	if targetPane == nil {
+		ids := tab.paneIDs()
+		if len(ids) == 0 {
+			return "", false
+		}
+		targetPaneID = ids[0]
+	}
+	preferred := preferredWorkspaceSide(contribution.Side)
+	if target.Side != "" {
+		preferred = target.Side
+	}
+	if preferred == "" {
+		preferred = domainworkspace.SideRight
+	}
+	paneID := model.PaneID(newRuntimeID("pane-"))
+	splitID := model.SplitID(newRuntimeID("split-"))
+	root, err := domainworkspace.SplitAt(tab.Root, targetPaneID, paneID, splitID, preferred)
+	if err != nil {
+		return "", false
+	}
+	descriptor := content.instance.Descriptor()
+	descriptor.Placement = workspacePlacement(domainplugin.PlacementPane)
+	tab.Root = root
+	tab.panes[paneID] = &pane{
+		ID:      paneID,
+		content: &viewContent{instance: content.instance, descriptor: descriptor},
+		surface: content.surface,
+	}
+	tab.setFocus(paneID)
+	if index >= 0 {
+		s.active = index
+	}
+	s.leaveMonitor()
+	s.vaultVisible = false
+	s.logsVisible = false
+	s.sftpVisible = false
+	s.pageShown = ""
+	s.refreshBroadcastState()
+	s.save()
+	s.RequestRedraw()
+	return tab.ID, true
+}
+
+// preferredWorkspaceSide maps the contribution's preferred side.
+func preferredWorkspaceSide(side domainplugin.ViewSide) domainworkspace.Side {
+	switch side {
+	case domainplugin.ViewSideLeft:
+		return domainworkspace.SideLeft
+	case domainplugin.ViewSideRight:
+		return domainworkspace.SideRight
+	case domainplugin.ViewSideTop:
+		return domainworkspace.SideTop
+	case domainplugin.ViewSideBottom:
+		return domainworkspace.SideBottom
+	}
+	return ""
 }
 
 // moveExistingToPage relocates an already-open singleton that Open has just
@@ -670,11 +862,6 @@ func (s *State) MoveView(instanceID string, placement domainplugin.Placement) er
 		return ErrViewNotPlaced
 	}
 	if _, err := s.views.Move(instanceID, placement); err != nil {
-		if errors.Is(err, appview.ErrPageOccupied) {
-			if page, ok := s.views.PageInstance(instance.ViewID()); ok {
-				s.focusExistingView(page)
-			}
-		}
 		return err
 	}
 	if content.remove != nil {
@@ -718,6 +905,61 @@ func (s *State) viewPlaced(instance *appview.Instance, placement domainplugin.Pl
 // instance identity and logical state; it uses the same move path.
 func (s *State) DetachView(instanceID string) error {
 	return s.MoveView(instanceID, domainplugin.PlacementWindow)
+}
+
+// FocusView brings a live View Instance's container into view: its Tab, Page,
+// aside panel, or detached window. It never opens a second instance.
+func (s *State) FocusView(instanceID string) error {
+	if s == nil || s.views == nil {
+		return ErrNoViews
+	}
+	instance, ok := s.views.Instance(instanceID)
+	if !ok || instance.Closed() {
+		return appview.ErrUnknownInstance
+	}
+	if _, ok := s.focusExistingView(instance); !ok {
+		return ErrViewNotPlaced
+	}
+	return nil
+}
+
+// CloseView closes one View Instance and every surface that shows it. A Tab
+// that held only this View closes; a shared split keeps its sibling Panes; a
+// page, aside, or detached window closes. The guest handle becomes stale.
+func (s *State) CloseView(instanceID string) error {
+	if s == nil || s.views == nil {
+		return ErrNoViews
+	}
+	instance, ok := s.views.Instance(instanceID)
+	if !ok || instance.Closed() {
+		return appview.ErrUnknownInstance
+	}
+	shownBefore := s.pageShown
+	content, placed := s.locateViewContent(instanceID)
+	wasPage := false
+	for key, entry := range s.pages {
+		if entry != nil && entry.instance == instance && key == shownBefore {
+			wasPage = true
+			break
+		}
+	}
+	if placed {
+		if content.remove != nil {
+			content.remove()
+		}
+		if content.surface != nil {
+			content.surface.Close()
+		}
+		_ = instance.Close()
+	} else {
+		_ = instance.Close()
+	}
+	if wasPage && s.pageShown == "" {
+		s.ShowVault()
+	}
+	s.save()
+	s.RequestRedraw()
+	return nil
 }
 
 // DuplicateView creates an independent multi-instance copy. No state is
@@ -791,19 +1033,19 @@ func (s *State) placeView(content *placedView, placement domainplugin.Placement)
 	tabID := model.TabID("")
 	switch placement {
 	case domainplugin.PlacementPage:
-		viewID := content.descriptor().ViewID
-		if viewID == "" {
-			viewID = content.instance.ViewID()
+		key := content.instance.ID()
+		if key == "" {
+			key = content.descriptor().ViewID
 		}
 		if s.pages == nil {
 			s.pages = make(map[string]*pageEntry)
 		}
-		s.pages[viewID] = &pageEntry{
+		s.pages[key] = &pageEntry{
 			instance:   content.instance,
 			surface:    content.surface,
 			descriptor: content.descriptor(),
 		}
-		s.showPage(viewID)
+		s.showPage(key)
 	case domainplugin.PlacementWindow:
 		tab := s.newViewTab(content.instance, content.surface, placement)
 		s.detached = append(s.detached, tab)
@@ -927,10 +1169,19 @@ func refreshViewTabTitle(tab *Tab) bool {
 	return changed
 }
 
-// pageTitle and setPageTitle keep the displayed title next to the entry while
-// refreshViewTabTitle handles work Tabs.
-func (s *State) pageTitle(viewID string) string {
-	entry := s.pages[viewID]
+// pageTitle resolves a page key, or a view id for callers that hold the view
+// rather than one specific instance.
+func (s *State) pageTitle(id string) string {
+	if entry := s.pages[id]; entry != nil {
+		return pageEntryTitle(entry)
+	}
+	if key := s.pageKeyForView(id); key != "" {
+		return pageEntryTitle(s.pages[key])
+	}
+	return ""
+}
+
+func pageEntryTitle(entry *pageEntry) string {
 	if entry == nil {
 		return ""
 	}
@@ -946,12 +1197,31 @@ func (s *State) pageTitle(viewID string) string {
 	return entry.descriptor.ViewID
 }
 
-// ShowPage shows an open View Page and makes it the home area's surface.
-func (s *State) ShowPage(viewID string) bool {
-	if s.pages == nil || s.pages[viewID] == nil {
+// pageEntryViewID returns the qualified view id an entry shows.
+func pageEntryViewID(entry *pageEntry) string {
+	if entry == nil {
+		return ""
+	}
+	if entry.instance != nil && !entry.instance.Closed() {
+		return entry.instance.ViewID()
+	}
+	if entry.unavailable != nil {
+		return entry.unavailable.ViewID
+	}
+	return entry.descriptor.ViewID
+}
+
+// ShowPage shows an open View Page by instance id or view id and makes it the
+// home area's surface.
+func (s *State) ShowPage(id string) bool {
+	key := id
+	if s.pages[key] == nil {
+		key = s.pageKeyForView(id)
+	}
+	if key == "" || s.pages[key] == nil {
 		return false
 	}
-	s.showPage(viewID)
+	s.showPage(key)
 	return true
 }
 
@@ -983,21 +1253,41 @@ func (s *State) PageVisible() bool {
 	return s.pageShown != "" && s.pages != nil && s.pages[s.pageShown] != nil
 }
 
-// ShownPageViewID returns the visible View Page's id, or an empty string.
+// ShownPageViewID returns the visible View Page's instance id, or an empty
+// string. A page entry is keyed by instance id.
 func (s *State) ShownPageViewID() string { return s.pageShown }
 
-// PageView returns one open page's description.
-func (s *State) PageView(viewID string) (PageViewInfo, bool) {
-	entry := s.pages[viewID]
+// PageVisibleFor reports whether an instance of viewID is the shown page.
+func (s *State) PageVisibleFor(viewID string) bool {
+	if !s.PageVisible() {
+		return false
+	}
+	entry := s.pages[s.pageShown]
+	if entry == nil {
+		return false
+	}
+	return pageEntryViewID(entry) == viewID || s.pageShown == viewID
+}
+
+// PageView returns one open page's description by instance id or view id.
+func (s *State) PageView(id string) (PageViewInfo, bool) {
+	key := id
+	entry := s.pages[key]
+	if entry == nil {
+		key = s.pageKeyForView(id)
+		entry = s.pages[key]
+	}
 	if entry == nil {
 		return PageViewInfo{}, false
 	}
 	info := PageViewInfo{
-		ViewID:  viewID,
-		Title:   s.pageTitle(viewID),
-		Surface: entry.surface,
-		Err:     entry.err,
-		Visible: s.pageShown == viewID,
+		InstanceID:   key,
+		ViewID:       pageEntryViewID(entry),
+		Title:        pageEntryTitle(entry),
+		Surface:      entry.surface,
+		Err:          entry.err,
+		Visible:      s.pageShown == key,
+		StateDropped: entry.stateDropped,
 	}
 	if entry.instance != nil {
 		info.ContextKey = entry.instance.ContextKey()
@@ -1007,16 +1297,16 @@ func (s *State) PageView(viewID string) (PageViewInfo, bool) {
 	return info, true
 }
 
-// PageViews returns every open View Page ordered by view id.
+// PageViews returns every open View Page ordered by instance id.
 func (s *State) PageViews() []PageViewInfo {
 	ids := make([]string, 0, len(s.pages))
-	for viewID := range s.pages {
-		ids = append(ids, viewID)
+	for key := range s.pages {
+		ids = append(ids, key)
 	}
 	sort.Strings(ids)
 	out := make([]PageViewInfo, 0, len(ids))
-	for _, viewID := range ids {
-		if info, ok := s.PageView(viewID); ok {
+	for _, key := range ids {
+		if info, ok := s.PageView(key); ok {
 			out = append(out, info)
 		}
 	}
@@ -1025,40 +1315,58 @@ func (s *State) PageViews() []PageViewInfo {
 
 // HomePages lists the View Contributions that declare the Page placement.
 // The shell's sidebar renders them beside the built-in Vault pages, so Home
-// navigation is contribution-driven rather than hard-coded.
+// navigation is contribution-driven rather than hard-coded. A multi-instance
+// Page appears once; choosing it opens a new instance. A restored page whose
+// contribution is missing stays reachable per instance, where its unavailable
+// surface explains the absence.
 func (s *State) HomePages() []HomePageInfo {
-	if s == nil || s.views == nil {
-		return nil
-	}
 	var pages []HomePageInfo
 	listed := make(map[string]bool)
-	for _, contribution := range s.views.Contributions() {
-		if !contributionAllows(contribution, domainplugin.PlacementPage) ||
-			contribution.Instances.Multi() {
-			// A Page is a singleton slot; a multi-instance contribution can
-			// declare it but can never open there.
-			continue
+	if s != nil && s.views != nil {
+		for _, contribution := range s.views.Contributions() {
+			if !contributionAllows(contribution, domainplugin.PlacementPage) {
+				continue
+			}
+			listed[contribution.ID] = true
+			title := contribution.Title
+			if resolved, ok := s.views.ResolveHomeTitle(contribution.ID); ok {
+				title = resolved
+			}
+			pages = append(pages, HomePageInfo{
+				ViewID:   contribution.ID,
+				Title:    title,
+				Icon:     contribution.Home.Icon,
+				Order:    contribution.Home.Order,
+				LabelKey: contribution.Home.LabelKey,
+				Multi:    contribution.Instances.Multi(),
+			})
 		}
-		listed[contribution.ID] = true
-		title := contribution.Title
-		if resolved, ok := s.views.ResolveTitle(contribution.ID); ok {
-			title = resolved
-		}
-		pages = append(pages, HomePageInfo{ViewID: contribution.ID, Title: title})
 	}
-	// A restored page whose contribution is missing stays reachable from the
-	// sidebar, where its unavailable surface explains the absence.
-	for viewID := range s.pages {
-		if listed[viewID] {
-			continue
+	if s != nil {
+		keys := make([]string, 0, len(s.pages))
+		for key := range s.pages {
+			keys = append(keys, key)
 		}
-		title := s.pageTitle(viewID)
-		if title == "" {
-			title = viewID
+		sort.Strings(keys)
+		for _, key := range keys {
+			entry := s.pages[key]
+			viewID := pageEntryViewID(entry)
+			if viewed := listed[viewID]; viewed {
+				// The contribution entry above represents every open instance
+				// of that view; listing each instance would duplicate the nav.
+				continue
+			}
+			title := pageEntryTitle(entry)
+			if title == "" {
+				title = viewID
+			}
+			pages = append(pages, HomePageInfo{ViewID: viewID, InstanceID: key, Title: title})
 		}
-		pages = append(pages, HomePageInfo{ViewID: viewID, Title: title})
 	}
-	sort.Slice(pages, func(i, j int) bool {
+	sort.SliceStable(pages, func(i, j int) bool {
+		if pages[i].Order != pages[j].Order {
+			return pages[i].Order < pages[j].Order
+		}
 		if pages[i].Title != pages[j].Title {
 			return pages[i].Title < pages[j].Title
 		}
@@ -1076,14 +1384,20 @@ func contributionAllows(contribution appview.Contribution, placement domainplugi
 	return false
 }
 
-// ClosePage closes a View Page's surface and disposes its instance.
-func (s *State) ClosePage(viewID string) bool {
-	entry := s.pages[viewID]
+// ClosePage closes a View Page's surface and disposes its instance. It accepts
+// an instance id or a view id; a view id closes that view's page entry.
+func (s *State) ClosePage(id string) bool {
+	key := id
+	entry := s.pages[key]
+	if entry == nil {
+		key = s.pageKeyForView(id)
+		entry = s.pages[key]
+	}
 	if entry == nil {
 		return false
 	}
-	delete(s.pages, viewID)
-	if s.pageShown == viewID {
+	delete(s.pages, key)
+	if s.pageShown == key {
 		s.pageShown = ""
 	}
 	s.disposeViewEntry(entry.instance, entry.surface)
@@ -1241,6 +1555,130 @@ func asideContext(target SideTarget) string {
 	return "global"
 }
 
+// viewContextKey derives the context key a contribution accepts. A global
+// View always uses "global". A Host View uses the target's Host id or the Host
+// of the active Host Tab, never a guest-supplied key.
+func (s *State) viewContextKey(contribution appview.Contribution, target SideTarget) (string, bool) {
+	switch contribution.Context {
+	case domainplugin.ViewContextGlobal:
+		return "global", true
+	case domainplugin.ViewContextHost:
+		// A Host view takes only a Host the user selected or the active Host
+		// Tab supplies; a local tab label or a guest-chosen key never becomes
+		// its context.
+		if target.Host != "" {
+			return string(target.Host), true
+		}
+		if hostID := s.activeHostID(); hostID != "" {
+			return hostID, true
+		}
+		return "", false
+	default:
+		// An undeclared context keeps the legacy resolution so a view from an
+		// older package opens where it always did: the target Host, a local
+		// tab's label, the active Host Tab, else the app-wide context.
+		if target.Host != "" {
+			return string(target.Host), true
+		}
+		if target.Label != "" {
+			return "local:" + target.Label, true
+		}
+		if hostID := s.activeHostID(); hostID != "" {
+			return hostID, true
+		}
+		return "global", true
+	}
+}
+
+// activeHostID returns the Host of the active Host Tab. The focused Pane's
+// Session wins; any Host Pane of the Tab is the fallback. An ordinary local
+// Session Tab has no Host and yields an empty id.
+func (s *State) activeHostID() string {
+	tab, _ := s.activeTab()
+	return tabHostID(tab)
+}
+
+func tabHostID(tab *Tab) string {
+	if tab == nil {
+		return ""
+	}
+	if focused, _ := tab.focusedPane(); focused != nil {
+		if descriptor := focused.sessionDescriptor(); descriptor != nil && descriptor.HostID != "" {
+			return string(descriptor.HostID)
+		}
+	}
+	for _, paneID := range tab.paneIDs() {
+		value := tab.panes[paneID]
+		if value == nil {
+			continue
+		}
+		if descriptor := value.sessionDescriptor(); descriptor != nil && descriptor.HostID != "" {
+			return string(descriptor.HostID)
+		}
+	}
+	return ""
+}
+
+// ViewContributionOwner returns the plugin that registered a View. The guest
+// View port uses it to refuse opening another plugin's contribution.
+func (s *State) ViewContributionOwner(viewID string) (appview.Owner, bool) {
+	if s == nil || s.views == nil {
+		return appview.Owner{}, false
+	}
+	contribution, ok := s.views.Contribution(viewID)
+	if !ok {
+		return appview.Owner{}, false
+	}
+	return contribution.Owner, true
+}
+
+// ViewInstanceOwner returns the plugin that owns a live View Instance. The
+// guest View port uses it to refuse controlling another plugin's instance.
+func (s *State) ViewInstanceOwner(instanceID string) (appview.Owner, bool) {
+	if s == nil || s.views == nil {
+		return appview.Owner{}, false
+	}
+	instance, ok := s.views.Instance(instanceID)
+	if !ok || instance.Closed() {
+		return appview.Owner{}, false
+	}
+	return instance.Owner(), true
+}
+
+// ResolveViewContext resolves the context key a guest open request must use.
+// The Host id comes from the requested Host Tab, else the active Host Tab. A
+// guest can never supply an arbitrary context for a Host View.
+func (s *State) ResolveViewContext(viewID string, target appview.ViewTarget) (string, bool) {
+	if s == nil || s.views == nil {
+		return "", false
+	}
+	contribution, ok := s.views.Contribution(viewID)
+	if !ok {
+		return "", false
+	}
+	if contribution.Context == domainplugin.ViewContextGlobal {
+		return "global", true
+	}
+	hostID := ""
+	if target.TabID != "" {
+		if tab, _ := s.tabByAnyID(model.TabID(target.TabID)); tab != nil {
+			hostID = tabHostID(tab)
+		}
+	}
+	if hostID == "" {
+		hostID = s.activeHostID()
+	}
+	if hostID != "" {
+		return hostID, true
+	}
+	if contribution.Context == "" {
+		// An undeclared context keeps the legacy app-wide fallback instead of
+		// failing every open outside a Host Tab.
+		return "global", true
+	}
+	return "", false
+}
+
 // viewAsideContributions lists side slot contributions in contribution order.
 func (s *State) viewAsideContributions() []appview.Contribution {
 	if s == nil || s.views == nil {
@@ -1263,7 +1701,14 @@ func (s *State) viewAsideFace(viewID string, target SideTarget) func(*ui.Context
 	if s == nil || s.views == nil || s.viewSurfaces == nil {
 		return unavailableViewFace(viewID)
 	}
-	contextKey := asideContext(target)
+	contribution, ok := s.views.Contribution(viewID)
+	if !ok {
+		return unavailableViewFace(viewID)
+	}
+	contextKey, ok := s.viewContextKey(contribution, SideTarget{Host: target.Host, Label: target.Label})
+	if !ok {
+		return unavailableViewFace(viewID)
+	}
 	if entry := s.asideForViewContext(viewID, contextKey); entry != nil && entry.surface != nil {
 		return func(c *ui.Context) { entry.surface.View(c) }
 	}
@@ -1363,75 +1808,72 @@ func (s *State) restoreViewPane(id model.PaneID, descriptor domainworkspace.Pane
 		value.err = ErrUnavailablePane
 		return value
 	}
-	instance, surface, err := s.openRestoredView(*descriptor.View)
+	instance, surface, dropped, err := s.openRestoredView(*descriptor.View)
 	if err != nil {
 		stored := descriptor
 		value.unavailable = &stored
 		value.err = ErrUnavailablePane
+		value.stateDropped = descriptor.View.StateDropped
 		return value
 	}
 	view := instance.Descriptor()
 	view.Placement = descriptor.View.PlacementOrDefault()
 	value.content = &viewContent{instance: instance, descriptor: view}
 	value.surface = surface
+	value.stateDropped = dropped
 	return value
 }
 
-// openRestoredView opens one instance and its surface for restore.
-func (s *State) openRestoredView(descriptor domainworkspace.ViewPaneDescriptor) (*appview.Instance, Surface, error) {
+// openRestoredView opens one instance and its surface for restore. The stable
+// instance id in the descriptor reopens the same instance; stateDropped
+// reports oversized state the sanitizer removed, so the surface can warn.
+func (s *State) openRestoredView(descriptor domainworkspace.ViewPaneDescriptor) (*appview.Instance, Surface, bool, error) {
 	if s.views == nil || s.viewSurfaces == nil {
-		return nil, nil, ErrNoViews
+		return nil, nil, false, ErrNoViews
 	}
 	placement := descriptor.PlacementOrDefault()
+	state := descriptor.State
+	stateDropped := descriptor.StateDropped
+	if len(state) > domainworkspace.MaxViewStateBytes {
+		state = nil
+		stateDropped = true
+	}
 	instance, _, err := s.views.Open(appview.OpenRequest{
+		InstanceID: descriptor.InstanceID,
 		ViewID:     descriptor.ViewID,
 		ContextKey: descriptor.ContextKey,
 		Placement:  pluginPlacement(placement),
-		State:      descriptor.State,
+		State:      state,
 	})
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, stateDropped, err
 	}
 	surface, err := s.viewSurfaces(instance)
 	if err != nil {
 		_ = instance.Close()
-		return nil, nil, err
+		return nil, nil, stateDropped, err
 	}
-	return instance, surface, nil
+	return instance, surface, stateDropped, nil
 }
 
-// restorePageEntry rebuilds a Page placement descriptor.
-func (s *State) restorePageEntry(restored domainworkspace.RestoredView) *pageEntry {
-	entry := &pageEntry{unavailable: &restored, err: ErrUnavailablePane}
+// restorePageEntry rebuilds one Page placement descriptor. The returned key is
+// the stable instance id, so two pages of the same multi-instance view restore
+// independently.
+func (s *State) restorePageEntry(restored domainworkspace.RestoredView) (*pageEntry, string) {
+	key := restored.InstanceID
+	if key == "" {
+		key = newRuntimeID("page-")
+	}
+	entry := &pageEntry{unavailable: &restored, err: ErrUnavailablePane, stateDropped: restored.StateDropped}
 	view := domainworkspace.ViewPaneDescriptor{
-		ViewID:     restored.ViewID,
-		ContextKey: restored.ContextKey,
-		Placement:  domainworkspace.ViewPlacementPage,
-		State:      restored.State,
+		InstanceID:   restored.InstanceID,
+		ViewID:       restored.ViewID,
+		ContextKey:   restored.ContextKey,
+		Placement:    domainworkspace.ViewPlacementPage,
+		State:        restored.State,
+		StateDropped: restored.StateDropped,
 	}
-	instance, surface, err := s.openRestoredView(view)
-	if err != nil {
-		return entry
-	}
-	entry.instance = instance
-	entry.surface = surface
-	entry.descriptor = instance.Descriptor()
-	entry.unavailable = nil
-	entry.err = nil
-	return entry
-}
-
-// restoreAsideEntry rebuilds an Aside placement descriptor.
-func (s *State) restoreAsideEntry(restored domainworkspace.RestoredView) (*asideEntry, string) {
-	entry := &asideEntry{unavailable: &restored, err: ErrUnavailablePane}
-	key := "restored:" + restored.ViewID + "\x00" + restored.ContextKey
-	view := domainworkspace.ViewPaneDescriptor{
-		ViewID:     restored.ViewID,
-		ContextKey: restored.ContextKey,
-		Placement:  domainworkspace.ViewPlacementAside,
-		State:      restored.State,
-	}
-	instance, surface, err := s.openRestoredView(view)
+	instance, surface, dropped, err := s.openRestoredView(view)
 	if err != nil {
 		return entry, key
 	}
@@ -1440,6 +1882,35 @@ func (s *State) restoreAsideEntry(restored domainworkspace.RestoredView) (*aside
 	entry.descriptor = instance.Descriptor()
 	entry.unavailable = nil
 	entry.err = nil
+	entry.stateDropped = dropped
+	return entry, key
+}
+
+// restoreAsideEntry rebuilds an Aside placement descriptor.
+func (s *State) restoreAsideEntry(restored domainworkspace.RestoredView) (*asideEntry, string) {
+	key := restored.InstanceID
+	if key == "" {
+		key = newRuntimeID("aside-")
+	}
+	entry := &asideEntry{unavailable: &restored, err: ErrUnavailablePane, stateDropped: restored.StateDropped}
+	view := domainworkspace.ViewPaneDescriptor{
+		InstanceID:   restored.InstanceID,
+		ViewID:       restored.ViewID,
+		ContextKey:   restored.ContextKey,
+		Placement:    domainworkspace.ViewPlacementAside,
+		State:        restored.State,
+		StateDropped: restored.StateDropped,
+	}
+	instance, surface, dropped, err := s.openRestoredView(view)
+	if err != nil {
+		return entry, key
+	}
+	entry.instance = instance
+	entry.surface = surface
+	entry.descriptor = instance.Descriptor()
+	entry.unavailable = nil
+	entry.err = nil
+	entry.stateDropped = dropped
 	return entry, instance.ID()
 }
 
@@ -1457,10 +1928,12 @@ func (s *State) restoreWindowTab(restored domainworkspace.RestoredView) *Tab {
 	descriptor := domainworkspace.PaneDescriptor{
 		Kind: domainworkspace.PaneKindView,
 		View: &domainworkspace.ViewPaneDescriptor{
-			ViewID:     restored.ViewID,
-			ContextKey: restored.ContextKey,
-			Placement:  domainworkspace.ViewPlacementWindow,
-			State:      restored.State,
+			InstanceID:   restored.InstanceID,
+			ViewID:       restored.ViewID,
+			ContextKey:   restored.ContextKey,
+			Placement:    domainworkspace.ViewPlacementWindow,
+			State:        restored.State,
+			StateDropped: restored.StateDropped,
 		},
 	}
 	value := s.restoreViewPane(paneID, descriptor)
@@ -1499,10 +1972,12 @@ func (s *State) RestorePlacements(views []domainworkspace.RestoredView) {
 			if s.pages == nil {
 				s.pages = make(map[string]*pageEntry)
 			}
-			if _, exists := s.pages[restored.ViewID]; exists {
+			entry, key := s.restorePageEntry(restored)
+			if _, exists := s.pages[key]; exists {
+				s.disposeViewEntry(entry.instance, entry.surface)
 				continue
 			}
-			s.pages[restored.ViewID] = s.restorePageEntry(restored)
+			s.pages[key] = entry
 		case domainworkspace.ViewPlacementAside:
 			if s.asides == nil {
 				s.asides = make(map[string]*asideEntry)
@@ -1529,23 +2004,27 @@ func (s *State) placementViews() []domainworkspace.RestoredView {
 		pageIDs = append(pageIDs, viewID)
 	}
 	sort.Strings(pageIDs)
-	for order, viewID := range pageIDs {
-		entry := s.pages[viewID]
+	for order, key := range pageIDs {
+		entry := s.pages[key]
 		if entry == nil {
 			continue
 		}
 		view := domainworkspace.RestoredView{
-			Placement: domainworkspace.ViewPlacementPage,
-			Title:     s.pageTitle(viewID),
-			Order:     order,
+			Placement:  domainworkspace.ViewPlacementPage,
+			InstanceID: key,
+			Title:      pageEntryTitle(entry),
+			Order:      order,
 		}
 		if entry.instance != nil && !entry.instance.Closed() {
 			view.ViewID = entry.instance.ViewID()
 			view.ContextKey = entry.instance.ContextKey()
+			view.PluginID = entry.instance.Owner().PluginID
 			view.State = entry.instance.State()
 		} else if entry.unavailable != nil {
 			view.ViewID = entry.unavailable.ViewID
 			view.ContextKey = entry.unavailable.ContextKey
+			view.PluginID = entry.unavailable.PluginID
+			view.StateDropped = entry.unavailable.StateDropped
 		}
 		if view.ViewID == "" {
 			continue
@@ -1563,18 +2042,22 @@ func (s *State) placementViews() []domainworkspace.RestoredView {
 			continue
 		}
 		view := domainworkspace.RestoredView{
-			Placement: domainworkspace.ViewPlacementAside,
-			Order:     order,
+			Placement:  domainworkspace.ViewPlacementAside,
+			InstanceID: instanceID,
+			Order:      order,
 		}
 		if entry.instance != nil && !entry.instance.Closed() {
 			view.ViewID = entry.instance.ViewID()
 			view.ContextKey = entry.instance.ContextKey()
+			view.PluginID = entry.instance.Owner().PluginID
 			view.Title = viewTitle(entry.instance)
 			view.State = entry.instance.State()
 		} else if entry.unavailable != nil {
 			view.ViewID = entry.unavailable.ViewID
 			view.ContextKey = entry.unavailable.ContextKey
+			view.PluginID = entry.unavailable.PluginID
 			view.Title = entry.unavailable.Title
+			view.StateDropped = entry.unavailable.StateDropped
 		}
 		if view.ViewID == "" {
 			continue
@@ -1591,6 +2074,8 @@ func (s *State) placementViews() []domainworkspace.RestoredView {
 			if content != nil && content.instance != nil && !content.instance.Closed() {
 				out = append(out, domainworkspace.RestoredView{
 					Placement:  domainworkspace.ViewPlacementWindow,
+					InstanceID: content.instance.ID(),
+					PluginID:   content.instance.Owner().PluginID,
 					ViewID:     content.instance.ViewID(),
 					ContextKey: content.instance.ContextKey(),
 					Title:      viewTitle(content.instance),
@@ -1603,11 +2088,13 @@ func (s *State) placementViews() []domainworkspace.RestoredView {
 				continue
 			}
 			out = append(out, domainworkspace.RestoredView{
-				Placement:  domainworkspace.ViewPlacementWindow,
-				ViewID:     value.unavailable.View.ViewID,
-				ContextKey: value.unavailable.View.ContextKey,
-				Title:      tab.Label,
-				State:      value.unavailable.View.State,
+				Placement:    domainworkspace.ViewPlacementWindow,
+				InstanceID:   value.unavailable.View.InstanceID,
+				ViewID:       value.unavailable.View.ViewID,
+				ContextKey:   value.unavailable.View.ContextKey,
+				Title:        tab.Label,
+				State:        value.unavailable.View.State,
+				StateDropped: value.unavailable.View.StateDropped,
 			})
 		}
 	}
