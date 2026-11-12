@@ -13,7 +13,7 @@ func validLanguageManifest() Manifest {
 	manifest.Contributions.Language = LanguageContributions{
 		Providers: []LanguageProvider{{
 			ID:        "demo",
-			Languages: []string{"sql"},
+			Languages: []string{"python"},
 			Capabilities: []LanguageCapability{
 				LanguageCompletion, LanguageDiagnostics,
 			},
@@ -34,7 +34,7 @@ func TestManifestAcceptsLanguageProvider(t *testing.T) {
 	// namespace; a built-in language is add-only and needs no ownership.
 	manifest = validLanguageManifest()
 	manifest.Contributions.Language.Providers[0].Languages = []string{
-		"sql", "acme.hello.rune",
+		"python", "acme.hello.rune",
 	}
 	if err := manifest.Validate(); err != nil {
 		t.Fatalf("Validate with a plugin-owned language: %v", err)
@@ -287,7 +287,7 @@ func TestLanguageCapabilitySetIsClosed(t *testing.T) {
 func TestBuiltinLanguageIDsAreStable(t *testing.T) {
 	for _, id := range []string{
 		"c", "cpp", "css", "go", "html", "javascript", "json", "markdown",
-		"python", "rust", "shell", "sql", "toml", "typescript", "xml", "yaml",
+		"python", "rust", "shell", "toml", "typescript", "xml", "yaml",
 	} {
 		if !IsBuiltinLanguageID(id) {
 			t.Fatalf("IsBuiltinLanguageID(%q) = false", id)
@@ -296,19 +296,19 @@ func TestBuiltinLanguageIDsAreStable(t *testing.T) {
 	if IsBuiltinLanguageID("rune") || IsBuiltinLanguageID("") {
 		t.Fatal("an unknown language is reported as built-in")
 	}
-	if got := BuiltinLanguageIDs(); len(got) != 16 || got[0] != "c" || got[15] != "yaml" {
+	if got := BuiltinLanguageIDs(); len(got) != 15 || got[0] != "c" || got[14] != "yaml" {
 		t.Fatalf("BuiltinLanguageIDs = %v", got)
 	}
 }
 
 func TestLanguageProviderMatching(t *testing.T) {
 	provider := LanguageProvider{
-		ID: "demo", Languages: []string{"sql", "acme.hello.rune"},
+		ID: "demo", Languages: []string{"python", "acme.hello.rune"},
 		Capabilities: []LanguageCapability{LanguageCompletion, LanguageDiagnostics},
 		Contexts:     []string{"editor"},
 	}
-	if !provider.SupportsLanguage("sql", "editor") {
-		t.Fatal("the provider does not serve sql in the editor")
+	if !provider.SupportsLanguage("python", "editor") {
+		t.Fatal("the provider does not serve python in the editor")
 	}
 	if !provider.SupportsLanguage("acme.hello.rune", "editor") {
 		t.Fatal("the provider does not serve its own custom language")
@@ -316,7 +316,7 @@ func TestLanguageProviderMatching(t *testing.T) {
 	if provider.SupportsLanguage("go", "editor") {
 		t.Fatal("the provider serves a language it did not declare")
 	}
-	if provider.SupportsLanguage("sql", "grid") {
+	if provider.SupportsLanguage("python", "grid") {
 		t.Fatal("the provider ignored its context allowlist")
 	}
 	if !provider.Supports(LanguageCompletion) || !provider.Supports(LanguageDiagnostics) {

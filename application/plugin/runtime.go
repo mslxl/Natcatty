@@ -26,6 +26,35 @@ const (
 	LogError = domainpluginabi.LogLevelError
 )
 
+// LongOperationOutcome is the typed terminal outcome of one long-running
+// guest operation, generated from the IDL.
+type LongOperationOutcome = domainpluginabi.LongOperationOutcome
+
+// Long-operation outcomes from the generated ABI.
+const (
+	LongOperationCompleted = domainpluginabi.LongOperationOutcomeCompleted
+	LongOperationFailed    = domainpluginabi.LongOperationOutcomeFailed
+	LongOperationCancelled = domainpluginabi.LongOperationOutcomeCancelled
+	LongOperationTimedOut  = domainpluginabi.LongOperationOutcomeTimedOut
+)
+
+// LongOperationResult is the terminal state of one long-running operation.
+// The message is optional guest detail on an explicit end, or the runtime
+// error when the call ended without one.
+type LongOperationResult struct {
+	Outcome LongOperationOutcome
+	Message string
+}
+
+// LongOperationUpdate is one host-visible report from a long-running guest
+// operation. A heartbeat sets Progress (with an optional Message) and leaves
+// Result nil; the single terminal report sets Result.
+type LongOperationUpdate struct {
+	Progress uint32
+	Message  string
+	Result   *LongOperationResult
+}
+
 // HostSink receives the observable host imports: a log line, visible output,
 // and the host-service dispatcher. The runtime copies guest memory before
 // calling any of them, so the slices are host-owned.
@@ -57,6 +86,13 @@ type HostSink struct {
 	// cancellation poll. A nil value makes every data-provider import report
 	// that no call is waiting.
 	Data *DataProviderCallbacks
+	// LongOperationProgress receives the progress counter and optional
+	// message from a long-operation heartbeat. The strings are host-owned and
+	// bounded by the runtime. A nil callback ignores progress.
+	LongOperationProgress func(progress uint32, message string)
+	// LongOperationDone receives exactly one typed terminal outcome for a
+	// long operation. A nil callback ignores outcomes.
+	LongOperationDone func(LongOperationResult)
 }
 
 // ProviderCallbacks are the host-side stream operations a provider guest calls

@@ -265,9 +265,6 @@ func defaultBaseHighlight(document LanguageDocument) []LanguageHighlight {
 	lineComment := "//"
 	blockComment := true
 	switch document.LanguageID {
-	case "sql":
-		lineComment = "--"
-		blockComment = true
 	case "shell", "yaml", "toml", "python":
 		lineComment = "#"
 		blockComment = false
@@ -417,9 +414,7 @@ func defaultBaseHighlight(document LanguageDocument) []LanguageHighlight {
 }
 
 var languageKeywords = map[string]bool{
-	"select": true, "from": true, "where": true, "insert": true, "update": true,
-	"delete": true, "join": true, "group": true, "order": true, "limit": true,
-	"null": true, "true": true, "false": true, "and": true, "or": true, "not": true,
+	"true": true, "false": true, "and": true, "or": true, "not": true,
 	"func": true, "let": true, "const": true, "var": true, "if": true, "else": true,
 	"for": true, "while": true, "return": true, "type": true, "struct": true,
 	"class": true, "import": true, "export": true, "package": true, "go": true,

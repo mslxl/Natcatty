@@ -21,6 +21,14 @@ const (
 	// deadline before force-closing the module. It is a backstop for host
 	// imports that ignore context cancellation.
 	DefaultWatchdogGrace = 500 * time.Millisecond
+	// DefaultLongOperationTimeout bounds one host-granted long operation. A
+	// guest asks for less, never more; the host clamps the request to this
+	// ceiling.
+	DefaultLongOperationTimeout = 5 * time.Minute
+	// DefaultLongOperationGrace is how long a long operation may go without a
+	// heartbeat before the watchdog stops it. Heartbeats re-arm this grace;
+	// the absolute long-operation deadline still bounds the whole operation.
+	DefaultLongOperationGrace = 5 * time.Second
 	// DefaultGlobalUnloadBudget bounds the whole app-quit teardown. A sibling
 	// plugin that hangs cannot keep the process alive past this budget.
 	DefaultGlobalUnloadBudget = 5 * time.Second
@@ -96,19 +104,23 @@ const (
 // Limits carries the per-runtime deadlines. The zero value means
 // DefaultLimits.
 type Limits struct {
-	InitTimeout   time.Duration
-	CallTimeout   time.Duration
-	UnloadTimeout time.Duration
-	WatchdogGrace time.Duration
+	InitTimeout          time.Duration
+	CallTimeout          time.Duration
+	UnloadTimeout        time.Duration
+	WatchdogGrace        time.Duration
+	LongOperationTimeout time.Duration
+	LongOperationGrace   time.Duration
 }
 
 // DefaultLimits returns the contract defaults.
 func DefaultLimits() Limits {
 	return Limits{
-		InitTimeout:   DefaultInitTimeout,
-		CallTimeout:   DefaultCallTimeout,
-		UnloadTimeout: DefaultUnloadTimeout,
-		WatchdogGrace: DefaultWatchdogGrace,
+		InitTimeout:          DefaultInitTimeout,
+		CallTimeout:          DefaultCallTimeout,
+		UnloadTimeout:        DefaultUnloadTimeout,
+		WatchdogGrace:        DefaultWatchdogGrace,
+		LongOperationTimeout: DefaultLongOperationTimeout,
+		LongOperationGrace:   DefaultLongOperationGrace,
 	}
 }
 
@@ -127,6 +139,15 @@ func (l Limits) Normalize() Limits {
 	}
 	if l.WatchdogGrace <= 0 {
 		l.WatchdogGrace = defaults.WatchdogGrace
+	}
+	if l.LongOperationTimeout <= 0 {
+		l.LongOperationTimeout = defaults.LongOperationTimeout
+	}
+	if l.LongOperationGrace <= 0 {
+		l.LongOperationGrace = defaults.LongOperationGrace
+	}
+	if l.LongOperationGrace > l.LongOperationTimeout {
+		l.LongOperationGrace = l.LongOperationTimeout
 	}
 	return l
 }

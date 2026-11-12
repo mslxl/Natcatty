@@ -144,13 +144,13 @@ func TestLanguageSampleRendersInTheEditorView(t *testing.T) {
 		state.Discard()
 	})
 
-	content := "select 1 -- TODO: fix the query\n"
-	path := filepath.Join(t.TempDir(), "demo.sql")
+	content := "return 1  # TODO: fix the query\n"
+	path := filepath.Join(t.TempDir(), "demo.py")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := state.OpenFile(context.Background(), appfileopen.File{
-		Session: "s1", Name: "demo.sql", Path: path,
+		Session: "s1", Name: "demo.py", Path: path,
 		Save: func(context.Context, []byte, bool) error { return nil },
 	}); err != nil {
 		t.Fatalf("OpenFile: %v", err)

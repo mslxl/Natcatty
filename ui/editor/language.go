@@ -312,8 +312,6 @@ func LanguageIDForName(name string) string {
 		return "rust"
 	case ".sh", ".bash", ".zsh":
 		return "shell"
-	case ".sql":
-		return "sql"
 	case ".toml":
 		return "toml"
 	case ".ts", ".tsx":

@@ -234,7 +234,7 @@ func TestLanguageFlushRendersOnlyAfterTheDebounce(t *testing.T) {
 		WithRedrawRequest(func() { redraws++ }),
 		withLanguageScheduler(clock),
 	)
-	openFixture(t, state, service, "demo.sql")
+	openFixture(t, state, service, "demo.py")
 	redraws = 0
 	state.SyncLanguage()
 
@@ -294,20 +294,20 @@ func TestOpenBindsTheDocumentAndSyncsFullSnapshots(t *testing.T) {
 		}},
 	})
 	state := NewState(service, WithLanguage(language))
-	openFixture(t, state, service, "demo.sql")
+	openFixture(t, state, service, "demo.py")
 
 	state.SyncLanguage()
 	opened := language.openCalls()
 	if len(opened) != 1 {
 		t.Fatalf("open calls = %d", len(opened))
 	}
-	if opened[0].ID != "editor:s1" || opened[0].LanguageID != "sql" ||
+	if opened[0].ID != "editor:s1" || opened[0].LanguageID != "python" ||
 		opened[0].Content != "alpha" ||
 		opened[0].Cursor != (appplugin.LanguagePosition{Line: 0, Column: 5}) ||
 		opened[0].Context.Kind != "editor" {
 		t.Fatalf("open snapshot = %+v", opened[0])
 	}
-	if state.LanguageID() != "sql" || state.LanguageDocumentID() != "editor:s1" ||
+	if state.LanguageID() != "python" || state.LanguageDocumentID() != "editor:s1" ||
 		state.LanguageVersion() != 1 {
 		t.Fatalf("language binding = %q %q %d", state.LanguageID(),
 			state.LanguageDocumentID(), state.LanguageVersion())
@@ -432,7 +432,7 @@ func TestSetLanguageAfterConstructionCursorAndExplicitRequest(t *testing.T) {
 
 func TestLanguageIDForName(t *testing.T) {
 	tests := map[string]string{
-		"main.go": "go", "app.tsx": "typescript", "query.SQL": "sql",
+		"main.go": "go", "app.tsx": "typescript", "query.PY": "python",
 		"README.md": "markdown", "config.yaml": "yaml", "run.sh": "shell",
 		"notes.txt": "", "Makefile": "", "plugin.toml": "toml",
 	}

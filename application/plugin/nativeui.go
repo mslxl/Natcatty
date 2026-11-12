@@ -78,9 +78,9 @@ func UIStatusOf(err error) domainnativeui.Status {
 		return domainnativeui.StatusStaleHandle
 	case errors.Is(err, ErrUINativeClosed):
 		return domainnativeui.StatusClosed
-	case errors.As(err, &limit):
+	case errors.As(err, &limit), errors.Is(err, domainnativeui.ErrEditorLimit):
 		return domainnativeui.StatusLimit
-	case errors.As(err, &unknown):
+	case errors.As(err, &unknown), errors.Is(err, domainnativeui.ErrEditorRange):
 		return domainnativeui.StatusInvalid
 	}
 	return domainnativeui.StatusInvalid
@@ -102,6 +102,9 @@ type UISession struct {
 	queue       *domainnativeui.Queue
 	env         UIEnvironment
 	focused     domainnativeui.NodeID
+	// editors holds the chunked text of code_editor nodes. It is bounded by
+	// MaxEditorBuffers and freed when the node or the session goes away.
+	editors map[domainnativeui.NodeID]*domainnativeui.EditorState
 
 	subscribers map[uint64]func(*domainnativeui.Tree)
 	nextSub     uint64
@@ -119,6 +122,7 @@ func newUISession(now func() time.Time) *UISession {
 		listeners:   make(map[Handle]UIListener),
 		queue:       domainnativeui.NewQueue(domainnativeui.MaxQueuedEvents),
 		env:         UIEnvironment{Locale: "en", Direction: UIDirectionLTR},
+		editors:     make(map[domainnativeui.NodeID]*domainnativeui.EditorState),
 		subscribers: make(map[uint64]func(*domainnativeui.Tree)),
 	}
 }
@@ -196,6 +200,9 @@ func (u *UISession) Apply(batch domainnativeui.Batch) (domainnativeui.ApplyResul
 				_ = u.handles.Release(handle)
 				delete(u.listeners, handle)
 			}
+		}
+		for id := range destroyed {
+			delete(u.editors, id)
 		}
 		if destroyed[u.focused] {
 			u.focused = 0
@@ -648,6 +655,7 @@ func (u *UISession) Reset() {
 	u.tree = domainnativeui.NewTree()
 	u.nodeHandles = make(map[domainnativeui.NodeID]Handle)
 	u.listeners = make(map[Handle]UIListener)
+	u.editors = make(map[domainnativeui.NodeID]*domainnativeui.EditorState)
 	u.queue.Clear()
 	u.handles.RevokeAll()
 	u.focused = 0
@@ -674,6 +682,7 @@ func (u *UISession) close() {
 	u.tree = nil
 	u.nodeHandles = make(map[domainnativeui.NodeID]Handle)
 	u.listeners = make(map[Handle]UIListener)
+	u.editors = nil
 	u.queue.Clear()
 	u.handles.RevokeAll()
 	u.focused = 0

@@ -65,7 +65,7 @@ required = ["editor.language"]
 
 [[contributions.language.provider]]
 id = "demo"
-languages = ["sql", "acme.hello.rune"]
+languages = ["python", "acme.hello.rune"]
 capabilities = ["completion", "diagnostics"]
 priority = 10
 contexts = ["editor"]
@@ -81,7 +81,7 @@ contexts = ["editor"]
 	}
 	provider := manifest.Contributions.Language.Providers[0]
 	if provider.ID != "demo" || provider.Priority != 10 ||
-		len(provider.Languages) != 2 || provider.Languages[0] != "sql" ||
+		len(provider.Languages) != 2 || provider.Languages[0] != "python" ||
 		len(provider.Capabilities) != 2 ||
 		provider.Capabilities[0] != "completion" ||
 		provider.Capabilities[1] != "diagnostics" ||

@@ -368,7 +368,7 @@ func fileIcon(entry domainsftp.Entry) string {
 	case ".zip", ".tar", ".gz", ".tgz", ".xz", ".bz2", ".7z", ".rar", ".zst":
 		return icons.Archive
 	case ".go", ".js", ".ts", ".tsx", ".jsx", ".py", ".rs", ".c", ".h", ".cpp", ".java", ".sh", ".rb",
-		".php", ".json", ".yaml", ".yml", ".toml", ".xml", ".html", ".css", ".lua", ".sql":
+		".php", ".json", ".yaml", ".yml", ".toml", ".xml", ".html", ".css", ".lua":
 		return icons.FileCode
 	case ".txt", ".md", ".log", ".conf", ".cfg", ".ini", ".csv":
 		return icons.FileText

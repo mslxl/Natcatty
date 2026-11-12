@@ -861,6 +861,29 @@ func TestApplyRejectsInvalidDataSurfacePropsAndKeepsTheTree(t *testing.T) {
 	}
 }
 
+// TestApplyMarksGridCellInvalid covers the cell-level validation handshake: a
+// plugin marks the exact cell whose committed value failed validation, while
+// nodes outside the data surface reject the marker.
+func TestApplyMarksGridCellInvalid(t *testing.T) {
+	tree := NewTree()
+	buildDataSurfaceTree(t, tree, newTestResolver())
+	cell := NodeID(6)
+	if _, err := tree.Apply(Batch{Root: IDFromNode(1), Ops: []Op{
+		{Kind: OpSetProp, Node: IDFromNode(6), Prop: PropInvalid, Value: BoolValue(true)},
+	}}, newTestResolver()); err != nil {
+		t.Fatalf("mark the cell invalid: %v", err)
+	}
+	node, ok := tree.Node(cell)
+	if !ok || !node.BoolProp(PropInvalid, false) {
+		t.Fatal("the cell did not record the invalid marker")
+	}
+	if _, err := tree.Apply(Batch{Root: IDFromNode(1), Ops: []Op{
+		{Kind: OpSetProp, Node: IDFromNode(9), Prop: PropInvalid, Value: BoolValue(true)},
+	}}, newTestResolver()); err == nil {
+		t.Fatal("a node outside the data surface accepted the validation marker")
+	}
+}
+
 func TestDataSurfaceKindNamesAndQueueCoalescing(t *testing.T) {
 	for kind, want := range map[NodeKind]string{
 		NodeDataGrid: "data_grid", NodeDataColumn: "data_column", NodeDataRow: "data_row",
@@ -869,14 +892,16 @@ func TestDataSurfaceKindNamesAndQueueCoalescing(t *testing.T) {
 		NodeCanvas: "canvas", NodeCanvasShape: "canvas_shape",
 		NodeRichText: "rich_text", NodeTextSpan: "text_span",
 		NodeVirtualList: "virtual_list", NodeVirtualItem: "virtual_item",
-		NodeWebview: "webview",
+		NodeWebview: "webview", NodeCodeEditor: "code_editor",
+		NodeTabItem: "tab_item", NodeSplit: "split", NodeStatus: "status",
+		NodePopup: "popup", NodePopupItem: "popup_item",
 	} {
 		if !kind.Valid() || kind.String() != want {
 			t.Fatalf("kind %d = %q, valid=%v", kind, kind.String(), kind.Valid())
 		}
 	}
-	if NodeKind(35).Valid() {
-		t.Fatal("kind 35 is not declared")
+	if NodeKind(41).Valid() {
+		t.Fatal("kind 41 is not declared")
 	}
 	if !PlanRunning.Valid() || PlanStatus(99).Valid() || !CanvasRect.Valid() || CanvasShape(99).Valid() {
 		t.Fatal("new enum validity is wrong")

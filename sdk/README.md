@@ -52,7 +52,7 @@ The SDK is a monorepo of tooling that does not depend on the app:
 - `samples/language-provider` is the C editor language-service sample. Its
   checked-in `plugin.wasm` is compiled from `src/main.c` with clang and
   wasm-ld and implements the optional `natcatty_language_request` export. It
-  contributes a `language.provider` for SQL with all eight capabilities,
+  contributes a `language.provider` for Python with all eight capabilities,
   answers completion and diagnostics with bounded JSON data, and reuses the
   `language_respond` and `language_cancelled` host imports. `e2e_test.go`
   packages the sample, installs and enables it through the real manager and

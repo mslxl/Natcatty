@@ -410,6 +410,17 @@ func applyOp(tree *Tree, index int, op Op, resolver Resolver, resolve func(NodeR
 			!ValidAssetID(op.Value.Text) {
 			return fail("property %d is not a packaged asset id: %q", op.Prop, op.Value.Text)
 		}
+		if op.Value.Kind == PropString && op.Prop == PropLanguage &&
+			len(op.Value.Text) > MaxLanguageIDBytes {
+			return fail("language id exceeds %d bytes", MaxLanguageIDBytes)
+		}
+		if op.Value.Kind == PropString && (op.Prop == PropFindQuery || op.Prop == PropReplaceText) &&
+			len(op.Value.Text) > MaxEditorQueryBytes {
+			return fail("editor query text exceeds %d bytes", MaxEditorQueryBytes)
+		}
+		if op.Value.Kind == PropString && op.Prop == PropFilter && len(op.Value.Text) > MaxEditorQueryBytes {
+			return fail("grid filter text exceeds %d bytes", MaxEditorQueryBytes)
+		}
 		if op.Value.Kind == PropInt && op.Prop == PropRole && !Role(op.Value.Int).Valid() {
 			return fail("unknown accessibility role %d", op.Value.Int)
 		}
@@ -446,6 +457,23 @@ func applyOp(tree *Tree, index int, op Op, resolver Resolver, resolve func(NodeR
 				if !Ease(op.Value.Int).Valid() {
 					return fail("unknown transition easing %d", op.Value.Int)
 				}
+			case PropTabSize:
+				if op.Value.Int < 1 || op.Value.Int > 16 {
+					return fail("tab size %d is outside 1..16", op.Value.Int)
+				}
+			case PropOrientation:
+				if !Orientation(op.Value.Int).Valid() {
+					return fail("unknown split orientation %d", op.Value.Int)
+				}
+			case PropSelectionMode:
+				if !SelectionMode(op.Value.Int).Valid() {
+					return fail("unknown grid selection mode %d", op.Value.Int)
+				}
+			case PropCaret, PropSelectionFrom, PropSelectionTo, PropScrollLine,
+				PropFreezeColumns, PropPageSize, PropPageIndex:
+				if op.Value.Int < 0 {
+					return fail("property %d cannot be negative", op.Prop)
+				}
 			}
 		}
 		if op.Value.Kind == PropFloat {
@@ -458,6 +486,10 @@ func applyOp(tree *Tree, index int, op Op, resolver Resolver, resolve func(NodeR
 				if op.Value.Float < 0 {
 					return fail("property %d cannot be negative", op.Prop)
 				}
+			case PropRatio:
+				if op.Value.Float < 0 || op.Value.Float > 1 {
+					return fail("split ratio %v is outside 0..1", op.Value.Float)
+				}
 			case PropWidth, PropHeight:
 				if dataSurfaceKind(node.Kind) && op.Value.Float < 0 {
 					return fail("property %d cannot be negative for %s", op.Prop, node.Kind)
@@ -468,6 +500,9 @@ func applyOp(tree *Tree, index int, op Op, resolver Resolver, resolve func(NodeR
 			target, err := resolve(op.Value.Ref)
 			if err != nil {
 				return err
+			}
+			if op.Prop == PropAnchor && target == id {
+				return fail("popup node %d cannot anchor to itself", id)
 			}
 			op.Value.Ref = IDFromNode(target)
 		}
@@ -603,6 +638,30 @@ func validateTree(tree *Tree) error {
 				return &BatchError{Op: -1, Problem: fmt.Sprintf("webview node %d requires a packaged html src under ui/", id)}
 			}
 		}
+		if node.Kind == NodeCodeEditor && len(node.Children) != 0 {
+			return &BatchError{Op: -1, Problem: fmt.Sprintf("code editor node %d cannot have children", id)}
+		}
+		if node.Kind == NodeSplit && len(node.Children) > 2 {
+			return &BatchError{Op: -1, Problem: fmt.Sprintf("split node %d accepts at most two children", id)}
+		}
+		if node.Kind == NodeTabItem {
+			parent := tree.Nodes[node.Parent]
+			if node.Parent == 0 || parent == nil || parent.Kind != NodeTabs {
+				return &BatchError{Op: -1, Problem: fmt.Sprintf("tab item %d must be a child of tabs", id)}
+			}
+		}
+		if node.Kind == NodePopupItem {
+			parent := tree.Nodes[node.Parent]
+			if node.Parent == 0 || parent == nil || parent.Kind != NodePopup {
+				return &BatchError{Op: -1, Problem: fmt.Sprintf("popup item %d must be a child of a popup", id)}
+			}
+		}
+		if node.Kind == NodePopup {
+			_, anchored := node.Prop(PropAnchor)
+			if !node.BoolProp(PropModal, false) && !anchored {
+				return &BatchError{Op: -1, Problem: fmt.Sprintf("popup node %d requires an anchor or modal mode", id)}
+			}
+		}
 		for _, child := range node.Children {
 			if tree.Nodes[child].Parent != id {
 				return &BatchError{Op: -1, Problem: fmt.Sprintf("node %d names parent %d, want %d", child, tree.Nodes[child].Parent, id)}
@@ -663,7 +722,8 @@ func dataSurfaceKind(kind NodeKind) bool {
 	switch kind {
 	case NodeDataGrid, NodeDataColumn, NodeDataRow, NodeGraph, NodeGraphNode,
 		NodeGraphEdge, NodePlanGraph, NodePlanNode, NodeCanvas, NodeCanvasShape,
-		NodeRichText, NodeTextSpan, NodeVirtualList, NodeVirtualItem, NodeWebview:
+		NodeRichText, NodeTextSpan, NodeVirtualList, NodeVirtualItem, NodeWebview,
+		NodeCodeEditor, NodeSplit, NodeStatus, NodePopup:
 		return true
 	}
 	return false

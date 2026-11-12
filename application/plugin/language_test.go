@@ -5,6 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
+	"os"
+	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -13,6 +17,29 @@ import (
 	appplugin "github.com/mslxl/natcatty/application/plugin"
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 )
+
+// languageTestModuleRoot walks up from this test file to the module root. The
+// structural scan below reads host sources, and an application-layer test may
+// import only the standard library, the domain, and its context's ports, so
+// the root is resolved locally instead of through an internal test helper.
+func languageTestModuleRoot(t *testing.T) string {
+	t.Helper()
+	_, file, _, ok := runtime.Caller(0)
+	if !ok {
+		t.Fatal("runtime.Caller failed")
+	}
+	dir := filepath.Dir(file)
+	for {
+		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
+			return dir
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			t.Fatalf("go.mod not found above %s", filepath.Dir(file))
+		}
+		dir = parent
+	}
+}
 
 // languageCall mirrors the wire request a provider receives. The test decodes
 // the payload the host actually marshaled instead of trusting internal types.
@@ -314,7 +341,7 @@ func TestLanguageHostRegistrationRequiresGrant(t *testing.T) {
 	fixture := newLanguageFixture(t, appplugin.LanguageBuiltin{}, appplugin.LanguageTimings{})
 	invoker := &languageFake{}
 	provider := domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageCompletion},
 	}
 
@@ -351,7 +378,7 @@ func TestLanguageHostRegistrationRequiresGrant(t *testing.T) {
 		t.Fatal("Register accepted a foreign plugin-owned language")
 	}
 
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	if err := disposer(context.Background()); err != nil {
@@ -421,10 +448,10 @@ func TestLanguageHostPluginOwnedLanguageIDsAreExclusive(t *testing.T) {
 	}
 
 	// Built-in identifiers remain add-only for every plugin.
-	if _, err := claim(plain, plainFiber, "sql-plain", "sql"); err != nil {
+	if _, err := claim(plain, plainFiber, "builtin-plain", "python"); err != nil {
 		t.Fatalf("built-in claim by acme: %v", err)
 	}
-	if _, err := claim(nested, nestedFiber, "sql-nested", "sql"); err != nil {
+	if _, err := claim(nested, nestedFiber, "builtin-nested", "python"); err != nil {
 		t.Fatalf("built-in claim by acme.hello: %v", err)
 	}
 
@@ -454,7 +481,7 @@ func TestLanguageHostDocumentSnapshotsVersionsAndCap(t *testing.T) {
 		return okLanguageResponse(call.Version, `{"items":[]}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageCompletion},
 	}, invoker)
 
@@ -464,7 +491,7 @@ func TestLanguageHostDocumentSnapshotsVersionsAndCap(t *testing.T) {
 	}
 	document := appplugin.LanguageDocument{
 		ID:         "doc-1",
-		LanguageID: "sql",
+		LanguageID: "acme.language.demo",
 		Content:    "select 1",
 		Cursor:     appplugin.LanguagePosition{Line: 0, Column: 5},
 		Selection:  selection,
@@ -484,7 +511,7 @@ func TestLanguageHostDocumentSnapshotsVersionsAndCap(t *testing.T) {
 		t.Fatalf("Request: %v", err)
 	}
 	call := invoker.lastCall(t)
-	if call.DocumentID != "doc-1" || call.Version != 1 || call.LanguageID != "sql" ||
+	if call.DocumentID != "doc-1" || call.Version != 1 || call.LanguageID != "acme.language.demo" ||
 		call.Content != "select 1" || call.Cursor != document.Cursor ||
 		call.Selection == nil || *call.Selection != *selection ||
 		call.Context != document.Context ||
@@ -543,11 +570,11 @@ func TestLanguageHostDocumentSnapshotsVersionsAndCap(t *testing.T) {
 
 	// The document snapshot cap is exactly one MiB.
 	atCap := strings.Repeat("a", appplugin.MaxLanguageDocumentBytes)
-	if _, err := fixture.host.Open(languageDocument("at-cap", "sql", atCap)); err != nil {
+	if _, err := fixture.host.Open(languageDocument("at-cap", "acme.language.demo", atCap)); err != nil {
 		t.Fatalf("Open at the document cap: %v", err)
 	}
 	overCap := atCap + "a"
-	if _, err := fixture.host.Open(languageDocument("over-cap", "sql", overCap)); err == nil {
+	if _, err := fixture.host.Open(languageDocument("over-cap", "acme.language.demo", overCap)); err == nil {
 		t.Fatal("Open accepted a document above the cap")
 	}
 
@@ -584,14 +611,14 @@ func TestLanguageHostCompletionStacksAndDeduplicates(t *testing.T) {
 		]}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "high", Languages: []string{"sql"}, Priority: 10,
+		ID: "high", Languages: []string{"acme.language.demo"}, Priority: 10,
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageCompletion},
 	}, high)
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "low", Languages: []string{"sql"}, Priority: -10,
+		ID: "low", Languages: []string{"acme.language.demo"}, Priority: -10,
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageCompletion},
 	}, low)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 
@@ -646,14 +673,14 @@ func TestLanguageHostHighlightCannotReplaceTheBuiltinLayer(t *testing.T) {
 		]}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "high", Languages: []string{"sql"}, Priority: 10,
+		ID: "high", Languages: []string{"acme.language.demo"}, Priority: 10,
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageHighlight},
 	}, high)
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "low", Languages: []string{"sql"}, Priority: -10,
+		ID: "low", Languages: []string{"acme.language.demo"}, Priority: -10,
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageHighlight},
 	}, low)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select x")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select x")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	result, err := fixture.host.Request(context.Background(), "doc-1",
@@ -696,14 +723,14 @@ func TestLanguageHostFormattingHasOneWinner(t *testing.T) {
 		]}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "high", Languages: []string{"sql"}, Priority: 10,
+		ID: "high", Languages: []string{"acme.language.demo"}, Priority: 10,
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageFormatting},
 	}, high)
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "low", Languages: []string{"sql"}, Priority: -10,
+		ID: "low", Languages: []string{"acme.language.demo"}, Priority: -10,
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageFormatting},
 	}, low)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 
@@ -762,14 +789,14 @@ func TestLanguageHostFailureIsolationAndRetry(t *testing.T) {
 		]}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "failing", Languages: []string{"sql"},
+		ID: "failing", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageDiagnostics},
 	}, failing)
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "working", Languages: []string{"sql"},
+		ID: "working", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageDiagnostics},
 	}, working)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 
@@ -824,11 +851,11 @@ func TestLanguageHostUnloadClearsPublishedResults(t *testing.T) {
 		return okLanguageResponse(call.Version, `{"items":[{"label":"before-unload"}]}`)
 	}}
 	provider := domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageCompletion},
 	}
 	disposer := fixture.register(t, provider, invoker)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	if _, err := fixture.host.Request(context.Background(), "doc-1",
@@ -851,7 +878,7 @@ func TestLanguageHostUnloadClearsPublishedResults(t *testing.T) {
 		return okLanguageResponse(call.Version, `{"items":[{"label":"after-register"}]}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "replacement", Languages: []string{"sql"},
+		ID: "replacement", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageCompletion},
 	}, replacement)
 	result, err := fixture.host.Request(context.Background(), "doc-1",
@@ -871,10 +898,10 @@ func TestLanguageHostBusyIsTransientNotDegrading(t *testing.T) {
 		return nil, appplugin.ErrCallInFlight
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageCompletion},
 	}, invoker)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	result, err := fixture.host.Request(context.Background(), "doc-1",
@@ -905,17 +932,17 @@ func TestLanguageHostTimeoutAndStaleVersion(t *testing.T) {
 	slow := &languageFake{block: true, release: make(chan struct{})}
 	defer close(slow.release)
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "slow", Languages: []string{"sql"},
+		ID: "slow", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageHighlight},
 	}, slow)
 	stale := &languageFake{respond: func(languageCall) ([]byte, error) {
 		return okLanguageResponse(99, `{"highlights":[]}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "stale", Languages: []string{"sql"},
+		ID: "stale", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageHighlight},
 	}, stale)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 
@@ -958,13 +985,13 @@ func TestLanguageHostDebouncesCompletionAndDiagnostics(t *testing.T) {
 		}
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{
 			domainplugin.LanguageCompletion, domainplugin.LanguageDiagnostics,
 		},
 	}, invoker)
 
-	document := languageDocument("doc-1", "sql", "select 1")
+	document := languageDocument("doc-1", "acme.language.demo", "select 1")
 	if _, err := fixture.host.Open(document); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -1019,7 +1046,7 @@ func registerDebounceProvider(t *testing.T, fixture *languageFixture,
 	invoker appplugin.LanguageInvoker) {
 	t.Helper()
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{
 			domainplugin.LanguageCompletion, domainplugin.LanguageDiagnostics,
 		},
@@ -1034,7 +1061,7 @@ func TestLanguageHostDebounceIsDrivenByTheInjectedClock(t *testing.T) {
 	invoker := &languageFake{respond: debounceResponder}
 	registerDebounceProvider(t, fixture, invoker)
 
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	if runs := clock.runCount(); runs != 0 {
@@ -1090,7 +1117,7 @@ func TestLanguageHostSetPositionReschedulesDiagnostics(t *testing.T) {
 	invoker := &languageFake{respond: debounceResponder}
 	registerDebounceProvider(t, fixture, invoker)
 
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	clock.Advance(50 * time.Millisecond)
@@ -1141,7 +1168,7 @@ func TestLanguageHostSupersessionCancelsOlderDebounceTimers(t *testing.T) {
 	invoker := &languageFake{respond: debounceResponder}
 	registerDebounceProvider(t, fixture, invoker)
 
-	document := languageDocument("doc-1", "sql", "select 1")
+	document := languageDocument("doc-1", "acme.language.demo", "select 1")
 	if _, err := fixture.host.Open(document); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -1200,11 +1227,11 @@ func TestLanguageHostHonoredCancellationIsTransientNotAFault(t *testing.T) {
 	canceled := make(chan uint64, 1)
 	invoker := &cancelRecordingInvoker{languageFake: base, canceled: canceled}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageDiagnostics},
 	}, invoker)
 
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	type outcome struct {
@@ -1224,7 +1251,7 @@ func TestLanguageHostHonoredCancellationIsTransientNotAFault(t *testing.T) {
 		t.Fatal("the provider call never started")
 	}
 
-	document := languageDocument("doc-1", "sql", "select 2")
+	document := languageDocument("doc-1", "acme.language.demo", "select 2")
 	if _, err := fixture.host.Update(document); err != nil {
 		t.Fatalf("Update: %v", err)
 	}
@@ -1283,11 +1310,11 @@ func TestLanguageHostCancelsSupersededRequests(t *testing.T) {
 	// generic no-op so the test observes the request id.
 	cancelRecording := &cancelRecordingInvoker{languageFake: invoker, canceled: make(chan uint64, 4)}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageCompletion},
 	}, cancelRecording)
 
-	document := languageDocument("doc-1", "sql", "select 1")
+	document := languageDocument("doc-1", "acme.language.demo", "select 1")
 	if _, err := fixture.host.Open(document); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
@@ -1336,10 +1363,10 @@ func TestLanguageHostRejectsHTMLAndUnknownData(t *testing.T) {
 			`{"hover":{"contents":"<script>alert(1)</script> javascript:alert(1) **bold** plain","format":"markdown"}}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageHover},
 	}, invoker)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	result, err := fixture.host.Request(context.Background(), "doc-1",
@@ -1415,12 +1442,12 @@ func TestLanguageHostBoundsResultCollections(t *testing.T) {
 		}
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{
 			domainplugin.LanguageCompletion, domainplugin.LanguageDiagnostics,
 		},
 	}, invoker)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 
@@ -1456,11 +1483,11 @@ func TestLanguageHostBoundsResultCollections(t *testing.T) {
 			`{"hover":{"contents":`+jsonString(hover)+`}}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "hover-a", Languages: []string{"sql"}, Priority: 10,
+		ID: "hover-a", Languages: []string{"acme.language.demo"}, Priority: 10,
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageHover},
 	}, first)
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "hover-b", Languages: []string{"sql"}, Priority: 5,
+		ID: "hover-b", Languages: []string{"acme.language.demo"}, Priority: 5,
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageHover},
 	}, second)
 	merged, err := fixture.host.Request(context.Background(), "doc-1",
@@ -1500,14 +1527,14 @@ func TestLanguageHostValidatesDataShapes(t *testing.T) {
 	fixture.grant(t)
 	invoker := &languageFake{}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{
 			domainplugin.LanguageDiagnostics, domainplugin.LanguageHighlight,
 			domainplugin.LanguageNavigation, domainplugin.LanguageCodeActions,
 			domainplugin.LanguageSignatureHelp,
 		},
 	}, invoker)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "select 1")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "select 1")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 
@@ -1599,13 +1626,13 @@ func TestLanguageHostContextsAndDocumentRouting(t *testing.T) {
 		return okLanguageResponse(call.Version, `{"items":[]}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "editor-only", Languages: []string{"sql"},
+		ID: "editor-only", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageCompletion},
 		Contexts:     []string{"editor"},
 	}, invoker)
 
-	editorDocument := languageDocument("doc-1", "sql", "select 1")
-	gridDocument := languageDocument("doc-2", "sql", "select 2")
+	editorDocument := languageDocument("doc-1", "acme.language.demo", "select 1")
+	gridDocument := languageDocument("doc-2", "acme.language.demo", "select 2")
 	gridDocument.Context = appplugin.LanguageContext{Kind: "grid"}
 	if _, err := fixture.host.Open(editorDocument); err != nil {
 		t.Fatalf("Open editor document: %v", err)
@@ -1641,10 +1668,10 @@ func TestLanguageHostAuditsWithoutContent(t *testing.T) {
 		return okLanguageResponse(call.Version, `{"items":[]}`)
 	}}
 	fixture.register(t, domainplugin.LanguageProvider{
-		ID: "demo", Languages: []string{"sql"},
+		ID: "demo", Languages: []string{"acme.language.demo"},
 		Capabilities: []domainplugin.LanguageCapability{domainplugin.LanguageCompletion},
 	}, invoker)
-	if _, err := fixture.host.Open(languageDocument("doc-1", "sql", "secret-content")); err != nil {
+	if _, err := fixture.host.Open(languageDocument("doc-1", "acme.language.demo", "secret-content")); err != nil {
 		t.Fatalf("Open: %v", err)
 	}
 	if _, err := fixture.host.Request(context.Background(), "doc-1",
@@ -1660,6 +1687,51 @@ func TestLanguageHostAuditsWithoutContent(t *testing.T) {
 		}
 		if event.Permission != domainplugin.PermissionEditorLanguage {
 			t.Fatalf("audit permission = %q", event.Permission)
+		}
+	}
+}
+
+// TestHostHasNoBuiltinStructuredQueryLanguage guards the removal of the host's
+// built-in structured-query language. The language surface reserves no such
+// identifier and carries no keyword, comment, or extension rule for it; a
+// plugin supplies its own provider. Storage adapters that legitimately speak
+// SQLite are outside this surface and are not scanned. The literal appears
+// here only as the artifact being rejected.
+func TestHostHasNoBuiltinStructuredQueryLanguage(t *testing.T) {
+	if domainplugin.IsBuiltinLanguageID("sql") {
+		t.Fatal("the host still reserves the structured-query language identifier")
+	}
+	root := languageTestModuleRoot(t)
+	// Walk the whole host language and editor surface rather than a hand-picked
+	// file list, so a future grammar, keyword table, comment rule, or extension
+	// mapping cannot slip in unnoticed. Test files are skipped because this
+	// check names the rejected artifact itself.
+	for _, relative := range []string{
+		"domain/plugin",
+		"application/plugin",
+		"ui/editor",
+		"ui/transfer",
+	} {
+		directory := filepath.Join(root, filepath.FromSlash(relative))
+		err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+			if err != nil {
+				return err
+			}
+			if entry.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+				return nil
+			}
+			content, readErr := os.ReadFile(path)
+			if readErr != nil {
+				return readErr
+			}
+			if strings.Contains(strings.ToLower(string(content)), "sql") {
+				name, _ := filepath.Rel(root, path)
+				return fmt.Errorf("%s still carries a structured-query language artifact", filepath.ToSlash(name))
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
 	}
 }

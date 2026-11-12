@@ -253,6 +253,115 @@ func TestLoadDevelopmentReachesActiveAndRegistersContributions(t *testing.T) {
 	}
 }
 
+// longOperationRuntime wraps the fake runtime's instances so a command
+// dispatch emits long-operation reports through the sink the container built,
+// not a test fixture.
+type longOperationRuntime struct {
+	inner *fake.Runtime
+}
+
+func (r *longOperationRuntime) Instantiate(ctx context.Context, spec appplugin.ModuleSpec,
+	sink appplugin.HostSink) (appplugin.Instance, error) {
+	instance, err := r.inner.Instantiate(ctx, spec, sink)
+	if err != nil {
+		return nil, err
+	}
+	return &longOperationInstance{Instance: instance, sink: sink}, nil
+}
+
+func (r *longOperationRuntime) Close(ctx context.Context) error { return r.inner.Close(ctx) }
+
+type longOperationInstance struct {
+	appplugin.Instance
+	sink appplugin.HostSink
+}
+
+func (i *longOperationInstance) Dispatch(ctx context.Context, command string) error {
+	if i.sink.LongOperationProgress != nil {
+		i.sink.LongOperationProgress(10, "")
+		i.sink.LongOperationProgress(50, "half")
+		i.sink.LongOperationProgress(90, "")
+	}
+	err := i.Instance.Dispatch(ctx, command)
+	if i.sink.LongOperationDone != nil {
+		i.sink.LongOperationDone(appplugin.LongOperationResult{
+			Outcome: appplugin.LongOperationCompleted, Message: "done",
+		})
+	}
+	return err
+}
+
+// TestLongOperationReportsReachTheContainerHost proves the production sink
+// built by openHostSink forwards heartbeat progress (including empty-message
+// heartbeats) and the typed outcome to the host observer, the fiber's last
+// report, and the fiber's bounded log.
+func TestLongOperationReportsReachTheContainerHost(t *testing.T) {
+	manifest := validManifest("acme.hello")
+	dir := pluginDir(t, "hello", manifest)
+	registrar := &registrar{}
+	var reports []appplugin.LongOperationUpdate
+	var refs []appplugin.PluginRef
+	container := appplugin.NewContainer(&longOperationRuntime{inner: fake.New()},
+		manifestSource{manifests: map[string]domainplugin.Manifest{filepath.Base(dir): manifest}},
+		registrar,
+		appplugin.WithFeedback(func(appplugin.PluginRef, string) {}),
+		appplugin.WithLongOperationObserver(func(ref appplugin.PluginRef,
+			update appplugin.LongOperationUpdate) {
+			refs = append(refs, ref)
+			reports = append(reports, update)
+		}))
+	t.Cleanup(func() { _ = container.Close(context.Background()) })
+
+	fiber, err := container.LoadDevelopment(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("LoadDevelopment: %v", err)
+	}
+	run, ok := registrar.commands()["plugin.acme.hello.greet"]
+	if !ok {
+		t.Fatal("the greet command was not registered")
+	}
+	if err := run(context.Background()); err != nil {
+		t.Fatalf("invoke: %v", err)
+	}
+
+	if len(reports) != 4 {
+		t.Fatalf("long-operation reports = %+v, want three heartbeats and one outcome", reports)
+	}
+	for index := range reports {
+		if refs[index].ID != fiber.Ref().ID {
+			t.Fatalf("report %d came from %q, want %q", index, refs[index].ID, fiber.Ref().ID)
+		}
+	}
+	for index, want := range []struct {
+		progress uint32
+		message  string
+	}{{10, ""}, {50, "half"}, {90, ""}} {
+		report := reports[index]
+		if report.Result != nil || report.Progress != want.progress || report.Message != want.message {
+			t.Fatalf("heartbeat %d = %+v, want progress %d message %q",
+				index, report, want.progress, want.message)
+		}
+	}
+	done := reports[3]
+	if done.Result == nil || done.Result.Outcome != appplugin.LongOperationCompleted ||
+		done.Result.Message != "done" {
+		t.Fatalf("terminal report = %+v", done)
+	}
+
+	progress, message, result := fiber.LongOperation()
+	if progress != 90 || message != "" || result == nil ||
+		result.Outcome != appplugin.LongOperationCompleted || result.Message != "done" {
+		t.Fatalf("fiber long operation = %d %q %+v", progress, message, result)
+	}
+	logs := fiber.Logs()
+	if !contains(logs, "long operation progress 10") || !contains(logs, "long operation progress 90") {
+		t.Fatalf("logs = %v, want heartbeat progress", logs)
+	}
+	if !contains(logs, "long operation completed: done") {
+		t.Fatalf("logs = %v, want the typed outcome", logs)
+	}
+}
+
 // TestLoadDevelopmentUsesTheCatalogSource proves activation loads the package
 // catalogs and surfaces a catalog error instead of activating a fiber.
 func TestLoadDevelopmentUsesTheCatalogSource(t *testing.T) {

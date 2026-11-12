@@ -32,10 +32,25 @@ const (
 	EventWebview       EventKind = 18
 	EventLocaleChanged EventKind = 19
 	EventThemeChanged  EventKind = 20
+	// Native UI events added in ABI 1.19.0. Close, commit, cancel, reorder,
+	// copy, paste, cut, find, fold, and completion carry their details in the
+	// existing fixed payload fields: Index and Text carry a tab or popup item
+	// identity and label, X and Y carry a grid cell column and row, and Width
+	// and Height carry a range span.
+	EventClose      EventKind = 21
+	EventCommit     EventKind = 22
+	EventCancel     EventKind = 23
+	EventReorder    EventKind = 24
+	EventCopy       EventKind = 25
+	EventPaste      EventKind = 26
+	EventCut        EventKind = 27
+	EventFind       EventKind = 28
+	EventFold       EventKind = 29
+	EventCompletion EventKind = 30
 )
 
 // Valid reports whether k is a declared event kind.
-func (k EventKind) Valid() bool { return k >= EventClick && k <= EventThemeChanged }
+func (k EventKind) Valid() bool { return k >= EventClick && k <= EventCompletion }
 
 // String renders the IDL name of k.
 func (k EventKind) String() string {
@@ -82,6 +97,26 @@ func (k EventKind) String() string {
 		return "locale_changed"
 	case EventThemeChanged:
 		return "theme_changed"
+	case EventClose:
+		return "close"
+	case EventCommit:
+		return "commit"
+	case EventCancel:
+		return "cancel"
+	case EventReorder:
+		return "reorder"
+	case EventCopy:
+		return "copy"
+	case EventPaste:
+		return "paste"
+	case EventCut:
+		return "cut"
+	case EventFind:
+		return "find"
+	case EventFold:
+		return "fold"
+	case EventCompletion:
+		return "completion"
 	}
 	return "unknown"
 }

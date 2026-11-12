@@ -157,13 +157,13 @@ func TestLanguageProviderSampleDrivesTheEditor(t *testing.T) {
 	manager := startSample(t)
 	state := editorui.NewState(editorService{}, editorui.WithLanguage(manager.Language()))
 
-	content := "select 1 -- TODO: fix the query\n"
-	path := filepath.Join(t.TempDir(), "demo.sql")
+	content := "return 1  # TODO: fix the query\n"
+	path := filepath.Join(t.TempDir(), "demo.py")
 	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := state.OpenFile(context.Background(), appfileopen.File{
-		Session: "s1", Name: "demo.sql", Path: path,
+		Session: "s1", Name: "demo.py", Path: path,
 		Save: func(context.Context, []byte, bool) error { return nil },
 	}); err != nil {
 		t.Fatalf("OpenFile: %v", err)
@@ -171,7 +171,7 @@ func TestLanguageProviderSampleDrivesTheEditor(t *testing.T) {
 	state.Flush()
 	state.SyncLanguage()
 
-	if state.LanguageID() != "sql" || state.LanguageDocumentID() != "editor:s1" {
+	if state.LanguageID() != "python" || state.LanguageDocumentID() != "editor:s1" {
 		t.Fatalf("language binding = %q %q", state.LanguageID(), state.LanguageDocumentID())
 	}
 
@@ -212,7 +212,7 @@ func TestLanguageProviderSampleDrivesTheEditor(t *testing.T) {
 		t.Fatalf("stored completion results = %+v, %v", results, ok)
 	}
 
-	// Base highlighting is host-owned and cannot be replaced: the SQL
+	// Base highlighting is host-owned and cannot be replaced: the Python
 	// keywords and comment come from the host layer while the sample's empty
 	// highlight result stacks on top.
 	highlight, ok := state.RequestLanguage(context.Background(),

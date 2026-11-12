@@ -1,6 +1,8 @@
 package plugin
 
 import (
+	"context"
+	"encoding/binary"
 	"errors"
 	"fmt"
 
@@ -13,7 +15,7 @@ import (
 // the payload is the binary retained-tree encoding generated from the IDL:
 // permission denials and validation failures travel in the binary status
 // envelope, never in the JSON transport envelope.
-func (d serviceDispatcher) uiCall(call ServiceCall) (response []byte) {
+func (d serviceDispatcher) uiCall(ctx context.Context, call ServiceCall) (response []byte) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			response = domainnativeui.EncodeStatus(domainnativeui.StatusResponse{
@@ -201,8 +203,218 @@ func (d serviceDispatcher) uiCall(call ServiceCall) (response []byte) {
 			return uiStatus(domainnativeui.StatusStaleHandle, "unknown view instance")
 		}
 		return uiStatus(domainnativeui.StatusOK, "")
+	case domainpluginabi.UiMethodTextSet, domainpluginabi.UiMethodTextAppend:
+		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
+			return denied
+		}
+		request, err := domainnativeui.DecodeEditorTextRequest(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		if call.Method == domainpluginabi.UiMethodTextAppend {
+			_, err = ui.AppendEditorText(request.Node, request.Text)
+		} else {
+			_, err = ui.SetEditorText(request.Node, request.Offset, request.Remove, request.Text)
+		}
+		if err != nil {
+			return uiStatus(UIStatusOf(err), err.Error())
+		}
+		return uiStatus(domainnativeui.StatusOK, "")
+	case domainpluginabi.UiMethodTextRead:
+		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
+			return denied
+		}
+		request, err := domainnativeui.DecodeEditorReadRequest(call.Request)
+		if err != nil {
+			return domainnativeui.EncodeEditorTextResponse(domainnativeui.EditorTextResponse{
+				Status: domainnativeui.StatusInvalid, Message: err.Error(),
+			})
+		}
+		text, total, err := ui.ReadEditorText(request.Node, request.Offset, request.Length)
+		if err != nil {
+			return domainnativeui.EncodeEditorTextResponse(domainnativeui.EditorTextResponse{
+				Status: UIStatusOf(err), Offset: request.Offset, Total: total, Message: err.Error(),
+			})
+		}
+		return domainnativeui.EncodeEditorTextResponse(domainnativeui.EditorTextResponse{
+			Status: domainnativeui.StatusOK, Offset: request.Offset, Total: total, Text: text,
+		})
+	case domainpluginabi.UiMethodTextClear:
+		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
+			return denied
+		}
+		request, err := decodeUIEditorNode(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		if err := ui.ClearEditorText(request); err != nil {
+			return uiStatus(UIStatusOf(err), err.Error())
+		}
+		return uiStatus(domainnativeui.StatusOK, "")
+	case domainpluginabi.UiMethodTextSpans:
+		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
+			return denied
+		}
+		request, err := domainnativeui.DecodeEditorSpansRequest(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		if err := ui.SetEditorSpans(request.Node, request.Spans); err != nil {
+			return uiStatus(UIStatusOf(err), err.Error())
+		}
+		return uiStatus(domainnativeui.StatusOK, "")
+	case domainpluginabi.UiMethodTextDiagnostics:
+		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
+			return denied
+		}
+		request, err := domainnativeui.DecodeEditorDiagnosticsRequest(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		if err := ui.SetEditorDiagnostics(request.Node, request.Diagnostics); err != nil {
+			return uiStatus(UIStatusOf(err), err.Error())
+		}
+		return uiStatus(domainnativeui.StatusOK, "")
+	case domainpluginabi.UiMethodTextFolds:
+		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
+			return denied
+		}
+		request, err := domainnativeui.DecodeEditorFoldsRequest(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		if err := ui.SetEditorFolds(request.Node, request.Folds); err != nil {
+			return uiStatus(UIStatusOf(err), err.Error())
+		}
+		return uiStatus(domainnativeui.StatusOK, "")
+	case domainpluginabi.UiMethodTextCompletions:
+		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
+			return denied
+		}
+		request, err := domainnativeui.DecodeEditorCompletionsRequest(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		if err := ui.SetEditorCompletions(request.Node, request.Completions); err != nil {
+			return uiStatus(UIStatusOf(err), err.Error())
+		}
+		return uiStatus(domainnativeui.StatusOK, "")
+	case domainpluginabi.UiMethodTextDirty:
+		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
+			return denied
+		}
+		request, err := decodeUIEditorNode(call.Request)
+		if err != nil {
+			return domainnativeui.EncodeEditorDirtyResponse(domainnativeui.EditorDirtyResponse{
+				Status: domainnativeui.StatusInvalid, Message: err.Error(),
+			})
+		}
+		ranges, total, err := ui.EditorDirty(request)
+		if err != nil {
+			return domainnativeui.EncodeEditorDirtyResponse(domainnativeui.EditorDirtyResponse{
+				Status: UIStatusOf(err), Total: total, Message: err.Error(),
+			})
+		}
+		if err := ui.ClearEditorDirty(request); err != nil {
+			return domainnativeui.EncodeEditorDirtyResponse(domainnativeui.EditorDirtyResponse{
+				Status: UIStatusOf(err), Total: total, Ranges: ranges, Message: err.Error(),
+			})
+		}
+		return domainnativeui.EncodeEditorDirtyResponse(domainnativeui.EditorDirtyResponse{
+			Status: domainnativeui.StatusOK, Total: total, Ranges: ranges,
+		})
+	case domainpluginabi.UiMethodPickFile, domainpluginabi.UiMethodPickRemoteFile:
+		return d.uiPickFile(ctx, call.Method, call.Request)
 	}
 	return uiStatus(domainnativeui.StatusInvalid, "unhandled native ui method")
+}
+
+// decodeUIEditorNode reads the one-node request shape shared by text_clear and
+// text_dirty.
+func decodeUIEditorNode(data []byte) (domainnativeui.NodeRef, error) {
+	if len(data) != 8 {
+		return 0, errors.New("native ui: editor node request must be one u64")
+	}
+	return domainnativeui.NodeRef(binary.LittleEndian.Uint64(data)), nil
+}
+
+// uiPickFile shows the host picker and returns the canonical picked path and
+// the access mode the host granted. The method is available only with the
+// matching files permission; the picker adds a grant for exactly the picked
+// resource rather than widening an existing one.
+func (d serviceDispatcher) uiPickFile(ctx context.Context, method uint32, data []byte) []byte {
+	if d.session == nil {
+		return uiStatus(domainnativeui.StatusUnavailable, ErrServiceUnavailable.Error())
+	}
+	request, err := domainnativeui.DecodeFilePickRequest(data)
+	if err != nil {
+		return domainnativeui.EncodeFilePickResponse(domainnativeui.FilePickResponse{
+			Status: domainnativeui.StatusInvalid, Message: err.Error(),
+		})
+	}
+	remote := method == domainpluginabi.UiMethodPickRemoteFile
+	if request.Remote != remote {
+		return domainnativeui.EncodeFilePickResponse(domainnativeui.FilePickResponse{
+			Status: domainnativeui.StatusInvalid, Access: request.Access,
+			Message: "the file picker method and remote flag disagree",
+		})
+	}
+	permission, ok := filePickPermission(remote, request.Access)
+	if !ok {
+		return domainnativeui.EncodeFilePickResponse(domainnativeui.FilePickResponse{
+			Status: domainnativeui.StatusInvalid, Access: request.Access,
+			Message: fmt.Sprintf("unsupported file access %q", request.Access),
+		})
+	}
+	var grant domainplugin.PermissionGrant
+	if remote {
+		grant, err = d.session.FilesRemotePick(ctx, permission, request.Host)
+	} else {
+		grant, err = d.session.FilesPick(ctx, permission)
+	}
+	if err != nil {
+		return domainnativeui.EncodeFilePickResponse(domainnativeui.FilePickResponse{
+			Status: filePickStatus(err), Access: request.Access, Message: err.Error(),
+		})
+	}
+	scope := grant.Scope
+	access := scope.Access
+	if access == "" {
+		access = request.Access
+	}
+	return domainnativeui.EncodeFilePickResponse(domainnativeui.FilePickResponse{
+		Status: domainnativeui.StatusOK,
+		Path:   scope.Path,
+		Host:   scope.Host,
+		Access: access,
+	})
+}
+
+func filePickPermission(remote bool, access string) (domainplugin.Permission, bool) {
+	switch {
+	case !remote && access == domainplugin.FileAccessRead:
+		return domainplugin.PermissionFilesRead, true
+	case !remote && access == domainplugin.FileAccessWrite:
+		return domainplugin.PermissionFilesWrite, true
+	case remote && access == domainplugin.FileAccessRead:
+		return domainplugin.PermissionFilesRemoteRead, true
+	case remote && access == domainplugin.FileAccessWrite:
+		return domainplugin.PermissionFilesRemoteWrite, true
+	}
+	return "", false
+}
+
+func filePickStatus(err error) domainnativeui.Status {
+	switch {
+	case err == nil:
+		return domainnativeui.StatusOK
+	case errors.Is(err, ErrPermissionNotGranted),
+		errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
+		return domainnativeui.StatusDenied
+	case errors.Is(err, ErrServiceUnavailable):
+		return domainnativeui.StatusUnavailable
+	}
+	return domainnativeui.StatusInvalid
 }
 
 // viewHostStatus maps a shell View port error to the binary status.
@@ -270,6 +482,28 @@ func uiMethodName(method uint32) (string, bool) {
 		return "webview_respond", true
 	case domainpluginabi.UiMethodAttach:
 		return "attach", true
+	case domainpluginabi.UiMethodTextSet:
+		return "text_set", true
+	case domainpluginabi.UiMethodTextAppend:
+		return "text_append", true
+	case domainpluginabi.UiMethodTextRead:
+		return "text_read", true
+	case domainpluginabi.UiMethodTextClear:
+		return "text_clear", true
+	case domainpluginabi.UiMethodTextSpans:
+		return "text_spans", true
+	case domainpluginabi.UiMethodTextDiagnostics:
+		return "text_diagnostics", true
+	case domainpluginabi.UiMethodTextFolds:
+		return "text_folds", true
+	case domainpluginabi.UiMethodTextCompletions:
+		return "text_completions", true
+	case domainpluginabi.UiMethodTextDirty:
+		return "text_dirty", true
+	case domainpluginabi.UiMethodPickFile:
+		return "pick_file", true
+	case domainpluginabi.UiMethodPickRemoteFile:
+		return "pick_remote_file", true
 	}
 	return "", false
 }
@@ -282,7 +516,13 @@ func uiNativeMethod(method uint32) bool {
 		domainpluginabi.UiMethodFocus, domainpluginabi.UiMethodRestore,
 		domainpluginabi.UiMethodApply, domainpluginabi.UiMethodListen,
 		domainpluginabi.UiMethodUnlisten, domainpluginabi.UiMethodPoll,
-		domainpluginabi.UiMethodAttach:
+		domainpluginabi.UiMethodAttach,
+		domainpluginabi.UiMethodTextSet, domainpluginabi.UiMethodTextAppend,
+		domainpluginabi.UiMethodTextRead, domainpluginabi.UiMethodTextClear,
+		domainpluginabi.UiMethodTextSpans, domainpluginabi.UiMethodTextDiagnostics,
+		domainpluginabi.UiMethodTextFolds, domainpluginabi.UiMethodTextCompletions,
+		domainpluginabi.UiMethodTextDirty,
+		domainpluginabi.UiMethodPickFile, domainpluginabi.UiMethodPickRemoteFile:
 		return true
 	}
 	return false

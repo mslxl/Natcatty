@@ -233,7 +233,7 @@ func (r *Runtime) Instantiate(ctx context.Context, spec appplugin.ModuleSpec,
 	// read this import immediately after a zero status.
 	serviceLength := &atomic.Uint32{}
 	if _, err := instantiateHost(ctx, rt, sink, env, bridge, serviceBridge, providerBridge,
-		dataBridge, serviceLength, &callBudgetRef); err != nil {
+		dataBridge, serviceLength, &callBudgetRef, limits); err != nil {
 		return nil, fmt.Errorf("plugin %s: instantiate host imports: %w", spec.Name, err)
 	}
 	module, err := rt.InstantiateModule(ctx, compiled, wazero.NewModuleConfig().
@@ -320,7 +320,8 @@ func (r *Runtime) Close(ctx context.Context) error {
 func instantiateHost(ctx context.Context, rt wazero.Runtime, sink appplugin.HostSink,
 	env HostEnv, bridge *languageBridge, serviceBridge *serviceResponseBridge,
 	providerBridge *providerResponseBridge, dataBridge *dataResponseBridge,
-	serviceLength *atomic.Uint32, callBudget *atomic.Pointer[callBudget]) (api.Module, error) {
+	serviceLength *atomic.Uint32, callBudget *atomic.Pointer[callBudget],
+	limits appplugin.Limits) (api.Module, error) {
 	builder := rt.NewHostModuleBuilder(HostModuleName)
 	builder.NewFunctionBuilder().
 		WithFunc(func() int32 { return int32(domainpluginabi.Version) }).
@@ -531,6 +532,84 @@ func instantiateHost(ctx context.Context, rt wazero.Runtime, sink appplugin.Host
 			return int32(sink.Provider.OutputCredit(stream))
 		}).
 		Export(domainpluginabi.HostFunctionProviderOutputCredit)
+	// Long-running operation imports. A guest begins at most one operation
+	// during an in-flight dispatch; the host grants a bounded deadline and
+	// the budget watchdog follows heartbeats instead of the ordinary call
+	// deadline. Ordinary calls never enter this mode.
+	builder.NewFunctionBuilder().
+		WithFunc(func(_ context.Context, desiredMs uint32) uint32 {
+			budget := loadCallBudget(callBudget)
+			if budget == nil {
+				return 0
+			}
+			desired := time.Duration(desiredMs) * time.Millisecond
+			if desired <= 0 || desired > limits.LongOperationTimeout {
+				desired = limits.LongOperationTimeout
+			}
+			granted, ok := budget.beginLong(desired, limits.LongOperationGrace,
+				sink.LongOperationProgress, sink.LongOperationDone)
+			if !ok {
+				return 0
+			}
+			millis := uint32(granted / time.Millisecond)
+			if millis == 0 {
+				millis = 1
+			}
+			return millis
+		}).
+		Export(domainpluginabi.HostFunctionLongOperationBegin)
+	builder.NewFunctionBuilder().
+		WithFunc(func(callCtx context.Context, mod api.Module, progress, ptr, length uint32) int32 {
+			budget := loadCallBudget(callBudget)
+			if budget == nil || length > maxLongOperationDetailBytes {
+				return LongHeartbeatInvalid
+			}
+			var message []byte
+			if length > 0 {
+				data, ok := readGuest(mod, domainpluginabi.GuestRange{Ptr: ptr, Len: length},
+					maxLongOperationDetailBytes)
+				if !ok {
+					return LongHeartbeatInvalid
+				}
+				message = data
+			}
+			if callCtx != nil && callCtx.Err() != nil {
+				budget.requestLongCancel()
+			}
+			return budget.longHeartbeat(progress, string(message))
+		}).
+		Export(domainpluginabi.HostFunctionLongOperationHeartbeat)
+	builder.NewFunctionBuilder().
+		WithFunc(func(_ context.Context, mod api.Module, outcome, ptr, length uint32) int32 {
+			budget := loadCallBudget(callBudget)
+			if budget == nil || length > maxLongOperationDetailBytes {
+				return LongHeartbeatInvalid
+			}
+			var detail []byte
+			if length > 0 {
+				data, ok := readGuest(mod, domainpluginabi.GuestRange{Ptr: ptr, Len: length},
+					maxLongOperationDetailBytes)
+				if !ok {
+					return LongHeartbeatInvalid
+				}
+				detail = data
+			}
+			return budget.longEnd(int32(outcome), string(detail))
+		}).
+		Export(domainpluginabi.HostFunctionLongOperationEnd)
+	builder.NewFunctionBuilder().
+		WithFunc(func(callCtx context.Context) int32 {
+			if callCtx != nil && callCtx.Err() != nil {
+				return LongHeartbeatCancelled
+			}
+			budget := loadCallBudget(callBudget)
+			if budget == nil {
+				return LongHeartbeatInvalid
+			}
+			return budget.longCancelledStatus()
+		}).
+		Export(domainpluginabi.HostFunctionLongOperationCancelled)
+
 	host, err := builder.Instantiate(ctx)
 	if err != nil {
 		return nil, err
@@ -714,6 +793,9 @@ func (b *responseBridge) take(requestID uint64) ([]byte, bool) {
 	return b.payload, true
 }
 
+// maxLongOperationDetailBytes bounds one progress message or end detail.
+const maxLongOperationDetailBytes = 4 << 10
+
 // instance is one module with its own wazero runtime.
 type instance struct {
 	name           string
@@ -826,8 +908,10 @@ func (i *instance) DispatchTimed(ctx context.Context, command string, timeout ti
 	if err != nil {
 		return err
 	}
-	return i.callStatus(callCtx, "dispatch", timeout, i.dispatch,
+	err = i.callStatus(callCtx, "dispatch", timeout, i.dispatch,
 		uint64(ptr), uint64(len(command)))
+	budget.finish(err)
+	return err
 }
 
 // dispatchDeadline applies the call deadline rules: zero means the ordinary

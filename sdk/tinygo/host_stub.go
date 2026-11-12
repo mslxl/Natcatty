@@ -107,6 +107,26 @@ func HostDataProviderCancelled(requestID uint64) int32 {
 	return 0
 }
 
+// HostLongOperationBegin is the native stub of the generated wrapper.
+func HostLongOperationBegin(desiredMs uint32) uint32 {
+	return 0
+}
+
+// HostLongOperationHeartbeat is the native stub of the generated wrapper.
+func HostLongOperationHeartbeat(progress uint32, messagePtr uint32, messageLen uint32) int32 {
+	return 0
+}
+
+// HostLongOperationEnd is the native stub of the generated wrapper.
+func HostLongOperationEnd(outcome int32, detailPtr uint32, detailLen uint32) int32 {
+	return 0
+}
+
+// HostLongOperationCancelled is the native stub of the generated wrapper.
+func HostLongOperationCancelled() int32 {
+	return 0
+}
+
 // StorageCall is the native stub of the generated storage call.
 func StorageCall(methodID uint32, request, response []byte) int32 {
 	return 0

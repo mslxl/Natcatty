@@ -100,10 +100,22 @@ const (
 	// Its src names a packaged HTML entry under ui/; the node itself has no
 	// children and the host owns its size, focus, visibility, and IME.
 	NodeWebview NodeKind = 34
+	// Native UI additions in ABI 1.19.0. A code_editor owns a chunked text
+	// buffer beside the tree. A tabs child may be a tab_item, which the parent
+	// renders with a label, dirty marker, close affordance, and reordering. A
+	// split lays at most two children out along one orientation and shares
+	// space by ratio. A popup is an anchored or modal overlay whose popup_item
+	// children render inside it.
+	NodeCodeEditor NodeKind = 35
+	NodeTabItem    NodeKind = 36
+	NodeSplit      NodeKind = 37
+	NodeStatus     NodeKind = 38
+	NodePopup      NodeKind = 39
+	NodePopupItem  NodeKind = 40
 )
 
 // Valid reports whether k is a core widget kind.
-func (k NodeKind) Valid() bool { return k >= NodeContainer && k <= NodeWebview }
+func (k NodeKind) Valid() bool { return k >= NodeContainer && k <= NodePopupItem }
 
 // String renders the IDL name of k.
 func (k NodeKind) String() string {
@@ -178,6 +190,18 @@ func (k NodeKind) String() string {
 		return "virtual_item"
 	case NodeWebview:
 		return "webview"
+	case NodeCodeEditor:
+		return "code_editor"
+	case NodeTabItem:
+		return "tab_item"
+	case NodeSplit:
+		return "split"
+	case NodeStatus:
+		return "status"
+	case NodePopup:
+		return "popup"
+	case NodePopupItem:
+		return "popup_item"
 	}
 	return "unknown"
 }
@@ -258,7 +282,61 @@ const (
 	PropItemIndex      PropID = 65
 	PropTransitionMs   PropID = 66
 	PropTransitionEase PropID = 67
+	// Native UI props added in ABI 1.19.0. The language is an opaque id; the
+	// host never interprets it. Offsets are byte offsets into the full editor
+	// buffer, not into a node's text.
+	PropLanguage      PropID = 68
+	PropLineNumbers   PropID = 69
+	PropTabSize       PropID = 70
+	PropCaret         PropID = 71
+	PropSelectionFrom PropID = 72
+	PropSelectionTo   PropID = 73
+	PropScrollLine    PropID = 74
+	PropDirty         PropID = 75
+	PropClosable      PropID = 76
+	PropAnchor        PropID = 77
+	PropModal         PropID = 78
+	PropOrientation   PropID = 79
+	PropRatio         PropID = 80
+	PropFreezeColumns PropID = 81
+	PropFilter        PropID = 82
+	PropPageSize      PropID = 83
+	PropPageIndex     PropID = 84
+	PropEditable      PropID = 85
+	PropSelectionMode PropID = 86
+	PropInvalid       PropID = 87
+	PropFindQuery     PropID = 88
+	PropReplaceText   PropID = 89
+	PropFrozen        PropID = 90
 )
+
+// Orientation is the split direction of a split container.
+type Orientation int32
+
+const (
+	OrientationHorizontal Orientation = 0
+	OrientationVertical   Orientation = 1
+)
+
+// Valid reports whether o is a declared orientation.
+func (o Orientation) Valid() bool {
+	return o == OrientationHorizontal || o == OrientationVertical
+}
+
+// SelectionMode is the closed selection behaviour of a data grid.
+type SelectionMode int32
+
+const (
+	SelectionNone     SelectionMode = 0
+	SelectionSingle   SelectionMode = 1
+	SelectionMultiple SelectionMode = 2
+	SelectionRange    SelectionMode = 3
+)
+
+// Valid reports whether m is a declared selection mode.
+func (m SelectionMode) Valid() bool {
+	return m >= SelectionNone && m <= SelectionRange
+}
 
 // Ease is the closed easing vocabulary of a host-driven property transition.
 // Values are part of the wire contract and must match the generated IDL
@@ -281,6 +359,10 @@ const MaxTransitionMs = 60000
 
 // MaxAssetIDBytes bounds one packaged asset id.
 const MaxAssetIDBytes = 256
+
+// MaxLanguageIDBytes bounds one opaque plugin-supplied language id. The host
+// never interprets the id, so any short identifier is valid.
+const MaxLanguageIDBytes = 64
 
 // CanvasShape is the closed set of canvas drawing primitives. Values are part
 // of the wire contract and must match the generated IDL bindings.
@@ -378,64 +460,66 @@ func plus(base []NodeKind, extra ...NodeKind) []NodeKind {
 // property transition may move. Kinds that only render inside a parent are
 // excluded: their parent owns their place and size.
 var animatableKinds = plus(coreWidgets, NodeDataGrid, NodePlanGraph,
-	NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview)
+	NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview, NodeCodeEditor,
+	NodeSplit, NodeStatus, NodePopup)
 
 // fontKinds are the widgets whose text accepts a packaged font family.
 var fontKinds = plus([]NodeKind{NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio,
 	NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeList, NodeTable, NodeTree,
 	NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast},
 	NodeDataGrid, NodeDataColumn, NodeGraph, NodeGraphNode, NodePlanGraph,
-	NodePlanNode, NodeCanvasShape, NodeRichText, NodeTextSpan, NodeVirtualItem)
+	NodePlanNode, NodeCanvasShape, NodeRichText, NodeTextSpan, NodeVirtualItem,
+	NodeCodeEditor, NodeTabItem, NodeStatus, NodePopup, NodePopupItem)
 
 // propSpecs is the closed property table. Unknown property ids and
 // properties outside a kind's list are rejected.
 var propSpecs = map[PropID]propSpec{
-	PropLayout: {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeTooltip, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph)},
-	PropGap:    {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeVirtualList}, NodeDataGrid, NodePlanGraph)},
+	PropLayout: {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeTooltip, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeSplit, NodeStatus, NodePopup)},
+	PropGap:    {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeVirtualList}, NodeDataGrid, NodePlanGraph, NodeSplit, NodeStatus, NodePopup)},
 
-	PropPaddingStart:  {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeTooltip, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview)},
-	PropPaddingEnd:    {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeTooltip, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview)},
-	PropPaddingTop:    {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeTooltip, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview)},
-	PropPaddingBottom: {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeTooltip, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview)},
+	PropPaddingStart:  {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeTooltip, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview, NodeCodeEditor, NodeSplit, NodeStatus, NodePopup)},
+	PropPaddingEnd:    {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeTooltip, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview, NodeCodeEditor, NodeSplit, NodeStatus, NodePopup)},
+	PropPaddingTop:    {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeTooltip, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview, NodeCodeEditor, NodeSplit, NodeStatus, NodePopup)},
+	PropPaddingBottom: {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeToast, NodeTooltip, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview, NodeCodeEditor, NodeSplit, NodeStatus, NodePopup)},
 
-	PropMarginStart:  {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview)},
-	PropMarginEnd:    {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview)},
-	PropMarginTop:    {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview)},
-	PropMarginBottom: {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview)},
+	PropMarginStart:  {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
+	PropMarginEnd:    {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
+	PropMarginTop:    {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
+	PropMarginBottom: {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
 
-	PropWidth:  {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeDataColumn, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeCanvasShape, NodeRichText, NodeVirtualList, NodeWebview)},
-	PropHeight: {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeDataColumn, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeCanvasShape, NodeRichText, NodeVirtualList, NodeWebview)},
-	PropGrow:   {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview)},
+	PropWidth:  {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeDataColumn, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeCanvasShape, NodeRichText, NodeVirtualList, NodeWebview, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
+	PropHeight: {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeDataColumn, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeCanvasShape, NodeRichText, NodeVirtualList, NodeWebview, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
+	PropGrow:   {kind: PropFloat, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeRichText, NodeVirtualList, NodeWebview, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
 
-	PropHidden:   {kind: PropBool, kinds: plus(coreWidgets, NodeDataGrid, NodeDataColumn, NodeDataRow, NodeGraph, NodeGraphNode, NodeGraphEdge, NodePlanGraph, NodePlanNode, NodeCanvas, NodeCanvasShape, NodeRichText, NodeTextSpan, NodeVirtualList, NodeVirtualItem, NodeWebview)},
-	PropDisabled: {kind: PropBool, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeVirtualList, NodeWebview)},
+	PropHidden:   {kind: PropBool, kinds: plus(coreWidgets, NodeDataGrid, NodeDataColumn, NodeDataRow, NodeGraph, NodeGraphNode, NodeGraphEdge, NodePlanGraph, NodePlanNode, NodeCanvas, NodeCanvasShape, NodeRichText, NodeTextSpan, NodeVirtualList, NodeVirtualItem, NodeWebview, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
+	PropDisabled: {kind: PropBool, kinds: plus(coreWidgets, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeVirtualList, NodeWebview, NodeCodeEditor, NodeTabItem, NodeSplit, NodePopup, NodePopupItem)},
 
-	PropFocusable: {kind: PropBool, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview)},
-	PropTabIndex:  {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview)},
+	PropFocusable: {kind: PropBool, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview, NodeCodeEditor, NodePopup, NodePopupItem)},
+	PropTabIndex:  {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCanvas, NodeWebview, NodeCodeEditor, NodePopup, NodePopupItem)},
 
-	PropLabel:      {kind: PropString, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeDataColumn, NodeGraph, NodeGraphNode, NodeGraphEdge, NodePlanGraph, NodePlanNode, NodeCanvas)},
-	PropRole:       {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas)},
-	PropLabelledBy: {kind: PropRef, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas)},
+	PropLabel:      {kind: PropString, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeDataColumn, NodeGraph, NodeGraphNode, NodeGraphEdge, NodePlanGraph, NodePlanNode, NodeCanvas, NodeCodeEditor, NodeTabItem, NodeStatus, NodePopup, NodePopupItem)},
+	PropRole:       {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeCodeEditor, NodeTabItem, NodeStatus, NodePopup, NodePopupItem)},
+	PropLabelledBy: {kind: PropRef, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeCodeEditor, NodeStatus, NodePopup)},
 
-	PropKeyCapture:  {kind: PropBool, kinds: plus([]NodeKind{NodeContainer, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph)},
-	PropValue:       {kind: PropString, kinds: []NodeKind{NodeInput, NodeSelect, NodeSlider, NodeProgress}},
-	PropPlaceholder: {kind: PropString, kinds: []NodeKind{NodeInput}},
-	PropReadOnly:    {kind: PropBool, kinds: []NodeKind{NodeInput}},
+	PropKeyCapture:  {kind: PropBool, kinds: plus([]NodeKind{NodeContainer, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeList, NodeTable, NodeTree, NodeTabs, NodeDialog, NodeMenu, NodeVirtualList}, NodeDataGrid, NodeGraph, NodePlanGraph, NodeCodeEditor)},
+	PropValue:       {kind: PropString, kinds: []NodeKind{NodeInput, NodeSelect, NodeSlider, NodeProgress, NodeStatus}},
+	PropPlaceholder: {kind: PropString, kinds: []NodeKind{NodeInput, NodeCodeEditor}},
+	PropReadOnly:    {kind: PropBool, kinds: []NodeKind{NodeInput, NodeCodeEditor}},
 	PropMultiline:   {kind: PropBool, kinds: []NodeKind{NodeInput}},
 	PropChecked:     {kind: PropBool, kinds: []NodeKind{NodeCheckbox, NodeRadio, NodeTabs}},
-	PropSelected:    {kind: PropInt, kinds: plus([]NodeKind{NodeSelect, NodeTabs, NodeList, NodeTable, NodeTree, NodeDataGrid, NodeVirtualList}, NodeGraphNode)},
-	PropMin:         {kind: PropFloat, kinds: []NodeKind{NodeSlider, NodeProgress}},
-	PropMax:         {kind: PropFloat, kinds: []NodeKind{NodeSlider, NodeProgress}},
+	PropSelected:    {kind: PropInt, kinds: plus([]NodeKind{NodeSelect, NodeTabs, NodeList, NodeTable, NodeTree, NodeDataGrid, NodeVirtualList}, NodeGraphNode, NodeTabItem, NodePopupItem)},
+	PropMin:         {kind: PropFloat, kinds: []NodeKind{NodeSlider, NodeProgress, NodeStatus}},
+	PropMax:         {kind: PropFloat, kinds: []NodeKind{NodeSlider, NodeProgress, NodeStatus}},
 
-	PropTooltip: {kind: PropString, kinds: plus([]NodeKind{NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeMenu, NodeRichText, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeGraph, NodeGraphNode, NodeGraphEdge, NodePlanGraph, NodePlanNode, NodeCanvas)},
+	PropTooltip: {kind: PropString, kinds: plus([]NodeKind{NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeMenu, NodeRichText, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeGraph, NodeGraphNode, NodeGraphEdge, NodePlanGraph, NodePlanNode, NodeCanvas, NodeCodeEditor, NodeTabItem, NodeStatus, NodePopup, NodePopupItem)},
 
-	PropBackgroundToken: {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeBadge, NodeDivider, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeDataColumn, NodeDataRow, NodeGraph, NodeGraphNode, NodePlanGraph, NodePlanNode, NodeCanvas)},
-	PropTextToken:       {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeTextSpan, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeDataColumn, NodeDataRow, NodeGraph, NodeGraphNode, NodeGraphEdge, NodePlanGraph, NodePlanNode, NodeCanvas, NodeCanvasShape)},
-	PropBorderToken:     {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeDataColumn, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas)},
-	PropRadius:          {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas)},
+	PropBackgroundToken: {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeBadge, NodeDivider, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeDataColumn, NodeDataRow, NodeGraph, NodeGraphNode, NodePlanGraph, NodePlanNode, NodeCanvas, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
+	PropTextToken:       {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeTextSpan, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeDataColumn, NodeDataRow, NodeGraph, NodeGraphNode, NodeGraphEdge, NodePlanGraph, NodePlanNode, NodeCanvas, NodeCanvasShape, NodeCodeEditor, NodeTabItem, NodeStatus, NodePopup, NodePopupItem)},
+	PropBorderToken:     {kind: PropInt, kinds: plus([]NodeKind{NodeContainer, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeDataColumn, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
+	PropRadius:          {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeBadge, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeVirtualList}, NodeDataGrid, NodeGraph, NodeGraphNode, NodePlanGraph, NodeCanvas, NodeCodeEditor, NodeTabItem, NodeStatus, NodePopup, NodePopupItem)},
 	PropFontSize:        {kind: PropFloat, kinds: fontKinds},
 	PropFontWeight:      {kind: PropInt, kinds: fontKinds},
-	PropOpacity:         {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeDivider, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeTextSpan, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeDataColumn, NodeDataRow, NodeGraph, NodeGraphNode, NodePlanGraph, NodePlanNode, NodeCanvas, NodeCanvasShape)},
+	PropOpacity:         {kind: PropFloat, kinds: plus([]NodeKind{NodeContainer, NodeText, NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider, NodeProgress, NodeBadge, NodeDivider, NodeImage, NodeList, NodeTable, NodeTree, NodeTabs, NodeTooltip, NodeDialog, NodeMenu, NodeToast, NodeRichText, NodeTextSpan, NodeVirtualList, NodeVirtualItem}, NodeDataGrid, NodeDataColumn, NodeDataRow, NodeGraph, NodeGraphNode, NodePlanGraph, NodePlanNode, NodeCanvas, NodeCanvasShape, NodeCodeEditor, NodeTabItem, NodeSplit, NodeStatus, NodePopup, NodePopupItem)},
 
 	PropSrc:      {kind: PropString, kinds: []NodeKind{NodeImage, NodeCanvasShape, NodeWebview}},
 	PropAlt:      {kind: PropString, kinds: []NodeKind{NodeImage, NodeCanvasShape}},
@@ -471,6 +555,33 @@ var propSpecs = map[PropID]propSpec{
 	PropItemIndex:      {kind: PropInt, kinds: []NodeKind{NodeVirtualItem}},
 	PropTransitionMs:   {kind: PropInt, kinds: animatableKinds},
 	PropTransitionEase: {kind: PropInt, kinds: animatableKinds},
+
+	// Native UI props added in ABI 1.19.0. Geometry, tokens, and generic
+	// properties extend to the new kinds; the editor, tab, popup, split, and
+	// grid-specific props stay on the kinds that own their semantics.
+	PropLanguage:      {kind: PropString, kinds: []NodeKind{NodeCodeEditor}},
+	PropLineNumbers:   {kind: PropBool, kinds: []NodeKind{NodeCodeEditor}},
+	PropTabSize:       {kind: PropInt, kinds: []NodeKind{NodeCodeEditor}},
+	PropCaret:         {kind: PropInt, kinds: []NodeKind{NodeCodeEditor}},
+	PropSelectionFrom: {kind: PropInt, kinds: []NodeKind{NodeCodeEditor}},
+	PropSelectionTo:   {kind: PropInt, kinds: []NodeKind{NodeCodeEditor}},
+	PropScrollLine:    {kind: PropInt, kinds: []NodeKind{NodeCodeEditor}},
+	PropDirty:         {kind: PropBool, kinds: []NodeKind{NodeCodeEditor, NodeTabItem}},
+	PropClosable:      {kind: PropBool, kinds: []NodeKind{NodeTabItem}},
+	PropAnchor:        {kind: PropRef, kinds: []NodeKind{NodePopup}},
+	PropModal:         {kind: PropBool, kinds: []NodeKind{NodePopup}},
+	PropOrientation:   {kind: PropInt, kinds: []NodeKind{NodeSplit}},
+	PropRatio:         {kind: PropFloat, kinds: []NodeKind{NodeSplit}},
+	PropFreezeColumns: {kind: PropInt, kinds: []NodeKind{NodeDataGrid}},
+	PropFilter:        {kind: PropString, kinds: []NodeKind{NodeDataGrid}},
+	PropPageSize:      {kind: PropInt, kinds: []NodeKind{NodeDataGrid}},
+	PropPageIndex:     {kind: PropInt, kinds: []NodeKind{NodeDataGrid}},
+	PropEditable:      {kind: PropBool, kinds: []NodeKind{NodeDataGrid, NodeDataColumn, NodeDataRow}},
+	PropSelectionMode: {kind: PropInt, kinds: []NodeKind{NodeDataGrid}},
+	PropInvalid:       {kind: PropBool, kinds: []NodeKind{NodeText, NodeDataColumn, NodeDataRow}},
+	PropFindQuery:     {kind: PropString, kinds: []NodeKind{NodeCodeEditor}},
+	PropReplaceText:   {kind: PropString, kinds: []NodeKind{NodeCodeEditor}},
+	PropFrozen:        {kind: PropBool, kinds: []NodeKind{NodeDataColumn}},
 }
 
 // Role is the accessibility role a node declares. Values are part of the
@@ -525,10 +636,22 @@ const (
 	TokenFocus          Token = 13
 	TokenInverse        Token = 14
 	TokenInverseText    Token = 15
+	// Semantic syntax tokens added in ABI 1.19.0. They follow the active
+	// host theme; the plugin supplies only the span classification, never a
+	// color.
+	TokenSyntaxKeyword  Token = 16
+	TokenSyntaxString   Token = 17
+	TokenSyntaxNumber   Token = 18
+	TokenSyntaxComment  Token = 19
+	TokenSyntaxFunction Token = 20
+	TokenSyntaxType     Token = 21
+	TokenSyntaxOperator Token = 22
+	TokenSyntaxVariable Token = 23
+	TokenSyntaxError    Token = 24
 )
 
 // Valid reports whether t is a declared semantic token.
-func (t Token) Valid() bool { return t >= TokenBackground && t <= TokenInverseText }
+func (t Token) Valid() bool { return t >= TokenBackground && t <= TokenSyntaxError }
 
 // Layout is the direction a container lays its children out in.
 type Layout int32
@@ -602,7 +725,7 @@ func (k NodeKind) Interactive() bool {
 	switch k {
 	case NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider,
 		NodeTabs, NodeMenu, NodeDialog, NodeDataGrid, NodeGraph, NodePlanGraph,
-		NodeCanvas, NodeVirtualList:
+		NodeCanvas, NodeVirtualList, NodeCodeEditor, NodePopup:
 		return true
 	}
 	return false
@@ -613,7 +736,8 @@ func (k NodeKind) FocusableKind() bool {
 	switch k {
 	case NodeButton, NodeInput, NodeCheckbox, NodeRadio, NodeSelect, NodeSlider,
 		NodeTabs, NodeList, NodeTable, NodeTree, NodeMenu, NodeDataGrid,
-		NodeGraph, NodePlanGraph, NodeCanvas, NodeVirtualList, NodeWebview:
+		NodeGraph, NodePlanGraph, NodeCanvas, NodeVirtualList, NodeWebview,
+		NodeCodeEditor, NodePopup, NodePopupItem:
 		return true
 	}
 	return false
@@ -623,7 +747,8 @@ func (k NodeKind) FocusableKind() bool {
 func (k NodeKind) TextKind() bool {
 	switch k {
 	case NodeText, NodeBadge, NodeTooltip, NodeToast, NodeDialog, NodeGraphNode,
-		NodePlanNode, NodeCanvasShape, NodeRichText, NodeTextSpan, NodeVirtualItem:
+		NodePlanNode, NodeCanvasShape, NodeRichText, NodeTextSpan, NodeVirtualItem,
+		NodeCodeEditor, NodeTabItem, NodeStatus, NodePopupItem:
 		return true
 	}
 	return false

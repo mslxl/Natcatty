@@ -12,7 +12,7 @@ import (
 // IDL identity and wire version.
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.18.0"
+	IDLVersion = "1.19.0"
 	// Version is the wire ABI major the host and its bindings speak.
 	Version = 1
 )
@@ -286,12 +286,18 @@ const (
 	NodeKindVirtualList NodeKind = 32
 	NodeKindVirtualItem NodeKind = 33
 	NodeKindWebview     NodeKind = 34
+	NodeKindCodeEditor  NodeKind = 35
+	NodeKindTabItem     NodeKind = 36
+	NodeKindSplit       NodeKind = 37
+	NodeKindStatus      NodeKind = 38
+	NodeKindPopup       NodeKind = 39
+	NodeKindPopupItem   NodeKind = 40
 )
 
 // Valid reports whether v is a declared NodeKind value.
 func (v NodeKind) Valid() bool {
 	switch v {
-	case NodeKindContainer, NodeKindText, NodeKindButton, NodeKindInput, NodeKindCheckbox, NodeKindRadio, NodeKindSelect, NodeKindSlider, NodeKindProgress, NodeKindBadge, NodeKindDivider, NodeKindImage, NodeKindList, NodeKindTable, NodeKindTree, NodeKindTabs, NodeKindTooltip, NodeKindDialog, NodeKindMenu, NodeKindToast, NodeKindDataGrid, NodeKindDataColumn, NodeKindDataRow, NodeKindGraph, NodeKindGraphNode, NodeKindGraphEdge, NodeKindPlanGraph, NodeKindPlanNode, NodeKindCanvas, NodeKindCanvasShape, NodeKindRichText, NodeKindTextSpan, NodeKindVirtualList, NodeKindVirtualItem, NodeKindWebview:
+	case NodeKindContainer, NodeKindText, NodeKindButton, NodeKindInput, NodeKindCheckbox, NodeKindRadio, NodeKindSelect, NodeKindSlider, NodeKindProgress, NodeKindBadge, NodeKindDivider, NodeKindImage, NodeKindList, NodeKindTable, NodeKindTree, NodeKindTabs, NodeKindTooltip, NodeKindDialog, NodeKindMenu, NodeKindToast, NodeKindDataGrid, NodeKindDataColumn, NodeKindDataRow, NodeKindGraph, NodeKindGraphNode, NodeKindGraphEdge, NodeKindPlanGraph, NodeKindPlanNode, NodeKindCanvas, NodeKindCanvasShape, NodeKindRichText, NodeKindTextSpan, NodeKindVirtualList, NodeKindVirtualItem, NodeKindWebview, NodeKindCodeEditor, NodeKindTabItem, NodeKindSplit, NodeKindStatus, NodeKindPopup, NodeKindPopupItem:
 		return true
 	}
 	return false
@@ -370,6 +376,18 @@ func (v NodeKind) String() string {
 		return "virtual_item"
 	case NodeKindWebview:
 		return "webview"
+	case NodeKindCodeEditor:
+		return "code_editor"
+	case NodeKindTabItem:
+		return "tab_item"
+	case NodeKindSplit:
+		return "split"
+	case NodeKindStatus:
+		return "status"
+	case NodeKindPopup:
+		return "popup"
+	case NodeKindPopupItem:
+		return "popup_item"
 	}
 	return fmt.Sprintf("level(%d)", int64(v))
 }
@@ -445,12 +463,35 @@ const (
 	PropIDItemIndex       PropID = 65
 	PropIDTransitionMs    PropID = 66
 	PropIDTransitionEase  PropID = 67
+	PropIDLanguage        PropID = 68
+	PropIDLineNumbers     PropID = 69
+	PropIDTabSize         PropID = 70
+	PropIDCaret           PropID = 71
+	PropIDSelectionFrom   PropID = 72
+	PropIDSelectionTo     PropID = 73
+	PropIDScrollLine      PropID = 74
+	PropIDDirty           PropID = 75
+	PropIDClosable        PropID = 76
+	PropIDAnchor          PropID = 77
+	PropIDModal           PropID = 78
+	PropIDOrientation     PropID = 79
+	PropIDRatio           PropID = 80
+	PropIDFreezeColumns   PropID = 81
+	PropIDFilter          PropID = 82
+	PropIDPageSize        PropID = 83
+	PropIDPageIndex       PropID = 84
+	PropIDEditable        PropID = 85
+	PropIDSelectionMode   PropID = 86
+	PropIDInvalid         PropID = 87
+	PropIDFindQuery       PropID = 88
+	PropIDReplaceText     PropID = 89
+	PropIDFrozen          PropID = 90
 )
 
 // Valid reports whether v is a declared PropID value.
 func (v PropID) Valid() bool {
 	switch v {
-	case PropIDLayout, PropIDGap, PropIDPaddingStart, PropIDPaddingEnd, PropIDPaddingTop, PropIDPaddingBottom, PropIDMarginStart, PropIDMarginEnd, PropIDMarginTop, PropIDMarginBottom, PropIDWidth, PropIDHeight, PropIDGrow, PropIDHidden, PropIDDisabled, PropIDFocusable, PropIDTabIndex, PropIDLabel, PropIDRole, PropIDLabelledBy, PropIDKeyCapture, PropIDValue, PropIDPlaceholder, PropIDReadOnly, PropIDMultiline, PropIDChecked, PropIDSelected, PropIDMin, PropIDMax, PropIDTooltip, PropIDBackgroundToken, PropIDTextToken, PropIDBorderToken, PropIDRadius, PropIDFontSize, PropIDFontWeight, PropIDOpacity, PropIDSrc, PropIDAlt, PropIDColumns, PropIDExpanded, PropIDSortColumn, PropIDSortDescending, PropIDRowCount, PropIDRowIndex, PropIDSortable, PropIDFrom, PropIDTo, PropIDDirected, PropIDX, PropIDY, PropIDStrokeToken, PropIDFillToken, PropIDLineWidth, PropIDShape, PropIDAnnotation, PropIDCost, PropIDPlanStatus, PropIDLink, PropIDItalic, PropIDUnderline, PropIDStrikethrough, PropIDFontAsset, PropIDItemCount, PropIDItemIndex, PropIDTransitionMs, PropIDTransitionEase:
+	case PropIDLayout, PropIDGap, PropIDPaddingStart, PropIDPaddingEnd, PropIDPaddingTop, PropIDPaddingBottom, PropIDMarginStart, PropIDMarginEnd, PropIDMarginTop, PropIDMarginBottom, PropIDWidth, PropIDHeight, PropIDGrow, PropIDHidden, PropIDDisabled, PropIDFocusable, PropIDTabIndex, PropIDLabel, PropIDRole, PropIDLabelledBy, PropIDKeyCapture, PropIDValue, PropIDPlaceholder, PropIDReadOnly, PropIDMultiline, PropIDChecked, PropIDSelected, PropIDMin, PropIDMax, PropIDTooltip, PropIDBackgroundToken, PropIDTextToken, PropIDBorderToken, PropIDRadius, PropIDFontSize, PropIDFontWeight, PropIDOpacity, PropIDSrc, PropIDAlt, PropIDColumns, PropIDExpanded, PropIDSortColumn, PropIDSortDescending, PropIDRowCount, PropIDRowIndex, PropIDSortable, PropIDFrom, PropIDTo, PropIDDirected, PropIDX, PropIDY, PropIDStrokeToken, PropIDFillToken, PropIDLineWidth, PropIDShape, PropIDAnnotation, PropIDCost, PropIDPlanStatus, PropIDLink, PropIDItalic, PropIDUnderline, PropIDStrikethrough, PropIDFontAsset, PropIDItemCount, PropIDItemIndex, PropIDTransitionMs, PropIDTransitionEase, PropIDLanguage, PropIDLineNumbers, PropIDTabSize, PropIDCaret, PropIDSelectionFrom, PropIDSelectionTo, PropIDScrollLine, PropIDDirty, PropIDClosable, PropIDAnchor, PropIDModal, PropIDOrientation, PropIDRatio, PropIDFreezeColumns, PropIDFilter, PropIDPageSize, PropIDPageIndex, PropIDEditable, PropIDSelectionMode, PropIDInvalid, PropIDFindQuery, PropIDReplaceText, PropIDFrozen:
 		return true
 	}
 	return false
@@ -593,6 +634,52 @@ func (v PropID) String() string {
 		return "transition_ms"
 	case PropIDTransitionEase:
 		return "transition_ease"
+	case PropIDLanguage:
+		return "language"
+	case PropIDLineNumbers:
+		return "line_numbers"
+	case PropIDTabSize:
+		return "tab_size"
+	case PropIDCaret:
+		return "caret"
+	case PropIDSelectionFrom:
+		return "selection_from"
+	case PropIDSelectionTo:
+		return "selection_to"
+	case PropIDScrollLine:
+		return "scroll_line"
+	case PropIDDirty:
+		return "dirty"
+	case PropIDClosable:
+		return "closable"
+	case PropIDAnchor:
+		return "anchor"
+	case PropIDModal:
+		return "modal"
+	case PropIDOrientation:
+		return "orientation"
+	case PropIDRatio:
+		return "ratio"
+	case PropIDFreezeColumns:
+		return "freeze_columns"
+	case PropIDFilter:
+		return "filter"
+	case PropIDPageSize:
+		return "page_size"
+	case PropIDPageIndex:
+		return "page_index"
+	case PropIDEditable:
+		return "editable"
+	case PropIDSelectionMode:
+		return "selection_mode"
+	case PropIDInvalid:
+		return "invalid"
+	case PropIDFindQuery:
+		return "find_query"
+	case PropIDReplaceText:
+		return "replace_text"
+	case PropIDFrozen:
+		return "frozen"
 	}
 	return fmt.Sprintf("level(%d)", int64(v))
 }
@@ -745,12 +832,22 @@ const (
 	EventKindWebview       EventKind = 18
 	EventKindLocaleChanged EventKind = 19
 	EventKindThemeChanged  EventKind = 20
+	EventKindClose         EventKind = 21
+	EventKindCommit        EventKind = 22
+	EventKindCancel        EventKind = 23
+	EventKindReorder       EventKind = 24
+	EventKindCopy          EventKind = 25
+	EventKindPaste         EventKind = 26
+	EventKindCut           EventKind = 27
+	EventKindFind          EventKind = 28
+	EventKindFold          EventKind = 29
+	EventKindCompletion    EventKind = 30
 )
 
 // Valid reports whether v is a declared EventKind value.
 func (v EventKind) Valid() bool {
 	switch v {
-	case EventKindClick, EventKindDoubleClick, EventKindContextMenu, EventKindChange, EventKindInput, EventKindSubmit, EventKindFocus, EventKindBlur, EventKindKeyDown, EventKindKeyUp, EventKindScroll, EventKindSelection, EventKindResize, EventKindDrag, EventKindDrop, EventKindHover, EventKindItemRequest, EventKindAnimationEnd, EventKindWebview, EventKindLocaleChanged, EventKindThemeChanged:
+	case EventKindClick, EventKindDoubleClick, EventKindContextMenu, EventKindChange, EventKindInput, EventKindSubmit, EventKindFocus, EventKindBlur, EventKindKeyDown, EventKindKeyUp, EventKindScroll, EventKindSelection, EventKindResize, EventKindDrag, EventKindDrop, EventKindHover, EventKindItemRequest, EventKindAnimationEnd, EventKindWebview, EventKindLocaleChanged, EventKindThemeChanged, EventKindClose, EventKindCommit, EventKindCancel, EventKindReorder, EventKindCopy, EventKindPaste, EventKindCut, EventKindFind, EventKindFold, EventKindCompletion:
 		return true
 	}
 	return false
@@ -801,6 +898,26 @@ func (v EventKind) String() string {
 		return "locale_changed"
 	case EventKindThemeChanged:
 		return "theme_changed"
+	case EventKindClose:
+		return "close"
+	case EventKindCommit:
+		return "commit"
+	case EventKindCancel:
+		return "cancel"
+	case EventKindReorder:
+		return "reorder"
+	case EventKindCopy:
+		return "copy"
+	case EventKindPaste:
+		return "paste"
+	case EventKindCut:
+		return "cut"
+	case EventKindFind:
+		return "find"
+	case EventKindFold:
+		return "fold"
+	case EventKindCompletion:
+		return "completion"
 	}
 	return fmt.Sprintf("level(%d)", int64(v))
 }
@@ -1157,12 +1274,21 @@ const (
 	TokenFocus          Token = 13
 	TokenInverse        Token = 14
 	TokenInverseText    Token = 15
+	TokenSyntaxKeyword  Token = 16
+	TokenSyntaxString   Token = 17
+	TokenSyntaxNumber   Token = 18
+	TokenSyntaxComment  Token = 19
+	TokenSyntaxFunction Token = 20
+	TokenSyntaxType     Token = 21
+	TokenSyntaxOperator Token = 22
+	TokenSyntaxVariable Token = 23
+	TokenSyntaxError    Token = 24
 )
 
 // Valid reports whether v is a declared Token value.
 func (v Token) Valid() bool {
 	switch v {
-	case TokenBackground, TokenSurface, TokenSurfaceHover, TokenSurfacePressed, TokenBorder, TokenText, TokenTextMuted, TokenAccent, TokenAccentText, TokenDanger, TokenWarning, TokenSuccess, TokenSelection, TokenFocus, TokenInverse, TokenInverseText:
+	case TokenBackground, TokenSurface, TokenSurfaceHover, TokenSurfacePressed, TokenBorder, TokenText, TokenTextMuted, TokenAccent, TokenAccentText, TokenDanger, TokenWarning, TokenSuccess, TokenSelection, TokenFocus, TokenInverse, TokenInverseText, TokenSyntaxKeyword, TokenSyntaxString, TokenSyntaxNumber, TokenSyntaxComment, TokenSyntaxFunction, TokenSyntaxType, TokenSyntaxOperator, TokenSyntaxVariable, TokenSyntaxError:
 		return true
 	}
 	return false
@@ -1203,6 +1329,151 @@ func (v Token) String() string {
 		return "inverse"
 	case TokenInverseText:
 		return "inverse_text"
+	case TokenSyntaxKeyword:
+		return "syntax_keyword"
+	case TokenSyntaxString:
+		return "syntax_string"
+	case TokenSyntaxNumber:
+		return "syntax_number"
+	case TokenSyntaxComment:
+		return "syntax_comment"
+	case TokenSyntaxFunction:
+		return "syntax_function"
+	case TokenSyntaxType:
+		return "syntax_type"
+	case TokenSyntaxOperator:
+		return "syntax_operator"
+	case TokenSyntaxVariable:
+		return "syntax_variable"
+	case TokenSyntaxError:
+		return "syntax_error"
+	}
+	return fmt.Sprintf("level(%d)", int64(v))
+}
+
+// Orientation is the generated Orientation enum.
+type Orientation int32
+
+const (
+	OrientationHorizontal Orientation = 0
+	OrientationVertical   Orientation = 1
+)
+
+// Valid reports whether v is a declared Orientation value.
+func (v Orientation) Valid() bool {
+	switch v {
+	case OrientationHorizontal, OrientationVertical:
+		return true
+	}
+	return false
+}
+
+// String renders the IDL name of v.
+func (v Orientation) String() string {
+	switch v {
+	case OrientationHorizontal:
+		return "horizontal"
+	case OrientationVertical:
+		return "vertical"
+	}
+	return fmt.Sprintf("level(%d)", int64(v))
+}
+
+// SelectionMode is the generated SelectionMode enum.
+type SelectionMode int32
+
+const (
+	SelectionModeNone     SelectionMode = 0
+	SelectionModeSingle   SelectionMode = 1
+	SelectionModeMultiple SelectionMode = 2
+	SelectionModeRange    SelectionMode = 3
+)
+
+// Valid reports whether v is a declared SelectionMode value.
+func (v SelectionMode) Valid() bool {
+	switch v {
+	case SelectionModeNone, SelectionModeSingle, SelectionModeMultiple, SelectionModeRange:
+		return true
+	}
+	return false
+}
+
+// String renders the IDL name of v.
+func (v SelectionMode) String() string {
+	switch v {
+	case SelectionModeNone:
+		return "none"
+	case SelectionModeSingle:
+		return "single"
+	case SelectionModeMultiple:
+		return "multiple"
+	case SelectionModeRange:
+		return "range"
+	}
+	return fmt.Sprintf("level(%d)", int64(v))
+}
+
+// DiagnosticSeverity is the generated DiagnosticSeverity enum.
+type DiagnosticSeverity int32
+
+const (
+	DiagnosticSeverityInfo    DiagnosticSeverity = 0
+	DiagnosticSeverityWarning DiagnosticSeverity = 1
+	DiagnosticSeverityError   DiagnosticSeverity = 2
+)
+
+// Valid reports whether v is a declared DiagnosticSeverity value.
+func (v DiagnosticSeverity) Valid() bool {
+	switch v {
+	case DiagnosticSeverityInfo, DiagnosticSeverityWarning, DiagnosticSeverityError:
+		return true
+	}
+	return false
+}
+
+// String renders the IDL name of v.
+func (v DiagnosticSeverity) String() string {
+	switch v {
+	case DiagnosticSeverityInfo:
+		return "info"
+	case DiagnosticSeverityWarning:
+		return "warning"
+	case DiagnosticSeverityError:
+		return "error"
+	}
+	return fmt.Sprintf("level(%d)", int64(v))
+}
+
+// LongOperationOutcome is the generated LongOperationOutcome enum.
+type LongOperationOutcome int32
+
+const (
+	LongOperationOutcomeCompleted LongOperationOutcome = 0
+	LongOperationOutcomeFailed    LongOperationOutcome = 1
+	LongOperationOutcomeCancelled LongOperationOutcome = 2
+	LongOperationOutcomeTimedOut  LongOperationOutcome = 3
+)
+
+// Valid reports whether v is a declared LongOperationOutcome value.
+func (v LongOperationOutcome) Valid() bool {
+	switch v {
+	case LongOperationOutcomeCompleted, LongOperationOutcomeFailed, LongOperationOutcomeCancelled, LongOperationOutcomeTimedOut:
+		return true
+	}
+	return false
+}
+
+// String renders the IDL name of v.
+func (v LongOperationOutcome) String() string {
+	switch v {
+	case LongOperationOutcomeCompleted:
+		return "completed"
+	case LongOperationOutcomeFailed:
+		return "failed"
+	case LongOperationOutcomeCancelled:
+		return "cancelled"
+	case LongOperationOutcomeTimedOut:
+		return "timed_out"
 	}
 	return fmt.Sprintf("level(%d)", int64(v))
 }
@@ -1436,25 +1707,29 @@ const HostModuleName = "natcatty_host_v1"
 
 // Host import names.
 const (
-	HostFunctionABIVersion            = "abi_version"
-	HostFunctionLog                   = "log"
-	HostFunctionNowNs                 = "now_ns"
-	HostFunctionRandomGet             = "random_get"
-	HostFunctionOutputWrite           = "output_write"
-	HostFunctionLanguageRespond       = "language_respond"
-	HostFunctionLanguageCancelled     = "language_cancelled"
-	HostFunctionMcpToolResult         = "mcp_tool_result"
-	HostFunctionMcpToolProgress       = "mcp_tool_progress"
-	HostFunctionServiceRespond        = "service_respond"
-	HostFunctionServiceResponseLen    = "service_response_len"
-	HostFunctionProviderRespond       = "provider_respond"
-	HostFunctionProviderCancelled     = "provider_cancelled"
-	HostFunctionProviderInputRead     = "provider_input_read"
-	HostFunctionProviderInputCredit   = "provider_input_credit"
-	HostFunctionProviderOutputWrite   = "provider_output_write"
-	HostFunctionProviderOutputCredit  = "provider_output_credit"
-	HostFunctionDataProviderRespond   = "data_provider_respond"
-	HostFunctionDataProviderCancelled = "data_provider_cancelled"
+	HostFunctionABIVersion             = "abi_version"
+	HostFunctionLog                    = "log"
+	HostFunctionNowNs                  = "now_ns"
+	HostFunctionRandomGet              = "random_get"
+	HostFunctionOutputWrite            = "output_write"
+	HostFunctionLanguageRespond        = "language_respond"
+	HostFunctionLanguageCancelled      = "language_cancelled"
+	HostFunctionMcpToolResult          = "mcp_tool_result"
+	HostFunctionMcpToolProgress        = "mcp_tool_progress"
+	HostFunctionServiceRespond         = "service_respond"
+	HostFunctionServiceResponseLen     = "service_response_len"
+	HostFunctionProviderRespond        = "provider_respond"
+	HostFunctionProviderCancelled      = "provider_cancelled"
+	HostFunctionProviderInputRead      = "provider_input_read"
+	HostFunctionProviderInputCredit    = "provider_input_credit"
+	HostFunctionProviderOutputWrite    = "provider_output_write"
+	HostFunctionProviderOutputCredit   = "provider_output_credit"
+	HostFunctionDataProviderRespond    = "data_provider_respond"
+	HostFunctionDataProviderCancelled  = "data_provider_cancelled"
+	HostFunctionLongOperationBegin     = "long_operation_begin"
+	HostFunctionLongOperationHeartbeat = "long_operation_heartbeat"
+	HostFunctionLongOperationEnd       = "long_operation_end"
+	HostFunctionLongOperationCancelled = "long_operation_cancelled"
 )
 
 // HostFunctions lists every function a v1 module may import.
@@ -1478,6 +1753,10 @@ var HostFunctions = []Function{
 	{Name: "provider_output_credit", Params: []Param{{Name: "stream", Type: "u32"}}, Result: "i32"},
 	{Name: "data_provider_respond", Params: []Param{{Name: "request_id", Type: "u64"}, {Name: "ptr", Type: "u32"}, {Name: "len", Type: "u32"}}, Result: "i32"},
 	{Name: "data_provider_cancelled", Params: []Param{{Name: "request_id", Type: "u64"}}, Result: "i32"},
+	{Name: "long_operation_begin", Params: []Param{{Name: "desired_ms", Type: "u32"}}, Result: "u32"},
+	{Name: "long_operation_heartbeat", Params: []Param{{Name: "progress", Type: "u32"}, {Name: "message_ptr", Type: "u32"}, {Name: "message_len", Type: "u32"}}, Result: "i32"},
+	{Name: "long_operation_end", Params: []Param{{Name: "outcome", Type: "i32"}, {Name: "detail_ptr", Type: "u32"}, {Name: "detail_len", Type: "u32"}}, Result: "i32"},
+	{Name: "long_operation_cancelled", Params: nil, Result: "i32"},
 }
 
 // ServiceCallFunction is the single exported function of every service module.
@@ -1558,6 +1837,17 @@ const (
 	UiMethodPoll                uint32 = 11
 	UiMethodWebviewRespond      uint32 = 12
 	UiMethodAttach              uint32 = 13
+	UiMethodTextSet             uint32 = 14
+	UiMethodTextAppend          uint32 = 15
+	UiMethodTextRead            uint32 = 16
+	UiMethodTextClear           uint32 = 17
+	UiMethodTextSpans           uint32 = 18
+	UiMethodTextDiagnostics     uint32 = 19
+	UiMethodTextFolds           uint32 = 20
+	UiMethodTextCompletions     uint32 = 21
+	UiMethodTextDirty           uint32 = 22
+	UiMethodPickFile            uint32 = 23
+	UiMethodPickRemoteFile      uint32 = 24
 	ServiceFiles                       = "files"
 	ServiceFilesModule                 = "natcatty:svc/files_v1"
 	FilesMethodOpen             uint32 = 1
@@ -1709,6 +1999,17 @@ var Services = []Service{
 		{Name: "poll", ID: 11},
 		{Name: "webview_respond", ID: 12},
 		{Name: "attach", ID: 13},
+		{Name: "text_set", ID: 14},
+		{Name: "text_append", ID: 15},
+		{Name: "text_read", ID: 16},
+		{Name: "text_clear", ID: 17},
+		{Name: "text_spans", ID: 18},
+		{Name: "text_diagnostics", ID: 19},
+		{Name: "text_folds", ID: 20},
+		{Name: "text_completions", ID: 21},
+		{Name: "text_dirty", ID: 22},
+		{Name: "pick_file", ID: 23},
+		{Name: "pick_remote_file", ID: 24},
 	}},
 	{Name: "files", Module: "natcatty:svc/files_v1", Methods: []ServiceMethod{
 		{Name: "open", ID: 1},
@@ -1938,7 +2239,7 @@ const (
 // do not cross the ABI by value and have no mapping.
 func WASMType(typeName string) (byte, bool) {
 	switch typeName {
-	case "i32", "u32", "LogLevel", "LanguageKind", "ServiceStatus", "ProviderMethod", "DataProviderMethod", "NodeKind", "PropID", "PropValueKind", "UIStatus", "UIOpKind", "EventKind", "Key", "Role", "Token", "Layout", "CanvasShape", "PlanStatus", "Ease":
+	case "i32", "u32", "LogLevel", "LanguageKind", "ServiceStatus", "ProviderMethod", "DataProviderMethod", "NodeKind", "PropID", "PropValueKind", "UIStatus", "UIOpKind", "EventKind", "Key", "Role", "Token", "Orientation", "SelectionMode", "DiagnosticSeverity", "LongOperationOutcome", "Layout", "CanvasShape", "PlanStatus", "Ease":
 		return WASMTypeI32, true
 	case "i64", "u64", "Handle", "NodeHandle", "ListenerHandle", "ImageHandle", "FontHandle", "WebviewHandle":
 		return WASMTypeI64, true

@@ -86,9 +86,20 @@ idl "natcatty" {
   // and poll use. open_view carries an open mode and, for pane and tab
   // placement, a target Host Tab with a split side; it never carries an
   // instance policy.
+  // 1.19.0 adds the native UI surface for editing and layout and the generic
+  // long-running guest operation. Native UI gains a chunked code editor with
+  // host-owned 1 MiB buffers, real tab items, a split layout, a status line,
+  // anchored or modal popups, grid editing/selection/filter/paging props,
+  // semantic syntax tokens, and typed events for close, commit, cancel,
+  // reorder, find, fold, completion, copy, paste, and cut. The ui service
+  // gains chunked text methods and local/remote file pickers. A guest starts
+  // a long operation during an ordinary call: the host grants a bounded
+  // deadline, a heartbeat both reports progress and extends the watchdog,
+  // and the operation ends in a typed completed, failed, or cancelled
+  // outcome. Ordinary calls keep their two-second deadline.
   // Every earlier name, signature, and numeric value is unchanged, so the
   // wire ABI major stays 1.
-  version "1.18.0"
+  version "1.19.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -227,6 +238,19 @@ idl "natcatty" {
     // visibility, and IME; its page shares the plugin sandbox origin and the
     // View's fixed bridge allowlist.
     webview = 34
+    // Native UI additions (1.19.0). A code_editor owns a chunked text buffer
+    // beside the tree and has no children. A tab_item is rendered by its tabs
+    // parent with a label, dirty marker, close affordance, and reorder. A
+    // split lays at most two children out horizontally or vertically and
+    // shares space by ratio. A status node is a one-line status/progress row.
+    // A popup overlays an anchor or, in modal mode, the view; its popup_item
+    // children carry labels, separators, and disabled state.
+    code_editor = 35
+    tab_item = 36
+    split = 37
+    status = 38
+    popup = 39
+    popup_item = 40
   }
 
   // Closed property ids. Each kind accepts a fixed subset; unknown or
@@ -305,6 +329,35 @@ idl "natcatty" {
     item_index = 65
     transition_ms = 66
     transition_ease = 67
+    // Native UI properties (1.19.0). language is an opaque plugin-supplied
+    // id the host never interprets. The caret and selection offsets address
+    // the full editor buffer, not a node's text. anchor is a node reference;
+    // a popup without anchor must set modal. freeze_columns and frozen pin
+    // leading grid columns. selection_mode uses SelectionMode. invalid marks
+    // a grid cell, column, or row whose validation failed.
+    language = 68
+    line_numbers = 69
+    tab_size = 70
+    caret = 71
+    selection_from = 72
+    selection_to = 73
+    scroll_line = 74
+    dirty = 75
+    closable = 76
+    anchor = 77
+    modal = 78
+    orientation = 79
+    ratio = 80
+    freeze_columns = 81
+    filter = 82
+    page_size = 83
+    page_index = 84
+    editable = 85
+    selection_mode = 86
+    invalid = 87
+    find_query = 88
+    replace_text = 89
+    frozen = 90
   }
 
   // The type tag of one property value. A set_prop op carries every scalar
@@ -367,6 +420,22 @@ idl "natcatty" {
     webview = 18
     locale_changed = 19
     theme_changed = 20
+    // Native UI events (1.19.0). The fixed payload fields carry the details:
+    // Index and Text identify a closed or reordered tab or a committed popup
+    // item; X and Y name a grid cell column and row; Width and Height span a
+    // selected cell range; Key and Mods describe find, fold, copy, paste, and
+    // cut shortcuts. Copy, paste, and cut ask the guest to perform the
+    // clipboard operation for its own editor buffer.
+    close = 21
+    commit = 22
+    cancel = 23
+    reorder = 24
+    copy = 25
+    paste = 26
+    cut = 27
+    find = 28
+    fold = 29
+    completion = 30
   }
 
   // Key vocabulary the host routes to native views.
@@ -492,6 +561,48 @@ idl "natcatty" {
     focus = 13
     inverse = 14
     inverse_text = 15
+    // Semantic syntax tokens (1.19.0). A plugin classifies editor spans with
+    // these values; the host resolves every color from the active theme.
+    syntax_keyword = 16
+    syntax_string = 17
+    syntax_number = 18
+    syntax_comment = 19
+    syntax_function = 20
+    syntax_type = 21
+    syntax_operator = 22
+    syntax_variable = 23
+    syntax_error = 24
+  }
+
+  // Orientation of a split container.
+  enum Orientation : i32 {
+    horizontal = 0
+    vertical = 1
+  }
+
+  // Selection behaviour of a data grid.
+  enum SelectionMode : i32 {
+    none = 0
+    single = 1
+    multiple = 2
+    range = 3
+  }
+
+  // Severity of one editor diagnostic.
+  enum DiagnosticSeverity : i32 {
+    info = 0
+    warning = 1
+    error = 2
+  }
+
+  // Terminal outcome of one long-running guest operation. A guest reports
+  // completed, failed, or cancelled; timed_out is host-observed and is
+  // delivered through the same typed callback.
+  enum LongOperationOutcome : i32 {
+    completed = 0
+    failed = 1
+    cancelled = 2
+    timed_out = 3
   }
 
   // Layout direction of a container's children.
@@ -609,6 +720,24 @@ idl "natcatty" {
     // query, fetch, command, or profile test. The host never uses the guest
     // range here.
     data_provider_cancelled(request_id: u64) -> i32
+
+    // Long-running guest operation (1.19.0). A guest may begin one operation
+    // during an in-flight dispatch. The host grants a deadline no longer than
+    // its configured long-operation cap and returns the granted milliseconds,
+    // or zero when no dispatch is in flight or an operation is already
+    // active. While the operation runs, a heartbeat reports progress and
+    // re-arms the watchdog; without a heartbeat the watchdog expires at the
+    // ordinary short grace. The host's absolute long deadline still bounds a
+    // heartbeating operation. heartbeat returns 0 to continue, 1 when
+    // cancellation was requested, 2 when the absolute deadline expired, and a
+    // negative value for an invalid call. end records the typed outcome and
+    // releases the operation; end accepts completed, failed, or cancelled and
+    // copies the optional detail immediately. long_operation_cancelled polls
+    // the cancellation request without sending a heartbeat.
+    long_operation_begin(desired_ms: u32) -> u32
+    long_operation_heartbeat(progress: u32, message_ptr: u32, message_len: u32) -> i32
+    long_operation_end(outcome: i32, detail_ptr: u32, detail_len: u32) -> i32
+    long_operation_cancelled() -> i32
   }
 
   // Host services. Every service is a separate import module exporting one
@@ -698,6 +827,32 @@ idl "natcatty" {
     // earlier open_view or restore returned, for the following apply,
     // listen, unlisten, and poll calls.
     method attach = 13
+    // Native UI methods (1.19.0). text_set replaces or inserts one bounded
+    // chunk in a code_editor buffer; text_append appends one chunk. Both take
+    // node, offset, remove count, and chunk text, and reject a chunk above
+    // 64 KiB or a buffer above 1 MiB. text_read takes node, offset, and a
+    // length up to one chunk and returns the text plus the full buffer size;
+    // length zero asks for one chunk. text_clear empties the buffer. The
+    // decoration methods replace plugin-supplied highlighting spans,
+    // diagnostics, folds, and completions. text_dirty returns the coalesced
+    // changed ranges and their full buffer size. The editor never stores its
+    // text in node text, so the ordinary 64 KiB node cap is unchanged.
+    method text_set = 14
+    method text_append = 15
+    method text_read = 16
+    method text_clear = 17
+    method text_spans = 18
+    method text_diagnostics = 19
+    method text_folds = 20
+    method text_completions = 21
+    method text_dirty = 22
+    // Local and remote file pickers. The request names read or write access,
+    // a remote flag, and, for remote, the exact Host. The response carries
+    // the canonical path, the Host, and the access mode the host granted.
+    // These open the host picker; they do not grant access to arbitrary
+    // paths and never prompt from a data-path call.
+    method pick_file = 23
+    method pick_remote_file = 24
   }
 
   // Local file access is confined to the preopens the host mounts from the

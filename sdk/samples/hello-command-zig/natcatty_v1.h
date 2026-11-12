@@ -18,7 +18,7 @@ typedef signed long long natcatty_i64;
 typedef unsigned long long natcatty_u64;
 
 #define NATCATTY_IDL_NAME "natcatty"
-#define NATCATTY_IDL_VERSION "1.18.0"
+#define NATCATTY_IDL_VERSION "1.19.0"
 #define NATCATTY_ABI_VERSION 1
 #define NATCATTY_HOST_MODULE "natcatty_host_v1"
 
@@ -131,6 +131,12 @@ typedef enum natcatty_node_kind {
   NATCATTY_NODE_KIND_VIRTUAL_LIST = 32,
   NATCATTY_NODE_KIND_VIRTUAL_ITEM = 33,
   NATCATTY_NODE_KIND_WEBVIEW = 34,
+  NATCATTY_NODE_KIND_CODE_EDITOR = 35,
+  NATCATTY_NODE_KIND_TAB_ITEM = 36,
+  NATCATTY_NODE_KIND_SPLIT = 37,
+  NATCATTY_NODE_KIND_STATUS = 38,
+  NATCATTY_NODE_KIND_POPUP = 39,
+  NATCATTY_NODE_KIND_POPUP_ITEM = 40,
 } natcatty_node_kind;
 
 /* Values are part of the wire contract. */
@@ -202,6 +208,29 @@ typedef enum natcatty_prop_id {
   NATCATTY_PROP_ID_ITEM_INDEX = 65,
   NATCATTY_PROP_ID_TRANSITION_MS = 66,
   NATCATTY_PROP_ID_TRANSITION_EASE = 67,
+  NATCATTY_PROP_ID_LANGUAGE = 68,
+  NATCATTY_PROP_ID_LINE_NUMBERS = 69,
+  NATCATTY_PROP_ID_TAB_SIZE = 70,
+  NATCATTY_PROP_ID_CARET = 71,
+  NATCATTY_PROP_ID_SELECTION_FROM = 72,
+  NATCATTY_PROP_ID_SELECTION_TO = 73,
+  NATCATTY_PROP_ID_SCROLL_LINE = 74,
+  NATCATTY_PROP_ID_DIRTY = 75,
+  NATCATTY_PROP_ID_CLOSABLE = 76,
+  NATCATTY_PROP_ID_ANCHOR = 77,
+  NATCATTY_PROP_ID_MODAL = 78,
+  NATCATTY_PROP_ID_ORIENTATION = 79,
+  NATCATTY_PROP_ID_RATIO = 80,
+  NATCATTY_PROP_ID_FREEZE_COLUMNS = 81,
+  NATCATTY_PROP_ID_FILTER = 82,
+  NATCATTY_PROP_ID_PAGE_SIZE = 83,
+  NATCATTY_PROP_ID_PAGE_INDEX = 84,
+  NATCATTY_PROP_ID_EDITABLE = 85,
+  NATCATTY_PROP_ID_SELECTION_MODE = 86,
+  NATCATTY_PROP_ID_INVALID = 87,
+  NATCATTY_PROP_ID_FIND_QUERY = 88,
+  NATCATTY_PROP_ID_REPLACE_TEXT = 89,
+  NATCATTY_PROP_ID_FROZEN = 90,
 } natcatty_prop_id;
 
 /* Values are part of the wire contract. */
@@ -258,6 +287,16 @@ typedef enum natcatty_event_kind {
   NATCATTY_EVENT_KIND_WEBVIEW = 18,
   NATCATTY_EVENT_KIND_LOCALE_CHANGED = 19,
   NATCATTY_EVENT_KIND_THEME_CHANGED = 20,
+  NATCATTY_EVENT_KIND_CLOSE = 21,
+  NATCATTY_EVENT_KIND_COMMIT = 22,
+  NATCATTY_EVENT_KIND_CANCEL = 23,
+  NATCATTY_EVENT_KIND_REORDER = 24,
+  NATCATTY_EVENT_KIND_COPY = 25,
+  NATCATTY_EVENT_KIND_PASTE = 26,
+  NATCATTY_EVENT_KIND_CUT = 27,
+  NATCATTY_EVENT_KIND_FIND = 28,
+  NATCATTY_EVENT_KIND_FOLD = 29,
+  NATCATTY_EVENT_KIND_COMPLETION = 30,
 } natcatty_event_kind;
 
 /* Values are part of the wire contract. */
@@ -382,7 +421,45 @@ typedef enum natcatty_token {
   NATCATTY_TOKEN_FOCUS = 13,
   NATCATTY_TOKEN_INVERSE = 14,
   NATCATTY_TOKEN_INVERSE_TEXT = 15,
+  NATCATTY_TOKEN_SYNTAX_KEYWORD = 16,
+  NATCATTY_TOKEN_SYNTAX_STRING = 17,
+  NATCATTY_TOKEN_SYNTAX_NUMBER = 18,
+  NATCATTY_TOKEN_SYNTAX_COMMENT = 19,
+  NATCATTY_TOKEN_SYNTAX_FUNCTION = 20,
+  NATCATTY_TOKEN_SYNTAX_TYPE = 21,
+  NATCATTY_TOKEN_SYNTAX_OPERATOR = 22,
+  NATCATTY_TOKEN_SYNTAX_VARIABLE = 23,
+  NATCATTY_TOKEN_SYNTAX_ERROR = 24,
 } natcatty_token;
+
+/* Values are part of the wire contract. */
+typedef enum natcatty_orientation {
+  NATCATTY_ORIENTATION_HORIZONTAL = 0,
+  NATCATTY_ORIENTATION_VERTICAL = 1,
+} natcatty_orientation;
+
+/* Values are part of the wire contract. */
+typedef enum natcatty_selection_mode {
+  NATCATTY_SELECTION_MODE_NONE = 0,
+  NATCATTY_SELECTION_MODE_SINGLE = 1,
+  NATCATTY_SELECTION_MODE_MULTIPLE = 2,
+  NATCATTY_SELECTION_MODE_RANGE = 3,
+} natcatty_selection_mode;
+
+/* Values are part of the wire contract. */
+typedef enum natcatty_diagnostic_severity {
+  NATCATTY_DIAGNOSTIC_SEVERITY_INFO = 0,
+  NATCATTY_DIAGNOSTIC_SEVERITY_WARNING = 1,
+  NATCATTY_DIAGNOSTIC_SEVERITY_ERROR = 2,
+} natcatty_diagnostic_severity;
+
+/* Values are part of the wire contract. */
+typedef enum natcatty_long_operation_outcome {
+  NATCATTY_LONG_OPERATION_OUTCOME_COMPLETED = 0,
+  NATCATTY_LONG_OPERATION_OUTCOME_FAILED = 1,
+  NATCATTY_LONG_OPERATION_OUTCOME_CANCELLED = 2,
+  NATCATTY_LONG_OPERATION_OUTCOME_TIMED_OUT = 3,
+} natcatty_long_operation_outcome;
 
 /* Values are part of the wire contract. */
 typedef enum natcatty_layout {
@@ -463,6 +540,10 @@ natcatty_i32 natcatty_host_provider_output_write(natcatty_u32 stream, natcatty_u
 natcatty_i32 natcatty_host_provider_output_credit(natcatty_u32 stream);
 natcatty_i32 natcatty_host_data_provider_respond(natcatty_u64 request_id, natcatty_u32 ptr, natcatty_u32 len);
 natcatty_i32 natcatty_host_data_provider_cancelled(natcatty_u64 request_id);
+natcatty_u32 natcatty_host_long_operation_begin(natcatty_u32 desired_ms);
+natcatty_i32 natcatty_host_long_operation_heartbeat(natcatty_u32 progress, natcatty_u32 message_ptr, natcatty_u32 message_len);
+natcatty_i32 natcatty_host_long_operation_end(natcatty_i32 outcome, natcatty_u32 detail_ptr, natcatty_u32 detail_len);
+natcatty_i32 natcatty_host_long_operation_cancelled(void);
 
 /* Host service storage. */
 #define NATCATTY_SVC_STORAGE_NAME "storage"
@@ -544,6 +625,17 @@ natcatty_i32 natcatty_svc_i18n_invoke(natcatty_u32 method_id, const void *reques
 #define NATCATTY_SVC_UI_METHOD_POLL 11u
 #define NATCATTY_SVC_UI_METHOD_WEBVIEW_RESPOND 12u
 #define NATCATTY_SVC_UI_METHOD_ATTACH 13u
+#define NATCATTY_SVC_UI_METHOD_TEXT_SET 14u
+#define NATCATTY_SVC_UI_METHOD_TEXT_APPEND 15u
+#define NATCATTY_SVC_UI_METHOD_TEXT_READ 16u
+#define NATCATTY_SVC_UI_METHOD_TEXT_CLEAR 17u
+#define NATCATTY_SVC_UI_METHOD_TEXT_SPANS 18u
+#define NATCATTY_SVC_UI_METHOD_TEXT_DIAGNOSTICS 19u
+#define NATCATTY_SVC_UI_METHOD_TEXT_FOLDS 20u
+#define NATCATTY_SVC_UI_METHOD_TEXT_COMPLETIONS 21u
+#define NATCATTY_SVC_UI_METHOD_TEXT_DIRTY 22u
+#define NATCATTY_SVC_UI_METHOD_PICK_FILE 23u
+#define NATCATTY_SVC_UI_METHOD_PICK_REMOTE_FILE 24u
 natcatty_i32 natcatty_svc_ui_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);
 natcatty_i32 natcatty_svc_ui_invoke(natcatty_u32 method_id, const void *request, natcatty_u32 request_len, void *response, natcatty_u32 response_capacity);
 
@@ -757,6 +849,10 @@ NATCATTY_IMPORT("natcatty_host_v1", "provider_output_write") natcatty_i32 natcat
 NATCATTY_IMPORT("natcatty_host_v1", "provider_output_credit") natcatty_i32 natcatty_raw_host_provider_output_credit(natcatty_u32 stream);
 NATCATTY_IMPORT("natcatty_host_v1", "data_provider_respond") natcatty_i32 natcatty_raw_host_data_provider_respond(natcatty_u64 request_id, natcatty_u32 ptr, natcatty_u32 len);
 NATCATTY_IMPORT("natcatty_host_v1", "data_provider_cancelled") natcatty_i32 natcatty_raw_host_data_provider_cancelled(natcatty_u64 request_id);
+NATCATTY_IMPORT("natcatty_host_v1", "long_operation_begin") natcatty_u32 natcatty_raw_host_long_operation_begin(natcatty_u32 desired_ms);
+NATCATTY_IMPORT("natcatty_host_v1", "long_operation_heartbeat") natcatty_i32 natcatty_raw_host_long_operation_heartbeat(natcatty_u32 progress, natcatty_u32 message_ptr, natcatty_u32 message_len);
+NATCATTY_IMPORT("natcatty_host_v1", "long_operation_end") natcatty_i32 natcatty_raw_host_long_operation_end(natcatty_i32 outcome, natcatty_u32 detail_ptr, natcatty_u32 detail_len);
+NATCATTY_IMPORT("natcatty_host_v1", "long_operation_cancelled") natcatty_i32 natcatty_raw_host_long_operation_cancelled(void);
 
 natcatty_i32 natcatty_host_abi_version(void) {
   return natcatty_raw_host_abi_version();
@@ -814,6 +910,18 @@ natcatty_i32 natcatty_host_data_provider_respond(natcatty_u64 request_id, natcat
 }
 natcatty_i32 natcatty_host_data_provider_cancelled(natcatty_u64 request_id) {
   return natcatty_raw_host_data_provider_cancelled(request_id);
+}
+natcatty_u32 natcatty_host_long_operation_begin(natcatty_u32 desired_ms) {
+  return natcatty_raw_host_long_operation_begin(desired_ms);
+}
+natcatty_i32 natcatty_host_long_operation_heartbeat(natcatty_u32 progress, natcatty_u32 message_ptr, natcatty_u32 message_len) {
+  return natcatty_raw_host_long_operation_heartbeat(progress, message_ptr, message_len);
+}
+natcatty_i32 natcatty_host_long_operation_end(natcatty_i32 outcome, natcatty_u32 detail_ptr, natcatty_u32 detail_len) {
+  return natcatty_raw_host_long_operation_end(outcome, detail_ptr, detail_len);
+}
+natcatty_i32 natcatty_host_long_operation_cancelled(void) {
+  return natcatty_raw_host_long_operation_cancelled();
 }
 
 NATCATTY_IMPORT("natcatty:svc/storage_v1", "call") natcatty_i32 natcatty_raw_svc_storage_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);

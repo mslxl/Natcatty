@@ -3,7 +3,7 @@
 //! Generated host bindings for the Natcatty plugin ABI.
 
 pub const IDL_NAME: &str = "natcatty";
-pub const IDL_VERSION: &str = "1.18.0";
+pub const IDL_VERSION: &str = "1.19.0";
 pub const ABI_VERSION: i32 = 1;
 
 #[repr(i32)]
@@ -209,6 +209,12 @@ pub enum NodeKind {
     VirtualList = 32,
     VirtualItem = 33,
     Webview = 34,
+    CodeEditor = 35,
+    TabItem = 36,
+    Split = 37,
+    Status = 38,
+    Popup = 39,
+    PopupItem = 40,
 }
 
 impl NodeKind {
@@ -250,6 +256,12 @@ impl NodeKind {
             32 => Some(Self::VirtualList),
             33 => Some(Self::VirtualItem),
             34 => Some(Self::Webview),
+            35 => Some(Self::CodeEditor),
+            36 => Some(Self::TabItem),
+            37 => Some(Self::Split),
+            38 => Some(Self::Status),
+            39 => Some(Self::Popup),
+            40 => Some(Self::PopupItem),
             _ => None,
         }
     }
@@ -328,6 +340,29 @@ pub enum PropID {
     ItemIndex = 65,
     TransitionMs = 66,
     TransitionEase = 67,
+    Language = 68,
+    LineNumbers = 69,
+    TabSize = 70,
+    Caret = 71,
+    SelectionFrom = 72,
+    SelectionTo = 73,
+    ScrollLine = 74,
+    Dirty = 75,
+    Closable = 76,
+    Anchor = 77,
+    Modal = 78,
+    Orientation = 79,
+    Ratio = 80,
+    FreezeColumns = 81,
+    Filter = 82,
+    PageSize = 83,
+    PageIndex = 84,
+    Editable = 85,
+    SelectionMode = 86,
+    Invalid = 87,
+    FindQuery = 88,
+    ReplaceText = 89,
+    Frozen = 90,
 }
 
 impl PropID {
@@ -401,6 +436,29 @@ impl PropID {
             65 => Some(Self::ItemIndex),
             66 => Some(Self::TransitionMs),
             67 => Some(Self::TransitionEase),
+            68 => Some(Self::Language),
+            69 => Some(Self::LineNumbers),
+            70 => Some(Self::TabSize),
+            71 => Some(Self::Caret),
+            72 => Some(Self::SelectionFrom),
+            73 => Some(Self::SelectionTo),
+            74 => Some(Self::ScrollLine),
+            75 => Some(Self::Dirty),
+            76 => Some(Self::Closable),
+            77 => Some(Self::Anchor),
+            78 => Some(Self::Modal),
+            79 => Some(Self::Orientation),
+            80 => Some(Self::Ratio),
+            81 => Some(Self::FreezeColumns),
+            82 => Some(Self::Filter),
+            83 => Some(Self::PageSize),
+            84 => Some(Self::PageIndex),
+            85 => Some(Self::Editable),
+            86 => Some(Self::SelectionMode),
+            87 => Some(Self::Invalid),
+            88 => Some(Self::FindQuery),
+            89 => Some(Self::ReplaceText),
+            90 => Some(Self::Frozen),
             _ => None,
         }
     }
@@ -522,6 +580,16 @@ pub enum EventKind {
     Webview = 18,
     LocaleChanged = 19,
     ThemeChanged = 20,
+    Close = 21,
+    Commit = 22,
+    Cancel = 23,
+    Reorder = 24,
+    Copy = 25,
+    Paste = 26,
+    Cut = 27,
+    Find = 28,
+    Fold = 29,
+    Completion = 30,
 }
 
 impl EventKind {
@@ -549,6 +617,16 @@ impl EventKind {
             18 => Some(Self::Webview),
             19 => Some(Self::LocaleChanged),
             20 => Some(Self::ThemeChanged),
+            21 => Some(Self::Close),
+            22 => Some(Self::Commit),
+            23 => Some(Self::Cancel),
+            24 => Some(Self::Reorder),
+            25 => Some(Self::Copy),
+            26 => Some(Self::Paste),
+            27 => Some(Self::Cut),
+            28 => Some(Self::Find),
+            29 => Some(Self::Fold),
+            30 => Some(Self::Completion),
             _ => None,
         }
     }
@@ -802,6 +880,15 @@ pub enum Token {
     Focus = 13,
     Inverse = 14,
     InverseText = 15,
+    SyntaxKeyword = 16,
+    SyntaxString = 17,
+    SyntaxNumber = 18,
+    SyntaxComment = 19,
+    SyntaxFunction = 20,
+    SyntaxType = 21,
+    SyntaxOperator = 22,
+    SyntaxVariable = 23,
+    SyntaxError = 24,
 }
 
 impl Token {
@@ -824,6 +911,109 @@ impl Token {
             13 => Some(Self::Focus),
             14 => Some(Self::Inverse),
             15 => Some(Self::InverseText),
+            16 => Some(Self::SyntaxKeyword),
+            17 => Some(Self::SyntaxString),
+            18 => Some(Self::SyntaxNumber),
+            19 => Some(Self::SyntaxComment),
+            20 => Some(Self::SyntaxFunction),
+            21 => Some(Self::SyntaxType),
+            22 => Some(Self::SyntaxOperator),
+            23 => Some(Self::SyntaxVariable),
+            24 => Some(Self::SyntaxError),
+            _ => None,
+        }
+    }
+
+    /// Returns the wire value of this enum.
+    pub const fn code(self) -> i32 { self as i32 }
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Orientation {
+    Horizontal = 0,
+    Vertical = 1,
+}
+
+impl Orientation {
+    /// Returns the enum for one wire value.
+    pub const fn from_code(code: i32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Horizontal),
+            1 => Some(Self::Vertical),
+            _ => None,
+        }
+    }
+
+    /// Returns the wire value of this enum.
+    pub const fn code(self) -> i32 { self as i32 }
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SelectionMode {
+    None = 0,
+    Single = 1,
+    Multiple = 2,
+    Range = 3,
+}
+
+impl SelectionMode {
+    /// Returns the enum for one wire value.
+    pub const fn from_code(code: i32) -> Option<Self> {
+        match code {
+            0 => Some(Self::None),
+            1 => Some(Self::Single),
+            2 => Some(Self::Multiple),
+            3 => Some(Self::Range),
+            _ => None,
+        }
+    }
+
+    /// Returns the wire value of this enum.
+    pub const fn code(self) -> i32 { self as i32 }
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DiagnosticSeverity {
+    Info = 0,
+    Warning = 1,
+    Error = 2,
+}
+
+impl DiagnosticSeverity {
+    /// Returns the enum for one wire value.
+    pub const fn from_code(code: i32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Info),
+            1 => Some(Self::Warning),
+            2 => Some(Self::Error),
+            _ => None,
+        }
+    }
+
+    /// Returns the wire value of this enum.
+    pub const fn code(self) -> i32 { self as i32 }
+}
+
+#[repr(i32)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LongOperationOutcome {
+    Completed = 0,
+    Failed = 1,
+    Cancelled = 2,
+    TimedOut = 3,
+}
+
+impl LongOperationOutcome {
+    /// Returns the enum for one wire value.
+    pub const fn from_code(code: i32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Completed),
+            1 => Some(Self::Failed),
+            2 => Some(Self::Cancelled),
+            3 => Some(Self::TimedOut),
             _ => None,
         }
     }
@@ -1058,6 +1248,10 @@ mod raw {
         pub fn provider_output_credit(stream: u32) -> i32;
         pub fn data_provider_respond(request_id: u64, ptr: u32, len: u32) -> i32;
         pub fn data_provider_cancelled(request_id: u64) -> i32;
+        pub fn long_operation_begin(desired_ms: u32) -> u32;
+        pub fn long_operation_heartbeat(progress: u32, message_ptr: u32, message_len: u32) -> i32;
+        pub fn long_operation_end(outcome: i32, detail_ptr: u32, detail_len: u32) -> i32;
+        pub fn long_operation_cancelled() -> i32;
     }
 }
 
@@ -1822,6 +2016,17 @@ pub mod service {
         pub const METHOD_POLL: u32 = 11;
         pub const METHOD_WEBVIEW_RESPOND: u32 = 12;
         pub const METHOD_ATTACH: u32 = 13;
+        pub const METHOD_TEXT_SET: u32 = 14;
+        pub const METHOD_TEXT_APPEND: u32 = 15;
+        pub const METHOD_TEXT_READ: u32 = 16;
+        pub const METHOD_TEXT_CLEAR: u32 = 17;
+        pub const METHOD_TEXT_SPANS: u32 = 18;
+        pub const METHOD_TEXT_DIAGNOSTICS: u32 = 19;
+        pub const METHOD_TEXT_FOLDS: u32 = 20;
+        pub const METHOD_TEXT_COMPLETIONS: u32 = 21;
+        pub const METHOD_TEXT_DIRTY: u32 = 22;
+        pub const METHOD_PICK_FILE: u32 = 23;
+        pub const METHOD_PICK_REMOTE_FILE: u32 = 24;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/ui_v1")]
@@ -1938,6 +2143,72 @@ pub mod service {
         pub fn attach<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_ATTACH, request, response)
+        }
+
+        /// Calls `ui.text_set`.
+        pub fn text_set<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_TEXT_SET, request, response)
+        }
+
+        /// Calls `ui.text_append`.
+        pub fn text_append<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_TEXT_APPEND, request, response)
+        }
+
+        /// Calls `ui.text_read`.
+        pub fn text_read<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_TEXT_READ, request, response)
+        }
+
+        /// Calls `ui.text_clear`.
+        pub fn text_clear<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_TEXT_CLEAR, request, response)
+        }
+
+        /// Calls `ui.text_spans`.
+        pub fn text_spans<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_TEXT_SPANS, request, response)
+        }
+
+        /// Calls `ui.text_diagnostics`.
+        pub fn text_diagnostics<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_TEXT_DIAGNOSTICS, request, response)
+        }
+
+        /// Calls `ui.text_folds`.
+        pub fn text_folds<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_TEXT_FOLDS, request, response)
+        }
+
+        /// Calls `ui.text_completions`.
+        pub fn text_completions<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_TEXT_COMPLETIONS, request, response)
+        }
+
+        /// Calls `ui.text_dirty`.
+        pub fn text_dirty<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_TEXT_DIRTY, request, response)
+        }
+
+        /// Calls `ui.pick_file`.
+        pub fn pick_file<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_PICK_FILE, request, response)
+        }
+
+        /// Calls `ui.pick_remote_file`.
+        pub fn pick_remote_file<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_PICK_REMOTE_FILE, request, response)
         }
     }
 

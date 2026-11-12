@@ -531,6 +531,420 @@ func DecodeViewResponse(data []byte) (ViewResponse, error) {
 	return response, nil
 }
 
+// EditorTextRequest is one chunked editor set or append request. Remove is
+// zero for an insert or append.
+type EditorTextRequest struct {
+	Node   NodeRef
+	Offset uint32
+	Remove uint32
+	Text   string
+}
+
+// EncodeEditorTextRequest encodes one range set or append request.
+func EncodeEditorTextRequest(request EditorTextRequest) []byte {
+	out := appendU64(nil, uint64(request.Node))
+	out = appendU32(out, request.Offset)
+	out = appendU32(out, request.Remove)
+	return appendString(out, request.Text)
+}
+
+// DecodeEditorTextRequest decodes one range set or append request.
+func DecodeEditorTextRequest(data []byte) (EditorTextRequest, error) {
+	reader := &wireReader{data: data}
+	request := EditorTextRequest{
+		Node:   NodeRef(reader.u64()),
+		Offset: reader.u32(),
+		Remove: reader.u32(),
+		Text:   reader.str(),
+	}
+	if reader.err != nil {
+		return request, reader.err
+	}
+	if reader.remaining() != 0 {
+		return request, errors.New("native ui: trailing bytes in editor text request")
+	}
+	if len(request.Text) > EditorChunkBytes {
+		return request, fmt.Errorf("native ui: editor chunk of %d bytes exceeds %d",
+			len(request.Text), EditorChunkBytes)
+	}
+	return request, nil
+}
+
+// EditorReadRequest asks for one chunk of an editor buffer. A zero Length
+// asks for one chunk.
+type EditorReadRequest struct {
+	Node   NodeRef
+	Offset uint32
+	Length uint32
+}
+
+// EncodeEditorReadRequest encodes one editor range read request.
+func EncodeEditorReadRequest(request EditorReadRequest) []byte {
+	out := appendU64(nil, uint64(request.Node))
+	out = appendU32(out, request.Offset)
+	return appendU32(out, request.Length)
+}
+
+// DecodeEditorReadRequest decodes one editor range read request.
+func DecodeEditorReadRequest(data []byte) (EditorReadRequest, error) {
+	if len(data) != 16 {
+		return EditorReadRequest{}, errors.New("native ui: editor read request must be 16 bytes")
+	}
+	request := EditorReadRequest{
+		Node:   NodeRef(binary.LittleEndian.Uint64(data)),
+		Offset: binary.LittleEndian.Uint32(data[8:]),
+		Length: binary.LittleEndian.Uint32(data[12:]),
+	}
+	if request.Length > EditorChunkBytes {
+		return request, fmt.Errorf("native ui: editor read of %d bytes exceeds %d",
+			request.Length, EditorChunkBytes)
+	}
+	return request, nil
+}
+
+// EditorSpansRequest replaces the plugin-supplied highlighting spans.
+type EditorSpansRequest struct {
+	Node  NodeRef
+	Spans []EditorSpan
+}
+
+// EncodeEditorSpansRequest encodes one span replacement request.
+func EncodeEditorSpansRequest(request EditorSpansRequest) []byte {
+	out := appendU64(nil, uint64(request.Node))
+	out = appendU32(out, uint32(len(request.Spans)))
+	for _, span := range request.Spans {
+		out = appendU32(out, span.Start)
+		out = appendU32(out, span.Length)
+		out = appendU32(out, uint32(span.Token))
+	}
+	return out
+}
+
+// DecodeEditorSpansRequest decodes one span replacement request.
+func DecodeEditorSpansRequest(data []byte) (EditorSpansRequest, error) {
+	reader := &wireReader{data: data}
+	request := EditorSpansRequest{Node: NodeRef(reader.u64())}
+	count := reader.u32()
+	if reader.err != nil {
+		return request, reader.err
+	}
+	if count > MaxEditorSpans {
+		return request, fmt.Errorf("native ui: %d editor spans exceed %d", count, MaxEditorSpans)
+	}
+	for i := uint32(0); i < count; i++ {
+		span := EditorSpan{Start: reader.u32(), Length: reader.u32(), Token: Token(reader.u32())}
+		if reader.err != nil {
+			return request, reader.err
+		}
+		request.Spans = append(request.Spans, span)
+	}
+	if reader.remaining() != 0 {
+		return request, errors.New("native ui: trailing bytes in editor spans request")
+	}
+	return request, nil
+}
+
+// EditorDiagnosticsRequest replaces the diagnostics of one editor.
+type EditorDiagnosticsRequest struct {
+	Node        NodeRef
+	Diagnostics []EditorDiagnostic
+}
+
+// EncodeEditorDiagnosticsRequest encodes one diagnostics replacement request.
+func EncodeEditorDiagnosticsRequest(request EditorDiagnosticsRequest) []byte {
+	out := appendU64(nil, uint64(request.Node))
+	out = appendU32(out, uint32(len(request.Diagnostics)))
+	for _, diagnostic := range request.Diagnostics {
+		out = appendU32(out, diagnostic.Start)
+		out = appendU32(out, diagnostic.Length)
+		out = appendU32(out, uint32(diagnostic.Severity))
+		out = appendString(out, diagnostic.Message)
+	}
+	return out
+}
+
+// DecodeEditorDiagnosticsRequest decodes one diagnostics request.
+func DecodeEditorDiagnosticsRequest(data []byte) (EditorDiagnosticsRequest, error) {
+	reader := &wireReader{data: data}
+	request := EditorDiagnosticsRequest{Node: NodeRef(reader.u64())}
+	count := reader.u32()
+	if reader.err != nil {
+		return request, reader.err
+	}
+	if count > MaxEditorDiagnostics {
+		return request, fmt.Errorf("native ui: %d editor diagnostics exceed %d",
+			count, MaxEditorDiagnostics)
+	}
+	for i := uint32(0); i < count; i++ {
+		diagnostic := EditorDiagnostic{
+			Start:    reader.u32(),
+			Length:   reader.u32(),
+			Severity: DiagnosticSeverity(reader.u32()),
+			Message:  reader.str(),
+		}
+		if reader.err != nil {
+			return request, reader.err
+		}
+		request.Diagnostics = append(request.Diagnostics, diagnostic)
+	}
+	if reader.remaining() != 0 {
+		return request, errors.New("native ui: trailing bytes in editor diagnostics request")
+	}
+	return request, nil
+}
+
+// EditorFoldsRequest replaces the folded line ranges of one editor.
+type EditorFoldsRequest struct {
+	Node  NodeRef
+	Folds []EditorFold
+}
+
+// EncodeEditorFoldsRequest encodes one fold replacement request.
+func EncodeEditorFoldsRequest(request EditorFoldsRequest) []byte {
+	out := appendU64(nil, uint64(request.Node))
+	out = appendU32(out, uint32(len(request.Folds)))
+	for _, fold := range request.Folds {
+		out = appendU32(out, fold.StartLine)
+		out = appendU32(out, fold.EndLine)
+	}
+	return out
+}
+
+// DecodeEditorFoldsRequest decodes one fold replacement request.
+func DecodeEditorFoldsRequest(data []byte) (EditorFoldsRequest, error) {
+	reader := &wireReader{data: data}
+	request := EditorFoldsRequest{Node: NodeRef(reader.u64())}
+	count := reader.u32()
+	if reader.err != nil {
+		return request, reader.err
+	}
+	if count > MaxEditorFolds {
+		return request, fmt.Errorf("native ui: %d editor folds exceed %d", count, MaxEditorFolds)
+	}
+	for i := uint32(0); i < count; i++ {
+		fold := EditorFold{StartLine: reader.u32(), EndLine: reader.u32()}
+		if reader.err != nil {
+			return request, reader.err
+		}
+		request.Folds = append(request.Folds, fold)
+	}
+	if reader.remaining() != 0 {
+		return request, errors.New("native ui: trailing bytes in editor folds request")
+	}
+	return request, nil
+}
+
+// EditorCompletionsRequest replaces the completion suggestions of one editor.
+type EditorCompletionsRequest struct {
+	Node        NodeRef
+	Completions []EditorCompletion
+}
+
+// EncodeEditorCompletionsRequest encodes one completion replacement request.
+func EncodeEditorCompletionsRequest(request EditorCompletionsRequest) []byte {
+	out := appendU64(nil, uint64(request.Node))
+	out = appendU32(out, uint32(len(request.Completions)))
+	for _, completion := range request.Completions {
+		out = appendString(out, completion.Label)
+		out = appendString(out, completion.Insert)
+		out = appendString(out, completion.Detail)
+	}
+	return out
+}
+
+// DecodeEditorCompletionsRequest decodes one completion request.
+func DecodeEditorCompletionsRequest(data []byte) (EditorCompletionsRequest, error) {
+	reader := &wireReader{data: data}
+	request := EditorCompletionsRequest{Node: NodeRef(reader.u64())}
+	count := reader.u32()
+	if reader.err != nil {
+		return request, reader.err
+	}
+	if count > MaxEditorCompletions {
+		return request, fmt.Errorf("native ui: %d editor completions exceed %d",
+			count, MaxEditorCompletions)
+	}
+	for i := uint32(0); i < count; i++ {
+		completion := EditorCompletion{
+			Label:  reader.str(),
+			Insert: reader.str(),
+			Detail: reader.str(),
+		}
+		if reader.err != nil {
+			return request, reader.err
+		}
+		request.Completions = append(request.Completions, completion)
+	}
+	if reader.remaining() != 0 {
+		return request, errors.New("native ui: trailing bytes in editor completions request")
+	}
+	return request, nil
+}
+
+// EditorTextResponse carries one range of editor text and the total buffer
+// size so a guest can page a document larger than one chunk.
+type EditorTextResponse struct {
+	Status  Status
+	Offset  uint32
+	Total   uint32
+	Text    string
+	Message string
+}
+
+// EncodeEditorTextResponse encodes one editor text response.
+func EncodeEditorTextResponse(response EditorTextResponse) []byte {
+	out := appendU32(nil, uint32(response.Status))
+	out = appendU32(out, response.Offset)
+	out = appendU32(out, response.Total)
+	out = appendString(out, response.Text)
+	return appendString(out, response.Message)
+}
+
+// DecodeEditorTextResponse decodes one editor text response.
+func DecodeEditorTextResponse(data []byte) (EditorTextResponse, error) {
+	reader := &wireReader{data: data}
+	response := EditorTextResponse{
+		Status:  Status(reader.u32()),
+		Offset:  reader.u32(),
+		Total:   reader.u32(),
+		Text:    reader.str(),
+		Message: reader.str(),
+	}
+	if reader.err != nil {
+		return response, reader.err
+	}
+	if reader.remaining() != 0 {
+		return response, errors.New("native ui: trailing bytes in editor text response")
+	}
+	return response, nil
+}
+
+// EditorDirtyResponse carries the coalesced dirty ranges of one editor.
+type EditorDirtyResponse struct {
+	Status  Status
+	Total   uint32
+	Ranges  []ByteRange
+	Message string
+}
+
+// EncodeEditorDirtyResponse encodes one dirty-range response.
+func EncodeEditorDirtyResponse(response EditorDirtyResponse) []byte {
+	out := appendU32(nil, uint32(response.Status))
+	out = appendU32(out, response.Total)
+	out = appendU32(out, uint32(len(response.Ranges)))
+	for _, changed := range response.Ranges {
+		out = appendU32(out, changed.Start)
+		out = appendU32(out, changed.Length)
+	}
+	return appendString(out, response.Message)
+}
+
+// DecodeEditorDirtyResponse decodes one dirty-range response.
+func DecodeEditorDirtyResponse(data []byte) (EditorDirtyResponse, error) {
+	reader := &wireReader{data: data}
+	response := EditorDirtyResponse{Status: Status(reader.u32()), Total: reader.u32()}
+	count := reader.u32()
+	if reader.err != nil {
+		return response, reader.err
+	}
+	if count > MaxEditorFindMatches {
+		return response, fmt.Errorf("native ui: %d dirty ranges exceed %d", count, MaxEditorFindMatches)
+	}
+	for i := uint32(0); i < count; i++ {
+		response.Ranges = append(response.Ranges, ByteRange{Start: reader.u32(), Length: reader.u32()})
+		if reader.err != nil {
+			return response, reader.err
+		}
+	}
+	response.Message = reader.str()
+	if reader.err != nil {
+		return response, reader.err
+	}
+	if reader.remaining() != 0 {
+		return response, errors.New("native ui: trailing bytes in editor dirty response")
+	}
+	return response, nil
+}
+
+// FilePickRequest asks the host to show a local or remote file picker. Access
+// is "read" or "write". A remote request names the exact Host.
+type FilePickRequest struct {
+	Access string
+	Remote bool
+	Host   string
+}
+
+// EncodeFilePickRequest encodes one file picker request.
+func EncodeFilePickRequest(request FilePickRequest) []byte {
+	out := appendString(nil, request.Access)
+	if request.Remote {
+		out = append(out, 1)
+	} else {
+		out = append(out, 0)
+	}
+	return appendString(out, request.Host)
+}
+
+// DecodeFilePickRequest decodes one file picker request.
+func DecodeFilePickRequest(data []byte) (FilePickRequest, error) {
+	reader := &wireReader{data: data}
+	request := FilePickRequest{Access: reader.str(), Remote: reader.u8() != 0, Host: reader.str()}
+	if reader.err != nil {
+		return request, reader.err
+	}
+	if reader.remaining() != 0 {
+		return request, errors.New("native ui: trailing bytes in file pick request")
+	}
+	if request.Access != "read" && request.Access != "write" {
+		return request, fmt.Errorf("native ui: unknown file access %q", request.Access)
+	}
+	if request.Remote && request.Host == "" {
+		return request, errors.New("native ui: a remote file pick needs a host")
+	}
+	if !request.Remote && request.Host != "" {
+		return request, errors.New("native ui: a local file pick has no host")
+	}
+	return request, nil
+}
+
+// FilePickResponse returns the canonical picked path and its access mode. A
+// cancelled picker has StatusUnavailable and an empty path.
+type FilePickResponse struct {
+	Status  Status
+	Path    string
+	Host    string
+	Access  string
+	Message string
+}
+
+// EncodeFilePickResponse encodes one file picker response.
+func EncodeFilePickResponse(response FilePickResponse) []byte {
+	out := appendU32(nil, uint32(response.Status))
+	out = appendString(out, response.Path)
+	out = appendString(out, response.Host)
+	out = appendString(out, response.Access)
+	return appendString(out, response.Message)
+}
+
+// DecodeFilePickResponse decodes one file picker response.
+func DecodeFilePickResponse(data []byte) (FilePickResponse, error) {
+	reader := &wireReader{data: data}
+	response := FilePickResponse{
+		Status:  Status(reader.u32()),
+		Path:    reader.str(),
+		Host:    reader.str(),
+		Access:  reader.str(),
+		Message: reader.str(),
+	}
+	if reader.err != nil {
+		return response, reader.err
+	}
+	if reader.remaining() != 0 {
+		return response, errors.New("native ui: trailing bytes in file pick response")
+	}
+	return response, nil
+}
+
 // --- primitive helpers ---
 
 func appendU32(out []byte, value uint32) []byte {

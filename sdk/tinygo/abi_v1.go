@@ -9,7 +9,7 @@ package natcatty
 
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.18.0"
+	IDLVersion = "1.19.0"
 	// ABIVersion is the wire ABI major these bindings speak.
 	ABIVersion int32 = 1
 	// HostModuleName is the imported v1 host module.
@@ -170,12 +170,18 @@ const (
 	NodeKindVirtualList NodeKind = 32
 	NodeKindVirtualItem NodeKind = 33
 	NodeKindWebview     NodeKind = 34
+	NodeKindCodeEditor  NodeKind = 35
+	NodeKindTabItem     NodeKind = 36
+	NodeKindSplit       NodeKind = 37
+	NodeKindStatus      NodeKind = 38
+	NodeKindPopup       NodeKind = 39
+	NodeKindPopupItem   NodeKind = 40
 )
 
 // Valid reports whether v is a declared NodeKind value.
 func (v NodeKind) Valid() bool {
 	switch v {
-	case NodeKindContainer, NodeKindText, NodeKindButton, NodeKindInput, NodeKindCheckbox, NodeKindRadio, NodeKindSelect, NodeKindSlider, NodeKindProgress, NodeKindBadge, NodeKindDivider, NodeKindImage, NodeKindList, NodeKindTable, NodeKindTree, NodeKindTabs, NodeKindTooltip, NodeKindDialog, NodeKindMenu, NodeKindToast, NodeKindDataGrid, NodeKindDataColumn, NodeKindDataRow, NodeKindGraph, NodeKindGraphNode, NodeKindGraphEdge, NodeKindPlanGraph, NodeKindPlanNode, NodeKindCanvas, NodeKindCanvasShape, NodeKindRichText, NodeKindTextSpan, NodeKindVirtualList, NodeKindVirtualItem, NodeKindWebview:
+	case NodeKindContainer, NodeKindText, NodeKindButton, NodeKindInput, NodeKindCheckbox, NodeKindRadio, NodeKindSelect, NodeKindSlider, NodeKindProgress, NodeKindBadge, NodeKindDivider, NodeKindImage, NodeKindList, NodeKindTable, NodeKindTree, NodeKindTabs, NodeKindTooltip, NodeKindDialog, NodeKindMenu, NodeKindToast, NodeKindDataGrid, NodeKindDataColumn, NodeKindDataRow, NodeKindGraph, NodeKindGraphNode, NodeKindGraphEdge, NodeKindPlanGraph, NodeKindPlanNode, NodeKindCanvas, NodeKindCanvasShape, NodeKindRichText, NodeKindTextSpan, NodeKindVirtualList, NodeKindVirtualItem, NodeKindWebview, NodeKindCodeEditor, NodeKindTabItem, NodeKindSplit, NodeKindStatus, NodeKindPopup, NodeKindPopupItem:
 		return true
 	}
 	return false
@@ -252,12 +258,35 @@ const (
 	PropIDItemIndex       PropID = 65
 	PropIDTransitionMs    PropID = 66
 	PropIDTransitionEase  PropID = 67
+	PropIDLanguage        PropID = 68
+	PropIDLineNumbers     PropID = 69
+	PropIDTabSize         PropID = 70
+	PropIDCaret           PropID = 71
+	PropIDSelectionFrom   PropID = 72
+	PropIDSelectionTo     PropID = 73
+	PropIDScrollLine      PropID = 74
+	PropIDDirty           PropID = 75
+	PropIDClosable        PropID = 76
+	PropIDAnchor          PropID = 77
+	PropIDModal           PropID = 78
+	PropIDOrientation     PropID = 79
+	PropIDRatio           PropID = 80
+	PropIDFreezeColumns   PropID = 81
+	PropIDFilter          PropID = 82
+	PropIDPageSize        PropID = 83
+	PropIDPageIndex       PropID = 84
+	PropIDEditable        PropID = 85
+	PropIDSelectionMode   PropID = 86
+	PropIDInvalid         PropID = 87
+	PropIDFindQuery       PropID = 88
+	PropIDReplaceText     PropID = 89
+	PropIDFrozen          PropID = 90
 )
 
 // Valid reports whether v is a declared PropID value.
 func (v PropID) Valid() bool {
 	switch v {
-	case PropIDLayout, PropIDGap, PropIDPaddingStart, PropIDPaddingEnd, PropIDPaddingTop, PropIDPaddingBottom, PropIDMarginStart, PropIDMarginEnd, PropIDMarginTop, PropIDMarginBottom, PropIDWidth, PropIDHeight, PropIDGrow, PropIDHidden, PropIDDisabled, PropIDFocusable, PropIDTabIndex, PropIDLabel, PropIDRole, PropIDLabelledBy, PropIDKeyCapture, PropIDValue, PropIDPlaceholder, PropIDReadOnly, PropIDMultiline, PropIDChecked, PropIDSelected, PropIDMin, PropIDMax, PropIDTooltip, PropIDBackgroundToken, PropIDTextToken, PropIDBorderToken, PropIDRadius, PropIDFontSize, PropIDFontWeight, PropIDOpacity, PropIDSrc, PropIDAlt, PropIDColumns, PropIDExpanded, PropIDSortColumn, PropIDSortDescending, PropIDRowCount, PropIDRowIndex, PropIDSortable, PropIDFrom, PropIDTo, PropIDDirected, PropIDX, PropIDY, PropIDStrokeToken, PropIDFillToken, PropIDLineWidth, PropIDShape, PropIDAnnotation, PropIDCost, PropIDPlanStatus, PropIDLink, PropIDItalic, PropIDUnderline, PropIDStrikethrough, PropIDFontAsset, PropIDItemCount, PropIDItemIndex, PropIDTransitionMs, PropIDTransitionEase:
+	case PropIDLayout, PropIDGap, PropIDPaddingStart, PropIDPaddingEnd, PropIDPaddingTop, PropIDPaddingBottom, PropIDMarginStart, PropIDMarginEnd, PropIDMarginTop, PropIDMarginBottom, PropIDWidth, PropIDHeight, PropIDGrow, PropIDHidden, PropIDDisabled, PropIDFocusable, PropIDTabIndex, PropIDLabel, PropIDRole, PropIDLabelledBy, PropIDKeyCapture, PropIDValue, PropIDPlaceholder, PropIDReadOnly, PropIDMultiline, PropIDChecked, PropIDSelected, PropIDMin, PropIDMax, PropIDTooltip, PropIDBackgroundToken, PropIDTextToken, PropIDBorderToken, PropIDRadius, PropIDFontSize, PropIDFontWeight, PropIDOpacity, PropIDSrc, PropIDAlt, PropIDColumns, PropIDExpanded, PropIDSortColumn, PropIDSortDescending, PropIDRowCount, PropIDRowIndex, PropIDSortable, PropIDFrom, PropIDTo, PropIDDirected, PropIDX, PropIDY, PropIDStrokeToken, PropIDFillToken, PropIDLineWidth, PropIDShape, PropIDAnnotation, PropIDCost, PropIDPlanStatus, PropIDLink, PropIDItalic, PropIDUnderline, PropIDStrikethrough, PropIDFontAsset, PropIDItemCount, PropIDItemIndex, PropIDTransitionMs, PropIDTransitionEase, PropIDLanguage, PropIDLineNumbers, PropIDTabSize, PropIDCaret, PropIDSelectionFrom, PropIDSelectionTo, PropIDScrollLine, PropIDDirty, PropIDClosable, PropIDAnchor, PropIDModal, PropIDOrientation, PropIDRatio, PropIDFreezeColumns, PropIDFilter, PropIDPageSize, PropIDPageIndex, PropIDEditable, PropIDSelectionMode, PropIDInvalid, PropIDFindQuery, PropIDReplaceText, PropIDFrozen:
 		return true
 	}
 	return false
@@ -352,12 +381,22 @@ const (
 	EventKindWebview       EventKind = 18
 	EventKindLocaleChanged EventKind = 19
 	EventKindThemeChanged  EventKind = 20
+	EventKindClose         EventKind = 21
+	EventKindCommit        EventKind = 22
+	EventKindCancel        EventKind = 23
+	EventKindReorder       EventKind = 24
+	EventKindCopy          EventKind = 25
+	EventKindPaste         EventKind = 26
+	EventKindCut           EventKind = 27
+	EventKindFind          EventKind = 28
+	EventKindFold          EventKind = 29
+	EventKindCompletion    EventKind = 30
 )
 
 // Valid reports whether v is a declared EventKind value.
 func (v EventKind) Valid() bool {
 	switch v {
-	case EventKindClick, EventKindDoubleClick, EventKindContextMenu, EventKindChange, EventKindInput, EventKindSubmit, EventKindFocus, EventKindBlur, EventKindKeyDown, EventKindKeyUp, EventKindScroll, EventKindSelection, EventKindResize, EventKindDrag, EventKindDrop, EventKindHover, EventKindItemRequest, EventKindAnimationEnd, EventKindWebview, EventKindLocaleChanged, EventKindThemeChanged:
+	case EventKindClick, EventKindDoubleClick, EventKindContextMenu, EventKindChange, EventKindInput, EventKindSubmit, EventKindFocus, EventKindBlur, EventKindKeyDown, EventKindKeyUp, EventKindScroll, EventKindSelection, EventKindResize, EventKindDrag, EventKindDrop, EventKindHover, EventKindItemRequest, EventKindAnimationEnd, EventKindWebview, EventKindLocaleChanged, EventKindThemeChanged, EventKindClose, EventKindCommit, EventKindCancel, EventKindReorder, EventKindCopy, EventKindPaste, EventKindCut, EventKindFind, EventKindFold, EventKindCompletion:
 		return true
 	}
 	return false
@@ -509,12 +548,94 @@ const (
 	TokenFocus          Token = 13
 	TokenInverse        Token = 14
 	TokenInverseText    Token = 15
+	TokenSyntaxKeyword  Token = 16
+	TokenSyntaxString   Token = 17
+	TokenSyntaxNumber   Token = 18
+	TokenSyntaxComment  Token = 19
+	TokenSyntaxFunction Token = 20
+	TokenSyntaxType     Token = 21
+	TokenSyntaxOperator Token = 22
+	TokenSyntaxVariable Token = 23
+	TokenSyntaxError    Token = 24
 )
 
 // Valid reports whether v is a declared Token value.
 func (v Token) Valid() bool {
 	switch v {
-	case TokenBackground, TokenSurface, TokenSurfaceHover, TokenSurfacePressed, TokenBorder, TokenText, TokenTextMuted, TokenAccent, TokenAccentText, TokenDanger, TokenWarning, TokenSuccess, TokenSelection, TokenFocus, TokenInverse, TokenInverseText:
+	case TokenBackground, TokenSurface, TokenSurfaceHover, TokenSurfacePressed, TokenBorder, TokenText, TokenTextMuted, TokenAccent, TokenAccentText, TokenDanger, TokenWarning, TokenSuccess, TokenSelection, TokenFocus, TokenInverse, TokenInverseText, TokenSyntaxKeyword, TokenSyntaxString, TokenSyntaxNumber, TokenSyntaxComment, TokenSyntaxFunction, TokenSyntaxType, TokenSyntaxOperator, TokenSyntaxVariable, TokenSyntaxError:
+		return true
+	}
+	return false
+}
+
+// Orientation is one generated wire enum.
+type Orientation int32
+
+const (
+	OrientationHorizontal Orientation = 0
+	OrientationVertical   Orientation = 1
+)
+
+// Valid reports whether v is a declared Orientation value.
+func (v Orientation) Valid() bool {
+	switch v {
+	case OrientationHorizontal, OrientationVertical:
+		return true
+	}
+	return false
+}
+
+// SelectionMode is one generated wire enum.
+type SelectionMode int32
+
+const (
+	SelectionModeNone     SelectionMode = 0
+	SelectionModeSingle   SelectionMode = 1
+	SelectionModeMultiple SelectionMode = 2
+	SelectionModeRange    SelectionMode = 3
+)
+
+// Valid reports whether v is a declared SelectionMode value.
+func (v SelectionMode) Valid() bool {
+	switch v {
+	case SelectionModeNone, SelectionModeSingle, SelectionModeMultiple, SelectionModeRange:
+		return true
+	}
+	return false
+}
+
+// DiagnosticSeverity is one generated wire enum.
+type DiagnosticSeverity int32
+
+const (
+	DiagnosticSeverityInfo    DiagnosticSeverity = 0
+	DiagnosticSeverityWarning DiagnosticSeverity = 1
+	DiagnosticSeverityError   DiagnosticSeverity = 2
+)
+
+// Valid reports whether v is a declared DiagnosticSeverity value.
+func (v DiagnosticSeverity) Valid() bool {
+	switch v {
+	case DiagnosticSeverityInfo, DiagnosticSeverityWarning, DiagnosticSeverityError:
+		return true
+	}
+	return false
+}
+
+// LongOperationOutcome is one generated wire enum.
+type LongOperationOutcome int32
+
+const (
+	LongOperationOutcomeCompleted LongOperationOutcome = 0
+	LongOperationOutcomeFailed    LongOperationOutcome = 1
+	LongOperationOutcomeCancelled LongOperationOutcome = 2
+	LongOperationOutcomeTimedOut  LongOperationOutcome = 3
+)
+
+// Valid reports whether v is a declared LongOperationOutcome value.
+func (v LongOperationOutcome) Valid() bool {
+	switch v {
+	case LongOperationOutcomeCompleted, LongOperationOutcomeFailed, LongOperationOutcomeCancelled, LongOperationOutcomeTimedOut:
 		return true
 	}
 	return false
@@ -711,6 +832,17 @@ const (
 	ServiceUiMethodPoll                uint32 = 11
 	ServiceUiMethodWebviewRespond      uint32 = 12
 	ServiceUiMethodAttach              uint32 = 13
+	ServiceUiMethodTextSet             uint32 = 14
+	ServiceUiMethodTextAppend          uint32 = 15
+	ServiceUiMethodTextRead            uint32 = 16
+	ServiceUiMethodTextClear           uint32 = 17
+	ServiceUiMethodTextSpans           uint32 = 18
+	ServiceUiMethodTextDiagnostics     uint32 = 19
+	ServiceUiMethodTextFolds           uint32 = 20
+	ServiceUiMethodTextCompletions     uint32 = 21
+	ServiceUiMethodTextDirty           uint32 = 22
+	ServiceUiMethodPickFile            uint32 = 23
+	ServiceUiMethodPickRemoteFile      uint32 = 24
 	ServiceFiles                              = "files"
 	ServiceFilesModule                        = "natcatty:svc/files_v1"
 	ServiceFilesMethodOpen             uint32 = 1
@@ -1003,6 +1135,61 @@ func UiWebviewRespond(request, response []byte) int32 {
 // UiAttach calls ui.attach with the generated method id.
 func UiAttach(request, response []byte) int32 {
 	return UiCall(ServiceUiMethodAttach, request, response)
+}
+
+// UiTextSet calls ui.text_set with the generated method id.
+func UiTextSet(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodTextSet, request, response)
+}
+
+// UiTextAppend calls ui.text_append with the generated method id.
+func UiTextAppend(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodTextAppend, request, response)
+}
+
+// UiTextRead calls ui.text_read with the generated method id.
+func UiTextRead(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodTextRead, request, response)
+}
+
+// UiTextClear calls ui.text_clear with the generated method id.
+func UiTextClear(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodTextClear, request, response)
+}
+
+// UiTextSpans calls ui.text_spans with the generated method id.
+func UiTextSpans(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodTextSpans, request, response)
+}
+
+// UiTextDiagnostics calls ui.text_diagnostics with the generated method id.
+func UiTextDiagnostics(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodTextDiagnostics, request, response)
+}
+
+// UiTextFolds calls ui.text_folds with the generated method id.
+func UiTextFolds(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodTextFolds, request, response)
+}
+
+// UiTextCompletions calls ui.text_completions with the generated method id.
+func UiTextCompletions(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodTextCompletions, request, response)
+}
+
+// UiTextDirty calls ui.text_dirty with the generated method id.
+func UiTextDirty(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodTextDirty, request, response)
+}
+
+// UiPickFile calls ui.pick_file with the generated method id.
+func UiPickFile(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodPickFile, request, response)
+}
+
+// UiPickRemoteFile calls ui.pick_remote_file with the generated method id.
+func UiPickRemoteFile(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodPickRemoteFile, request, response)
 }
 
 // FilesOpen calls files.open with the generated method id.

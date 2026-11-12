@@ -171,6 +171,14 @@ func WithLifecycle(fn func(PluginRef, domainplugin.State, string)) Option {
 	return func(c *Container) { c.lifecycle = fn }
 }
 
+// WithLongOperationObserver observes every long-operation heartbeat and its
+// single terminal outcome as typed reports. Progress also enters the fiber's
+// bounded diagnostic log, so a host without an observer still sees the
+// operation. Callbacks run without container or fiber locks held.
+func WithLongOperationObserver(fn func(PluginRef, LongOperationUpdate)) Option {
+	return func(c *Container) { c.longOperation = fn }
+}
+
 // WithFault observes a guest trap caught at a call boundary. A fault does not
 // change the fiber state directly; the instance becomes unusable and the
 // container recycles it. The fiber's fault history records traps and
@@ -294,6 +302,7 @@ type Container struct {
 	logf           func(PluginRef, LogLevel, string)
 	lifecycle      func(PluginRef, domainplugin.State, string)
 	fault          func(PluginRef, error)
+	longOperation  func(PluginRef, LongOperationUpdate)
 	now            func() time.Time
 
 	requiredPermissions RequiredPermissionChecker
@@ -443,6 +452,13 @@ type Fiber struct {
 	logLimiter  *LogLimiter
 	droppedLogs int
 	faults      []FaultRecord
+
+	// longProgress and longResult are the most recent long-operation reports.
+	longMu       sync.Mutex
+	longProgress uint32
+	longMessage  string
+	longResult   *LongOperationResult
+
 	timings     map[string]*CallTiming
 	memoryBytes int64
 	generation  uint64
@@ -597,6 +613,37 @@ func (f *Fiber) DroppedLogs() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.droppedLogs
+}
+
+// LongOperation returns the most recent long-operation progress report and the
+// last terminal outcome recorded for the fiber. Result is nil until an
+// operation ends; message is the optional heartbeat text.
+func (f *Fiber) LongOperation() (progress uint32, message string, result *LongOperationResult) {
+	if f == nil {
+		return 0, "", nil
+	}
+	f.longMu.Lock()
+	defer f.longMu.Unlock()
+	if f.longResult != nil {
+		copied := *f.longResult
+		result = &copied
+	}
+	return f.longProgress, f.longMessage, result
+}
+
+// recordLongProgress stores the latest heartbeat of the fiber.
+func (f *Fiber) recordLongProgress(progress uint32, message string) {
+	f.longMu.Lock()
+	f.longProgress, f.longMessage = progress, message
+	f.longMu.Unlock()
+}
+
+// recordLongDone stores the terminal outcome of the fiber's last operation.
+func (f *Fiber) recordLongDone(result LongOperationResult) {
+	f.longMu.Lock()
+	copied := result
+	f.longResult = &copied
+	f.longMu.Unlock()
 }
 
 // appendLog buffers one line and reports whether the rate limiter accepted
@@ -1195,6 +1242,43 @@ func (c *Container) openHostSink(fiber *Fiber,
 		},
 		ToolResult:   fiber.deliverToolResult,
 		ToolProgress: fiber.deliverToolProgress,
+	}
+	// Long-operation heartbeats and outcomes follow the fiber's diagnostic
+	// sink: the bounded log records them and an observer, when one is
+	// registered, receives the typed report.
+	sink.LongOperationProgress = func(progress uint32, message string) {
+		fiber.recordLongProgress(progress, message)
+		line := fmt.Sprintf("long operation progress %d", progress)
+		if message != "" {
+			line += ": " + message
+		}
+		if fiber.appendLog(LogDebug, line, c.now()) && c.logf != nil {
+			c.logf(fiber.ref, LogDebug, line)
+		}
+		if c.longOperation != nil {
+			c.longOperation(fiber.ref, LongOperationUpdate{Progress: progress, Message: message})
+		}
+	}
+	sink.LongOperationDone = func(result LongOperationResult) {
+		fiber.recordLongDone(result)
+		level := LogInfo
+		switch result.Outcome {
+		case LongOperationFailed:
+			level = LogError
+		case LongOperationTimedOut:
+			level = LogWarn
+		}
+		line := "long operation " + result.Outcome.String()
+		if result.Message != "" {
+			line += ": " + result.Message
+		}
+		if fiber.appendLog(level, line, c.now()) && c.logf != nil {
+			c.logf(fiber.ref, level, line)
+		}
+		if c.longOperation != nil {
+			copied := result
+			c.longOperation(fiber.ref, LongOperationUpdate{Result: &copied})
+		}
 	}
 	if c.connectionHost != nil {
 		sink.Provider = c.connectionHost.Callbacks(fiber.id)

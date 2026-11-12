@@ -15,7 +15,7 @@ func TestParseCurrentIDL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if definition.Name != "natcatty" || definition.Version != "1.18.0" || definition.ABI != 1 {
+	if definition.Name != "natcatty" || definition.Version != "1.19.0" || definition.ABI != 1 {
 		t.Fatalf("identity = %q %q abi %d", definition.Name, definition.Version, definition.ABI)
 	}
 	host := definition.HostModule()
@@ -31,6 +31,8 @@ func TestParseCurrentIDL(t *testing.T) {
 		"provider_input_read", "provider_input_credit",
 		"provider_output_write", "provider_output_credit",
 		"data_provider_respond", "data_provider_cancelled",
+		"long_operation_begin", "long_operation_heartbeat",
+		"long_operation_end", "long_operation_cancelled",
 	}
 	if len(host.Functions) != len(wantHost) {
 		t.Fatalf("host functions = %d, want %d", len(host.Functions), len(wantHost))
@@ -54,8 +56,9 @@ func TestParseCurrentIDL(t *testing.T) {
 		"LogLevel", "LanguageKind", "ServiceStatus", "ProviderMethod",
 		"DataProviderMethod",
 		"NodeKind", "PropID", "PropValueKind", "UIStatus", "UIOpKind",
-		"EventKind", "Key", "Role", "Token", "Layout",
-		"CanvasShape", "PlanStatus", "Ease",
+		"EventKind", "Key", "Role", "Token",
+		"Orientation", "SelectionMode", "DiagnosticSeverity", "LongOperationOutcome",
+		"Layout", "CanvasShape", "PlanStatus", "Ease",
 	}
 	if len(definition.Enums) != len(wantEnums) {
 		t.Fatalf("enums = %d, want %d", len(definition.Enums), len(wantEnums))
@@ -81,11 +84,11 @@ func TestParseCurrentIDL(t *testing.T) {
 		t.Fatalf("data provider methods = %#v", dataProviderMethods.Values)
 	}
 	nodeKinds := definition.Enums[5]
-	if len(nodeKinds.Values) != 35 || nodeKinds.Values[34].Name != "webview" || nodeKinds.Values[34].Value != 34 {
+	if len(nodeKinds.Values) != 41 || nodeKinds.Values[40].Name != "popup_item" || nodeKinds.Values[40].Value != 40 {
 		t.Fatalf("node kinds = %#v", nodeKinds.Values)
 	}
 	propIDs := definition.Enums[6]
-	if len(propIDs.Values) != 67 || propIDs.Values[66].Name != "transition_ease" || propIDs.Values[66].Value != 67 {
+	if len(propIDs.Values) != 90 || propIDs.Values[89].Name != "frozen" || propIDs.Values[89].Value != 90 {
 		t.Fatalf("prop ids = %#v", propIDs.Values)
 	}
 	uiStatuses := definition.Enums[8]
@@ -100,15 +103,15 @@ func TestParseCurrentIDL(t *testing.T) {
 		uiOps.Values[6].Value != 6 {
 		t.Fatalf("ui op kinds = %#v", uiOps.Values)
 	}
-	canvasShapes := definition.Enums[15]
+	canvasShapes := definition.Enums[19]
 	if len(canvasShapes.Values) != 5 || canvasShapes.Values[4].Name != "image" {
 		t.Fatalf("canvas shapes = %#v", canvasShapes.Values)
 	}
-	planStatus := definition.Enums[16]
+	planStatus := definition.Enums[20]
 	if len(planStatus.Values) != 5 || planStatus.Values[4].Name != "skipped" {
 		t.Fatalf("plan statuses = %#v", planStatus.Values)
 	}
-	easing := definition.Enums[17]
+	easing := definition.Enums[21]
 	if len(easing.Values) != 4 || easing.Values[3].Name != "ease_in_out" || easing.Values[3].Value != 3 {
 		t.Fatalf("ease values = %#v", easing.Values)
 	}
@@ -152,6 +155,10 @@ func TestParseCurrentIDL(t *testing.T) {
 		{"dialog", 5}, {"theme", 6}, {"locale", 7},
 		{"apply", 8}, {"listen", 9}, {"unlisten", 10}, {"poll", 11},
 		{"webview_respond", 12}, {"attach", 13},
+		{"text_set", 14}, {"text_append", 15}, {"text_read", 16},
+		{"text_clear", 17}, {"text_spans", 18}, {"text_diagnostics", 19},
+		{"text_folds", 20}, {"text_completions", 21}, {"text_dirty", 22},
+		{"pick_file", 23}, {"pick_remote_file", 24},
 	}
 	if len(ui.Methods) != len(wantUIMethods) {
 		t.Fatalf("ui methods = %#v", ui.Methods)

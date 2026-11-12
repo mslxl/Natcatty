@@ -52,7 +52,7 @@ func (d serviceDispatcher) Call(ctx context.Context, call ServiceCall) (response
 		ctx = context.Background()
 	}
 	if call.Service == ServiceUI {
-		return d.uiCall(call)
+		return d.uiCall(ctx, call)
 	}
 	if d.session == nil {
 		return faultEnvelope(ErrServiceUnavailable.Error())

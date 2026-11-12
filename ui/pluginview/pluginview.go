@@ -190,6 +190,15 @@ type Surface struct {
 	virtuals map[domainnativeui.NodeID]*virtualState
 	hover    map[domainnativeui.NodeID]bool
 
+	// editors keeps the renderer state of each code editor, popups the open
+	// state of each popup, and anchors the elements drawn this frame that a
+	// popup can attach to. pendingPopups collects the popups met while the
+	// tree is built; they are drawn after it, once their anchors exist.
+	editors       map[domainnativeui.NodeID]*editorView
+	popups        map[domainnativeui.NodeID]*popupState
+	anchors       map[domainnativeui.NodeID]ui.Element
+	pendingPopups []popupRequest
+
 	// richSelections fingerprints each rich text's selected parts so a
 	// changed selection queues one event. animations tracks the host-driven
 	// transition target and whether the previous frame moved the node.
@@ -240,6 +249,9 @@ func New(session Session, optionList ...Option) *Surface {
 		grids:          make(map[domainnativeui.NodeID]*gridState),
 		virtuals:       make(map[domainnativeui.NodeID]*virtualState),
 		hover:          make(map[domainnativeui.NodeID]bool),
+		editors:        make(map[domainnativeui.NodeID]*editorView),
+		popups:         make(map[domainnativeui.NodeID]*popupState),
+		anchors:        make(map[domainnativeui.NodeID]ui.Element),
 		richSelections: make(map[domainnativeui.NodeID]string),
 		animations:     make(map[domainnativeui.NodeID]*animationState),
 	}
@@ -317,12 +329,17 @@ func (s *Surface) view(c *ui.Context, focused bool) ui.Element {
 	tree := s.session.Tree()
 	s.shortcuts(c, env)
 	s.observed = 0
+	s.pendingPopups = s.pendingPopups[:0]
+	clear(s.anchors)
 	root = root.Children(func() {
 		if tree == nil || tree.Root == 0 {
 			ui.Text(c, "").Invisible()
 			return
 		}
 		s.renderNode(c, tree, tree.Root)
+		// Popups are overlays: draw them once the tree that anchors them is
+		// built.
+		s.renderPopups(c, tree)
 	})
 	s.applyObservedFocus()
 	return root
@@ -485,10 +502,19 @@ func (s *Surface) renderNode(c *ui.Context, tree *domainnativeui.Tree, id domain
 		} else {
 			element = ui.Text(nc, locales.In(nc.Locale()).PluginWebviewEmbeddedUnavailable())
 		}
+	case domainnativeui.NodeCodeEditor:
+		element = s.codeEditor(nc, tree, node)
+	case domainnativeui.NodeSplit:
+		element = s.split(nc, tree, node)
+	case domainnativeui.NodeStatus:
+		element = s.status(nc, tree, node)
+	case domainnativeui.NodePopup:
+		element = s.popup(node)
 	case domainnativeui.NodeDataColumn, domainnativeui.NodeDataRow,
 		domainnativeui.NodeGraphNode, domainnativeui.NodeGraphEdge,
 		domainnativeui.NodePlanNode, domainnativeui.NodeCanvasShape,
-		domainnativeui.NodeTextSpan:
+		domainnativeui.NodeTextSpan, domainnativeui.NodeTabItem,
+		domainnativeui.NodePopupItem:
 		// These kinds are rendered by their parent and never stand alone.
 		element = ui.Text(nc, node.Text)
 	default:
@@ -497,8 +523,16 @@ func (s *Surface) renderNode(c *ui.Context, tree *domainnativeui.Tree, id domain
 	element = s.decorate(nc, tree, node, element)
 	element = s.applyTransition(node, element)
 	element = s.bindFocus(nc, node, element)
-	element = s.bindInput(nc, node, element)
+	if node.Kind != domainnativeui.NodeCodeEditor {
+		// The editor installs its own input handling: MyGo's element
+		// handlers replace rather than compose, so wrapping it here would
+		// drop its key, IME, and context-menu behavior.
+		element = s.bindInput(nc, node, element)
+	}
 	element = s.bindKeyCapture(node, element)
+	if node.Kind != domainnativeui.NodePopup {
+		s.anchors[node.ID] = element
+	}
 	return element
 }
 
@@ -826,6 +860,9 @@ func (s *Surface) treeItem(c *ui.Context, tree *domainnativeui.Tree,
 
 func (s *Surface) tabs(c *ui.Context, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
+	if richTabs(tree, node) {
+		return s.tabbed(c, tree, node)
+	}
 	labels := make([]string, 0, len(node.Children))
 	for _, child := range node.Children {
 		if label, ok := tree.Nodes[child]; ok && label != nil {
@@ -1484,6 +1521,24 @@ func tokenColor(c *ui.Context, token domainnativeui.Token) ui.Color {
 		return theme.Inverse
 	case domainnativeui.TokenInverseText:
 		return theme.InverseText
+	case domainnativeui.TokenSyntaxKeyword:
+		return theme.Accent
+	case domainnativeui.TokenSyntaxString:
+		return theme.Success
+	case domainnativeui.TokenSyntaxNumber:
+		return theme.Warning
+	case domainnativeui.TokenSyntaxComment:
+		return theme.TextMuted
+	case domainnativeui.TokenSyntaxFunction:
+		return theme.Accent
+	case domainnativeui.TokenSyntaxType:
+		return theme.Warning
+	case domainnativeui.TokenSyntaxOperator:
+		return theme.Text
+	case domainnativeui.TokenSyntaxVariable:
+		return theme.Text
+	case domainnativeui.TokenSyntaxError:
+		return theme.Danger
 	}
 	return theme.Text
 }

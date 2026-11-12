@@ -65,7 +65,6 @@ var builtinLanguageIDs = map[string]bool{
 	"python":     true,
 	"rust":       true,
 	"shell":      true,
-	"sql":        true,
 	"toml":       true,
 	"typescript": true,
 	"xml":        true,
@@ -77,7 +76,7 @@ var builtinLanguageIDs = map[string]bool{
 func BuiltinLanguageIDs() []string {
 	return []string{
 		"c", "cpp", "css", "go", "html", "javascript", "json", "markdown",
-		"python", "rust", "shell", "sql", "toml", "typescript", "xml", "yaml",
+		"python", "rust", "shell", "toml", "typescript", "xml", "yaml",
 	}
 }
 

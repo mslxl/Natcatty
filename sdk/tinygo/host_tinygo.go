@@ -77,6 +77,18 @@ func rawHostDataProviderRespond(requestID uint64, ptr uint32, len uint32) int32
 //go:wasmimport natcatty_host_v1 data_provider_cancelled
 func rawHostDataProviderCancelled(requestID uint64) int32
 
+//go:wasmimport natcatty_host_v1 long_operation_begin
+func rawHostLongOperationBegin(desiredMs uint32) uint32
+
+//go:wasmimport natcatty_host_v1 long_operation_heartbeat
+func rawHostLongOperationHeartbeat(progress uint32, messagePtr uint32, messageLen uint32) int32
+
+//go:wasmimport natcatty_host_v1 long_operation_end
+func rawHostLongOperationEnd(outcome int32, detailPtr uint32, detailLen uint32) int32
+
+//go:wasmimport natcatty_host_v1 long_operation_cancelled
+func rawHostLongOperationCancelled() int32
+
 // HostABIVersion is the generated wrapper for natcatty_host_v1.abi_version.
 func HostABIVersion() int32 {
 	return rawHostABIVersion()
@@ -170,6 +182,26 @@ func HostDataProviderRespond(requestID uint64, payload []byte) int32 {
 // HostDataProviderCancelled is the generated wrapper for natcatty_host_v1.data_provider_cancelled.
 func HostDataProviderCancelled(requestID uint64) int32 {
 	return rawHostDataProviderCancelled(requestID)
+}
+
+// HostLongOperationBegin is the generated wrapper for natcatty_host_v1.long_operation_begin.
+func HostLongOperationBegin(desiredMs uint32) uint32 {
+	return rawHostLongOperationBegin(desiredMs)
+}
+
+// HostLongOperationHeartbeat is the generated wrapper for natcatty_host_v1.long_operation_heartbeat.
+func HostLongOperationHeartbeat(progress uint32, messagePtr uint32, messageLen uint32) int32 {
+	return rawHostLongOperationHeartbeat(progress, messagePtr, messageLen)
+}
+
+// HostLongOperationEnd is the generated wrapper for natcatty_host_v1.long_operation_end.
+func HostLongOperationEnd(outcome int32, detailPtr uint32, detailLen uint32) int32 {
+	return rawHostLongOperationEnd(outcome, detailPtr, detailLen)
+}
+
+// HostLongOperationCancelled is the generated wrapper for natcatty_host_v1.long_operation_cancelled.
+func HostLongOperationCancelled() int32 {
+	return rawHostLongOperationCancelled()
 }
 
 //go:wasmimport natcatty:svc/storage_v1 call

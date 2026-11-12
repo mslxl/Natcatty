@@ -2,7 +2,7 @@
  * Language-provider sample guest.
  *
  * This is a real WASM plugin built against the v1 ABI. It contributes one
- * `language.provider` for the built-in SQL language and implements the
+ * `language.provider` for the built-in Python language and implements the
  * host-to-guest language exports:
  *
  *   natcatty_language_request  receives a full document snapshot as JSON
