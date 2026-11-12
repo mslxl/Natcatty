@@ -55,11 +55,11 @@ func viewTargetUnknown() error {
 // OpenView opens or restores one View Instance and returns its stable handle.
 // The caller may only open a contribution its own plugin registered.
 func (h pluginViewHostPort) OpenView(caller appplugin.PluginRef,
-	request appplugin.ViewOpenRequest) (string, error) {
+	request appplugin.ViewOpenRequest) (appplugin.ViewContext, error) {
 	if h.shell == nil {
-		return "", appplugin.ErrViewHostUnavailable
+		return appplugin.ViewContext{}, appplugin.ErrViewHostUnavailable
 	}
-	var handle string
+	var context appplugin.ViewContext
 	var err error
 	h.onMain(func() {
 		shell := h.shell()
@@ -92,7 +92,7 @@ func (h pluginViewHostPort) OpenView(caller appplugin.PluginRef,
 				appplugin.ErrViewTargetUnavailable, request.ViewID)
 			return
 		}
-		handle, err = shell.OpenViewHandle(appview.OpenRequest{
+		handle, openErr := shell.OpenViewHandle(appview.OpenRequest{
 			ViewID:     request.ViewID,
 			ContextKey: contextKey,
 			Placement:  domainplugin.Placement(request.Placement),
@@ -101,11 +101,52 @@ func (h pluginViewHostPort) OpenView(caller appplugin.PluginRef,
 			State:      request.State,
 			InstanceID: request.InstanceID,
 		})
+		err = openErr
 		if errors.Is(err, appview.ErrUnknownView) {
 			err = viewTargetUnknown()
+			return
+		}
+		if err == nil {
+			context = appplugin.ViewContext{
+				Handle:     handle,
+				ContextKey: contextKey,
+				HostLabel:  shell.ViewHostLabel(request.ViewID, contextKey),
+			}
 		}
 	})
-	return handle, err
+	return context, err
+}
+
+// ViewDisplay returns the host-derived context of one live View Instance of
+// the caller. A foreign or unknown handle looks the same.
+func (h pluginViewHostPort) ViewDisplay(caller appplugin.PluginRef,
+	instanceID string) (appplugin.ViewContext, error) {
+	if h.shell == nil {
+		return appplugin.ViewContext{}, appplugin.ErrViewHostUnavailable
+	}
+	var context appplugin.ViewContext
+	var err error
+	h.onMain(func() {
+		shell := h.shell()
+		if shell == nil {
+			err = appplugin.ErrViewHostUnavailable
+			return
+		}
+		owner, ok := shell.ViewInstanceOwner(instanceID)
+		if !ok || !viewOwnerMatches(owner, caller) {
+			err = viewTargetUnknown()
+			return
+		}
+		contextKey, hostLabel, ok := shell.ViewDisplay(instanceID)
+		if !ok {
+			err = viewTargetUnknown()
+			return
+		}
+		context = appplugin.ViewContext{
+			Handle: instanceID, ContextKey: contextKey, HostLabel: hostLabel,
+		}
+	})
+	return context, err
 }
 
 // CloseView closes one View Instance and its surface. The caller may only

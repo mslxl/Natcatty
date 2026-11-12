@@ -683,3 +683,68 @@ func TestSamplePluginExercisesEveryHostService(t *testing.T) {
 		}
 	}
 }
+
+// TestHostLifecycleEventsRequireTheExactGrant proves hosts.changed and
+// hosts.deleted are ordinary closed-vocabulary events: a fiber without the
+// exact event grant cannot subscribe, and one with it receives the generic
+// payload while an unrelated event type stays out of its queue.
+func TestHostLifecycleEventsRequireTheExactGrant(t *testing.T) {
+	fixture := newServiceFixture(t, defaultServiceLimits())
+	for _, eventType := range []domainplugin.EventType{
+		domainplugin.EventHostsChanged, domainplugin.EventHostsDeleted,
+	} {
+		if _, err := fixture.session.EventsSubscribe(string(eventType)); err == nil {
+			t.Fatalf("%s subscribed without a grant", eventType)
+		} else if code := serviceErrorCode(t, err); code != appplugin.ServiceCodeDenied {
+			t.Fatalf("%s denied subscribe code = %q", eventType, code)
+		}
+		fixture.grant(domainplugin.PermissionEventsSubscribe,
+			domainplugin.Scope{Kind: domainplugin.ScopeEvents, Event: string(eventType)})
+	}
+	changed, err := fixture.session.EventsSubscribe(string(domainplugin.EventHostsChanged))
+	if err != nil {
+		t.Fatalf("subscribe hosts.changed: %v", err)
+	}
+	deleted, err := fixture.session.EventsSubscribe(string(domainplugin.EventHostsDeleted))
+	if err != nil {
+		t.Fatalf("subscribe hosts.deleted: %v", err)
+	}
+
+	fixture.host.Publish(domainplugin.EventHostsChanged, domainplugin.HostChangedEvent{
+		ID: "host-1", Label: "Renamed", Changed: []string{"label"},
+	})
+	fixture.host.Publish(domainplugin.EventHostsDeleted, domainplugin.HostDeletedEvent{
+		ID: "host-2", Label: "Removed",
+	})
+	// The legacy singular type is not an alias and stays out of both queues.
+	fixture.host.Publish(domainplugin.EventHostChanged, map[string]string{"id": "host-1"})
+
+	changedEvents, err := fixture.session.EventsPoll(changed, 8)
+	if err != nil || len(changedEvents) != 1 {
+		t.Fatalf("hosts.changed events = %+v, %v", changedEvents, err)
+	}
+	if changedEvents[0].Type != domainplugin.EventHostsChanged {
+		t.Fatalf("changed event type = %q", changedEvents[0].Type)
+	}
+	var changedPayload domainplugin.HostChangedEvent
+	if err := json.Unmarshal(changedEvents[0].Data, &changedPayload); err != nil {
+		t.Fatalf("decode hosts.changed: %v", err)
+	}
+	if changedPayload.ID != "host-1" || changedPayload.Label != "Renamed" ||
+		len(changedPayload.Changed) != 1 || changedPayload.Changed[0] != "label" {
+		t.Fatalf("hosts.changed payload = %+v", changedPayload)
+	}
+
+	deletedEvents, err := fixture.session.EventsPoll(deleted, 8)
+	if err != nil || len(deletedEvents) != 1 {
+		t.Fatalf("hosts.deleted events = %+v, %v", deletedEvents, err)
+	}
+	var deletedPayload domainplugin.HostDeletedEvent
+	if err := json.Unmarshal(deletedEvents[0].Data, &deletedPayload); err != nil {
+		t.Fatalf("decode hosts.deleted: %v", err)
+	}
+	if deletedPayload.ID != "host-2" || deletedPayload.Label != "Removed" {
+		t.Fatalf("hosts.deleted payload = %+v", deletedPayload)
+	}
+
+}

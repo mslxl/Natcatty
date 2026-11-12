@@ -18,8 +18,9 @@ import (
 type Store struct {
 	db *platformsqlite.DB
 
-	changeMu sync.Mutex
-	onChange func()
+	changeMu     sync.Mutex
+	onChange     func()
+	onHostChange func(HostChange)
 }
 
 // SetChangeHook installs the callback that runs after a Vault-mutating write

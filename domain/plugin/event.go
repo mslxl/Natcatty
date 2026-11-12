@@ -6,8 +6,19 @@ package plugin
 type EventType string
 
 const (
-	// EventHostChanged reports a Host record change.
+	// EventHostChanged is the legacy Host record notification. It remains in
+	// the closed vocabulary for older subscribers, but the Vault record layer
+	// does not publish it and its payload has no changed-field information.
+	// Use EventHostsChanged for create, update, and rename notifications.
 	EventHostChanged EventType = "host.changed"
+	// EventHostsChanged reports that one Host record was created or updated.
+	// The payload carries the stable Host id, its display label, the changed
+	// field names, and whether the record was newly created. It never carries
+	// credentials or secret references.
+	EventHostsChanged EventType = "hosts.changed"
+	// EventHostsDeleted reports that one Host record was removed. The payload
+	// carries the stable Host id and its last display label.
+	EventHostsDeleted EventType = "hosts.deleted"
 	// EventSessionState reports a Session lifecycle change.
 	EventSessionState EventType = "session.state"
 	// EventTerminalExit reports that a Session's terminal exited.
@@ -43,8 +54,25 @@ type DataProfileDeletedEvent struct {
 	ProfileID string `json:"profile_id"`
 }
 
+// HostChangedEvent is the payload of EventHostsChanged. Changed names the
+// top-level Host record fields that differ, using their JSON field names.
+type HostChangedEvent struct {
+	ID      string   `json:"id"`
+	Label   string   `json:"label"`
+	Created bool     `json:"created,omitempty"`
+	Changed []string `json:"changed,omitempty"`
+}
+
+// HostDeletedEvent is the payload of EventHostsDeleted.
+type HostDeletedEvent struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+}
+
 var eventTypes = []EventType{
 	EventHostChanged,
+	EventHostsChanged,
+	EventHostsDeleted,
 	EventSessionState,
 	EventTerminalExit,
 	EventVaultChanged,

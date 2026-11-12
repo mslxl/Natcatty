@@ -1,6 +1,7 @@
 package plugin_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"testing"
@@ -450,6 +451,8 @@ func TestNativeUIUnloadAndRevocationClearTheHandleTable(t *testing.T) {
 type fakeViewHost struct {
 	opens        []appplugin.ViewOpenRequest
 	openCallers  []appplugin.PluginRef
+	displayed    []string
+	displayCalls []appplugin.PluginRef
 	closed       []string
 	closeCallers []appplugin.PluginRef
 	focused      []string
@@ -460,16 +463,28 @@ type fakeViewHost struct {
 }
 
 func (h *fakeViewHost) OpenView(caller appplugin.PluginRef,
-	request appplugin.ViewOpenRequest) (string, error) {
+	request appplugin.ViewOpenRequest) (appplugin.ViewContext, error) {
 	h.opens = append(h.opens, request)
 	h.openCallers = append(h.openCallers, caller)
 	if h.openErr != nil {
-		return "", h.openErr
+		return appplugin.ViewContext{}, h.openErr
 	}
-	if request.InstanceID != "" {
-		return request.InstanceID, nil
+	handle := request.InstanceID
+	if handle == "" {
+		handle = "view-" + string(rune('0'+len(h.opens)))
 	}
-	return "view-" + string(rune('0'+len(h.opens))), nil
+	return appplugin.ViewContext{
+		Handle: handle, ContextKey: "host-1", HostLabel: "Host One",
+	}, nil
+}
+
+func (h *fakeViewHost) ViewDisplay(caller appplugin.PluginRef,
+	instanceID string) (appplugin.ViewContext, error) {
+	h.displayed = append(h.displayed, instanceID)
+	h.displayCalls = append(h.displayCalls, caller)
+	return appplugin.ViewContext{
+		Handle: instanceID, ContextKey: "host-1", HostLabel: "Host One",
+	}, nil
 }
 
 func (h *fakeViewHost) CloseView(caller appplugin.PluginRef, instanceID string) error {
@@ -537,7 +552,8 @@ func TestNativeUIViewSessionsArePerInstance(t *testing.T) {
 	first := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
 		ViewID: "plugin.acme.view.counter", Placement: "pane",
 	})
-	if first.Status != domainnativeui.StatusOK || first.Handle != "view-1" {
+	if first.Status != domainnativeui.StatusOK || first.Handle != "view-1" ||
+		first.ContextKey != "host-1" || first.HostLabel != "Host One" {
 		t.Fatalf("first open_view = %+v", first)
 	}
 	if fixture.session.AttachedUI() != first.Handle {
@@ -585,10 +601,21 @@ func TestNativeUIViewSessionsArePerInstance(t *testing.T) {
 		t.Fatalf("the first instance tree changed to %d nodes", got)
 	}
 
-	// Attaching the first instance routes subsequent applies back to it.
-	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodAttach,
-		domainnativeui.EncodeViewControlRequest(first.Handle))); got.Status != domainnativeui.StatusOK {
-		t.Fatalf("attach first = %+v", got)
+	// Attaching the first instance routes subsequent applies back to it and
+	// reports the Host display data the shell derived.
+	attachResponse, err := domainnativeui.DecodeViewAttachResponse(dispatchUI(t, fixture,
+		domainpluginabi.UiMethodAttach, domainnativeui.EncodeViewControlRequest(first.Handle)))
+	if err != nil {
+		t.Fatalf("DecodeViewAttachResponse: %v", err)
+	}
+	if attachResponse.Status != domainnativeui.StatusOK ||
+		attachResponse.Handle != first.Handle ||
+		attachResponse.ContextKey != "host-1" ||
+		attachResponse.HostLabel != "Host One" {
+		t.Fatalf("attach first = %+v", attachResponse)
+	}
+	if len(viewHost.displayed) != 1 || viewHost.displayed[0] != first.Handle {
+		t.Fatalf("host displays = %v", viewHost.displayed)
 	}
 	if fixture.session.AttachedUI() != first.Handle {
 		t.Fatalf("attached = %q after attach", fixture.session.AttachedUI())
@@ -607,6 +634,60 @@ func TestNativeUIViewSessionsArePerInstance(t *testing.T) {
 	}
 	if len(viewHost.opens) != 2 {
 		t.Fatalf("host opens = %d, want 2", len(viewHost.opens))
+	}
+}
+
+// TestNativeUIAttachResponseUsesOneEnvelopeLayout proves a successful attach
+// always starts with the same status envelope, whether or not the host wires a
+// View surface. A host without one still returns a decodeable attach response,
+// with the handle and empty Host display data.
+func TestNativeUIAttachResponseUsesOneEnvelopeLayout(t *testing.T) {
+	withHost, _ := newViewSessionFixture(t)
+	handle := openUIView(t, withHost, domainpluginabi.UiMethodOpenView,
+		domainnativeui.ViewOpenRequest{
+			ViewID: "plugin.acme.view.counter", Placement: "pane",
+		}).Handle
+	withHostPayload := dispatchUI(t, withHost, domainpluginabi.UiMethodAttach,
+		domainnativeui.EncodeViewControlRequest(handle))
+
+	noHost := newServiceFixture(t, defaultServiceLimits())
+	noHost.grant(domainplugin.PermissionUINative, domainplugin.Scope{})
+	const localHandle = "view-local"
+	if _, ok := noHost.session.NativeUIFor(localHandle); !ok {
+		t.Fatal("the session-local View did not open")
+	}
+	noHostPayload := dispatchUI(t, noHost, domainpluginabi.UiMethodAttach,
+		domainnativeui.EncodeViewControlRequest(localHandle))
+
+	// Both responses begin with the exact 1.19 status envelope bytes.
+	prefix := domainnativeui.EncodeStatus(domainnativeui.StatusResponse{
+		Status: domainnativeui.StatusOK,
+	})
+	if !bytes.HasPrefix(withHostPayload, prefix) ||
+		!bytes.HasPrefix(noHostPayload, prefix) {
+		t.Fatalf("attach prefixes = %x / %x, want %x",
+			withHostPayload, noHostPayload, prefix)
+	}
+	withHostAttach, err := domainnativeui.DecodeViewAttachResponse(withHostPayload)
+	if err != nil {
+		t.Fatalf("DecodeViewAttachResponse with Host: %v", err)
+	}
+	noHostAttach, err := domainnativeui.DecodeViewAttachResponse(noHostPayload)
+	if err != nil {
+		t.Fatalf("DecodeViewAttachResponse without Host: %v", err)
+	}
+	if withHostAttach.Status != domainnativeui.StatusOK ||
+		withHostAttach.Revision != 0 || len(withHostAttach.Created) != 0 ||
+		withHostAttach.Handle != handle ||
+		withHostAttach.ContextKey != "host-1" ||
+		withHostAttach.HostLabel != "Host One" {
+		t.Fatalf("attach with Host = %+v", withHostAttach)
+	}
+	if noHostAttach.Status != domainnativeui.StatusOK ||
+		noHostAttach.Revision != 0 || len(noHostAttach.Created) != 0 ||
+		noHostAttach.Handle != localHandle ||
+		noHostAttach.ContextKey != "" || noHostAttach.HostLabel != "" {
+		t.Fatalf("attach without Host = %+v", noHostAttach)
 	}
 }
 
@@ -708,7 +789,8 @@ func TestNativeUIAViewRequestCannotChooseTheInstancePolicy(t *testing.T) {
 		ViewID: "plugin.acme.view.counter", Placement: "page", Mode: "focus-existing",
 		ContextKey: "global", InstanceID: "vi-restored", State: []byte("saved"),
 	})
-	if restored.Status != domainnativeui.StatusOK || restored.Handle != "vi-restored" {
+	if restored.Status != domainnativeui.StatusOK || restored.Handle != "vi-restored" ||
+		restored.ContextKey != "host-1" || restored.HostLabel != "Host One" {
 		t.Fatalf("restore = %+v", restored)
 	}
 	if len(viewHost.opens) != 2 {
@@ -824,9 +906,13 @@ func TestNativeUIAttachRejectsAnotherPluginsHandle(t *testing.T) {
 		t.Fatalf("a foreign handle attached: %q", other.session.AttachedUI())
 	}
 	// The owner still holds the instance.
-	if got := decodeUIStatus(t, dispatchUI(t, owner, domainpluginabi.UiMethodAttach,
-		domainnativeui.EncodeViewControlRequest(handle))); got.Status != domainnativeui.StatusOK {
-		t.Fatalf("owner attach = %+v", got)
+	ownerAttach, err := domainnativeui.DecodeViewAttachResponse(dispatchUI(t, owner,
+		domainpluginabi.UiMethodAttach, domainnativeui.EncodeViewControlRequest(handle)))
+	if err != nil {
+		t.Fatalf("DecodeViewAttachResponse: %v", err)
+	}
+	if ownerAttach.Status != domainnativeui.StatusOK {
+		t.Fatalf("owner attach = %+v", ownerAttach)
 	}
 	if owner.session.AttachedUI() != handle {
 		t.Fatalf("owner attached = %q", owner.session.AttachedUI())

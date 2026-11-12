@@ -94,15 +94,40 @@ func (s *Store) Save(ctx context.Context, host domainvault.Host) error {
 	if err != nil {
 		return err
 	}
-	if err := s.db.ORM(ctx, func(tx *gorm.DB) error {
-		if err := upsertModel(tx, &model, "id", hostColumns...); err != nil {
+	hook := s.hostChangeHook()
+	var change *HostChange
+	if err := s.db.ORMTransaction(ctx, func(tx *gorm.DB) error {
+		var prior string
+		var found bool
+		if hook != nil {
+			var err error
+			prior, found, err = loadDataRow(tx, &hostSchema{}, &hostSchema{ID: string(host.ID)})
+			if err != nil {
+				return err
+			}
+		}
+		if err := upsertModel(tx, &model, "id",
+			hostColumns...); err != nil {
 			return err
 		}
-		return saveQuarantines(tx, plugindata.RecordHost, string(host.ID), host.PluginData, quarantined)
+		if err := saveQuarantines(tx, plugindata.RecordHost, string(host.ID), host.PluginData, quarantined); err != nil {
+			return err
+		}
+		if hook != nil {
+			next := HostChange{ID: host.ID, Label: host.Label, Created: !found}
+			if found {
+				next.Changed = changedHostFields(prior, model.Data)
+			}
+			change = &next
+		}
+		return nil
 	}); err != nil {
 		return fmt.Errorf("store: save Host: %w", err)
 	}
 	s.vaultChanged()
+	if hook != nil && change != nil && (change.Created || len(change.Changed) > 0) {
+		hook(*change)
+	}
 	return nil
 }
 
@@ -137,7 +162,18 @@ func (s *Store) SaveHosts(ctx context.Context, hosts []domainvault.Host) error {
 // the original, so no related record is cascaded.
 func (s *Store) Delete(ctx context.Context, id model.HostID) error {
 	var changed int64
+	hook := s.hostChangeHook()
+	var removed *HostChange
 	if err := s.db.ORMTransaction(ctx, func(tx *gorm.DB) error {
+		if hook != nil {
+			prior, found, err := loadDataRow(tx, &hostSchema{}, &hostSchema{ID: string(id)})
+			if err != nil {
+				return err
+			}
+			if found {
+				removed = &HostChange{ID: id, Label: hostLabel(prior), Deleted: true}
+			}
+		}
 		var err error
 		changed, err = deleteModel(tx, &hostSchema{}, &hostSchema{ID: string(id)})
 		if err != nil {
@@ -153,5 +189,8 @@ func (s *Store) Delete(ctx context.Context, id model.HostID) error {
 		return appvault.ErrNotFound
 	}
 	s.vaultChanged()
+	if hook != nil && removed != nil {
+		hook(*removed)
+	}
 	return nil
 }

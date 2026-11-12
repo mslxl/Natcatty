@@ -523,6 +523,7 @@ func hostTree(c *ui.Context, s *vaultstate.State, opts options, at *browse, m lo
 		}
 		for _, host := range sortHosts(ungrouped, layout.HostSortMode) {
 			hostRow(c, s, opts, host, at, m, t, layout, 0)
+			hostItemRows(c, opts, host, t, layout, 0)
 		}
 	})
 }
@@ -640,6 +641,7 @@ func treeGroup(c *ui.Context, s *vaultstate.State, opts options, at *browse, m l
 	}
 	for _, host := range sortHosts(node.section.hosts, layout.HostSortMode) {
 		hostRow(c, s, opts, host, at, m, t, layout, depth+1)
+		hostItemRows(c, opts, host, t, layout, depth+1)
 	}
 }
 
@@ -1179,6 +1181,54 @@ func hostActions(s *vaultstate.State, opts options, host domainvault.Host, m loc
 			s.RequestDelete(host.ID)
 			c.Invalidate()
 		}
+		actions := opts.actionsFor(host)
+		if len(actions) == 0 {
+			return
+		}
+		menu.Separator()
+		for _, action := range actions {
+			action := action
+			item := menu.Item(action.Label).Disabled(!action.Enabled)
+			if item.Chosen() && action.Run != nil {
+				action.Run()
+				c.Invalidate()
+			}
+		}
+	}
+}
+
+// hostItemRows draws a Host's contribution-driven children under its row in
+// the tree view. The Vault only renders the label, icon, and enabled state; a
+// click runs the target the contribution resolved.
+func hostItemRows(c *ui.Context, opts options, host domainvault.Host, t *ui.Theme,
+	layout domainpreferences.Layout, depth int) {
+	if layout.HostViewMode != domainpreferences.HostViewTree {
+		return
+	}
+	for _, item := range opts.itemsFor(host) {
+		item := item
+		row := ui.Row(c).Key("host-item-" + string(host.ID) + "-" + item.ID).FillWidth().
+			Height(rowHeight - 12).PaddingStart(8 + float32(depth+1)*treeIndent).PaddingEnd(8).
+			Radius(kit.M(c).Radius.Control).AlignItems(ui.Center).Gap(8)
+		if row.Hovered() && item.Enabled {
+			row.Background(kit.Subtle(t))
+		}
+		if !item.Enabled {
+			row.Opacity(0.5)
+		}
+		if row.Clicked() && item.Enabled && item.Run != nil {
+			item.Run()
+			c.Invalidate()
+		}
+		row.Children(func() {
+			ui.Box(c).Size(treeToggleSize, treeToggleSize).Shrink(0)
+			if item.Icon != "" && icons.Has(item.Icon) {
+				ui.Icon(c, icons.Lucide(item.Icon)).Size(14, 14).TextColor(t.TextMuted)
+			} else {
+				ui.Box(c).Size(14, 14).Shrink(0)
+			}
+			ui.Text(c, item.Label).FontSize(13).SingleLine().MinWidth(0).Shrink(1)
+		})
 	}
 }
 

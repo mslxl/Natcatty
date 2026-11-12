@@ -1466,6 +1466,32 @@ func (c *Container) registerContributions(fiber *Fiber) error {
 			}
 		}
 	}
+	if registrar, ok := c.contributions.(HostContributionRegistrar); ok {
+		for _, action := range fiber.manifest.Contributions.HostActions {
+			disposer, err := registrar.RegisterHostAction(fiber.ref, action)
+			if err != nil {
+				return fmt.Errorf("plugin %s: register host action %q: %w",
+					fiber.ref.ID, action.ID, err)
+			}
+			if err := fiber.addEffect(disposer); err != nil {
+				_ = disposer(context.Background())
+				return fmt.Errorf("plugin %s: register host action %q: %w",
+					fiber.ref.ID, action.ID, err)
+			}
+		}
+		for _, item := range fiber.manifest.Contributions.HostItems {
+			disposer, err := registrar.RegisterHostItem(fiber.ref, item)
+			if err != nil {
+				return fmt.Errorf("plugin %s: register host item %q: %w",
+					fiber.ref.ID, item.ID, err)
+			}
+			if err := fiber.addEffect(disposer); err != nil {
+				_ = disposer(context.Background())
+				return fmt.Errorf("plugin %s: register host item %q: %w",
+					fiber.ref.ID, item.ID, err)
+			}
+		}
+	}
 	for _, connection := range fiber.manifest.Contributions.Connections {
 		connection := connection
 		if c.connectionHost == nil || c.connectionRegistrar == nil {
@@ -2130,6 +2156,26 @@ func (c *Container) PollUI(ctx context.Context, ref PluginRef) error {
 		return fmt.Errorf("%w: %s", ErrNotActive, ref.ID)
 	}
 	err := fiber.Poll(ctx)
+	if IsUnusable(err) {
+		c.recycle(fiber, err)
+	}
+	return err
+}
+
+// DispatchPayload runs one reserved host-to-guest dispatch payload on the
+// plugin's live fiber. The caller supplies the deadline; a trap, deadline, or
+// host-import panic recycles the fiber exactly like a command call, so a Host
+// action cannot leave a wedged instance behind. A missing fiber reports
+// ErrNotActive.
+func (c *Container) DispatchPayload(ctx context.Context, ref PluginRef, payload string) error {
+	if c == nil {
+		return fmt.Errorf("%w: %s", ErrNotActive, ref.ID)
+	}
+	fiber, ok := c.FiberByRef(ref)
+	if !ok || fiber == nil {
+		return fmt.Errorf("%w: %s", ErrNotActive, ref.ID)
+	}
+	err := fiber.Dispatch(ctx, payload)
 	if IsUnusable(err) {
 		c.recycle(fiber, err)
 	}

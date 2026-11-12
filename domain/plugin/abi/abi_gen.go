@@ -12,7 +12,7 @@ import (
 // IDL identity and wire version.
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.19.0"
+	IDLVersion = "1.20.0"
 	// Version is the wire ABI major the host and its bindings speak.
 	Version = 1
 )

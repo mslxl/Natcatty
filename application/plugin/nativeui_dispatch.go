@@ -139,15 +139,16 @@ func (d serviceDispatcher) uiCall(ctx context.Context, call ServiceCall) (respon
 		if err := ValidateViewOpen(open); err != nil {
 			return uiStatus(domainnativeui.StatusInvalid, err.Error())
 		}
-		handle, err := host.OpenView(d.session.Ref(), open)
+		viewContext, err := host.OpenView(d.session.Ref(), open)
 		if err != nil {
 			return uiStatus(viewHostStatus(err), err.Error())
 		}
-		if _, ok := d.session.OpenUIView(handle); !ok {
+		if _, ok := d.session.OpenUIView(viewContext.Handle); !ok {
 			return uiStatus(domainnativeui.StatusUnavailable, "native ui is not configured")
 		}
 		return domainnativeui.EncodeViewResponse(domainnativeui.ViewResponse{
-			Status: domainnativeui.StatusOK, Handle: handle,
+			Status: domainnativeui.StatusOK, Handle: viewContext.Handle,
+			ContextKey: viewContext.ContextKey, HostLabel: viewContext.HostLabel,
 		})
 	case domainpluginabi.UiMethodClose:
 		if denied := d.uiDenied(method, d.uiEventPipelinePermission()); denied != nil {
@@ -199,10 +200,32 @@ func (d serviceDispatcher) uiCall(ctx context.Context, call ServiceCall) (respon
 		if err != nil {
 			return uiStatus(domainnativeui.StatusInvalid, err.Error())
 		}
+		host := d.session.viewHost()
+		if host == nil {
+			// A host without a View surface still serves the session-local
+			// attach, but has no Host display data to return. It returns the
+			// same attach response shape as a host with one: the status
+			// envelope, then the handle and empty context fields.
+			if !d.session.AttachUI(request.Handle) {
+				return uiStatus(domainnativeui.StatusStaleHandle, "unknown view instance")
+			}
+			return domainnativeui.EncodeViewAttachResponse(domainnativeui.ViewAttachResponse{
+				StatusResponse: domainnativeui.StatusResponse{Status: domainnativeui.StatusOK},
+				Handle:         request.Handle,
+			})
+		}
+		viewContext, err := host.ViewDisplay(d.session.Ref(), request.Handle)
+		if err != nil {
+			return uiStatus(viewHostStatus(err), err.Error())
+		}
 		if !d.session.AttachUI(request.Handle) {
 			return uiStatus(domainnativeui.StatusStaleHandle, "unknown view instance")
 		}
-		return uiStatus(domainnativeui.StatusOK, "")
+		return domainnativeui.EncodeViewAttachResponse(domainnativeui.ViewAttachResponse{
+			StatusResponse: domainnativeui.StatusResponse{Status: domainnativeui.StatusOK},
+			Handle:         request.Handle,
+			ContextKey:     viewContext.ContextKey, HostLabel: viewContext.HostLabel,
+		})
 	case domainpluginabi.UiMethodTextSet, domainpluginabi.UiMethodTextAppend:
 		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
 			return denied

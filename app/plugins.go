@@ -19,8 +19,10 @@ import (
 	appview "github.com/mslxl/natcatty/application/view"
 	domainnativeui "github.com/mslxl/natcatty/domain/nativeui"
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
+	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/pluginview"
 	"github.com/mslxl/natcatty/ui/shell/state"
+	vaultui "github.com/mslxl/natcatty/ui/vault"
 )
 
 // pluginSurface publishes plugin contributions into the app's command
@@ -42,7 +44,18 @@ type pluginSurface struct {
 	// and signal chords even while another View holds focus.
 	reserved func(ui.Modifiers, ui.Key) bool
 	next     uint64
-	onChange func()
+	// hostActions and hostItems are the declared Host contributions, keyed by
+	// a surface-local identity so an unload disposer removes exactly one.
+	hostActions []pluginHostEntry
+	hostItems   []pluginHostEntry
+	hostNext    uint64
+	// openHostView opens a View target from a Host action or item. The Host
+	// id is already the derived context key.
+	openHostView func(viewID, contextKey string, placement domainplugin.Placement) error
+	// dispatchHostAction sends the reserved HostActionCommand payload to the
+	// fiber that declared the action's command target.
+	dispatchHostAction func(ref appplugin.PluginRef, payload string) error
+	onChange           func()
 	// localize resolves a manifest *_key at display time. It is set after the
 	// plugin manager exists, so registration never depends on it.
 	localize func(appplugin.PluginRef, string, string) string
@@ -62,6 +75,27 @@ type pluginMenuEntry struct {
 	labelKey string
 	command  command.ID
 	id       string
+}
+
+// pluginHostEntry is one registered Host action or item with its owner.
+type pluginHostEntry struct {
+	ref       appplugin.PluginRef
+	key       uint64
+	id        string
+	label     string
+	labelKey  string
+	icon      string
+	enabled   *bool
+	command   string
+	view      string
+	placement domainplugin.Placement
+}
+
+func hostEntry(ref appplugin.PluginRef, id, label, labelKey, icon string,
+	enabled *bool, command, view string, placement domainplugin.Placement) pluginHostEntry {
+	return pluginHostEntry{ref: ref, id: id, label: label, labelKey: labelKey,
+		icon: icon, enabled: enabled, command: command, view: view,
+		placement: placement}
 }
 
 type pluginKeyEntry struct {
@@ -273,6 +307,170 @@ func (s *pluginSurface) SetViewOpener(fn func(string) error) {
 	s.mu.Lock()
 	s.openView = fn
 	s.mu.Unlock()
+}
+
+// SetHostViewOpener gives the surface the host action that opens a declared
+// View target with an already-derived Host context and placement.
+func (s *pluginSurface) SetHostViewOpener(
+	fn func(viewID, contextKey string, placement domainplugin.Placement) error) {
+	s.mu.Lock()
+	s.openHostView = fn
+	s.mu.Unlock()
+}
+
+// SetHostActionDispatcher gives the surface the path that delivers a Host
+// action command payload to the declaring fiber.
+func (s *pluginSurface) SetHostActionDispatcher(
+	fn func(ref appplugin.PluginRef, payload string) error) {
+	s.mu.Lock()
+	s.dispatchHostAction = fn
+	s.mu.Unlock()
+}
+
+// RegisterHostAction publishes one Host toolbar/context action. The disposer
+// removes it on unload.
+func (s *pluginSurface) RegisterHostAction(ref appplugin.PluginRef,
+	contribution domainplugin.HostAction) (appplugin.Disposer, error) {
+	return s.registerHost(ref, hostEntry(ref, contribution.ID, contribution.Label,
+		contribution.LabelKey, contribution.Icon, contribution.Enabled,
+		contribution.Command, contribution.View, contribution.Placement), false)
+}
+
+// RegisterHostItem publishes one data-only child under a Host in the Hosts
+// tree. The disposer removes it on unload.
+func (s *pluginSurface) RegisterHostItem(ref appplugin.PluginRef,
+	contribution domainplugin.HostItem) (appplugin.Disposer, error) {
+	return s.registerHost(ref, hostEntry(ref, contribution.ID, contribution.Label,
+		contribution.LabelKey, contribution.Icon, contribution.Enabled,
+		contribution.Command, contribution.View, contribution.Placement), true)
+}
+
+func (s *pluginSurface) registerHost(ref appplugin.PluginRef, entry pluginHostEntry,
+	item bool) (appplugin.Disposer, error) {
+	if entry.command == "" && entry.view == "" {
+		return nil, fmt.Errorf("host contribution %q has no command or view target", entry.id)
+	}
+	if entry.command != "" && entry.view != "" {
+		return nil, fmt.Errorf("host contribution %q declares two targets", entry.id)
+	}
+	s.mu.Lock()
+	s.hostNext++
+	entry.key = s.hostNext
+	if item {
+		s.hostItems = append(s.hostItems, entry)
+	} else {
+		s.hostActions = append(s.hostActions, entry)
+	}
+	s.mu.Unlock()
+	s.changed()
+
+	var once sync.Once
+	return func(context.Context) error {
+		once.Do(func() {
+			s.mu.Lock()
+			if item {
+				s.hostItems = removeHostEntry(s.hostItems, entry.key)
+			} else {
+				s.hostActions = removeHostEntry(s.hostActions, entry.key)
+			}
+			s.mu.Unlock()
+			s.changed()
+		})
+		return nil
+	}, nil
+}
+
+func removeHostEntry(entries []pluginHostEntry, key uint64) []pluginHostEntry {
+	for i := range entries {
+		if entries[i].key == key {
+			return append(entries[:i], entries[i+1:]...)
+		}
+	}
+	return entries
+}
+
+// hostSurfaceSnapshot copies the contribution list and the live routing
+// hooks, so resolution never holds the surface lock while a target runs.
+type hostSurfaceSnapshot struct {
+	entries  []pluginHostEntry
+	views    *appview.Registry
+	localize func(appplugin.PluginRef, string, string) string
+	openView func(string, string, domainplugin.Placement) error
+	dispatch func(appplugin.PluginRef, string) error
+}
+
+func (s *pluginSurface) hostSurface(item bool) hostSurfaceSnapshot {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	entries := s.hostActions
+	if item {
+		entries = s.hostItems
+	}
+	return hostSurfaceSnapshot{
+		entries:  append([]pluginHostEntry(nil), entries...),
+		views:    s.views,
+		localize: s.localize,
+		openView: s.openHostView,
+		dispatch: s.dispatchHostAction,
+	}
+}
+
+// HostActions resolves the registered actions for one Host into the records
+// the Vault renders. A View target whose contribution is gone or no longer
+// accepts the Host is skipped rather than rendered as a dead action.
+func (s *pluginSurface) HostActions(host domainvault.Host) []vaultui.HostContribution {
+	return resolveHostContributions(s.hostSurface(false), host, false)
+}
+
+// HostItems resolves the registered children for one Host.
+func (s *pluginSurface) HostItems(host domainvault.Host) []vaultui.HostContribution {
+	return resolveHostContributions(s.hostSurface(true), host, true)
+}
+
+func resolveHostContributions(surface hostSurfaceSnapshot, host domainvault.Host,
+	item bool) []vaultui.HostContribution {
+	out := make([]vaultui.HostContribution, 0, len(surface.entries))
+	for _, entry := range surface.entries {
+		label := entry.label
+		if entry.labelKey != "" && surface.localize != nil {
+			label = surface.localize(entry.ref, entry.labelKey, entry.label)
+		}
+		enabled := entry.enabled == nil || *entry.enabled
+		var run func()
+		if entry.command != "" {
+			qualified := domainplugin.QualifiedCommandID(entry.ref.ID, entry.command)
+			payload := domainplugin.EncodeHostActionCommand(domainplugin.HostActionCommand{
+				ActionID: entry.id, Command: qualified,
+				HostID: string(host.ID), HostLabel: host.Label, Item: item,
+			})
+			run = func() {
+				if surface.dispatch != nil {
+					_ = surface.dispatch(entry.ref, payload)
+				}
+			}
+		} else {
+			viewID := domainplugin.QualifiedViewID(entry.ref.ID, entry.view)
+			placement := entry.placement.Effective()
+			if surface.views != nil {
+				contribution, ok := surface.views.Contribution(viewID)
+				if !ok || contribution.Context != domainplugin.ViewContextHost ||
+					!contribution.Allows(placement) {
+					continue
+				}
+			}
+			contextKey := string(host.ID)
+			run = func() {
+				if surface.openView != nil {
+					_ = surface.openView(viewID, contextKey, placement)
+				}
+			}
+		}
+		out = append(out, vaultui.HostContribution{
+			ID:    domainplugin.QualifiedHostContributionID(entry.ref.ID, entry.id),
+			Label: label, Icon: entry.icon, Enabled: enabled, Run: run,
+		})
+	}
+	return out
 }
 
 // SetViewFocus gives the surface the predicate that reports whether a View of

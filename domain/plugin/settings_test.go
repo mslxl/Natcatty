@@ -239,9 +239,9 @@ func TestSettingsErrorsAreReadable(t *testing.T) {
 
 func TestEventVocabularyIsClosed(t *testing.T) {
 	for _, name := range []string{
-		"host.changed", "session.state", "terminal.exit", "vault.changed",
-		"plugin.lifecycle", "notification.action", "settings.changed",
-		"locale_changed", "events.gap",
+		"host.changed", "hosts.changed", "hosts.deleted", "session.state",
+		"terminal.exit", "vault.changed", "plugin.lifecycle",
+		"notification.action", "settings.changed", "locale_changed", "events.gap",
 	} {
 		if !IsKnownEventType(name) {
 			t.Errorf("event type %q is not known", name)

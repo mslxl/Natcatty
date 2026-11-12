@@ -508,6 +508,9 @@ func (c Contributions) validate(pluginID string, permissions Permissions) error 
 	if err := c.validateViews(permissions); err != nil {
 		return err
 	}
+	if err := c.validateHostContributions(commands, permissions); err != nil {
+		return err
+	}
 	if len(c.Connections) > MaxConnectionProviders {
 		return invalid("contributions.connections",
 			"at most %d protocols are allowed", MaxConnectionProviders)

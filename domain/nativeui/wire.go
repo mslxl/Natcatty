@@ -58,8 +58,13 @@ type StatusResponse struct {
 
 // EncodeStatus encodes one response envelope.
 func EncodeStatus(response StatusResponse) []byte {
-	size := 4 + 8 + 4 + len(response.Message) + 4 + len(response.Created)*(4+8)
-	out := make([]byte, 0, size)
+	return appendStatus(nil, response)
+}
+
+// appendStatus appends one response envelope. Every method that returns a
+// status envelope shares this encoding, so a method that appends its own
+// fields after the envelope keeps the 1.19 prefix byte for byte.
+func appendStatus(out []byte, response StatusResponse) []byte {
 	out = appendU32(out, uint32(response.Status))
 	out = appendU64(out, response.Revision)
 	out = appendString(out, response.Message)
@@ -73,8 +78,22 @@ func EncodeStatus(response StatusResponse) []byte {
 
 // DecodeStatus decodes a response envelope.
 func DecodeStatus(data []byte) (StatusResponse, error) {
-	var response StatusResponse
 	reader := &wireReader{data: data}
+	response, err := decodeStatusFrom(reader)
+	if err != nil {
+		return response, err
+	}
+	if reader.remaining() != 0 {
+		return response, errors.New("native ui: trailing bytes in response")
+	}
+	return response, nil
+}
+
+// decodeStatusFrom decodes the status envelope at the reader's position and
+// leaves the reader on the first byte after it. A method whose response
+// appends fields after the envelope decodes the same prefix this way.
+func decodeStatusFrom(reader *wireReader) (StatusResponse, error) {
+	var response StatusResponse
 	response.Status = Status(reader.u32())
 	response.Revision = reader.u64()
 	response.Message = reader.str()
@@ -91,9 +110,6 @@ func DecodeStatus(data []byte) (StatusResponse, error) {
 			return response, reader.err
 		}
 		response.Created = append(response.Created, created)
-	}
-	if reader.remaining() != 0 {
-		return response, errors.New("native ui: trailing bytes in response")
 	}
 	return response, nil
 }
@@ -504,29 +520,86 @@ func DecodeViewControlRequest(data []byte) (ViewControlRequest, error) {
 	return request, nil
 }
 
-// ViewResponse carries the stable instance handle of open_view and restore.
+// ViewResponse carries the stable instance handle of open_view and restore,
+// its message, and then the host-derived context the instance was opened with.
+// The context key is a Host id for a host-scoped View; HostLabel is that Host's
+// display label and is empty for a global View. The first three fields keep
+// their 1.19 positions, so a guest that predates the context fields still reads
+// the status, handle, and message.
 type ViewResponse struct {
-	Status  Status
-	Handle  string
-	Message string
+	Status     Status
+	Handle     string
+	Message    string
+	ContextKey string
+	HostLabel  string
 }
 
-// EncodeViewResponse encodes one view response.
+// EncodeViewResponse encodes one open_view or restore response.
 func EncodeViewResponse(response ViewResponse) []byte {
 	out := appendU32(nil, uint32(response.Status))
 	out = appendString(out, response.Handle)
-	return appendString(out, response.Message)
+	out = appendString(out, response.Message)
+	out = appendString(out, response.ContextKey)
+	return appendString(out, response.HostLabel)
 }
 
-// DecodeViewResponse decodes one view response.
+// DecodeViewResponse decodes one open_view or restore response.
 func DecodeViewResponse(data []byte) (ViewResponse, error) {
 	reader := &wireReader{data: data}
-	response := ViewResponse{Status: Status(reader.u32()), Handle: reader.str(), Message: reader.str()}
+	response := ViewResponse{
+		Status:  Status(reader.u32()),
+		Handle:  reader.str(),
+		Message: reader.str(),
+	}
+	response.ContextKey = reader.str()
+	response.HostLabel = reader.str()
 	if reader.err != nil {
 		return response, reader.err
 	}
 	if reader.remaining() != 0 {
 		return response, errors.New("native ui: trailing bytes in view response")
+	}
+	return response, nil
+}
+
+// ViewAttachResponse is the successful attach response. It begins with the
+// exact status envelope EncodeStatus produces in 1.19 (status, revision,
+// message, created count and entries), then appends the instance handle and
+// the host-derived context. The envelope's Revision and Created fields are
+// preserved, though an attach never issues created handles. The context key is
+// a Host id for a host-scoped View; HostLabel is that Host's display label and
+// is empty for a global View.
+type ViewAttachResponse struct {
+	StatusResponse
+	Handle     string
+	ContextKey string
+	HostLabel  string
+}
+
+// EncodeViewAttachResponse encodes one attach response.
+func EncodeViewAttachResponse(response ViewAttachResponse) []byte {
+	out := appendStatus(nil, response.StatusResponse)
+	out = appendString(out, response.Handle)
+	out = appendString(out, response.ContextKey)
+	return appendString(out, response.HostLabel)
+}
+
+// DecodeViewAttachResponse decodes one attach response.
+func DecodeViewAttachResponse(data []byte) (ViewAttachResponse, error) {
+	reader := &wireReader{data: data}
+	envelope, err := decodeStatusFrom(reader)
+	if err != nil {
+		return ViewAttachResponse{}, err
+	}
+	response := ViewAttachResponse{StatusResponse: envelope}
+	response.Handle = reader.str()
+	response.ContextKey = reader.str()
+	response.HostLabel = reader.str()
+	if reader.err != nil {
+		return response, reader.err
+	}
+	if reader.remaining() != 0 {
+		return response, errors.New("native ui: trailing bytes in view attach response")
 	}
 	return response, nil
 }

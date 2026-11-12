@@ -70,24 +70,27 @@ func TestGuestViewPortRefusesAnotherPluginsView(t *testing.T) {
 		t.Fatalf("unknown open error = %v", err)
 	}
 	// The owner opens its own View normally.
-	handle, err := port.OpenView(alpha, appplugin.ViewOpenRequest{
+	view, err := port.OpenView(alpha, appplugin.ViewOpenRequest{
 		ViewID: alphaView, Placement: "page", State: []byte("alpha state"),
 	})
-	if err != nil || handle == "" {
-		t.Fatalf("owner open = %q, %v", handle, err)
+	if err != nil || view.Handle == "" {
+		t.Fatalf("owner open = %+v, %v", view, err)
+	}
+	if view.ContextKey != "global" || view.HostLabel != "" {
+		t.Fatalf("global view display = %+v", view)
 	}
 	// A foreign explicit instance id is refused without revealing a collision.
 	if _, err := port.OpenView(beta, appplugin.ViewOpenRequest{
-		ViewID: betaView, Placement: "page", InstanceID: handle,
+		ViewID: betaView, Placement: "page", InstanceID: view.Handle,
 	}); !errors.Is(err, appplugin.ErrViewTargetUnknown) {
 		t.Fatalf("foreign instance id error = %v", err)
 	}
 	// The victim instance is untouched, and the host UI may still focus it.
-	owner, ok := shell.ViewInstanceOwner(handle)
+	owner, ok := shell.ViewInstanceOwner(view.Handle)
 	if !ok || owner.PluginID != alpha.ID {
 		t.Fatalf("victim owner = %+v ok=%v", owner, ok)
 	}
-	if err := shell.FocusView(handle); err != nil {
+	if err := shell.FocusView(view.Handle); err != nil {
 		t.Fatalf("host-side focus of the victim: %v", err)
 	}
 }
@@ -100,12 +103,13 @@ func TestGuestViewPortRefusesAnotherPluginsHandle(t *testing.T) {
 	port := pluginViewHostPort{shell: func() *state.State { return shell },
 		runOnMain: func(fn func()) { fn() }}
 
-	handle, err := port.OpenView(alpha, appplugin.ViewOpenRequest{
+	view, err := port.OpenView(alpha, appplugin.ViewOpenRequest{
 		ViewID: alphaView, Placement: "page", State: []byte("kept"),
 	})
 	if err != nil {
 		t.Fatalf("owner open: %v", err)
 	}
+	handle := view.Handle
 	if err := port.CloseView(beta, handle); !errors.Is(err, appplugin.ErrViewTargetUnknown) {
 		t.Fatalf("foreign close error = %v", err)
 	}

@@ -31,13 +31,26 @@ type ViewOpenRequest struct {
 	InstanceID string
 }
 
+// ViewContext is the host-derived context of one View Instance. ContextKey is
+// the Host id for a host-scoped View and "global" otherwise. HostLabel is the
+// Host's display label at the time of the call; it is empty for a global View
+// and follows a rename on the next open or attach.
+type ViewContext struct {
+	Handle     string
+	ContextKey string
+	HostLabel  string
+}
+
 // ViewHost opens, closes, and focuses View Instances in the host shell. The
 // caller identity is the guest asking, so the host can refuse another plugin's
 // Views. Host-side UI actions address the shell directly and are not limited
 // to one plugin's contributions.
 type ViewHost interface {
-	// OpenView returns the stable instance handle.
-	OpenView(caller PluginRef, request ViewOpenRequest) (string, error)
+	// OpenView returns the stable instance handle and its host-derived
+	// context. The host never accepts a guest-supplied Host id.
+	OpenView(caller PluginRef, request ViewOpenRequest) (ViewContext, error)
+	// ViewDisplay returns the context of an existing instance of the caller.
+	ViewDisplay(caller PluginRef, instanceID string) (ViewContext, error)
 	CloseView(caller PluginRef, instanceID string) error
 	FocusView(caller PluginRef, instanceID string) error
 }

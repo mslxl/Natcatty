@@ -563,4 +563,14 @@ func TestHostViewContextComesFromTheActiveHostTab(t *testing.T) {
 		appview.ViewTarget{TabID: string(tabID)}); !ok || contextKey != "global" {
 		t.Fatalf("global context with a Host Tab = %q ok=%v", contextKey, ok)
 	}
+
+	// The active Host Tab is also the split target for a Pane action on the
+	// same Host. Another Host, or no active Host, has no target.
+	if _, ok := fixture.state.HostViewTarget("host-2"); ok {
+		t.Fatal("an unrelated Host got the active Host Tab as its target")
+	}
+	target, ok := fixture.state.HostViewTarget("host-1")
+	if !ok || target.TabID != string(tabID) {
+		t.Fatalf("Host view target = %+v ok=%v, want tab %q", target, ok, tabID)
+	}
 }

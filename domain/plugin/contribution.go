@@ -24,6 +24,13 @@ type Contributions struct {
 	// profile names one qualified provider and the host enforces its declared
 	// capability family and access mode.
 	DataProviders []DataProvider `toml:"data_providers"`
+	// HostActions are toolbar/context actions the Host surface renders for
+	// every Host. They are data-only contribution records: a label, an icon,
+	// an enabled state, and a command or View target.
+	HostActions []HostAction `toml:"host_actions"`
+	// HostItems are data-only children the Hosts tree shows under a Host.
+	// They carry the same fields as an action and are routed the same way.
+	HostItems []HostItem `toml:"host_items"`
 }
 
 // Command is one command-palette/menu/keybinding action contributed by a

@@ -1679,6 +1679,66 @@ func (s *State) ResolveViewContext(viewID string, target appview.ViewTarget) (st
 	return "", false
 }
 
+// HostViewTarget returns the active Tab as a View target when that Tab is the
+// Host Tab for hostID. A Pane View opened for an action on the active Host can
+// then split that Tab beside the terminal instead of creating a work Tab. A
+// different active Tab, or no Tab, reports false.
+func (s *State) HostViewTarget(hostID string) (appview.ViewTarget, bool) {
+	if s == nil || hostID == "" || hostID == "global" {
+		return appview.ViewTarget{}, false
+	}
+	tab, _ := s.activeTab()
+	if tab == nil || tabHostID(tab) != hostID {
+		return appview.ViewTarget{}, false
+	}
+	return appview.ViewTarget{TabID: string(tab.ID)}, true
+}
+
+// HostLabel returns a Host's current display label. It is the one host
+// display datum a View context carries; an unknown Host yields an empty
+// label, and a rename is visible on the next call.
+func (s *State) HostLabel(hostID string) string {
+	if s == nil || s.hostLabel == nil || hostID == "" || hostID == "global" {
+		return ""
+	}
+	label, ok := s.hostLabel(model.HostID(hostID))
+	if !ok {
+		return ""
+	}
+	return label
+}
+
+// ViewHostLabel returns the Host display label for a host-scoped View opened
+// with contextKey. A global or undeclared context has no Host label.
+func (s *State) ViewHostLabel(viewID, contextKey string) string {
+	if s == nil || s.views == nil {
+		return ""
+	}
+	contribution, ok := s.views.Contribution(viewID)
+	if !ok || contribution.Context != domainplugin.ViewContextHost {
+		return ""
+	}
+	return s.HostLabel(contextKey)
+}
+
+// ViewDisplay returns one live instance's context key and Host display label.
+// It is the host-side half of the guest attach response; the host port checks
+// instance ownership before calling it.
+func (s *State) ViewDisplay(instanceID string) (string, string, bool) {
+	if s == nil || s.views == nil {
+		return "", "", false
+	}
+	instance, ok := s.views.Instance(instanceID)
+	if !ok || instance.Closed() {
+		return "", "", false
+	}
+	contextKey := instance.ContextKey()
+	if instance.Contribution().Context != domainplugin.ViewContextHost {
+		return contextKey, "", true
+	}
+	return contextKey, s.HostLabel(contextKey), true
+}
+
 // viewAsideContributions lists side slot contributions in contribution order.
 func (s *State) viewAsideContributions() []appview.Contribution {
 	if s == nil || s.views == nil {

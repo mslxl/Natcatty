@@ -971,6 +971,9 @@ func paneHeader(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme,
 		if info.Focused && info.ByteStream {
 			terminalToolbar(c, s, m, t)
 		}
+		if info.Focused {
+			hostToolbar(c, s)
+		}
 		if info.Err != nil || !renderPaneToolbar(c, ref.owner, info.Surface) {
 			paneMenu(c, s, m, ref, info)
 		}

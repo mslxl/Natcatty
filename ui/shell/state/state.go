@@ -443,6 +443,9 @@ type State struct {
 	// hostLabel resolves a Host's current label, so an open Tab follows a Vault
 	// rename. Nil falls back to the descriptor's label snapshot.
 	hostLabel func(model.HostID) (string, bool)
+	// hostActions resolves the generic toolbar actions for the active Host.
+	// Nil leaves the Host toolbar empty.
+	hostActions func(model.HostID) []HostAction
 	// onDetach receives the ID of a Tab that left the main window. Ticket 13
 	// owns the detached window itself; the seam keeps ownership explicit.
 	onDetach func(model.TabID)

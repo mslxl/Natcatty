@@ -43,3 +43,13 @@ type ContributionRegistrar interface {
 type ViewRegistrar interface {
 	RegisterView(ref PluginRef, view domainplugin.ViewContribution) (Disposer, error)
 }
+
+// HostContributionRegistrar is the optional consumer-owned port for Host
+// Actions and Host Items. A ContributionRegistrar that also implements it
+// receives every declared host contribution; the app renders them on the Host
+// surface. Hosts without a Hosts tree (tests, headless runtimes) omit it, and
+// the container registers none.
+type HostContributionRegistrar interface {
+	RegisterHostAction(ref PluginRef, action domainplugin.HostAction) (Disposer, error)
+	RegisterHostItem(ref PluginRef, item domainplugin.HostItem) (Disposer, error)
+}

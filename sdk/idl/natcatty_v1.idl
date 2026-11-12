@@ -97,9 +97,20 @@ idl "natcatty" {
   // deadline, a heartbeat both reports progress and extends the watchdog,
   // and the operation ends in a typed completed, failed, or cancelled
   // outcome. Ordinary calls keep their two-second deadline.
+  // 1.20.0 appends the Host context key and Host display label to the
+  // successful open_view and restore response and to the successful attach
+  // response, so a guest View knows which Host it was opened for without
+  // re-deriving it. A local View gets an empty Host label. Every earlier
+  // response field keeps its position: open_view and restore stay status,
+  // handle, message, then context, then label, and attach stays its status
+  // envelope, then handle, context, and label. The events service also gains
+  // the hosts.changed and hosts.deleted lifecycle types, delivered only to a
+  // fiber that holds the exact event grant; their payloads name the stable
+  // Host id, display label, and changed field names, never a record value
+  // beyond the label.
   // Every earlier name, signature, and numeric value is unchanged, so the
   // wire ABI major stays 1.
-  version "1.19.0"
+  version "1.20.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -806,7 +817,12 @@ idl "natcatty" {
   // a webview-only plugin can drain the webview event pipeline. open_view,
   // close, focus, restore, and attach are the per-instance view-management
   // surface; a plugin without Views keeps one default session, and attach
-  // selects a View Instance's session for the following tree calls.
+  // selects a View Instance's session for the following tree calls. A
+  // successful open_view or restore response carries the instance handle, its
+  // message, the derived Host context key, and the Host display label. A
+  // successful attach response carries its status envelope, then the instance
+  // handle, the derived Host context key, and the Host display label. A local
+  // View carries an empty Host label.
   service "ui" {
     method open_view = 1
     method close = 2

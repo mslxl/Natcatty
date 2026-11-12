@@ -1597,6 +1597,28 @@ func run(options runOptions) error {
 		state.WithLocalShell(func() ([]string, bool) {
 			return preferenceService.Settings().Appearance.LocalShell.Command(appsession.LocalShellExists)
 		}),
+		// The Host toolbar resolves contributions at draw time, so an action
+		// added, relabeled, or disabled by a plugin activation reaches the open
+		// Host Tab without rebuilding it. The surface is assigned after the
+		// shell, hence the lazy nil check.
+		state.WithHostActions(func(id model.HostID) []state.HostAction {
+			if vaultState == nil || pluginSurfaceState == nil {
+				return nil
+			}
+			host, ok := vaultState.EffectiveHost(id)
+			if !ok {
+				return nil
+			}
+			contributions := pluginSurfaceState.HostActions(host)
+			actions := make([]state.HostAction, 0, len(contributions))
+			for _, action := range contributions {
+				actions = append(actions, state.HostAction{
+					ID: action.ID, Label: action.Label, Icon: action.Icon,
+					Enabled: action.Enabled, Run: action.Run,
+				})
+			}
+			return actions
+		}),
 		state.WithViews(pluginViewRegistry, func(instance *appview.Instance) (state.Surface, error) {
 			return newPluginViewSurface(instance,
 				func() *appplugin.Manager { return pluginManager },
@@ -1674,6 +1696,21 @@ func run(options runOptions) error {
 				if shellState != nil {
 					_ = shellState.OpenHostBrowser(host)
 				}
+			}),
+			// Plugin Host actions and children are resolved per Host at draw
+			// time, so a label or enable-state change needs no page rebuild. The
+			// surface stays nil until it is created below.
+			vaultui.WithHostActions(func(host domainvault.Host) []vaultui.HostContribution {
+				if pluginSurfaceState == nil {
+					return nil
+				}
+				return pluginSurfaceState.HostActions(host)
+			}),
+			vaultui.WithHostItems(func(host domainvault.Host) []vaultui.HostContribution {
+				if pluginSurfaceState == nil {
+					return nil
+				}
+				return pluginSurfaceState.HostItems(host)
 			}),
 			vaultui.WithSection(func() vaultsection.Section {
 				if shellState == nil {
@@ -1873,6 +1910,26 @@ func run(options runOptions) error {
 			keybindingService.State().Overrides)
 		return reserved[chordKey{mods: mods, key: key}]
 	})
+	// A Host action View target already has its Host context: the Host the
+	// action ran for. It opens the placement the manifest declared, never a
+	// Page slot, which a Host context cannot fill.
+	pluginSurfaceState.SetHostViewOpener(func(viewID, contextKey string,
+		placement domainplugin.Placement) error {
+		return openHostActionView(shellState, viewID, contextKey, placement)
+	})
+	// The guest command runs on the declaring fiber with the ordinary guest
+	// call deadline, so a trapped command cannot hold the click handler
+	// forever; DispatchPayload recycles a fiber the call left unusable.
+	pluginSurfaceState.SetHostActionDispatcher(
+		func(ref appplugin.PluginRef, payload string) error {
+			if pluginManager == nil {
+				return errors.New("plugin host action: the plugin manager is not available")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(),
+				appplugin.DefaultCallTimeout)
+			defer cancel()
+			return pluginManager.Container().DispatchPayload(ctx, ref, payload)
+		})
 	pluginSurfaceState.SetViewOpener(func(viewID string) error {
 		if shellState == nil {
 			return state.ErrNoViews
@@ -2055,6 +2112,12 @@ func run(options runOptions) error {
 		appplugin.WithWebviewDevTools(mygo.IsDev()),
 	)
 	pluginSurfaceState.SetLocalizer(pluginManager.Localize)
+	// Host lifecycle events are published from the committed record write. The
+	// existing event bus delivers them only to fibers holding the exact event
+	// grant; a plugin that never subscribed cannot receive them.
+	database.SetHostChangeHook(func(change store.HostChange) {
+		publishHostChange(pluginManager, change)
+	})
 	pluginViewRegistry.SetLocalizer(func(owner appview.Owner, key, literal string) string {
 		if pluginManager == nil {
 			return literal

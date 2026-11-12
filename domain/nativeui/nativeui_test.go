@@ -1,6 +1,8 @@
 package nativeui
 
 import (
+	"bytes"
+	"encoding/binary"
 	"errors"
 	"math"
 	"reflect"
@@ -1095,7 +1097,8 @@ func TestViewControlAndResponseWireRoundTrip(t *testing.T) {
 		t.Fatal("an empty control payload was accepted")
 	}
 
-	response := ViewResponse{Status: StatusOK, Handle: "vi-7", Message: "opened"}
+	response := ViewResponse{Status: StatusOK, Handle: "vi-7",
+		ContextKey: "host-1", HostLabel: "Web", Message: "opened"}
 	encoded := EncodeViewResponse(response)
 	decoded, err := DecodeViewResponse(encoded)
 	if err != nil || !reflect.DeepEqual(decoded, response) {
@@ -1110,5 +1113,72 @@ func TestViewControlAndResponseWireRoundTrip(t *testing.T) {
 	empty, err := DecodeViewResponse(EncodeViewResponse(ViewResponse{}))
 	if err != nil || empty != (ViewResponse{}) {
 		t.Fatalf("empty response = %+v, %v", empty, err)
+	}
+
+	attach := ViewAttachResponse{
+		StatusResponse: StatusResponse{Status: StatusOK, Revision: 3, Message: "attached"},
+		Handle:         "vi-7", ContextKey: "host-1", HostLabel: "Web",
+	}
+	encodedAttach := EncodeViewAttachResponse(attach)
+	decodedAttach, err := DecodeViewAttachResponse(encodedAttach)
+	if err != nil || !reflect.DeepEqual(decodedAttach, attach) {
+		t.Fatalf("attach response = %+v, %v", decodedAttach, err)
+	}
+	if _, err := DecodeViewAttachResponse(append(encodedAttach, 0)); err == nil {
+		t.Fatal("trailing attach response bytes were accepted")
+	}
+	if _, err := DecodeViewAttachResponse(encodedAttach[:len(encodedAttach)-1]); err == nil {
+		t.Fatal("a truncated attach response was accepted")
+	}
+	emptyAttach, err := DecodeViewAttachResponse(EncodeViewAttachResponse(ViewAttachResponse{}))
+	if err != nil || !reflect.DeepEqual(emptyAttach, ViewAttachResponse{}) {
+		t.Fatalf("empty attach response = %+v, %v", emptyAttach, err)
+	}
+}
+
+// TestViewAttachResponseKeepsThe119StatusEnvelopeReadable decodes a 1.20
+// attach success with the unchanged 1.19 DecodeStatus reader. That reader
+// stops at the end of the envelope, so the appended handle and context are a
+// trailing-bytes error; the envelope fields it did read must match exactly.
+func TestViewAttachResponseKeepsThe119StatusEnvelopeReadable(t *testing.T) {
+	encoded := EncodeViewAttachResponse(ViewAttachResponse{
+		StatusResponse: StatusResponse{
+			Status: StatusOK, Revision: 9, Message: "attached",
+		},
+		Handle: "vi-7", ContextKey: "host-1", HostLabel: "Web",
+	})
+	legacy, err := DecodeStatus(encoded)
+	if err == nil || err.Error() != "native ui: trailing bytes in response" {
+		t.Fatalf("1.19 DecodeStatus error = %v, want trailing bytes", err)
+	}
+	if legacy.Status != StatusOK || legacy.Revision != 9 ||
+		legacy.Message != "attached" || len(legacy.Created) != 0 {
+		t.Fatalf("1.19 DecodeStatus read %+v", legacy)
+	}
+}
+
+// TestViewAttachResponseConformsToTheStatusEnvelopeLayout pins the attach
+// success bytes: the 1.19 status envelope at its exact offsets, then the
+// handle, context key, and Host label. It fails if the envelope prefix or the
+// appended-field order drifts from the IDL.
+func TestViewAttachResponseConformsToTheStatusEnvelopeLayout(t *testing.T) {
+	const revision = uint64(0x0102030405060708)
+	encoded := EncodeViewAttachResponse(ViewAttachResponse{
+		StatusResponse: StatusResponse{
+			Status: StatusOK, Revision: revision, Message: "attached",
+		},
+		Handle: "vi-7", ContextKey: "host-1", HostLabel: "Web",
+	})
+	expected := binary.LittleEndian.AppendUint32(nil, uint32(StatusOK))
+	expected = binary.LittleEndian.AppendUint64(expected, revision)
+	expected = binary.LittleEndian.AppendUint32(expected, uint32(len("attached")))
+	expected = append(expected, "attached"...)
+	expected = binary.LittleEndian.AppendUint32(expected, 0) // created count
+	for _, field := range []string{"vi-7", "host-1", "Web"} {
+		expected = binary.LittleEndian.AppendUint32(expected, uint32(len(field)))
+		expected = append(expected, field...)
+	}
+	if !bytes.Equal(encoded, expected) {
+		t.Fatalf("attach response bytes = %x, want %x", encoded, expected)
 	}
 }
