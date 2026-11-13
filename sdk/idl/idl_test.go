@@ -15,7 +15,7 @@ func TestParseCurrentIDL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if definition.Name != "natcatty" || definition.Version != "1.20.0" || definition.ABI != 1 {
+	if definition.Name != "natcatty" || definition.Version != "1.21.0" || definition.ABI != 1 {
 		t.Fatalf("identity = %q %q abi %d", definition.Name, definition.Version, definition.ABI)
 	}
 	host := definition.HostModule()
@@ -169,8 +169,9 @@ func TestParseCurrentIDL(t *testing.T) {
 		}
 	}
 	files := definition.Services[8]
-	if len(files.Methods) != 22 || files.Methods[21].Name != "remote_pick" ||
-		files.Methods[21].ID != 22 {
+	if len(files.Methods) != 24 || files.Methods[22].Name != "sync_dir" ||
+		files.Methods[22].ID != 23 || files.Methods[23].Name != "unlock_range" ||
+		files.Methods[23].ID != 24 {
 		t.Fatalf("files methods = %#v", files.Methods)
 	}
 	terminal := definition.Services[12]

@@ -279,6 +279,14 @@ func TestNetworkDialRequiresTheExactEndpointScope(t *testing.T) {
 	if err == nil || serviceErrorCode(t, err) != appplugin.ServiceCodeInvalid {
 		t.Fatalf("UDP dial error = %v, want invalid", err)
 	}
+	for _, host := range []string{"10.0.0.0/8", "/var/run/db.sock", `C:\sockets\db.sock`} {
+		_, err = fixture.session.NetworkDial(context.Background(), appplugin.NetworkDialSpec{
+			Host: host, Port: 5432, Protocol: domainplugin.NetworkProtocolTCP,
+		})
+		if err == nil || serviceErrorCode(t, err) != appplugin.ServiceCodeInvalid {
+			t.Fatalf("dial host %q error = %v, want invalid", host, err)
+		}
+	}
 }
 
 func TestNetworkDialPinsTheResolvedAddressAgainstRebinding(t *testing.T) {
@@ -347,19 +355,21 @@ func TestNetworkTLSUpgradeIsHostOwnedAndSingleUse(t *testing.T) {
 	fixture.network.DialFunc = func(appplugin.NetworkDialTarget) (appplugin.ExternalSocket, error) {
 		return newTestSocket(""), nil
 	}
-	fixture.grantNetwork("db.internal", 5432, domainplugin.NetworkProtocolTCP, "")
+	fixture.grantNetwork("db.internal", 5432, domainplugin.NetworkProtocolStartTLS, "verify")
 
 	result, err := fixture.session.NetworkDial(context.Background(), appplugin.NetworkDialSpec{
-		Host: "db.internal", Port: 5432, Protocol: domainplugin.NetworkProtocolTCP,
+		Host: "db.internal", Port: 5432, Protocol: domainplugin.NetworkProtocolStartTLS,
 	})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
-	if fixture.network.Dials()[0].TLS.Mode != "" {
-		t.Fatalf("plaintext dial carried TLS policy %q", fixture.network.Dials()[0].TLS.Mode)
+	if fixture.network.Dials()[0].TLS.Mode != domainplugin.TLSPolicyVerify {
+		t.Fatalf("starttls dial policy = %q, want the granted verify policy",
+			fixture.network.Dials()[0].TLS.Mode)
 	}
 
-	upgraded, err := fixture.session.NetworkTLSUpgrade(context.Background(), result.Handle)
+	upgraded, err := fixture.session.NetworkTLSUpgrade(context.Background(),
+		appplugin.NetworkTLSUpgradeSpec{Handle: result.Handle})
 	if err != nil {
 		t.Fatalf("tls upgrade: %v", err)
 	}
@@ -374,7 +384,8 @@ func TestNetworkTLSUpgradeIsHostOwnedAndSingleUse(t *testing.T) {
 		t.Fatalf("upgrade policy = %+v", policies[0])
 	}
 
-	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(), result.Handle); err == nil {
+	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(),
+		appplugin.NetworkTLSUpgradeSpec{Handle: result.Handle}); err == nil {
 		t.Fatal("second in-band upgrade was allowed")
 	} else if code := serviceErrorCode(t, err); code != appplugin.ServiceCodeConflict {
 		t.Fatalf("second upgrade code = %q, want conflict", code)
@@ -391,7 +402,8 @@ func TestNetworkTLSUpgradeIsHostOwnedAndSingleUse(t *testing.T) {
 	if fixture.network.Dials()[1].TLS.Mode != domainplugin.TLSPolicyVerify {
 		t.Fatalf("tls dial policy = %q, want verify", fixture.network.Dials()[1].TLS.Mode)
 	}
-	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(), secure.Handle); err == nil {
+	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(),
+		appplugin.NetworkTLSUpgradeSpec{Handle: secure.Handle}); err == nil {
 		t.Fatal("upgrade of an already-secured connection was allowed")
 	}
 }
@@ -1027,16 +1039,17 @@ func TestFailedTLSUpgradeFailsTheConnectionClosed(t *testing.T) {
 	fixture.network.DialFunc = func(appplugin.NetworkDialTarget) (appplugin.ExternalSocket, error) {
 		return socket, nil
 	}
-	fixture.grantNetwork("db.internal", 5432, domainplugin.NetworkProtocolTCP, "")
+	fixture.grantNetwork("db.internal", 5432, domainplugin.NetworkProtocolStartTLS, "verify")
 	result, err := fixture.session.NetworkDial(context.Background(), appplugin.NetworkDialSpec{
-		Host: "db.internal", Port: 5432, Protocol: domainplugin.NetworkProtocolTCP,
+		Host: "db.internal", Port: 5432, Protocol: domainplugin.NetworkProtocolStartTLS,
 	})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
 
 	fixture.network.UpgradeErr = appplugin.ErrExternalTrustRejected
-	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(), result.Handle); err == nil {
+	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(),
+		appplugin.NetworkTLSUpgradeSpec{Handle: result.Handle}); err == nil {
 		t.Fatal("failed upgrade was reported as success")
 	} else if code := serviceErrorCode(t, err); code != appplugin.ServiceCodeDenied {
 		t.Fatalf("failed upgrade code = %q, want denied", code)
@@ -1052,7 +1065,8 @@ func TestFailedTLSUpgradeFailsTheConnectionClosed(t *testing.T) {
 	} else if code := serviceErrorCode(t, err); code != appplugin.ServiceCodeInvalid {
 		t.Fatalf("read after failed upgrade code = %q, want invalid", code)
 	}
-	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(), result.Handle); err == nil {
+	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(),
+		appplugin.NetworkTLSUpgradeSpec{Handle: result.Handle}); err == nil {
 		t.Fatal("upgrade retry succeeded after a failed handshake")
 	} else if code := serviceErrorCode(t, err); code != appplugin.ServiceCodeInvalid {
 		t.Fatalf("retry code = %q, want invalid", code)
@@ -1082,7 +1096,8 @@ func TestInvalidNetworkHandlesAreAudited(t *testing.T) {
 			return fixture.session.NetworkShutdown(bad, "write")
 		}},
 		{"network.tls_upgrade:invalid", func() error {
-			_, err := fixture.session.NetworkTLSUpgrade(ctx, bad)
+			_, err := fixture.session.NetworkTLSUpgrade(ctx,
+				appplugin.NetworkTLSUpgradeSpec{Handle: bad})
 			return err
 		}},
 	}
@@ -1499,9 +1514,9 @@ func TestNetworkTLSUpgradeRevocationDuringHandshakeIsRejected(t *testing.T) {
 	fixture.network.DialFunc = func(appplugin.NetworkDialTarget) (appplugin.ExternalSocket, error) {
 		return dialed, nil
 	}
-	fixture.grantNetwork("db.internal", 5432, domainplugin.NetworkProtocolTCP, "")
+	fixture.grantNetwork("db.internal", 5432, domainplugin.NetworkProtocolStartTLS, "verify")
 	result, err := fixture.session.NetworkDial(context.Background(), appplugin.NetworkDialSpec{
-		Host: "db.internal", Port: 5432, Protocol: domainplugin.NetworkProtocolTCP,
+		Host: "db.internal", Port: 5432, Protocol: domainplugin.NetworkProtocolStartTLS,
 	})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -1523,7 +1538,8 @@ func TestNetworkTLSUpgradeRevocationDuringHandshakeIsRejected(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		upgraded, err := fixture.session.NetworkTLSUpgrade(context.Background(), result.Handle)
+		upgraded, err := fixture.session.NetworkTLSUpgrade(context.Background(),
+			appplugin.NetworkTLSUpgradeSpec{Handle: result.Handle})
 		done <- outcome{result: upgraded, err: err}
 	}()
 	select {
@@ -1579,7 +1595,8 @@ func TestNetworkTLSUpgradeRevocationDuringHandshakeIsRejected(t *testing.T) {
 	if closed, _, _, _ := upgradedSocket.state(); !closed {
 		t.Fatal("a revoked in-band upgrade leaked the broker socket")
 	}
-	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(), result.Handle); err == nil {
+	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(),
+		appplugin.NetworkTLSUpgradeSpec{Handle: result.Handle}); err == nil {
 		t.Fatal("the revoked connection still accepted a TLS upgrade")
 	}
 }
@@ -1589,9 +1606,9 @@ func TestNetworkTLSUpgradeRevocationCancelsCtxAwareHandshake(t *testing.T) {
 	fixture := newExternalFixture(t, func(deps *appplugin.ServiceDeps) {
 		deps.Network = broker
 	})
-	fixture.grantNetwork("10.0.0.7", 5432, domainplugin.NetworkProtocolTCP, "")
+	fixture.grantNetwork("10.0.0.7", 5432, domainplugin.NetworkProtocolStartTLS, "verify")
 	result, err := fixture.session.NetworkDial(context.Background(), appplugin.NetworkDialSpec{
-		Host: "10.0.0.7", Port: 5432, Protocol: domainplugin.NetworkProtocolTCP,
+		Host: "10.0.0.7", Port: 5432, Protocol: domainplugin.NetworkProtocolStartTLS,
 	})
 	if err != nil {
 		t.Fatalf("dial: %v", err)
@@ -1599,7 +1616,8 @@ func TestNetworkTLSUpgradeRevocationCancelsCtxAwareHandshake(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		_, err := fixture.session.NetworkTLSUpgrade(context.Background(), result.Handle)
+		_, err := fixture.session.NetworkTLSUpgrade(context.Background(),
+			appplugin.NetworkTLSUpgradeSpec{Handle: result.Handle})
 		done <- err
 	}()
 	select {
@@ -1718,22 +1736,24 @@ func TestMultiPortGrantAllowsDialAndTLSUpgrade(t *testing.T) {
 		return newTestSocket(""), nil
 	}
 	fixture.grantNetworkPorts("db.internal", []int{5432, 5433},
-		domainplugin.NetworkProtocolTCP, "")
+		domainplugin.NetworkProtocolStartTLS, "verify")
 
 	result, err := fixture.session.NetworkDial(context.Background(), appplugin.NetworkDialSpec{
-		Host: "db.internal", Port: 5432, Protocol: domainplugin.NetworkProtocolTCP,
+		Host: "db.internal", Port: 5432, Protocol: domainplugin.NetworkProtocolStartTLS,
 	})
 	if err != nil {
 		t.Fatalf("dial under a multi-port grant: %v", err)
 	}
-	upgraded, err := fixture.session.NetworkTLSUpgrade(context.Background(), result.Handle)
+	upgraded, err := fixture.session.NetworkTLSUpgrade(context.Background(),
+		appplugin.NetworkTLSUpgradeSpec{Handle: result.Handle})
 	if err != nil {
 		t.Fatalf("TLS upgrade under a multi-port grant: %v", err)
 	}
 	if upgraded.Mode != domainplugin.TLSPolicyVerify || upgraded.ServerName != "db.internal" {
 		t.Fatalf("upgrade result = %+v, want host-owned verify with SNI", upgraded)
 	}
-	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(), result.Handle); err == nil {
+	if _, err := fixture.session.NetworkTLSUpgrade(context.Background(),
+		appplugin.NetworkTLSUpgradeSpec{Handle: result.Handle}); err == nil {
 		t.Fatal("second in-band upgrade was allowed")
 	} else if code := serviceErrorCode(t, err); code != appplugin.ServiceCodeConflict {
 		t.Fatalf("second upgrade code = %q, want conflict", code)

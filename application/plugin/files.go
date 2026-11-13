@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -39,6 +40,10 @@ type FileEntry struct {
 	Size     int64     `json:"size"`
 	Mode     uint32    `json:"mode"`
 	Modified time.Time `json:"modified"`
+	// Change is the metadata-change indicator (ctime on Unix). A caller can
+	// compare it with a previously observed value without learning any host
+	// path or implementation detail.
+	Change time.Time `json:"change"`
 }
 
 // filePreopen keeps the exact grant scopes beside the canonical root. The
@@ -57,6 +62,7 @@ type filePreopen struct {
 // descriptors even when a symlink changes the canonical spelling.
 type fileGrant struct {
 	permission domainplugin.Permission
+	grantID    string
 	scope      domainplugin.Scope
 	path       string
 	matchPath  string
@@ -91,7 +97,7 @@ func (t fileTarget) scopeFor(read bool) domainplugin.Scope {
 // live handle so per-grant revocation can close exactly the matching handles.
 type localFileHandle struct {
 	host         *HostServices
-	file         *os.File
+	file         LocalFile
 	path         string
 	root         string
 	read         bool
@@ -111,45 +117,129 @@ type fileLockRegistry struct {
 	paths map[string]*pathLock
 }
 
+// fileLockRange is one advisory byte-range lock. Length zero means "to the end
+// of the file", like a POSIX length-zero lock.
+type fileLockRange struct {
+	handle    *localFileHandle
+	offset    int64
+	length    int64
+	exclusive bool
+}
+
 type pathLock struct {
-	exclusive *localFileHandle
-	shared    map[*localFileHandle]bool
+	ranges []fileLockRange
 }
 
 func newFileLockRegistry() *fileLockRegistry {
 	return &fileLockRegistry{paths: make(map[string]*pathLock)}
 }
 
-// lock acquires a shared or exclusive advisory lock for f. Re-locking by the
-// same handle is idempotent; an incompatible holder yields a conflict.
+// lock acquires a whole-file shared or exclusive advisory lock for f.
 func (r *fileLockRegistry) lock(f *localFileHandle, exclusive bool) error {
+	return r.lockRange(f, exclusive, 0, 0)
+}
+
+// lockRange acquires one advisory range. Locks are host-wide and keyed by
+// canonical path, so handles reached through different preopens still contend.
+// Re-locking the same range by the same handle is idempotent and may upgrade a
+// shared lock to exclusive; an incompatible holder yields a typed conflict.
+func (r *fileLockRegistry) lockRange(f *localFileHandle, exclusive bool,
+	offset, length int64) error {
+	if offset < 0 || length < 0 {
+		return workspaceInvalid("lock offset and length must not be negative")
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	entry := r.paths[f.path]
 	if entry == nil {
-		entry = &pathLock{shared: make(map[*localFileHandle]bool)}
+		entry = &pathLock{}
 		r.paths[f.path] = entry
 	}
-	if exclusive {
-		if entry.exclusive != nil && entry.exclusive != f {
-			return workspaceConflict("file %s is already locked exclusively", f.path)
+	requested := fileLockRange{handle: f, offset: offset, length: length, exclusive: exclusive}
+	for _, held := range entry.ranges {
+		if held.handle == f || !fileLockRangesOverlap(held, requested) {
+			continue
 		}
-		for holder := range entry.shared {
-			if holder != f {
-				return workspaceConflict("file %s has a shared lock", f.path)
-			}
+		if exclusive || held.exclusive {
+			return workspaceConflict("file %s already has an incompatible lock in that range", f.path)
 		}
-		entry.exclusive = f
-		delete(entry.shared, f)
-		return nil
 	}
-	if entry.exclusive != nil && entry.exclusive != f {
-		return workspaceConflict("file %s is already locked exclusively", f.path)
+	for index, held := range entry.ranges {
+		if held.handle == f && held.offset == offset && held.length == length {
+			entry.ranges[index].exclusive = exclusive
+			return nil
+		}
 	}
-	// Downgrading an exclusive lock to shared is allowed.
-	entry.exclusive = nil
-	entry.shared[f] = true
+	entry.ranges = append(entry.ranges, requested)
 	return nil
+}
+
+// unlockRange releases the part of every lock f holds that overlaps one range.
+// A released range in the middle of a held lock splits it into the parts
+// before and after the unlock; both remainders keep the original holder and
+// its shared or exclusive mode. A zero length means to the end of the file.
+func (r *fileLockRegistry) unlockRange(f *localFileHandle, offset, length int64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry := r.paths[f.path]
+	if entry == nil {
+		return
+	}
+	requested := fileLockRange{handle: f, offset: offset, length: length}
+	requestStart := requested.offset
+	requestEnd := fileLockRangeEnd(requested)
+	// A split appends up to two ranges for one held range, so the result must
+	// not be built in place: it could overwrite a later holder the loop has
+	// not read yet.
+	kept := make([]fileLockRange, 0, len(entry.ranges)+1)
+	for _, held := range entry.ranges {
+		if held.handle != f || !fileLockRangesOverlap(held, requested) {
+			kept = append(kept, held)
+			continue
+		}
+		heldEnd := fileLockRangeEnd(held)
+		// Keep the non-overlapping head. A zero-length held lock already runs
+		// to EOF, so cutting its head makes the remainder finite.
+		if held.offset < requestStart {
+			head := held
+			head.length = requestStart - held.offset
+			kept = append(kept, head)
+		}
+		// Keep the non-overlapping tail. A zero-length held lock stays
+		// open-ended after the cut.
+		if requestEnd < heldEnd {
+			tail := held
+			tail.offset = requestEnd
+			if held.length == 0 {
+				tail.length = 0
+			} else {
+				tail.length = heldEnd - requestEnd
+			}
+			kept = append(kept, tail)
+		}
+	}
+	entry.ranges = kept
+	if len(entry.ranges) == 0 {
+		delete(r.paths, f.path)
+	}
+}
+
+// fileLockRangesOverlap reports whether two ranges intersect. A zero length is
+// open-ended to EOF, and an overflowing end saturates at the largest offset so
+// a hostile range cannot wrap around and miss a conflict.
+func fileLockRangesOverlap(left, right fileLockRange) bool {
+	return left.offset < fileLockRangeEnd(right) && right.offset < fileLockRangeEnd(left)
+}
+
+func fileLockRangeEnd(lock fileLockRange) int64 {
+	if lock.length == 0 {
+		return math.MaxInt64
+	}
+	end := lock.offset + lock.length
+	if end < lock.offset {
+		return math.MaxInt64
+	}
+	return end
 }
 
 // unlock releases every lock f holds on its path.
@@ -172,11 +262,14 @@ func (r *fileLockRegistry) releaseLocked(f *localFileHandle) {
 	if entry == nil {
 		return
 	}
-	if entry.exclusive == f {
-		entry.exclusive = nil
+	kept := entry.ranges[:0]
+	for _, held := range entry.ranges {
+		if held.handle != f {
+			kept = append(kept, held)
+		}
 	}
-	delete(entry.shared, f)
-	if entry.exclusive == nil && len(entry.shared) == 0 {
+	entry.ranges = kept
+	if len(entry.ranges) == 0 {
 		delete(r.paths, f.path)
 	}
 }
@@ -279,6 +372,7 @@ func (s *ServiceSession) fileGrants() []fileGrant {
 		}
 		out = append(out, fileGrant{
 			permission: grant.Permission,
+			grantID:    grant.StableID(),
 			scope:      grant.Scope,
 			path:       resolved,
 			matchPath:  filepath.Clean(grant.Scope.Path),
@@ -288,6 +382,28 @@ func (s *ServiceSession) fileGrants() []fileGrant {
 		})
 	}
 	return out
+}
+
+// coveringDirectoryGrant returns one active directory grant of permission that
+// covers required. A write open uses it to prove the surrounding namespace,
+// not only the named file, was consented to. The grant is resolved through the
+// filesystem first: a non-Exact grant that actually names a file is a file
+// grant, not a directory grant, and must not stand in for the parent.
+func (s *ServiceSession) coveringDirectoryGrant(permission domainplugin.Permission,
+	required domainplugin.Scope) (domainplugin.PermissionGrant, bool) {
+	if s == nil || s.host == nil || s.host.authority == nil {
+		return domainplugin.PermissionGrant{}, false
+	}
+	for _, grant := range s.fileGrants() {
+		if grant.permission != permission || !grant.dir || !grant.write {
+			continue
+		}
+		if !grant.scope.Covers(required) {
+			continue
+		}
+		return s.host.authority.GrantByID(s.subject, grant.grantID)
+	}
+	return domainplugin.PermissionGrant{}, false
 }
 
 // fileGrantAccess intersects the grant's permission with its access class. An
@@ -363,7 +479,12 @@ func (s *ServiceSession) resolveFileTarget(requested string, needRead, needWrite
 		if s.host.reservedPath(resolved) {
 			return fileTarget{path: resolved}, workspaceDenied("path is reserved by the host")
 		}
-		for _, grant := range grants {
+		// A directory grant is preferred over an exact file grant. A write
+		// handle needs one anyway so sibling files stay consented, and the
+		// choice keeps the descriptor spelling consistent with it.
+		var exactCandidate *fileGrant
+		for index := range grants {
+			grant := grants[index]
 			if !accessOK(grant) {
 				continue
 			}
@@ -374,7 +495,16 @@ func (s *ServiceSession) resolveFileTarget(requested string, needRead, needWrite
 			if !covered {
 				continue
 			}
-			return scopesFor(grant, resolved), nil
+			if grant.dir {
+				return scopesFor(grant, resolved), nil
+			}
+			if exactCandidate == nil {
+				candidate := grant
+				exactCandidate = &candidate
+			}
+		}
+		if exactCandidate != nil {
+			return scopesFor(*exactCandidate, resolved), nil
 		}
 		return setScopes(fileTarget{}, resolved), nil
 	}
@@ -433,17 +563,53 @@ func validateFileRequestPath(requested string) error {
 // for range reads and writes. A relative path resolves against each preopen in
 // deterministic order; an absolute path must already lie inside one.
 func (s *ServiceSession) FileOpen(path, mode string) (Handle, error) {
+	return s.fileOpen(path, mode, false)
+}
+
+// FileOpenExclusive is FileOpen with exclusive create. The open fails with a
+// typed conflict when the path already exists.
+func (s *ServiceSession) FileOpenExclusive(path, mode string) (Handle, error) {
+	return s.fileOpen(path, mode, true)
+}
+
+func (s *ServiceSession) fileOpen(path, mode string, exclusive bool) (Handle, error) {
 	needRead, needWrite, err := fileMode(mode)
 	if err != nil {
 		s.record(ServiceFiles, "open", "", domainplugin.Scope{}, ServiceCodeInvalid)
 		return 0, serviceError(ServiceFiles, "open", "", domainplugin.Scope{}, err)
 	}
-	target, err := s.resolveFileTarget(path, needRead, needWrite)
-	if err != nil {
-		return 0, s.recordFailure(ServiceFiles, "open", filePermission(needRead, needWrite),
-			target.scopeFor(needRead), err)
+	if exclusive && !needWrite {
+		s.record(ServiceFiles, "open", "", domainplugin.Scope{}, ServiceCodeInvalid)
+		return 0, serviceError(ServiceFiles, "open", "", domainplugin.Scope{},
+			workspaceInvalid("exclusive create requires write access"))
 	}
-	permission, scope := filePermission(needRead, needWrite), target.scopeFor(needRead)
+	// Read and write authority are resolved against their own grants: a
+	// read-only file grant may sit beside a write directory grant, and each
+	// scope keeps the spelling of the grant that covers it.
+	var target fileTarget
+	if needRead {
+		readTarget, err := s.resolveFileTarget(path, true, false)
+		if err != nil {
+			return 0, s.recordFailure(ServiceFiles, "open", filePermission(needRead, needWrite),
+				readTarget.scopeFor(true), err)
+		}
+		target.path = readTarget.path
+		target.readScope = readTarget.readScope
+	}
+	if needWrite {
+		writeTarget, err := s.resolveFileTarget(path, false, true)
+		if err != nil {
+			return 0, s.recordFailure(ServiceFiles, "open", filePermission(needRead, needWrite),
+				writeTarget.scopeFor(false), err)
+		}
+		target.path = writeTarget.path
+		target.writeScope = writeTarget.writeScope
+	}
+	permission := filePermission(needRead, needWrite)
+	scope := target.writeScope
+	if !needWrite {
+		scope = target.readScope
+	}
 	var readGrantID, writeGrantID string
 	if needRead {
 		grant, grantErr := s.requireScope(ServiceFiles, "open",
@@ -454,12 +620,24 @@ func (s *ServiceSession) FileOpen(path, mode string) (Handle, error) {
 		readGrantID = grant.StableID()
 	}
 	if needWrite {
-		grant, grantErr := s.requireScope(ServiceFiles, "open",
-			domainplugin.PermissionFilesWrite, target.writeScope)
-		if grantErr != nil {
+		// The data path never prompts; an uncovered file still reports
+		// consent-required with the exact descriptor so the guest can ask for
+		// the directory grant that policy requires.
+		if _, grantErr := s.requireScope(ServiceFiles, "open",
+			domainplugin.PermissionFilesWrite, target.writeScope); grantErr != nil {
 			return 0, grantErr
 		}
-		writeGrantID = grant.StableID()
+		// A write handle may create temporary and auxiliary files beside the
+		// named file. Only a directory grant proves the user consented to that
+		// surrounding namespace; an exact file grant does not, so it is a
+		// typed denial rather than a consent request.
+		dirGrant, ok := s.coveringDirectoryGrant(domainplugin.PermissionFilesWrite, target.writeScope)
+		if !ok {
+			return 0, s.recordFailure(ServiceFiles, "open", permission, scope,
+				workspaceDenied("write access requires a directory grant covering the file and its siblings"))
+		}
+		s.touchGrant(dirGrant)
+		writeGrantID = dirGrant.StableID()
 	}
 	flags := os.O_RDONLY
 	switch {
@@ -468,7 +646,10 @@ func (s *ServiceSession) FileOpen(path, mode string) (Handle, error) {
 	case needWrite:
 		flags = os.O_WRONLY | os.O_CREATE
 	}
-	file, err := os.OpenFile(target.path, flags, 0o600)
+	if exclusive {
+		flags |= os.O_EXCL
+	}
+	file, err := s.host.localFiles.OpenFile(target.path, flags, 0o600)
 	if err != nil {
 		return 0, s.recordFailure(ServiceFiles, "open", permission, scope, mapFileError(target.path, err))
 	}
@@ -624,7 +805,7 @@ func (s *ServiceSession) FileStat(path string) (FileEntry, error) {
 		domainplugin.PermissionFilesRead, scope); err != nil {
 		return FileEntry{}, err
 	}
-	entry, err := statFileEntry(target.path)
+	entry, err := s.statFileEntry(target.path)
 	if err != nil {
 		return FileEntry{}, s.recordFailure(ServiceFiles, "stat",
 			domainplugin.PermissionFilesRead, scope, err)
@@ -646,7 +827,7 @@ func (s *ServiceSession) FileList(path string) ([]FileEntry, error) {
 		domainplugin.PermissionFilesRead, scope); err != nil {
 		return nil, err
 	}
-	entries, err := os.ReadDir(target.path)
+	entries, err := s.host.localFiles.ReadDir(target.path)
 	if err != nil {
 		return nil, s.recordFailure(ServiceFiles, "list",
 			domainplugin.PermissionFilesRead, scope, mapFileError(target.path, err))
@@ -676,6 +857,17 @@ func (s *ServiceSession) FileList(path string) ([]FileEntry, error) {
 // FileRename moves a file or directory inside the granted preopens. Both
 // paths must resolve under write-granted roots.
 func (s *ServiceSession) FileRename(from, to string) error {
+	return s.fileRename(from, to, false)
+}
+
+// FileRenameDurable is FileRename followed by a flush of both affected parent
+// directories. When it returns nil the rename survives a crash as far as the
+// host filesystem can guarantee it.
+func (s *ServiceSession) FileRenameDurable(from, to string) error {
+	return s.fileRename(from, to, true)
+}
+
+func (s *ServiceSession) fileRename(from, to string, durable bool) error {
 	fromTarget, err := s.resolveFileTarget(from, false, true)
 	if err != nil {
 		return s.recordFailure(ServiceFiles, "rename",
@@ -702,9 +894,21 @@ func (s *ServiceSession) FileRename(from, to string) error {
 		}
 	}
 	scope := fromTarget.writeScope
-	if err := os.Rename(fromTarget.path, toTarget.path); err != nil {
+	var dirTargets []fileTarget
+	if durable {
+		dirTargets, err = s.fileDirectoryTargets("rename", fromTarget.path, toTarget.path)
+		if err != nil {
+			return err
+		}
+	}
+	if err := s.host.localFiles.Rename(fromTarget.path, toTarget.path); err != nil {
 		return s.recordFailure(ServiceFiles, "rename",
 			domainplugin.PermissionFilesWrite, scope, mapFileError(fromTarget.path, err))
+	}
+	if durable {
+		if err := s.syncDirectoryTargets("rename", dirTargets); err != nil {
+			return err
+		}
 	}
 	s.recordSuccess(ServiceFiles, "rename", domainplugin.PermissionFilesWrite, scope)
 	return nil
@@ -713,6 +917,17 @@ func (s *ServiceSession) FileRename(from, to string) error {
 // FileUnlink removes one file. It requires files.write and refuses
 // directories; removing a tree is not part of the file service.
 func (s *ServiceSession) FileUnlink(path string) error {
+	return s.fileUnlink(path, false)
+}
+
+// FileUnlinkDurable is FileUnlink followed by a flush of the parent directory.
+// When it returns nil the removal survives a crash as far as the host
+// filesystem can guarantee it.
+func (s *ServiceSession) FileUnlinkDurable(path string) error {
+	return s.fileUnlink(path, true)
+}
+
+func (s *ServiceSession) fileUnlink(path string, durable bool) error {
 	target, err := s.resolveFileTarget(path, false, true)
 	if err != nil {
 		return s.recordFailure(ServiceFiles, "unlink",
@@ -723,7 +938,14 @@ func (s *ServiceSession) FileUnlink(path string) error {
 		domainplugin.PermissionFilesWrite, scope); err != nil {
 		return err
 	}
-	info, err := os.Lstat(target.path)
+	var dirTargets []fileTarget
+	if durable {
+		dirTargets, err = s.fileDirectoryTargets("unlink", target.path)
+		if err != nil {
+			return err
+		}
+	}
+	info, err := s.host.localFiles.Stat(target.path)
 	if err != nil {
 		return s.recordFailure(ServiceFiles, "unlink",
 			domainplugin.PermissionFilesWrite, scope, mapFileError(target.path, err))
@@ -732,11 +954,74 @@ func (s *ServiceSession) FileUnlink(path string) error {
 		return s.recordFailure(ServiceFiles, "unlink",
 			domainplugin.PermissionFilesWrite, scope, workspaceInvalid("unlink requires a file"))
 	}
-	if err := os.Remove(target.path); err != nil {
+	if err := s.host.localFiles.Remove(target.path); err != nil {
 		return s.recordFailure(ServiceFiles, "unlink",
 			domainplugin.PermissionFilesWrite, scope, mapFileError(target.path, err))
 	}
+	if durable {
+		if err := s.syncDirectoryTargets("unlink", dirTargets); err != nil {
+			return err
+		}
+	}
 	s.recordSuccess(ServiceFiles, "unlink", domainplugin.PermissionFilesWrite, scope)
+	return nil
+}
+
+// FileSyncDir flushes one granted directory's entries to stable storage. It
+// requires files.write because a directory flush exists to make a namespace
+// mutation durable.
+func (s *ServiceSession) FileSyncDir(path string) error {
+	target, err := s.resolveFileTarget(path, false, true)
+	if err != nil {
+		return s.recordFailure(ServiceFiles, "sync_dir",
+			domainplugin.PermissionFilesWrite, target.scopeFor(false), err)
+	}
+	scope := target.writeScope
+	if _, err := s.requireScope(ServiceFiles, "sync_dir",
+		domainplugin.PermissionFilesWrite, scope); err != nil {
+		return err
+	}
+	if err := s.syncDirectoryTargets("sync_dir", []fileTarget{target}); err != nil {
+		return err
+	}
+	s.recordSuccess(ServiceFiles, "sync_dir", domainplugin.PermissionFilesWrite, scope)
+	return nil
+}
+
+// fileDirectoryTargets resolves and authorizes the parent directories of a
+// durable mutation before the mutation happens. An uncovered directory fails
+// the call without changing the namespace.
+func (s *ServiceSession) fileDirectoryTargets(method string, paths ...string) ([]fileTarget, error) {
+	seen := make(map[string]struct{}, len(paths))
+	out := make([]fileTarget, 0, len(paths))
+	for _, path := range paths {
+		directory := filepath.Dir(path)
+		if _, ok := seen[directory]; ok {
+			continue
+		}
+		seen[directory] = struct{}{}
+		target, err := s.resolveFileTarget(directory, false, true)
+		if err != nil {
+			return nil, s.recordFailure(ServiceFiles, method,
+				domainplugin.PermissionFilesWrite, target.scopeFor(false), err)
+		}
+		if _, err := s.requireScope(ServiceFiles, method,
+			domainplugin.PermissionFilesWrite, target.writeScope); err != nil {
+			return nil, err
+		}
+		out = append(out, target)
+	}
+	return out, nil
+}
+
+// syncDirectoryTargets flushes already-authorized directories in order.
+func (s *ServiceSession) syncDirectoryTargets(method string, targets []fileTarget) error {
+	for _, target := range targets {
+		if err := s.host.localFiles.SyncDir(target.path); err != nil {
+			return s.recordFailure(ServiceFiles, method, domainplugin.PermissionFilesWrite,
+				target.writeScope, mapFileError(target.path, err))
+		}
+	}
 	return nil
 }
 
@@ -766,9 +1051,19 @@ func (s *ServiceSession) FileClose(handle Handle) error {
 	return nil
 }
 
-// FileLock acquires an advisory lock on an open file. A shared lock needs
-// files.read; an exclusive lock needs files.write.
+// FileLock acquires a whole-file advisory lock on an open file. A shared lock
+// needs files.read; an exclusive lock needs files.write.
 func (s *ServiceSession) FileLock(handle Handle, exclusive bool) error {
+	return s.FileLockRange(handle, exclusive, 0, 0)
+}
+
+// FileLockRange acquires one advisory byte-range lock on an open file. A
+// shared lock needs files.read; an exclusive lock needs files.write. Length
+// zero means to the end of the file. Re-locking the same range by the same
+// handle is idempotent and may upgrade shared to exclusive; an incompatible
+// holder yields a typed conflict.
+func (s *ServiceSession) FileLockRange(handle Handle, exclusive bool,
+	offset, length int64) error {
 	entry, err := s.openFile(handle, !exclusive)
 	if err != nil {
 		return s.recordFailure(ServiceFiles, "lock",
@@ -782,7 +1077,7 @@ func (s *ServiceSession) FileLock(handle Handle, exclusive bool) error {
 	if _, err := s.requireScope(ServiceFiles, "lock", permission, scope); err != nil {
 		return err
 	}
-	if err := s.host.fileLocks.lock(entry, exclusive); err != nil {
+	if err := s.host.fileLocks.lockRange(entry, exclusive, offset, length); err != nil {
 		return s.recordFailure(ServiceFiles, "lock", permission, scope, err)
 	}
 	s.recordSuccess(ServiceFiles, "lock", permission, scope)
@@ -797,6 +1092,22 @@ func (s *ServiceSession) FileUnlock(handle Handle) error {
 	}
 	s.host.fileLocks.unlock(entry)
 	s.recordSuccess(ServiceFiles, "unlock", "", entry.scope)
+	return nil
+}
+
+// FileUnlockRange releases every lock the handle holds on one byte range.
+// Unlocking needs only a live handle: dropping a lock never widens access.
+func (s *ServiceSession) FileUnlockRange(handle Handle, offset, length int64) error {
+	entry, err := s.fileHandle(handle)
+	if err != nil {
+		return s.recordFailure(ServiceFiles, "unlock_range", "", domainplugin.Scope{}, err)
+	}
+	if offset < 0 || length < 0 {
+		return s.recordFailure(ServiceFiles, "unlock_range", "", entry.scope,
+			workspaceInvalid("lock offset and length must not be negative"))
+	}
+	s.host.fileLocks.unlockRange(entry, offset, length)
+	s.recordSuccess(ServiceFiles, "unlock_range", "", entry.scope)
 	return nil
 }
 
@@ -959,8 +1270,8 @@ func pathWithin(root, path string) bool {
 	return rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func statFileEntry(path string) (FileEntry, error) {
-	info, err := os.Stat(path)
+func (s *ServiceSession) statFileEntry(path string) (FileEntry, error) {
+	info, err := s.host.localFiles.Stat(path)
 	if err != nil {
 		return FileEntry{}, mapFileError(path, err)
 	}
@@ -975,6 +1286,7 @@ func fileEntryFromInfo(path string, info os.FileInfo) FileEntry {
 		Size:     info.Size(),
 		Mode:     uint32(info.Mode().Perm()),
 		Modified: info.ModTime().UTC(),
+		Change:   fileChangeTime(info),
 	}
 }
 

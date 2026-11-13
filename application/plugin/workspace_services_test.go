@@ -20,6 +20,7 @@ type workspaceOptions struct {
 	terminalInfos  []appplugin.TerminalInfo
 	terminalChunks map[string][][]byte
 	remote         *appplugin.MemoryRemoteFiles
+	localFiles     appplugin.LocalFileSystem
 	reserved       []string
 }
 
@@ -64,6 +65,7 @@ func newWorkspaceFixture(t *testing.T, limits appplugin.ServiceLimits,
 		Sessions:      sessions,
 		Terminal:      terminal,
 		RemoteFiles:   remote,
+		LocalFiles:    options.localFiles,
 		ReservedPaths: options.reserved,
 		Limits:        limits,
 	})

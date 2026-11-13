@@ -3,7 +3,7 @@
 //! Generated host bindings for the Natcatty plugin ABI.
 
 pub const IDL_NAME: &str = "natcatty";
-pub const IDL_VERSION: &str = "1.20.0";
+pub const IDL_VERSION: &str = "1.21.0";
 pub const ABI_VERSION: i32 = 1;
 
 #[repr(i32)]
@@ -2237,6 +2237,8 @@ pub mod service {
         pub const METHOD_REMOTE_MKDIR: u32 = 20;
         pub const METHOD_PICK: u32 = 21;
         pub const METHOD_REMOTE_PICK: u32 = 22;
+        pub const METHOD_SYNC_DIR: u32 = 23;
+        pub const METHOD_UNLOCK_RANGE: u32 = 24;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/files_v1")]
@@ -2407,6 +2409,18 @@ pub mod service {
         pub fn remote_pick<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_REMOTE_PICK, request, response)
+        }
+
+        /// Calls `files.sync_dir`.
+        pub fn sync_dir<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_SYNC_DIR, request, response)
+        }
+
+        /// Calls `files.unlock_range`.
+        pub fn unlock_range<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_UNLOCK_RANGE, request, response)
         }
     }
 

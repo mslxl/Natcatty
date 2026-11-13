@@ -324,13 +324,18 @@ func (d serviceDispatcher) files(ctx context.Context, call ServiceCall) serviceE
 		return okEnvelope(map[string][]FilePreopen{"preopens": preopens})
 	case domainpluginabi.FilesMethodOpen:
 		var request struct {
-			Path string `json:"path"`
-			Mode string `json:"mode"`
+			Path      string `json:"path"`
+			Mode      string `json:"mode"`
+			Exclusive bool   `json:"exclusive"`
 		}
 		if err := decodeServiceRequest(call, &request); err != nil {
 			return invalidEnvelope(call, err.Error())
 		}
-		handle, err := d.session.FileOpen(request.Path, request.Mode)
+		open := d.session.FileOpen
+		if request.Exclusive {
+			open = d.session.FileOpenExclusive
+		}
+		handle, err := open(request.Path, request.Mode)
 		if err != nil {
 			return errorEnvelope(call, err)
 		}
@@ -409,6 +414,17 @@ func (d serviceDispatcher) files(ctx context.Context, call ServiceCall) serviceE
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]any{})
+	case domainpluginabi.FilesMethodSyncDir:
+		var request struct {
+			Path string `json:"path"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		if err := d.session.FileSyncDir(request.Path); err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]any{})
 	case domainpluginabi.FilesMethodStat:
 		var request struct {
 			Path string `json:"path"`
@@ -423,24 +439,34 @@ func (d serviceDispatcher) files(ctx context.Context, call ServiceCall) serviceE
 		return okEnvelope(entry)
 	case domainpluginabi.FilesMethodRename:
 		var request struct {
-			From string `json:"from"`
-			To   string `json:"to"`
+			From    string `json:"from"`
+			To      string `json:"to"`
+			Durable bool   `json:"durable"`
 		}
 		if err := decodeServiceRequest(call, &request); err != nil {
 			return invalidEnvelope(call, err.Error())
 		}
-		if err := d.session.FileRename(request.From, request.To); err != nil {
+		rename := d.session.FileRename
+		if request.Durable {
+			rename = d.session.FileRenameDurable
+		}
+		if err := rename(request.From, request.To); err != nil {
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]any{})
 	case domainpluginabi.FilesMethodUnlink:
 		var request struct {
-			Path string `json:"path"`
+			Path    string `json:"path"`
+			Durable bool   `json:"durable"`
 		}
 		if err := decodeServiceRequest(call, &request); err != nil {
 			return invalidEnvelope(call, err.Error())
 		}
-		if err := d.session.FileUnlink(request.Path); err != nil {
+		unlink := d.session.FileUnlink
+		if request.Durable {
+			unlink = d.session.FileUnlinkDurable
+		}
+		if err := unlink(request.Path); err != nil {
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]any{})
@@ -463,6 +489,8 @@ func (d serviceDispatcher) files(ctx context.Context, call ServiceCall) serviceE
 		var request struct {
 			Handle    string `json:"handle"`
 			Exclusive bool   `json:"exclusive"`
+			Offset    int64  `json:"offset"`
+			Length    int64  `json:"length"`
 		}
 		if err := decodeServiceRequest(call, &request); err != nil {
 			return invalidEnvelope(call, err.Error())
@@ -471,7 +499,7 @@ func (d serviceDispatcher) files(ctx context.Context, call ServiceCall) serviceE
 		if err != nil {
 			return invalidEnvelope(call, err.Error())
 		}
-		if err := d.session.FileLock(handle, request.Exclusive); err != nil {
+		if err := d.session.FileLockRange(handle, request.Exclusive, request.Offset, request.Length); err != nil {
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]any{})
@@ -487,6 +515,23 @@ func (d serviceDispatcher) files(ctx context.Context, call ServiceCall) serviceE
 			return invalidEnvelope(call, err.Error())
 		}
 		if err := d.session.FileUnlock(handle); err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]any{})
+	case domainpluginabi.FilesMethodUnlockRange:
+		var request struct {
+			Handle string `json:"handle"`
+			Offset int64  `json:"offset"`
+			Length int64  `json:"length"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		handle, err := parseServiceHandle(request.Handle)
+		if err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		if err := d.session.FileUnlockRange(handle, request.Offset, request.Length); err != nil {
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]any{})
@@ -1141,14 +1186,15 @@ func (d serviceDispatcher) network(ctx context.Context, call ServiceCall) servic
 	switch call.Method {
 	case domainpluginabi.NetworkMethodDial:
 		var request struct {
-			Host      string   `json:"host"`
-			Port      int      `json:"port"`
-			Protocol  string   `json:"protocol"`
-			TLS       string   `json:"tls"`
-			DNS       string   `json:"dns"`
-			ViaHost   string   `json:"via_host"`
-			ALPN      []string `json:"alpn"`
-			TimeoutMS int64    `json:"timeout_ms"`
+			Host       string   `json:"host"`
+			Port       int      `json:"port"`
+			Protocol   string   `json:"protocol"`
+			TLS        string   `json:"tls"`
+			DNS        string   `json:"dns"`
+			ViaHost    string   `json:"via_host"`
+			ServerName string   `json:"server_name"`
+			ALPN       []string `json:"alpn"`
+			TimeoutMS  int64    `json:"timeout_ms"`
 		}
 		if err := decodeServiceRequest(call, &request); err != nil {
 			return invalidEnvelope(call, err.Error())
@@ -1163,18 +1209,25 @@ func (d serviceDispatcher) network(ctx context.Context, call ServiceCall) servic
 		result, err := d.session.NetworkDial(ctx, NetworkDialSpec{
 			Host: request.Host, Port: request.Port, Protocol: request.Protocol,
 			TLS: request.TLS, DNS: request.DNS, ViaHost: request.ViaHost,
-			ALPN: append([]string(nil), request.ALPN...), Timeout: timeout,
+			ServerName: request.ServerName,
+			ALPN:       append([]string(nil), request.ALPN...), Timeout: timeout,
 		})
 		if err != nil {
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]any{
-			"handle":   formatServiceHandle(result.Handle),
-			"endpoint": result.Endpoint,
-			"protocol": result.Protocol,
-			"tls":      result.TLS,
-			"resolved": result.Resolved,
-			"via_host": result.ViaHost,
+			"handle":           formatServiceHandle(result.Handle),
+			"endpoint":         result.Endpoint,
+			"protocol":         result.Protocol,
+			"tls":              result.TLS,
+			"server_name":      result.ServerName,
+			"alpn":             result.ALPN,
+			"selected_alpn":    result.SelectedALPN,
+			"protocol_version": result.ProtocolVersion,
+			"cipher_suite":     result.CipherSuite,
+			"peer_subject":     result.PeerSubject,
+			"resolved":         result.Resolved,
+			"via_host":         result.ViaHost,
 		})
 	case domainpluginabi.NetworkMethodRead:
 		var request struct {
@@ -1255,7 +1308,10 @@ func (d serviceDispatcher) network(ctx context.Context, call ServiceCall) servic
 		return okEnvelope(map[string]any{})
 	case domainpluginabi.NetworkMethodTlsUpgrade:
 		var request struct {
-			Handle string `json:"handle"`
+			Handle     string   `json:"handle"`
+			Policy     string   `json:"policy"`
+			ServerName string   `json:"server_name"`
+			ALPN       []string `json:"alpn"`
 		}
 		if err := decodeServiceRequest(call, &request); err != nil {
 			return invalidEnvelope(call, err.Error())
@@ -1264,23 +1320,32 @@ func (d serviceDispatcher) network(ctx context.Context, call ServiceCall) servic
 		if err != nil {
 			return invalidEnvelope(call, err.Error())
 		}
-		result, err := d.session.NetworkTLSUpgrade(ctx, handle)
+		result, err := d.session.NetworkTLSUpgrade(ctx, NetworkTLSUpgradeSpec{
+			Handle: handle, Policy: request.Policy, ServerName: request.ServerName,
+			ALPN: append([]string(nil), request.ALPN...),
+		})
 		if err != nil {
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]any{
-			"mode":        result.Mode,
-			"server_name": result.ServerName,
+			"mode":             result.Mode,
+			"server_name":      result.ServerName,
+			"alpn":             result.ALPN,
+			"selected_alpn":    result.SelectedALPN,
+			"protocol_version": result.ProtocolVersion,
+			"cipher_suite":     result.CipherSuite,
+			"peer_subject":     result.PeerSubject,
 		})
 	case domainpluginabi.NetworkMethodAuthorize:
 		var request struct {
-			Host     string   `json:"host"`
-			Port     int      `json:"port"`
-			Protocol string   `json:"protocol"`
-			TLS      string   `json:"tls"`
-			DNS      string   `json:"dns"`
-			ViaHost  string   `json:"via_host"`
-			ALPN     []string `json:"alpn"`
+			Host       string   `json:"host"`
+			Port       int      `json:"port"`
+			Protocol   string   `json:"protocol"`
+			TLS        string   `json:"tls"`
+			DNS        string   `json:"dns"`
+			ViaHost    string   `json:"via_host"`
+			ServerName string   `json:"server_name"`
+			ALPN       []string `json:"alpn"`
 		}
 		if err := decodeServiceRequest(call, &request); err != nil {
 			return invalidEnvelope(call, err.Error())
@@ -1288,7 +1353,8 @@ func (d serviceDispatcher) network(ctx context.Context, call ServiceCall) servic
 		grant, err := d.session.NetworkAuthorize(ctx, NetworkDialSpec{
 			Host: request.Host, Port: request.Port, Protocol: request.Protocol,
 			TLS: request.TLS, DNS: request.DNS, ViaHost: request.ViaHost,
-			ALPN: append([]string(nil), request.ALPN...),
+			ServerName: request.ServerName,
+			ALPN:       append([]string(nil), request.ALPN...),
 		})
 		if err != nil {
 			return errorEnvelope(call, err)

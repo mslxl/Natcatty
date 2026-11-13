@@ -732,3 +732,43 @@ func TestTwoConcurrentPickersAddTwoGrants(t *testing.T) {
 		}
 	}
 }
+
+func TestRemotePickerAddsOneExactRemotePathGrant(t *testing.T) {
+	fixture := newMultiGrantFixture(t,
+		appplugin.HostSummary{ID: "host-a", Label: "Alpha"})
+	fixture.picker.picked = []domainplugin.PickedResource{
+		{Host: "host-a", Path: "srv/./data/../data/db.file", Exact: true},
+	}
+	grant, err := fixture.session.FilesRemotePick(context.Background(),
+		domainplugin.PermissionFilesRemoteWrite, "host-a")
+	if err != nil {
+		t.Fatalf("FilesRemotePick: %v", err)
+	}
+	if grant.Origin != domainplugin.GrantOriginPicker ||
+		grant.Scope.Kind != domainplugin.ScopeRemoteFiles ||
+		grant.Scope.Host != "host-a" || grant.Scope.Path != "/srv/data/db.file" ||
+		grant.Scope.Access != domainplugin.FileAccessWrite || !grant.Scope.Exact {
+		t.Fatalf("remote picker grant = %+v", grant)
+	}
+	requests := fixture.picker.requests
+	if len(requests) != 1 || requests[0].Kind != domainplugin.ScopeRemoteFiles ||
+		requests[0].Host != "host-a" || requests[0].Access != domainplugin.FileAccessWrite {
+		t.Fatalf("picker request = %+v", requests)
+	}
+	consents := fixture.consent.snapshot()
+	if len(consents) != 1 || !consents[0].Scope.Equal(grant.Scope) {
+		t.Fatalf("remote picker consent = %+v, grant = %+v", consents, grant.Scope)
+	}
+
+	// The picked grant covers exactly the picked path, never a sibling.
+	if _, err := fixture.session.RemoteWrite("host-a", "/srv/data/db.file", 0, []byte("page")); err != nil {
+		t.Fatalf("write through the picked grant: %v", err)
+	}
+	// A sibling falls outside the exact path, so it needs its own consent
+	// instead of reusing the picked grant.
+	if _, err := fixture.session.RemoteWrite("host-a", "/srv/data/sibling", 0, []byte("x")); err == nil {
+		t.Fatal("a remote sibling path outside the exact grant was accepted")
+	} else if code := serviceErrorCode(t, err); code != appplugin.ServiceCodeConsentRequired {
+		t.Fatalf("sibling write code = %q, want consent-required", code)
+	}
+}

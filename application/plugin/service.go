@@ -280,6 +280,11 @@ type ServiceDeps struct {
 	Sessions      SessionCatalog
 	Terminal      TerminalCatalog
 	RemoteFiles   RemoteFiles
+	// LocalFiles is the local filesystem transport for the files service. A
+	// nil port uses the production OS implementation; tests substitute a
+	// fault-injecting transport for short I/O, EIO, fsync failure, and
+	// write/fsync/rename ordering.
+	LocalFiles LocalFileSystem
 	// External access ports. A nil Network, Auth, or Vault port makes the
 	// corresponding service return a typed unavailable error. A nil TrustPins
 	// keeps an in-memory, process-local pin store; a nil TrustConfirmer
@@ -343,6 +348,7 @@ type HostServices struct {
 	sessionCatalog    SessionCatalog
 	terminalCatalog   TerminalCatalog
 	remoteFiles       RemoteFiles
+	localFiles        LocalFileSystem
 	fileLocks         *fileLockRegistry
 	reserved          []string
 	network           NetworkBroker
@@ -389,6 +395,10 @@ func NewHostServices(deps ServiceDeps) *HostServices {
 		// asks the confirmer again, and a nil confirmer leaves it unknown.
 		pins = &MemoryTrustPinStore{}
 	}
+	localFiles := deps.LocalFiles
+	if localFiles == nil {
+		localFiles = OSLocalFileSystem()
+	}
 	h := &HostServices{
 		authority:         deps.Authority,
 		audit:             audit,
@@ -402,6 +412,7 @@ func NewHostServices(deps ServiceDeps) *HostServices {
 		sessionCatalog:    deps.Sessions,
 		terminalCatalog:   deps.Terminal,
 		remoteFiles:       deps.RemoteFiles,
+		localFiles:        localFiles,
 		fileLocks:         newFileLockRegistry(),
 		reserved:          canonicalReservedPaths(deps.ReservedPaths),
 		network:           deps.Network,

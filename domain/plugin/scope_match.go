@@ -116,6 +116,13 @@ func (s Scope) networkCovers(required Scope) bool {
 	if s.Protocol != required.Protocol || s.TLS != required.TLS {
 		return false
 	}
+	// The server name is exact. An empty name means the endpoint Host, which
+	// keeps grants written before SNI was a grant field compatible while still
+	// refusing a request that names a different certificate.
+	if !strings.EqualFold(effectiveNetworkServerName(s.Host, s.ServerName),
+		effectiveNetworkServerName(required.Host, required.ServerName)) {
+		return false
+	}
 	if len(required.Ports) != 1 {
 		return false
 	}
@@ -141,6 +148,15 @@ func (s Scope) networkCovers(required Scope) bool {
 		}
 	}
 	return true
+}
+
+// effectiveNetworkServerName is the certificate name a network scope implies.
+// An omitted server name is the endpoint Host, the pre-SNI behavior.
+func effectiveNetworkServerName(host, serverName string) string {
+	if serverName != "" {
+		return serverName
+	}
+	return host
 }
 
 func (s Scope) processCovers(required Scope) bool {

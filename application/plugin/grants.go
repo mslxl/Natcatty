@@ -408,12 +408,27 @@ func (s *ServiceSession) revokeGrant(grantID string) {
 	var networkHandles []Handle
 	var connections []*networkConnection
 	for handle, conn := range s.network {
-		if !conn.authorizedBy(grantID) {
+		revocation, found := conn.removeGrant(grantID)
+		if !found {
 			continue
 		}
-		// A connection authorized by several covering grants stays live while
-		// another authorizing grant remains; only the last one closes it.
-		if conn.removeGrant(grantID) {
+		// A connection stays live only while a remaining grant covers the
+		// scope it currently requires. While an upgrade is in flight that is
+		// the upgrade scope; otherwise it is the dial scope or, after a
+		// committed upgrade, the upgrade scope. Removing one grant from a
+		// connection whose other grant only covered a narrower old scope must
+		// close it, not keep it alive on a stale authorization.
+		if revocation.inFlight {
+			if !s.grantIDsCoverLocked(revocation.upgradeScope,
+				revocation.grantIDs, revocation.upgradeGrantIDs) {
+				delete(s.network, handle)
+				networkHandles = append(networkHandles, handle)
+				connections = append(connections, conn)
+			}
+			continue
+		}
+		if revocation.fromCommitted &&
+			!s.grantIDsCoverLocked(revocation.scope, revocation.grantIDs) {
 			delete(s.network, handle)
 			networkHandles = append(networkHandles, handle)
 			connections = append(connections, conn)

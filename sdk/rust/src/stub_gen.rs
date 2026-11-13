@@ -160,6 +160,8 @@ const METHODS: &[(&str, u32, &str)] = &[
     ("files", 20, "remote_mkdir"),
     ("files", 21, "pick"),
     ("files", 22, "remote_pick"),
+    ("files", 23, "sync_dir"),
+    ("files", 24, "unlock_range"),
     ("hosts", 1, "list"),
     ("hosts", 2, "get"),
     ("hosts", 3, "create"),

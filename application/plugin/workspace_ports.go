@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"sort"
 	"sync"
 	"time"
@@ -59,6 +60,62 @@ type HostTestResult struct {
 	Reachable bool   `json:"reachable"`
 	LatencyMS int64  `json:"latencyMs"`
 	Detail    string `json:"detail,omitempty"`
+}
+
+// LocalFile is one open local file the file service owns. The interface is the
+// seam a deterministic fault transport implements; the production
+// implementation wraps *os.File.
+type LocalFile interface {
+	ReadAt(buffer []byte, offset int64) (int, error)
+	WriteAt(buffer []byte, offset int64) (int, error)
+	Truncate(size int64) error
+	Sync() error
+	Close() error
+}
+
+// LocalFileSystem is the host-owned local filesystem transport. The file
+// service resolves and authorizes every path before calling it; the port never
+// interprets a grant and never sees a guest path that was not canonicalized.
+// A composition root may substitute a fault-injecting transport to exercise
+// short I/O, EIO, fsync failure, and write/fsync/rename ordering.
+type LocalFileSystem interface {
+	OpenFile(path string, flags int, perm os.FileMode) (LocalFile, error)
+	Stat(path string) (os.FileInfo, error)
+	ReadDir(path string) ([]os.DirEntry, error)
+	Rename(oldPath, newPath string) error
+	Remove(path string) error
+	// SyncDir flushes one directory's entries to stable storage.
+	SyncDir(path string) error
+}
+
+// OSLocalFileSystem returns the production local filesystem transport.
+func OSLocalFileSystem() LocalFileSystem { return osLocalFileSystem{} }
+
+type osLocalFileSystem struct{}
+
+func (osLocalFileSystem) OpenFile(path string, flags int, perm os.FileMode) (LocalFile, error) {
+	return os.OpenFile(path, flags, perm)
+}
+
+func (osLocalFileSystem) Stat(path string) (os.FileInfo, error) { return os.Stat(path) }
+
+func (osLocalFileSystem) ReadDir(path string) ([]os.DirEntry, error) { return os.ReadDir(path) }
+
+func (osLocalFileSystem) Rename(oldPath, newPath string) error { return os.Rename(oldPath, newPath) }
+
+func (osLocalFileSystem) Remove(path string) error { return os.Remove(path) }
+
+func (osLocalFileSystem) SyncDir(path string) error {
+	directory, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	syncErr := directory.Sync()
+	closeErr := directory.Close()
+	if syncErr != nil {
+		return syncErr
+	}
+	return closeErr
 }
 
 // HostCatalog is the host-side Vault port for the hosts service.
@@ -145,6 +202,9 @@ type RemoteEntry struct {
 	Size     int64     `json:"size"`
 	Mode     uint32    `json:"mode"`
 	Modified time.Time `json:"modified"`
+	// Change is the host-reported metadata-change indicator. A remote adapter
+	// that has no such value leaves it zero.
+	Change time.Time `json:"change"`
 }
 
 // RemoteFiles is the host-mediated remote filesystem port. Every operation is

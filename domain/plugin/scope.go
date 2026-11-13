@@ -93,27 +93,31 @@ const (
 // Scope is a structured, wildcard-free resource binding. It is a value type so
 // grants can be compared and stored without shared mutable state.
 type Scope struct {
-	Kind      ScopeKind `toml:"-" json:"kind"`
-	Host      string    `toml:"host" json:"host,omitempty"`
-	Session   string    `toml:"session" json:"session,omitempty"`
-	Field     string    `toml:"field" json:"field,omitempty"`
-	Event     string    `toml:"event" json:"event,omitempty"`
-	Path      string    `toml:"path" json:"path,omitempty"`
-	Key       string    `toml:"key" json:"key,omitempty"`
-	Provider  string    `toml:"provider" json:"provider,omitempty"`
-	Access    string    `toml:"access" json:"access,omitempty"`
-	Ports     []int     `toml:"ports" json:"ports,omitempty"`
-	Protocol  string    `toml:"protocol" json:"protocol,omitempty"`
-	TLS       string    `toml:"tls" json:"tls,omitempty"`
-	ViaHost   string    `toml:"via_host" json:"via_host,omitempty"`
-	ALPN      []string  `toml:"alpn" json:"alpn,omitempty"`
-	Exact     bool      `toml:"exact" json:"exact,omitempty"`
-	Program   string    `toml:"program" json:"program,omitempty"`
-	Digest    string    `toml:"digest" json:"digest,omitempty"`
-	ArgPolicy string    `toml:"arg_policy" json:"arg_policy,omitempty"`
-	Arguments []string  `toml:"arguments" json:"arguments,omitempty"`
-	Service   string    `toml:"service" json:"service,omitempty"`
-	Version   string    `toml:"version" json:"version,omitempty"`
+	Kind     ScopeKind `toml:"-" json:"kind"`
+	Host     string    `toml:"host" json:"host,omitempty"`
+	Session  string    `toml:"session" json:"session,omitempty"`
+	Field    string    `toml:"field" json:"field,omitempty"`
+	Event    string    `toml:"event" json:"event,omitempty"`
+	Path     string    `toml:"path" json:"path,omitempty"`
+	Key      string    `toml:"key" json:"key,omitempty"`
+	Provider string    `toml:"provider" json:"provider,omitempty"`
+	Access   string    `toml:"access" json:"access,omitempty"`
+	Ports    []int     `toml:"ports" json:"ports,omitempty"`
+	Protocol string    `toml:"protocol" json:"protocol,omitempty"`
+	TLS      string    `toml:"tls" json:"tls,omitempty"`
+	// ServerName is the exact TLS server name (SNI and certificate name) a
+	// network grant names. Empty means the endpoint Host, so grants written
+	// before this field existed keep their original meaning.
+	ServerName string   `toml:"server_name" json:"server_name,omitempty"`
+	ViaHost    string   `toml:"via_host" json:"via_host,omitempty"`
+	ALPN       []string `toml:"alpn" json:"alpn,omitempty"`
+	Exact      bool     `toml:"exact" json:"exact,omitempty"`
+	Program    string   `toml:"program" json:"program,omitempty"`
+	Digest     string   `toml:"digest" json:"digest,omitempty"`
+	ArgPolicy  string   `toml:"arg_policy" json:"arg_policy,omitempty"`
+	Arguments  []string `toml:"arguments" json:"arguments,omitempty"`
+	Service    string   `toml:"service" json:"service,omitempty"`
+	Version    string   `toml:"version" json:"version,omitempty"`
 }
 
 // IsZero reports whether the scope is the unscoped zero value.
@@ -121,8 +125,8 @@ func (s Scope) IsZero() bool {
 	return s.Kind == ScopeNone && s.Host == "" && s.Session == "" && s.Field == "" &&
 		s.Event == "" && s.Path == "" && s.Key == "" && s.Provider == "" &&
 		s.Access == "" && len(s.Ports) == 0 && s.Protocol == "" && s.TLS == "" &&
-		s.ViaHost == "" && len(s.ALPN) == 0 && !s.Exact && s.Program == "" &&
-		s.Digest == "" && s.ArgPolicy == "" && len(s.Arguments) == 0 &&
+		s.ServerName == "" && s.ViaHost == "" && len(s.ALPN) == 0 && !s.Exact &&
+		s.Program == "" && s.Digest == "" && s.ArgPolicy == "" && len(s.Arguments) == 0 &&
 		s.Service == "" && s.Version == ""
 }
 
@@ -138,7 +142,8 @@ func (s Scope) Equal(other Scope) bool {
 	if s.Kind != other.Kind || s.Host != other.Host || s.Session != other.Session ||
 		s.Field != other.Field || s.Event != other.Event || s.Path != other.Path ||
 		s.Key != other.Key || s.Provider != other.Provider || s.Access != other.Access ||
-		s.Protocol != other.Protocol || s.TLS != other.TLS || s.ViaHost != other.ViaHost ||
+		s.Protocol != other.Protocol || s.TLS != other.TLS ||
+		s.ServerName != other.ServerName || s.ViaHost != other.ViaHost ||
 		s.Exact != other.Exact || s.Program != other.Program || s.Digest != other.Digest ||
 		s.ArgPolicy != other.ArgPolicy || s.Service != other.Service ||
 		s.Version != other.Version || len(s.Ports) != len(other.Ports) ||
@@ -204,6 +209,9 @@ func (s Scope) Validate() error {
 	if err := checkNoWildcard("via_host", s.ViaHost); err != nil {
 		return err
 	}
+	if err := validateNetworkServerName(s.ServerName); err != nil {
+		return err
+	}
 	if err := checkNoWildcard("program", s.Program); err != nil {
 		return err
 	}
@@ -261,6 +269,11 @@ func (s Scope) Validate() error {
 		if strings.TrimSpace(s.Host) == "" {
 			return fmt.Errorf("network scope requires an exact host")
 		}
+		// A network grant names one host, never a CIDR block or a socket
+		// path; both spellings carry a separator that no exact host does.
+		if strings.ContainsAny(s.Host, "/\\") {
+			return fmt.Errorf("network scope host %q is not an exact host; CIDR blocks and socket paths are not accepted", s.Host)
+		}
 		if len(s.Ports) == 0 {
 			return fmt.Errorf("network scope requires at least one port")
 		}
@@ -273,6 +286,9 @@ func (s Scope) Validate() error {
 		case NetworkProtocolTCP:
 			if s.TLS != "" && s.TLS != TLSPolicyNone {
 				return fmt.Errorf("tcp scope cannot declare TLS policy %q", s.TLS)
+			}
+			if s.ServerName != "" {
+				return fmt.Errorf("tcp scope cannot declare a TLS server name")
 			}
 		case NetworkProtocolTLS, NetworkProtocolStartTLS:
 			switch s.TLS {
@@ -368,6 +384,7 @@ func (s Scope) validateKindFields() error {
 			s.Kind == ScopeFiles || s.Kind == ScopeRemoteFiles},
 		{"protocol", s.Protocol, s.Kind == ScopeNetwork},
 		{"tls", s.TLS, s.Kind == ScopeNetwork},
+		{"server_name", s.ServerName, s.Kind == ScopeNetwork},
 		{"via_host", s.ViaHost, s.Kind == ScopeNetwork},
 		{"alpn", strings.Join(s.ALPN, ","), s.Kind == ScopeNetwork},
 		{"program", s.Program, s.Kind == ScopeProcess},
@@ -400,6 +417,22 @@ func validateFileAccess(access string) error {
 	default:
 		return fmt.Errorf("file scope access must be read, write, or read-write")
 	}
+}
+
+// validateNetworkServerName rejects a server name that is not one exact DNS
+// name or IP literal. SNI is matched exactly; a wildcard can never stand for
+// another name.
+func validateNetworkServerName(value string) error {
+	if value == "" {
+		return nil
+	}
+	if strings.TrimSpace(value) != value {
+		return fmt.Errorf("network server name %q has leading or trailing whitespace", value)
+	}
+	if strings.ContainsAny(value, " \t\r\n\x00*/?\\,") {
+		return fmt.Errorf("network server name %q is not an exact name", value)
+	}
+	return nil
 }
 
 func checkNoWildcard(field, value string) error {

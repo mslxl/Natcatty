@@ -108,9 +108,20 @@ idl "natcatty" {
   // fiber that holds the exact event grant; their payloads name the stable
   // Host id, display label, and changed field names, never a record value
   // beyond the label.
+  // 1.21.0 hardens the network and file host services. Network dial and
+  // upgrade requests carry a TLS policy, an exact server name, and an optional
+  // ALPN list; dial responses report the negotiated TLS facts. Plaintext,
+  // TLS, and in-band upgrade are exact grant protocols: an upgrade is accepted
+  // only on a starttls connection under a matching starttls grant, so a
+  // plaintext tcp connection can no longer be upgraded. File open accepts an
+  // exclusive-create flag; lock accepts a byte range and reports typed
+  // conflicts; files gains sync_dir for directory durability and unlock_range
+  // for range release; rename and unlink accept a durable flag that flushes
+  // the affected parent directories. File stat and list entries append a
+  // metadata-change timestamp.
   // Every earlier name, signature, and numeric value is unchanged, so the
   // wire ABI major stays 1.
-  version "1.20.0"
+  version "1.21.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -901,6 +912,10 @@ idl "natcatty" {
     // grant. Data-path methods never prompt.
     method pick = 21
     method remote_pick = 22
+    // Hardening methods. sync_dir flushes one granted directory after a
+    // namespace mutation; unlock_range releases part of a byte-range lock.
+    method sync_dir = 23
+    method unlock_range = 24
   }
 
   // Hosts are resource-scoped by opaque Host ID. Read covers list/get and

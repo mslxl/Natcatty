@@ -43,18 +43,42 @@ const (
 )
 
 // TLSClientPolicy is the host-owned TLS configuration for one connection or
-// in-band upgrade. The guest never supplies ServerName or ALPN: the host
-// derives the name from the granted endpoint and applies its own ALPN policy.
+// in-band upgrade. The guest may request a policy, server name, and ALPN, but
+// the host validates every value against an exact network grant before using
+// it; an ungranted value never reaches the transport.
 type TLSClientPolicy struct {
 	// Mode is verify, system, or none. It comes from the granted network
-	// scope, or from host policy for an in-band upgrade of a TCP grant.
+	// scope.
 	Mode string
-	// ServerName is the host-owned name used for SNI and certificate
-	// hostname verification.
+	// ServerName is the exact name used for SNI and certificate hostname
+	// verification. It matches the granted network scope.
 	ServerName string
-	// ALPN is the host-owned protocol list. Empty means the host offers no
-	// ALPN.
+	// ALPN is the offered protocol list. Empty means no ALPN is offered.
 	ALPN []string
+}
+
+// SocketTLSState is the non-secret projection of one TLS session. It never
+// carries key material.
+type SocketTLSState struct {
+	ProtocolVersion string
+	CipherSuite     string
+	PeerSubject     string
+	ALPN            string
+}
+
+// TLSStateReporter is the optional ExternalSocket method a TLS transport
+// implements to report the negotiated session. A plaintext socket does not
+// implement it.
+type TLSStateReporter interface {
+	TLSState() SocketTLSState
+}
+
+// socketTLSState returns the negotiated state when the socket reports it.
+func socketTLSState(socket ExternalSocket) SocketTLSState {
+	if reporter, ok := socket.(TLSStateReporter); ok {
+		return reporter.TLSState()
+	}
+	return SocketTLSState{}
 }
 
 // NetworkDialTarget is one host-owned dial. Address is the pinned, already
@@ -658,10 +682,22 @@ func trustKindKnown(kind TrustKind) bool {
 	}
 }
 
-// canonicalNetworkHost lowercases a DNS name and removes one trailing dot.
-// Network scopes are exact: the request must canonicalize to the granted
-// spelling.
+// canonicalNetworkHost lowercases an endpoint host or TLS server name and
+// removes one trailing dot. An IP literal is unchanged by lowercasing. Network
+// scopes are exact: the request must canonicalize to the granted spelling.
 func canonicalNetworkHost(host string) string {
 	host = strings.ToLower(strings.TrimSpace(host))
 	return strings.TrimSuffix(host, ".")
+}
+
+// validateServerName rejects names that are not one exact DNS name or IP
+// literal. SNI is matched exactly; no wildcard or path syntax is accepted.
+func validateServerName(name string) error {
+	if name == "" {
+		return nil
+	}
+	if strings.ContainsAny(name, " \t\r\n\x00*/?\\,") {
+		return workspaceInvalid("TLS server name %q is not an exact name", name)
+	}
+	return nil
 }

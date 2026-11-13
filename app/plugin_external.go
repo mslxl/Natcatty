@@ -225,6 +225,25 @@ func (s *pluginExternalSocket) Read(buffer []byte) (int, error) { return s.conn.
 func (s *pluginExternalSocket) Write(data []byte) (int, error)  { return s.conn.Write(data) }
 func (s *pluginExternalSocket) SetDeadline(t time.Time) error   { return s.conn.SetDeadline(t) }
 
+// TLSState reports the negotiated session without key material. A plaintext
+// socket reports the zero value.
+func (s *pluginExternalSocket) TLSState() appplugin.SocketTLSState {
+	tlsConn, ok := s.conn.(*tls.Conn)
+	if !ok {
+		return appplugin.SocketTLSState{}
+	}
+	state := tlsConn.ConnectionState()
+	out := appplugin.SocketTLSState{
+		ProtocolVersion: tls.VersionName(state.Version),
+		CipherSuite:     tls.CipherSuiteName(state.CipherSuite),
+		ALPN:            state.NegotiatedProtocol,
+	}
+	if len(state.PeerCertificates) > 0 {
+		out.PeerSubject = state.PeerCertificates[0].Subject.String()
+	}
+	return out
+}
+
 func (s *pluginExternalSocket) LocalAddr() net.Addr                { return s.conn.LocalAddr() }
 func (s *pluginExternalSocket) RemoteAddr() net.Addr               { return s.conn.RemoteAddr() }
 func (s *pluginExternalSocket) SetReadDeadline(t time.Time) error  { return s.conn.SetReadDeadline(t) }

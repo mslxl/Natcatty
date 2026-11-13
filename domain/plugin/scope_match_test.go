@@ -59,6 +59,54 @@ func TestNetworkCoversTreatsAnEmptyALPNSetAsExact(t *testing.T) {
 	}
 }
 
+func TestNetworkCoversRequiresTheExactServerName(t *testing.T) {
+	defaultName := Scope{
+		Kind: ScopeNetwork, Host: "db.example", Ports: []int{5432},
+		Protocol: NetworkProtocolStartTLS, TLS: TLSPolicyVerify,
+	}
+	override := defaultName
+	override.ServerName = "db-alias.example"
+	sameOverride := override
+	otherName := override
+	otherName.ServerName = "other.example"
+	explicitDefault := defaultName
+	explicitDefault.ServerName = "db.example"
+
+	if !defaultName.Covers(defaultName) {
+		t.Fatal("a grant without SNI did not cover its own endpoint")
+	}
+	if !defaultName.Covers(explicitDefault) {
+		t.Fatal("an omitted SNI did not mean the endpoint Host")
+	}
+	if defaultName.Covers(override) {
+		t.Fatal("a grant for the endpoint Host covered a different SNI")
+	}
+	if override.Covers(defaultName) {
+		t.Fatal("an SNI override was reused for the endpoint Host")
+	}
+	if !override.Covers(sameOverride) {
+		t.Fatal("an SNI grant did not cover its exact SNI")
+	}
+	if override.Covers(otherName) {
+		t.Fatal("an SNI grant covered a different server name")
+	}
+}
+
+func TestNetworkScopeRejectsTLSFieldsOnPlaintext(t *testing.T) {
+	scope := Scope{
+		Kind: ScopeNetwork, Host: "db.example", Ports: []int{5432},
+		Protocol: NetworkProtocolTCP, ServerName: "db.example",
+	}
+	if err := scope.Validate(); err == nil {
+		t.Fatal("a tcp scope declared a TLS server name")
+	}
+	scope.ServerName = ""
+	scope.TLS = TLSPolicyVerify
+	if err := scope.Validate(); err == nil {
+		t.Fatal("a tcp scope declared a TLS policy")
+	}
+}
+
 func TestFilePathCoversUsesPlatformSeparatorSemantics(t *testing.T) {
 	directory := Scope{
 		Kind: ScopeFiles, Path: "/tmp/a/b", Access: FileAccessRead,
