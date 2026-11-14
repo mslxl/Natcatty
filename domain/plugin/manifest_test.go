@@ -133,3 +133,49 @@ func TestManifestContributionsMayBeEmpty(t *testing.T) {
 		t.Fatalf("Validate: %v", err)
 	}
 }
+
+// TestManifestAcceptsEmptySettingsAndRejectsInvalidSchemas pins the manifest
+// boundary: a plugin without a settings page is valid, while a schema the host
+// cannot render or validate rejects the package before activation.
+func TestManifestAcceptsEmptySettingsAndRejectsInvalidSchemas(t *testing.T) {
+	manifest := validManifest()
+	manifest.Settings = SettingsSchema{}
+	if err := manifest.Validate(); err != nil {
+		t.Fatalf("Validate with empty settings: %v", err)
+	}
+
+	tests := []struct {
+		name   string
+		schema SettingsSchema
+		field  string
+	}{
+		{"unsupported version", SettingsSchema{Version: 99}, "settings.version"},
+		{"invalid key", SettingsSchema{Fields: []SettingsField{{
+			Key: "Bad Key", Type: SettingTypeString,
+		}}}, "settings.fields[0].key"},
+		{"unknown type", SettingsSchema{Fields: []SettingsField{{
+			Key: "mode", Type: SettingType("enum"),
+		}}}, "settings.fields[0].type"},
+		{"duplicate key", SettingsSchema{Fields: []SettingsField{
+			{Key: "mode", Type: SettingTypeString},
+			{Key: "mode", Type: SettingTypeBool},
+		}}, "settings.fields[1].key"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			manifest := validManifest()
+			manifest.Settings = test.schema
+			err := manifest.Validate()
+			if err == nil {
+				t.Fatal("Validate accepted an invalid settings schema")
+			}
+			var validation *ValidationError
+			if !errors.As(err, &validation) {
+				t.Fatalf("error = %v, want ValidationError", err)
+			}
+			if validation.Field != test.field {
+				t.Fatalf("field = %q, want %q (%v)", validation.Field, test.field, err)
+			}
+		})
+	}
+}

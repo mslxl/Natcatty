@@ -25,6 +25,11 @@ const (
 	// the grant needs no separate scope: a profile owned by another plugin is
 	// never visible.
 	PermissionDataProfilesOwn Permission = "data_profiles.own"
+	// PermissionSchedulerJobs lets the host schedule the plugin's own declared
+	// command or View. Registration is still consented and audited; the grant
+	// is unscoped because a job can only target the plugin's own
+	// contributions.
+	PermissionSchedulerJobs Permission = "scheduler.jobs"
 )
 
 // UI and clipboard permissions are host-mediated but unscoped.
@@ -76,6 +81,7 @@ var permissionDefinitions = []PermissionInfo{
 	{Permission: PermissionSystemPanel, Scope: ScopeNone},
 	{Permission: PermissionEditorLanguage, Scope: ScopeNone},
 	{Permission: PermissionDataProfilesOwn, Scope: ScopeNone},
+	{Permission: PermissionSchedulerJobs, Scope: ScopeNone},
 	{Permission: PermissionUINative, Scope: ScopeNone},
 	{Permission: PermissionUIWebview, Scope: ScopeNone},
 	{Permission: PermissionClipboardRead, Scope: ScopeNone},

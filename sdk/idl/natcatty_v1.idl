@@ -119,9 +119,19 @@ idl "natcatty" {
   // for range release; rename and unlink accept a durable flag that flushes
   // the affected parent directories. File stat and list entries append a
   // metadata-change timestamp.
+  // 1.22.0 adds the remote process execution surface, the caller-scoped
+  // settings.plugin read, and the scheduler service. hosts_process upload
+  // streams one digest-verified package asset to an exact Host and caches it;
+  // launch starts a declared program or a cached artifact with declared
+  // arguments, an allowlisted environment, a working directory, and stdio;
+  // read, write, close_stdin, status, cancel, and close drive the live process.
+  // settings.plugin returns the caller's own effective settings and a
+  // generation counter; settings.changed carries the new generation. The
+  // scheduler module registers, cancels, and lists host-initiated jobs that
+  // dispatch one declared command with opaque payload data.
   // Every earlier name, signature, and numeric value is unchanged, so the
   // wire ABI major stays 1.
-  version "1.21.0"
+  version "1.22.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -791,6 +801,11 @@ idl "natcatty" {
 
   service "settings" {
     method read = 1
+    // plugin returns the calling plugin's own effective, schema-validated
+    // settings and the host settings generation. It needs no permission: a
+    // plugin can always read its own configuration and can never name another
+    // plugin. There is no guest write path; the host settings page saves.
+    method plugin = 2
   }
 
   // The purpose-built System panel surface. snapshot returns the normalized
@@ -933,9 +948,24 @@ idl "natcatty" {
   }
 
   // Remote process authorization binds one exact Host, program artifact
-  // digest, and argument policy. Execution is a separate capability.
+  // digest, and argument policy. Execution is a separate capability. upload
+  // reads one package asset by id, verifies its declared digest, and streams
+  // it to the exact Host; a missing asset or digest mismatch is a typed
+  // failure. launch starts a declared program or a cached artifact with
+  // arguments, an allowlisted environment, a working directory, and stdio.
+  // read, write, close_stdin, status, cancel, and close drive one live
+  // process. The host never spawns a local process and never accepts a shell
+  // command line.
   service "hosts_process" {
     method authorize = 1
+    method upload = 2
+    method launch = 3
+    method read = 4
+    method write = 5
+    method close_stdin = 6
+    method status = 7
+    method cancel = 8
+    method close = 9
   }
 
   // Sessions are resource-scoped by opaque Session ID. Provider-created and
@@ -1041,6 +1071,23 @@ idl "natcatty" {
     method update = 4
     method delete = 5
     method resolve = 6
+  }
+
+  // Host-initiated scheduler jobs. A job is one declared plugin command or
+  // View plus opaque payload data; the host assigns no product meaning.
+  // authorize is the pre-authorization method: it shows consent and adds a
+  // scheduler.jobs grant without registering anything. register is a data
+  // path that never prompts and reports consent-required until a covering
+  // grant exists. register, cancel, and list operate only on the calling
+  // plugin's own jobs. Jobs run only while the host app runs; the host audits
+  // creation, runs, failures, and cancellation without recording payload data.
+  // Appending this service keeps every pre-existing service index and method
+  // id unchanged; authorize is appended after the existing method ids.
+  service "scheduler" {
+    method register = 1
+    method cancel = 2
+    method list = 3
+    method authorize = 4
   }
 
   // Guest exports. The reactor has no _start and no thread entry points.

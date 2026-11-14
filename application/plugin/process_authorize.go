@@ -31,6 +31,13 @@ func (s *ServiceSession) HostsProcessAuthorize(ctx context.Context,
 		ArgPolicy: strings.TrimSpace(spec.ArgPolicy),
 		Arguments: append([]string(nil), spec.Arguments...),
 	}
+	// Canonicalize a well-formed SHA-256 digest so a later launch, whose digest
+	// is always canonical, matches this grant. A descriptor that is not a
+	// well-formed digest is kept verbatim: authorization records what the user
+	// sees, and the data path validates the digest before any bytes move.
+	if digest, ok := domainplugin.NormalizeArtifactDigest(scope.Digest); ok {
+		scope.Digest = digest
+	}
 	return s.authorizeGrant(ctx, ServiceHostsProcess, "authorize",
 		domainplugin.PermissionHostsProcess, scope, domainplugin.GrantOriginConsent,
 		domainplugin.ConsentRiskRemoteCommand, "hosts.process.authorize")

@@ -18,7 +18,7 @@ typedef signed long long natcatty_i64;
 typedef unsigned long long natcatty_u64;
 
 #define NATCATTY_IDL_NAME "natcatty"
-#define NATCATTY_IDL_VERSION "1.21.0"
+#define NATCATTY_IDL_VERSION "1.22.0"
 #define NATCATTY_ABI_VERSION 1
 #define NATCATTY_HOST_MODULE "natcatty_host_v1"
 
@@ -584,6 +584,7 @@ natcatty_i32 natcatty_svc_events_invoke(natcatty_u32 method_id, const void *requ
 #define NATCATTY_SVC_SETTINGS_NAME "settings"
 #define NATCATTY_SVC_SETTINGS_MODULE "natcatty:svc/settings_v1"
 #define NATCATTY_SVC_SETTINGS_METHOD_READ 1u
+#define NATCATTY_SVC_SETTINGS_METHOD_PLUGIN 2u
 natcatty_i32 natcatty_svc_settings_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);
 natcatty_i32 natcatty_svc_settings_invoke(natcatty_u32 method_id, const void *request, natcatty_u32 request_len, void *response, natcatty_u32 response_capacity);
 
@@ -686,6 +687,14 @@ natcatty_i32 natcatty_svc_hosts_invoke(natcatty_u32 method_id, const void *reque
 #define NATCATTY_SVC_HOSTS_PROCESS_NAME "hosts_process"
 #define NATCATTY_SVC_HOSTS_PROCESS_MODULE "natcatty:svc/hosts_process_v1"
 #define NATCATTY_SVC_HOSTS_PROCESS_METHOD_AUTHORIZE 1u
+#define NATCATTY_SVC_HOSTS_PROCESS_METHOD_UPLOAD 2u
+#define NATCATTY_SVC_HOSTS_PROCESS_METHOD_LAUNCH 3u
+#define NATCATTY_SVC_HOSTS_PROCESS_METHOD_READ 4u
+#define NATCATTY_SVC_HOSTS_PROCESS_METHOD_WRITE 5u
+#define NATCATTY_SVC_HOSTS_PROCESS_METHOD_CLOSE_STDIN 6u
+#define NATCATTY_SVC_HOSTS_PROCESS_METHOD_STATUS 7u
+#define NATCATTY_SVC_HOSTS_PROCESS_METHOD_CANCEL 8u
+#define NATCATTY_SVC_HOSTS_PROCESS_METHOD_CLOSE 9u
 natcatty_i32 natcatty_svc_hosts_process_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);
 natcatty_i32 natcatty_svc_hosts_process_invoke(natcatty_u32 method_id, const void *request, natcatty_u32 request_len, void *response, natcatty_u32 response_capacity);
 
@@ -781,6 +790,16 @@ natcatty_i32 natcatty_svc_vault_invoke(natcatty_u32 method_id, const void *reque
 #define NATCATTY_SVC_DATA_PROFILES_METHOD_RESOLVE 6u
 natcatty_i32 natcatty_svc_data_profiles_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);
 natcatty_i32 natcatty_svc_data_profiles_invoke(natcatty_u32 method_id, const void *request, natcatty_u32 request_len, void *response, natcatty_u32 response_capacity);
+
+/* Host service scheduler. */
+#define NATCATTY_SVC_SCHEDULER_NAME "scheduler"
+#define NATCATTY_SVC_SCHEDULER_MODULE "natcatty:svc/scheduler_v1"
+#define NATCATTY_SVC_SCHEDULER_METHOD_REGISTER 1u
+#define NATCATTY_SVC_SCHEDULER_METHOD_CANCEL 2u
+#define NATCATTY_SVC_SCHEDULER_METHOD_LIST 3u
+#define NATCATTY_SVC_SCHEDULER_METHOD_AUTHORIZE 4u
+natcatty_i32 natcatty_svc_scheduler_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);
+natcatty_i32 natcatty_svc_scheduler_invoke(natcatty_u32 method_id, const void *request, natcatty_u32 request_len, void *response, natcatty_u32 response_capacity);
 
 /* Guest export wire names and export attributes. */
 #define NATCATTY_WIRE_ABI_VERSION "natcatty_abi_version"
@@ -945,6 +964,7 @@ NATCATTY_IMPORT("natcatty:svc/auth_v1", "call") natcatty_i32 natcatty_raw_svc_au
 NATCATTY_IMPORT("natcatty:svc/trust_v1", "call") natcatty_i32 natcatty_raw_svc_trust_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);
 NATCATTY_IMPORT("natcatty:svc/vault_v1", "call") natcatty_i32 natcatty_raw_svc_vault_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);
 NATCATTY_IMPORT("natcatty:svc/data_profiles_v1", "call") natcatty_i32 natcatty_raw_svc_data_profiles_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);
+NATCATTY_IMPORT("natcatty:svc/scheduler_v1", "call") natcatty_i32 natcatty_raw_svc_scheduler_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);
 
 natcatty_i32 natcatty_svc_storage_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap) {
   return natcatty_raw_svc_storage_call(method_id, req_ptr, req_len, resp_ptr, resp_cap);
@@ -1077,6 +1097,13 @@ natcatty_i32 natcatty_svc_data_profiles_call(natcatty_u32 method_id, natcatty_u3
 }
 natcatty_i32 natcatty_svc_data_profiles_invoke(natcatty_u32 method_id, const void *request, natcatty_u32 request_len, void *response, natcatty_u32 response_capacity) {
   return natcatty_svc_data_profiles_call(method_id, NATCATTY_PTR(request), request_len, NATCATTY_PTR(response), response_capacity);
+}
+
+natcatty_i32 natcatty_svc_scheduler_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap) {
+  return natcatty_raw_svc_scheduler_call(method_id, req_ptr, req_len, resp_ptr, resp_cap);
+}
+natcatty_i32 natcatty_svc_scheduler_invoke(natcatty_u32 method_id, const void *request, natcatty_u32 request_len, void *response, natcatty_u32 response_capacity) {
+  return natcatty_svc_scheduler_call(method_id, NATCATTY_PTR(request), request_len, NATCATTY_PTR(response), response_capacity);
 }
 
 static const char natcatty_abi_mismatch_message[] =

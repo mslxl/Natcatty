@@ -99,7 +99,43 @@ const (
 	// ServiceStreamIdleClose is the idle period after which a cross-plugin
 	// stream closes as unavailable.
 	ServiceStreamIdleClose = 30 * time.Second
+
+	// DefaultProcessConcurrency is the number of live remote processes one
+	// plugin may hold.
+	DefaultProcessConcurrency = 4
+	// DefaultProcessHostConcurrency is the number of live remote processes one
+	// plugin may hold on one exact Host.
+	DefaultProcessHostConcurrency = 2
+	// DefaultProcessUploadBytes is the largest plugin-package asset one upload
+	// may stream.
+	DefaultProcessUploadBytes = 16 << 20
+	// DefaultProcessCacheBytes is the per-plugin cached artifact quota.
+	DefaultProcessCacheBytes = 64 << 20
+	// DefaultProcessChunkBytes is the largest stdin or stdout/stderr chunk one
+	// call may carry.
+	DefaultProcessChunkBytes = 64 << 10
+	// DefaultProcessOutputBytes is the bounded retained output of one process.
+	DefaultProcessOutputBytes = 8 << 20
+	// DefaultProcessTimeout is the hard lifetime of one remote process.
+	DefaultProcessTimeout = 5 * time.Minute
+	// DefaultProcessIdleTimeout closes a remote process with no traffic.
+	DefaultProcessIdleTimeout = 2 * time.Minute
+	// DefaultSchedulerJobs is the number of jobs one plugin may register.
+	DefaultSchedulerJobs = 32
+	// DefaultSchedulerPayloadBytes is the largest opaque job payload.
+	DefaultSchedulerPayloadBytes = 64 << 10
+	// DefaultSchedulerMinInterval is the shortest scheduled interval.
+	DefaultSchedulerMinInterval = time.Second
+	// DefaultSchedulerCatchUpLimit bounds catch-up dispatches per job per tick.
+	DefaultSchedulerCatchUpLimit = 32
 )
+
+// DefaultProcessEnvironmentAllowlist names the environment variables a remote
+// launch may set. The list is closed: a guest can never inject arbitrary
+// process environment.
+var DefaultProcessEnvironmentAllowlist = []string{
+	"PATH", "LANG", "LC_ALL", "LC_CTYPE", "TZ", "TERM",
+}
 
 // Limits carries the per-runtime deadlines. The zero value means
 // DefaultLimits.

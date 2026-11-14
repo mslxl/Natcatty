@@ -166,6 +166,9 @@ func GrantConsentView(p *GrantPrompt) func(*ui.Context) {
 				ui.Text(c, m.GrantConsentPermission(string(request.Permission))).FontSize(12)
 				ui.Text(c, m.GrantConsentResource(grantScopeDescription(request.Scope))).
 					FontSize(12).MinWidth(0)
+				for _, detail := range request.Details {
+					ui.Text(c, detail.Name+": "+detail.Value).FontSize(12).MinWidth(0)
+				}
 				ui.Text(c, m.GrantConsentRisk(string(request.Risk))).FontSize(12).
 					TextColor(uitheme.DangerText(t))
 				persistence := m.GrantConsentPersistenceSession() + " / " +

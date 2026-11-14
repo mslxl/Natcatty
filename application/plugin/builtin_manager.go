@@ -501,6 +501,9 @@ func (m *Manager) saveBuiltinSettings(ctx context.Context, id string,
 		if session, ok := m.services.Session(fiber.ID()); ok {
 			session.UpdateConfig(effective)
 			m.container.UpdateSettings(fiber.ID(), effective)
+			if _, err := m.services.SettingsChanged(fiber.Ref()); err != nil {
+				return err
+			}
 			m.clearDiagnostic(id)
 			return nil
 		}
@@ -510,6 +513,12 @@ func (m *Manager) saveBuiltinSettings(ctx context.Context, id string,
 	}
 	snapshot, ok := m.builtinSnapshot(id)
 	if !ok || !snapshot.enabled {
+		// No live subscription exists, but the generation still advances so a
+		// later activation reads the new values as one change.
+		if _, err := m.services.SettingsChanged(PluginRef{ID: manifest.ID, Name: manifest.Name,
+			Version: manifest.Version, Source: domainplugin.SourceBuiltIn}); err != nil {
+			return err
+		}
 		m.clearDiagnostic(id)
 		return nil
 	}
@@ -524,6 +533,10 @@ func (m *Manager) saveBuiltinSettings(ctx context.Context, id string,
 		if settingsErr != nil {
 			m.setDiagnostic(id, settingsErr)
 		}
+		return err
+	}
+	if _, err := m.services.SettingsChanged(PluginRef{ID: manifest.ID, Name: manifest.Name,
+		Version: manifest.Version, Source: domainplugin.SourceBuiltIn}); err != nil {
 		return err
 	}
 	m.clearDiagnostic(id)

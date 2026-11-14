@@ -40,6 +40,15 @@ const (
 	// the action and result; no query input, parameter, result value, or secret
 	// content is recorded.
 	AuditData AuditEventType = "data"
+	// AuditProcess records remote process uploads, launches, exits, timeouts,
+	// cancellations, and denials. The reason names the action and result and the
+	// scope names the Host, program, and digest; no argument, environment value,
+	// stdin, or output content is recorded.
+	AuditProcess AuditEventType = "process"
+	// AuditSchedule records scheduler job creation, runs, failures, and
+	// cancellation. The reason names the action and result; no command payload
+	// is recorded.
+	AuditSchedule AuditEventType = "schedule"
 )
 
 // ServiceAuditReason formats the stable audit reason for one host-service

@@ -44,11 +44,12 @@ func sampleSettingsSchema() domainplugin.SettingsSchema {
 }
 
 type settingsManagerFixture struct {
-	manager *appplugin.Manager
-	store   *memoryStore
-	config  *appplugin.MemoryConfigStore
-	audit   *recordingAudit
-	id      string
+	manager  *appplugin.Manager
+	store    *memoryStore
+	config   *appplugin.MemoryConfigStore
+	audit    *recordingAudit
+	manifest domainplugin.Manifest
+	id       string
 }
 
 func newSettingsManagerFixture(t *testing.T, withConfigStore bool) *settingsManagerFixture {
@@ -84,8 +85,35 @@ func newSettingsManagerFixture(t *testing.T, withConfigStore bool) *settingsMana
 		t.Fatalf("InstallFile: %v", err)
 	}
 	return &settingsManagerFixture{
-		manager: manager, store: store, config: config, audit: audit, id: record.ID,
+		manager: manager, store: store, config: config, audit: audit,
+		manifest: manifest, id: record.ID,
 	}
+}
+
+// reopen builds a fresh manager over the same install and configuration stores,
+// which is the app-restart seam: nothing from the first manager's memory is
+// reused except the backing stores themselves.
+func (f *settingsManagerFixture) reopen(t *testing.T) *appplugin.Manager {
+	t.Helper()
+	validator := &fixedValidator{pkg: appplugin.Package{
+		Manifest: f.manifest,
+		Files: map[string][]byte{
+			"plugin.toml": []byte("manifest"),
+			"plugin.wasm": fixtureModule,
+		},
+		SHA256: "package-hash",
+	}}
+	manager := appplugin.NewManager(fake.New(), fixedManifests{manifest: f.manifest},
+		&registrar{}, validator, f.store,
+		appplugin.WithAudit(f.audit),
+		appplugin.WithServiceDataDir(f.store.DataDir),
+		appplugin.WithManagerClock(func() time.Time {
+			return time.Date(2026, 11, 7, 9, 0, 0, 0, time.UTC)
+		}),
+		appplugin.WithConfigStore(f.config),
+	)
+	t.Cleanup(func() { _ = manager.Close(context.Background()) })
+	return manager
 }
 
 func (f *settingsManagerFixture) enable(t *testing.T) error {
@@ -343,6 +371,48 @@ func TestSaveSettingsAcceptsAnUnsetOptionalField(t *testing.T) {
 	view, err = fixture.manager.Settings(context.Background(), fixture.id)
 	if err != nil || !view.Valid || settingViewValue(view, "mode") != "slow" {
 		t.Fatalf("Settings after save = %+v, %v", view, err)
+	}
+}
+
+func TestSettingsPersistAcrossManagerRestart(t *testing.T) {
+	fixture := newSettingsManagerFixture(t, true)
+	if err := fixture.enable(t); err != nil {
+		t.Fatalf("Enable: %v", err)
+	}
+	if err := fixture.manager.SaveSettings(context.Background(), fixture.id, map[string]any{
+		"mode":    "slow",
+		"retries": int64(5),
+	}); err != nil {
+		t.Fatalf("SaveSettings: %v", err)
+	}
+
+	restarted := fixture.reopen(t)
+	view, err := restarted.Settings(context.Background(), fixture.id)
+	if err != nil || !view.Valid {
+		t.Fatalf("restarted Settings = %+v, %v", view, err)
+	}
+	if settingViewValue(view, "mode") != "slow" ||
+		settingViewValue(view, "retries") != int64(5) {
+		t.Fatalf("restarted settings values = %+v", view.Fields)
+	}
+	if err := restarted.Restore(context.Background()); err != nil {
+		t.Fatalf("Restore: %v", err)
+	}
+	fibers := restarted.Container().Fibers()
+	if len(fibers) != 1 {
+		t.Fatalf("restored fibers = %d, want 1", len(fibers))
+	}
+	session, ok := restarted.Services().Session(fibers[0].ID())
+	if !ok {
+		t.Fatal("restored plugin has no host-service session")
+	}
+	// The guest sees the same effective, schema-normalized configuration the
+	// pre-restart save produced.
+	if got := session.Config()["mode"]; got != "slow" {
+		t.Fatalf("restored effective mode = %v", got)
+	}
+	if got := session.Config()["retries"]; got != int64(5) {
+		t.Fatalf("restored effective retries = %v", got)
 	}
 }
 

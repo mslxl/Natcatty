@@ -119,7 +119,7 @@ func (s *ServiceSession) requireCoveringGrantIDs(service, method string,
 func (s *ServiceSession) authorizeGrant(ctx context.Context, service, method string,
 	permission domainplugin.Permission, scope domainplugin.Scope,
 	origin domainplugin.GrantOrigin, risk domainplugin.ConsentRisk,
-	reason string) (domainplugin.PermissionGrant, error) {
+	reason string, details ...domainplugin.ConsentDetail) (domainplugin.PermissionGrant, error) {
 	if s == nil || s.host == nil || s.host.authority == nil {
 		return domainplugin.PermissionGrant{}, &ServiceError{
 			Service: service, Method: method, Code: ServiceCodeFault,
@@ -161,6 +161,7 @@ func (s *ServiceSession) authorizeGrant(ctx context.Context, service, method str
 		Origin:      origin,
 		Risk:        risk,
 		Reason:      reason,
+		Details:     append([]domainplugin.ConsentDetail(nil), details...),
 	}
 	persistence, err := s.confirmConsent(ctx, service, method, request)
 	if err != nil {
@@ -472,6 +473,37 @@ func (s *ServiceSession) revokeGrant(grantID string) {
 			leases = append(leases, lease)
 		}
 	}
+	// An Open that is still in flight is not in s.processes yet, so the live
+	// sweep below cannot see it. Revoking its authorizing grant must cancel
+	// the port call here; admission revalidates the same grant set under this
+	// lock, so a stream returned after revocation is closed without a handle.
+	for reservation := range s.pendingLaunches {
+		if !containsGrantID(reservation.grantIDs, grantID) {
+			continue
+		}
+		reservation.grantIDs = withoutGrantID(reservation.grantIDs, grantID)
+		if s.processGrantIDsCoverLocked(reservation.scope, reservation.grantIDs) {
+			continue
+		}
+		reservation.revoke()
+		delete(s.pendingLaunches, reservation)
+	}
+	var processHandles []Handle
+	var processes []*remoteProcess
+	for handle, process := range s.processes {
+		if !containsGrantID(process.grantIDs, grantID) {
+			continue
+		}
+		process.grantIDs = withoutGrantID(process.grantIDs, grantID)
+		// A process authorized by several grants stays live while another
+		// covering grant remains; the last one terminates it.
+		if s.processGrantIDsCoverLocked(process.scope, process.grantIDs) {
+			continue
+		}
+		delete(s.processes, handle)
+		processHandles = append(processHandles, handle)
+		processes = append(processes, process)
+	}
 	handles := s.handles
 	s.mu.Unlock()
 	for index, handle := range fileHandles {
@@ -504,4 +536,29 @@ func (s *ServiceSession) revokeGrant(grantID string) {
 		}
 		leases[index].clear()
 	}
+	for index, handle := range processHandles {
+		if handles != nil {
+			_ = handles.Release(handle)
+		}
+		processes[index].terminate("revoked")
+	}
+}
+
+func containsGrantID(grantIDs []string, grantID string) bool {
+	for _, id := range grantIDs {
+		if id == grantID {
+			return true
+		}
+	}
+	return false
+}
+
+func withoutGrantID(grantIDs []string, grantID string) []string {
+	out := grantIDs[:0]
+	for _, id := range grantIDs {
+		if id != grantID {
+			out = append(out, id)
+		}
+	}
+	return out
 }

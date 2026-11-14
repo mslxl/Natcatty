@@ -39,6 +39,7 @@ import (
 	adapterplugininstall "github.com/mslxl/natcatty/adapters/plugininstall"
 	adapterpluginmanifest "github.com/mslxl/natcatty/adapters/pluginmanifest"
 	adapterpluginpackage "github.com/mslxl/natcatty/adapters/pluginpackage"
+	adapterpluginscheduler "github.com/mslxl/natcatty/adapters/pluginscheduler"
 	adapterpluginsettings "github.com/mslxl/natcatty/adapters/pluginsettings"
 	adapters3 "github.com/mslxl/natcatty/adapters/s3"
 	adapterserial "github.com/mslxl/natcatty/adapters/serial"
@@ -2084,6 +2085,13 @@ func run(options runOptions) error {
 			})),
 		appplugin.WithTerminal(newPluginTerminalCatalog(sessions)),
 		appplugin.WithRemoteFiles(newPluginRemoteFiles(transferService)),
+		// Remote process execution is host-brokered and exact-Host. The
+		// application verifies the asset digest and every quota; this adapter
+		// uploads over the transfer service and launches over a dedicated
+		// connection channel. No local process is ever spawned.
+		appplugin.WithRemoteProcess(newPluginRemoteProcess(vaultService, routes,
+			transferService, connections)),
+		appplugin.WithSchedulerStore(adapterpluginscheduler.Open(pluginStore.DataDir)),
 		// Catalogs are package assets loaded by the shared install-time
 		// parser. The host locale and formatter drive display-time resolution;
 		// a locale change updates them in place without reloading a fiber.
@@ -2565,11 +2573,12 @@ func run(options runOptions) error {
 		if err := pluginManager.RestoreAppDirectory(context.Background()); err != nil {
 			fmt.Fprintf(os.Stderr, "natcatty: restore app-directory plugins: %v\n", err)
 		}
-		// Watch the loaded development directories: one manifest or module
-		// change performs exactly one container reload. The watcher stops on
-		// quit before the manager tears its fibers down.
+		// Timer jobs run only while the app runs. Persisted jobs start after
+		// restore so a registered schedule and its opaque payload survive a
+		// restart; the loop stops on quit with the manager.
 		watchCtx, cancelWatch := context.WithCancel(context.Background())
 		pluginDevelopmentCancel = cancelWatch
+		pluginManager.StartScheduler(watchCtx)
 		go pluginManager.WatchDevelopment(watchCtx, 0, func(err error) {
 			fmt.Fprintf(os.Stderr, "natcatty: development reload: %v\n", err)
 		})

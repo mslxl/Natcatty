@@ -259,6 +259,9 @@ const (
 	ConsentRiskNetwork        ConsentRisk = "network"
 	ConsentRiskTLSDisabled    ConsentRisk = "tls-disabled"
 	ConsentRiskRemoteCommand  ConsentRisk = "remote-command"
+	// ConsentRiskSchedule marks a host-initiated timer job: the plugin asks the
+	// host to run its own contribution later and repeatedly.
+	ConsentRiskSchedule ConsentRisk = "schedule"
 )
 
 // ConsentRequest is one host-rendered consent prompt. It names the plugin, the
@@ -277,6 +280,17 @@ type ConsentRequest struct {
 	Risk        ConsentRisk      `json:"risk"`
 	// Reason is a closed method or action name, used for audit only.
 	Reason string `json:"reason,omitempty"`
+	// Details are display-only facts the host consent surface renders beside
+	// the permission and scope. They never widen or change authorization.
+	Details []ConsentDetail `json:"details,omitempty"`
+}
+
+// ConsentDetail is one host-rendered line in a consent prompt. Name is a
+// closed host label, Value is already-sanitized display text; neither is
+// copied to the audit log or persisted with the grant.
+type ConsentDetail struct {
+	Name  string `json:"name"`
+	Value string `json:"value"`
 }
 
 // ConsentDecision is the user's answer to a consent prompt. Allow once creates

@@ -15,7 +15,7 @@ func TestParseCurrentIDL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if definition.Name != "natcatty" || definition.Version != "1.21.0" || definition.ABI != 1 {
+	if definition.Name != "natcatty" || definition.Version != "1.22.0" || definition.ABI != 1 {
 		t.Fatalf("identity = %q %q abi %d", definition.Name, definition.Version, definition.ABI)
 	}
 	host := definition.HostModule()
@@ -131,7 +131,7 @@ func TestParseCurrentIDL(t *testing.T) {
 		"storage", "clipboard", "notifications", "events", "settings",
 		"systempanel", "i18n", "ui", "files", "hosts", "hosts_process",
 		"sessions", "terminal", "services",
-		"network", "auth", "trust", "vault", "data_profiles",
+		"network", "auth", "trust", "vault", "data_profiles", "scheduler",
 	}
 	if len(definition.Services) != len(wantServices) {
 		t.Fatalf("services = %#v", definition.Services)
@@ -189,6 +189,7 @@ func TestParseCurrentIDL(t *testing.T) {
 		{16, "trust", []string{"verify"}},
 		{17, "vault", []string{"metadata", "fields", "lease_issue", "lease_read", "lease_release"}},
 		{18, "data_profiles", []string{"list", "get", "create", "update", "delete", "resolve"}},
+		{19, "scheduler", []string{"register", "cancel", "list", "authorize"}},
 	}
 	for _, want := range wantExternal {
 		service := definition.Services[want.index]
@@ -200,6 +201,40 @@ func TestParseCurrentIDL(t *testing.T) {
 			if service.Methods[i].Name != method || service.Methods[i].ID != uint32(i+1) {
 				t.Fatalf("%s method %d = %#v, want %s=%d",
 					want.name, i, service.Methods[i], method, i+1)
+			}
+		}
+	}
+}
+
+func TestPre122ServiceIndicesArePinned(t *testing.T) {
+	definition, err := idl.Parse()
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	// Every service that existed before 1.22 keeps its position; scheduler is
+	// appended last so an already-built guest module keeps resolving its host
+	// imports. Adding a service anywhere else would renumber sessions, terminal,
+	// services, network, auth, trust, vault, and data_profiles.
+	indices := map[string]int{
+		"storage": 0, "clipboard": 1, "notifications": 2, "events": 3,
+		"settings": 4, "systempanel": 5, "i18n": 6, "ui": 7, "files": 8,
+		"hosts": 9, "hosts_process": 10, "sessions": 11, "terminal": 12,
+		"services": 13, "network": 14, "auth": 15, "trust": 16,
+		"vault": 17, "data_profiles": 18,
+	}
+	for name, want := range indices {
+		if got := definition.Services[want]; got.Name != name {
+			t.Fatalf("service %d = %q, want %q", want, got.Name, name)
+		}
+	}
+	if len(definition.Services) != 20 || definition.Services[19].Name != "scheduler" {
+		t.Fatalf("scheduler must be the only appended service: %#v", definition.Services)
+	}
+	// Method ids inside every pre-existing service are part of the ABI too.
+	for _, service := range definition.Services[:19] {
+		for i, method := range service.Methods {
+			if method.ID != uint32(i+1) {
+				t.Fatalf("%s method %d id = %d, want %d", service.Name, i, method.ID, i+1)
 			}
 		}
 	}

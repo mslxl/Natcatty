@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,36 @@ import (
 // outside the application layer so this package stays dependency-free.
 type ManifestSource interface {
 	Load(directory string) (domainplugin.Manifest, error)
+}
+
+// confinedPluginDir exposes one plugin's own package directory through
+// os.Root. Symlinks are followed only when they stay under the directory, so
+// a development package cannot link a host file or another package into its
+// assets. Each Open creates a fresh root because fs.FS has no Close; the
+// opened file keeps its descriptor after the root handle is closed.
+func confinedPluginDir(dir string) fs.FS {
+	return confinedDirFS{dir: dir}
+}
+
+type confinedDirFS struct {
+	dir string
+}
+
+func (c confinedDirFS) Open(name string) (fs.File, error) {
+	root, err := os.OpenRoot(c.dir)
+	if err != nil {
+		return nil, err
+	}
+	file, openErr := root.Open(name)
+	closeErr := root.Close()
+	if openErr != nil {
+		return nil, openErr
+	}
+	if closeErr != nil {
+		_ = file.Close()
+		return nil, closeErr
+	}
+	return file, nil
 }
 
 // UnknownFiberError reports an unload for an identity the container does not
@@ -1294,7 +1325,9 @@ func (c *Container) openHostSink(fiber *Fiber,
 		}
 		session.SetBroker(c.broker)
 		if dir := fiber.Directory(); dir != "" {
-			session.AttachWebview(os.DirFS(dir))
+			files := confinedPluginDir(dir)
+			session.AttachPackage(files)
+			session.AttachWebview(files)
 		}
 		sink.Services = session.Dispatcher()
 	}

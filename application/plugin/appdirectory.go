@@ -1028,8 +1028,11 @@ func (m *Manager) disableAppDirectory(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: %s", ErrNotEnabled, id)
 	}
 	now := m.now().UTC()
-	m.authority.Reset(SubjectForInstalled(domainplugin.SourceAppDirectory, id))
 	var unloadErr error
+	if fiber, live := m.appDirectoryFiber(id); live {
+		m.releaseRemoteArtifacts(ctx, fiber.ID(), "disable")
+	}
+	m.authority.Reset(SubjectForInstalled(domainplugin.SourceAppDirectory, id))
 	if fiber, live := m.appDirectoryFiber(id); live {
 		unloadErr = m.container.Unload(ctx, fiber.ID())
 	}
@@ -1072,6 +1075,11 @@ func (m *Manager) revokeAppDirectory(ctx context.Context, id string,
 		return fmt.Errorf("%w: %s", ErrPermissionNotGranted, permission)
 	}
 	now := m.now().UTC()
+	if permission == domainplugin.PermissionHostsProcess {
+		if fiber, live := m.appDirectoryFiber(id); live {
+			m.releaseRemoteArtifacts(ctx, fiber.ID(), "revoke")
+		}
+	}
 	m.authority.Revoke(SubjectForInstalled(domainplugin.SourceAppDirectory, id),
 		permission)
 	required := recordIsRequired(record, permission)
@@ -1234,6 +1242,7 @@ func (m *Manager) RefreshAppDirectory(ctx context.Context) error {
 		}
 		if changed || conflictWith != "" {
 			if fiber, live := m.appDirectoryFiber(id); live {
+				m.releaseRemoteArtifacts(ctx, fiber.ID(), "refresh")
 				m.authority.Reset(
 					SubjectForInstalled(domainplugin.SourceAppDirectory, id))
 				if unloadErr := m.container.Unload(ctx, fiber.ID()); unloadErr != nil {
@@ -1366,6 +1375,7 @@ func (m *Manager) uninstallAppDirectory(ctx context.Context, id string,
 	}
 	var unloadErr error
 	if fiber, live := m.appDirectoryFiber(id); live {
+		m.releaseRemoteArtifacts(ctx, fiber.ID(), "uninstall")
 		unloadErr = m.container.Unload(ctx, fiber.ID())
 	}
 	m.authority.Reset(SubjectForInstalled(domainplugin.SourceAppDirectory, id))
@@ -1413,6 +1423,10 @@ func (m *Manager) uninstallAppDirectory(ctx context.Context, id string,
 		if err := m.appDirectoryState.DeleteAppDirectoryRecord(ctx, id); err != nil {
 			unloadErr = errors.Join(unloadErr, err)
 		}
+	}
+	if err := m.scheduler.Forget(ctx, id); err != nil {
+		unloadErr = errors.Join(unloadErr,
+			fmt.Errorf("plugin: forget scheduler jobs for %s: %w", id, err))
 	}
 	m.freshAppDirectoryEntries()
 	now := m.now().UTC()
@@ -1531,6 +1545,9 @@ func (m *Manager) saveAppDirectorySettings(ctx context.Context, id string,
 		if session, ok := m.services.Session(fiber.ID()); ok {
 			session.UpdateConfig(effective)
 			m.container.UpdateSettings(fiber.ID(), effective)
+			if _, err := m.services.SettingsChanged(fiber.Ref()); err != nil {
+				return err
+			}
 			m.clearDiagnostic(id)
 			return nil
 		}
@@ -1543,6 +1560,12 @@ func (m *Manager) saveAppDirectorySettings(ctx context.Context, id string,
 		return err
 	}
 	if !approved || !record.Enabled {
+		// No live subscription exists, but the generation still advances so a
+		// later activation reads the new values as one change.
+		if _, err := m.services.SettingsChanged(PluginRef{ID: record.ID, Name: record.Name,
+			Version: record.Version, Source: domainplugin.SourceAppDirectory}); err != nil {
+			return err
+		}
 		m.clearDiagnostic(id)
 		return nil
 	}
@@ -1567,6 +1590,10 @@ func (m *Manager) saveAppDirectorySettings(ctx context.Context, id string,
 	}
 	record.Reason = ""
 	if err := m.saveAppDirectoryRecord(ctx, record); err != nil {
+		return err
+	}
+	if _, err := m.services.SettingsChanged(PluginRef{ID: record.ID, Name: record.Name,
+		Version: record.Version, Source: domainplugin.SourceAppDirectory}); err != nil {
 		return err
 	}
 	m.clearDiagnostic(id)

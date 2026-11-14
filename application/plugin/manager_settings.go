@@ -216,6 +216,9 @@ func (m *Manager) SaveSettings(ctx context.Context, id string, values map[string
 		if session, ok := m.services.Session(fiber.ID()); ok {
 			session.UpdateConfig(effective)
 			m.container.UpdateSettings(fiber.ID(), effective)
+			if _, err := m.services.SettingsChanged(fiber.Ref()); err != nil {
+				return err
+			}
 			m.clearDiagnostic(id)
 			return nil
 		}
@@ -224,6 +227,10 @@ func (m *Manager) SaveSettings(ctx context.Context, id string, values map[string
 		}
 	}
 	if !record.Enabled {
+		if _, err := m.services.SettingsChanged(PluginRef{ID: record.ID, Name: record.Name,
+			Version: record.Version, Source: record.Source}); err != nil {
+			return err
+		}
 		m.clearDiagnostic(id)
 		return nil
 	}
@@ -246,6 +253,12 @@ func (m *Manager) SaveSettings(ctx context.Context, id string, values map[string
 	}
 	record.Reason = ""
 	if err := m.store.SaveRecord(ctx, record); err != nil {
+		return err
+	}
+	// A PENDING plugin has no live subscription, so this only advances the
+	// generation; a later activation starts from the new value.
+	if _, err := m.services.SettingsChanged(PluginRef{ID: record.ID, Name: record.Name,
+		Version: record.Version, Source: record.Source}); err != nil {
 		return err
 	}
 	m.clearDiagnostic(id)

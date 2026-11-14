@@ -28,6 +28,9 @@ const (
 	ServiceHostsProcess  = domainpluginabi.ServiceHostsProcess
 	ServiceSessions      = domainpluginabi.ServiceSessions
 	ServiceTerminal      = domainpluginabi.ServiceTerminal
+	// ServiceScheduler is the host-initiated timer-job surface. A job is one
+	// declared plugin command plus opaque payload; the host assigns no meaning.
+	ServiceScheduler = domainpluginabi.ServiceScheduler
 	// ServiceServices is the cross-plugin broker host module.
 	ServiceServices = domainpluginabi.ServiceServices
 	// External access services. The host brokers every socket, authentication
@@ -104,6 +107,12 @@ func IsConsentRequired(err error) bool {
 // It is a host configuration failure, not a permission decision.
 var ErrServiceUnavailable = errors.New("plugin service: host port is not configured")
 
+// ErrSettingsGeneration reports that the persisted settings generation could
+// not be read or written. A corrupt generation is fail-closed: the host never
+// lowers or overwrites the stored value and never emits a settings.changed
+// event claiming a save that did not commit.
+var ErrSettingsGeneration = errors.New("plugin settings generation is unavailable")
+
 // ServiceLimits bounds one host-service surface. A non-positive field means
 // the contract default.
 type ServiceLimits struct {
@@ -165,32 +174,85 @@ type ServiceLimits struct {
 	// ConsentTimeout bounds one host-rendered grant consent or picker prompt. A
 	// consent timeout is a denial; a picker timeout is a cancelled pick.
 	ConsentTimeout time.Duration
+
+	// ProcessConcurrency is the number of live remote processes one plugin may
+	// hold at once.
+	ProcessConcurrency int
+	// ProcessHostConcurrency is the number of live remote processes one plugin
+	// may hold on one exact Host.
+	ProcessHostConcurrency int
+	// ProcessUploadBytes is the largest plugin-package asset one upload may
+	// stream to a Host.
+	ProcessUploadBytes int64
+	// ProcessCacheBytes is the per-plugin quota for uploaded artifacts that are
+	// still cached for launch.
+	ProcessCacheBytes int64
+	// ProcessChunkBytes is the largest stdin write or stdout/stderr read one
+	// call may carry.
+	ProcessChunkBytes int
+	// ProcessOutputBytes is the bounded retained stdout and stderr of one
+	// process. Output past it terminates the process.
+	ProcessOutputBytes int
+	// ProcessTimeout is the hard lifetime bound of one remote process.
+	ProcessTimeout time.Duration
+	// ProcessIdleTimeout terminates a remote process that has had no stdin,
+	// stdout, or stderr activity for this long.
+	ProcessIdleTimeout time.Duration
+	// ProcessEnvironmentAllowlist names the environment variables a launch may
+	// set. A variable not named here is refused.
+	ProcessEnvironmentAllowlist []string
+
+	// SchedulerJobs is the number of persisted timer jobs one plugin may
+	// register.
+	SchedulerJobs int
+	// SchedulerPayloadBytes is the largest opaque job payload one registration
+	// may carry.
+	SchedulerPayloadBytes int
+	// SchedulerMinInterval is the shortest interval between scheduled runs.
+	SchedulerMinInterval time.Duration
+	// SchedulerCatchUpLimit bounds the catch-up dispatches one job may run for
+	// missed occurrences.
+	SchedulerCatchUpLimit int
 }
 
 // DefaultServiceLimits returns the contract defaults.
 func DefaultServiceLimits() ServiceLimits {
 	return ServiceLimits{
-		EventQueueDepth:      MaxQueueDepth,
-		NotificationRate:     5,
-		NotificationWindow:   time.Minute,
-		StorageValueBytes:    1 << 20,
-		StoragePluginBytes:   32 << 20,
-		FileHandles:          32,
-		FileChunkBytes:       1 << 20,
-		DirectoryEntries:     4096,
-		TerminalObservations: 8,
-		TerminalQueueBytes:   64 << 10,
-		NetworkConnections:   DefaultNetworkConnections,
-		NetworkChunkBytes:    StreamChunkSize,
-		NetworkCreditBytes:   StreamInitialWindow,
-		NetworkDialTimeout:   DefaultNetworkDialTimeout,
-		NetworkIdleTimeout:   DefaultNetworkIdleTimeout,
-		AuthChallenges:       DefaultAuthChallenges,
-		SecretLeases:         DefaultSecretLeases,
-		SecretLeaseTTL:       DefaultSecretLeaseTTL,
-		SecretValueBytes:     DefaultSecretValueBytes,
-		TrustConfirmTimeout:  DefaultTrustConfirmTimeout,
-		ConsentTimeout:       DefaultConsentTimeout,
+		EventQueueDepth:        MaxQueueDepth,
+		NotificationRate:       5,
+		NotificationWindow:     time.Minute,
+		StorageValueBytes:      1 << 20,
+		StoragePluginBytes:     32 << 20,
+		FileHandles:            32,
+		FileChunkBytes:         1 << 20,
+		DirectoryEntries:       4096,
+		TerminalObservations:   8,
+		TerminalQueueBytes:     64 << 10,
+		NetworkConnections:     DefaultNetworkConnections,
+		NetworkChunkBytes:      StreamChunkSize,
+		NetworkCreditBytes:     StreamInitialWindow,
+		NetworkDialTimeout:     DefaultNetworkDialTimeout,
+		NetworkIdleTimeout:     DefaultNetworkIdleTimeout,
+		AuthChallenges:         DefaultAuthChallenges,
+		SecretLeases:           DefaultSecretLeases,
+		SecretLeaseTTL:         DefaultSecretLeaseTTL,
+		SecretValueBytes:       DefaultSecretValueBytes,
+		TrustConfirmTimeout:    DefaultTrustConfirmTimeout,
+		ConsentTimeout:         DefaultConsentTimeout,
+		ProcessConcurrency:     DefaultProcessConcurrency,
+		ProcessHostConcurrency: DefaultProcessHostConcurrency,
+		ProcessUploadBytes:     DefaultProcessUploadBytes,
+		ProcessCacheBytes:      DefaultProcessCacheBytes,
+		ProcessChunkBytes:      DefaultProcessChunkBytes,
+		ProcessOutputBytes:     DefaultProcessOutputBytes,
+		ProcessTimeout:         DefaultProcessTimeout,
+		ProcessIdleTimeout:     DefaultProcessIdleTimeout,
+		ProcessEnvironmentAllowlist: append([]string(nil),
+			DefaultProcessEnvironmentAllowlist...),
+		SchedulerJobs:         DefaultSchedulerJobs,
+		SchedulerPayloadBytes: DefaultSchedulerPayloadBytes,
+		SchedulerMinInterval:  DefaultSchedulerMinInterval,
+		SchedulerCatchUpLimit: DefaultSchedulerCatchUpLimit,
 	}
 }
 
@@ -260,6 +322,45 @@ func (l ServiceLimits) normalize() ServiceLimits {
 	if l.ConsentTimeout <= 0 {
 		l.ConsentTimeout = defaults.ConsentTimeout
 	}
+	if l.ProcessConcurrency <= 0 {
+		l.ProcessConcurrency = defaults.ProcessConcurrency
+	}
+	if l.ProcessHostConcurrency <= 0 {
+		l.ProcessHostConcurrency = defaults.ProcessHostConcurrency
+	}
+	if l.ProcessUploadBytes <= 0 {
+		l.ProcessUploadBytes = defaults.ProcessUploadBytes
+	}
+	if l.ProcessCacheBytes <= 0 {
+		l.ProcessCacheBytes = defaults.ProcessCacheBytes
+	}
+	if l.ProcessChunkBytes <= 0 {
+		l.ProcessChunkBytes = defaults.ProcessChunkBytes
+	}
+	if l.ProcessOutputBytes <= 0 {
+		l.ProcessOutputBytes = defaults.ProcessOutputBytes
+	}
+	if l.ProcessTimeout <= 0 {
+		l.ProcessTimeout = defaults.ProcessTimeout
+	}
+	if l.ProcessIdleTimeout <= 0 {
+		l.ProcessIdleTimeout = defaults.ProcessIdleTimeout
+	}
+	if len(l.ProcessEnvironmentAllowlist) == 0 {
+		l.ProcessEnvironmentAllowlist = defaults.ProcessEnvironmentAllowlist
+	}
+	if l.SchedulerJobs <= 0 {
+		l.SchedulerJobs = defaults.SchedulerJobs
+	}
+	if l.SchedulerPayloadBytes <= 0 {
+		l.SchedulerPayloadBytes = defaults.SchedulerPayloadBytes
+	}
+	if l.SchedulerMinInterval <= 0 {
+		l.SchedulerMinInterval = defaults.SchedulerMinInterval
+	}
+	if l.SchedulerCatchUpLimit <= 0 {
+		l.SchedulerCatchUpLimit = defaults.SchedulerCatchUpLimit
+	}
 	return l
 }
 
@@ -280,6 +381,12 @@ type ServiceDeps struct {
 	Sessions      SessionCatalog
 	Terminal      TerminalCatalog
 	RemoteFiles   RemoteFiles
+	// RemoteProcess is the exact-Host remote execution port. A nil port makes
+	// hosts_process upload and launch return a typed unavailable error.
+	RemoteProcess RemoteProcess
+	// Scheduler is the host-initiated job scheduler. A nil scheduler makes the
+	// scheduler service unavailable.
+	Scheduler *Scheduler
 	// LocalFiles is the local filesystem transport for the files service. A
 	// nil port uses the production OS implementation; tests substitute a
 	// fault-injecting transport for short I/O, EIO, fsync failure, and
@@ -308,7 +415,10 @@ type ServiceDeps struct {
 	// Grants persists allow-always runtime grants. A nil store keeps grants for
 	// the life of the process only.
 	Grants GrantStore
-	Limits ServiceLimits
+	// Generations persists each plugin's monotonic settings generation. A nil
+	// store keeps the generation for the life of the process only.
+	Generations SettingsGenerationStore
+	Limits      ServiceLimits
 	// ReservedPaths are host filesystem paths that remain inaccessible even
 	// when a granted file root contains them. The composition root names the
 	// append-only audit directory here.
@@ -348,6 +458,8 @@ type HostServices struct {
 	sessionCatalog    SessionCatalog
 	terminalCatalog   TerminalCatalog
 	remoteFiles       RemoteFiles
+	remoteProcess     RemoteProcess
+	scheduler         *Scheduler
 	localFiles        LocalFileSystem
 	fileLocks         *fileLockRegistry
 	reserved          []string
@@ -360,6 +472,7 @@ type HostServices struct {
 	consent           domainplugin.ConsentPrompter
 	picker            domainplugin.ResourcePicker
 	grantStore        GrantStore
+	generationStore   SettingsGenerationStore
 	webview           WebviewPort
 	webviewDevTools   bool
 	viewHost          ViewHost
@@ -372,6 +485,14 @@ type HostServices struct {
 
 	missingMu sync.Mutex
 	missing   map[domainplugin.FiberID]map[string]uint64
+
+	// processMu guards the per-plugin upload cache and the settings generation
+	// counters. Both outlive one service session but never the plugin.
+	processMu        sync.Mutex
+	artifacts        map[string][]*cachedArtifact
+	orphanArtifacts  []*cachedArtifact
+	generation       map[string]uint64
+	generationLoaded map[string]bool
 
 	mu       sync.Mutex
 	sessions map[domainplugin.FiberID]*ServiceSession
@@ -412,6 +533,8 @@ func NewHostServices(deps ServiceDeps) *HostServices {
 		sessionCatalog:    deps.Sessions,
 		terminalCatalog:   deps.Terminal,
 		remoteFiles:       deps.RemoteFiles,
+		remoteProcess:     deps.RemoteProcess,
+		scheduler:         deps.Scheduler,
 		localFiles:        localFiles,
 		fileLocks:         newFileLockRegistry(),
 		reserved:          canonicalReservedPaths(deps.ReservedPaths),
@@ -424,6 +547,7 @@ func NewHostServices(deps ServiceDeps) *HostServices {
 		consent:           deps.Consent,
 		picker:            deps.Picker,
 		grantStore:        deps.Grants,
+		generationStore:   deps.Generations,
 		webview:           deps.Webview,
 		webviewDevTools:   deps.WebviewDevTools,
 		viewHost:          deps.ViewHost,
@@ -432,6 +556,9 @@ func NewHostServices(deps ServiceDeps) *HostServices {
 		formatter:         deps.LocaleFormatter,
 		catalogGeneration: 1,
 		missing:           make(map[domainplugin.FiberID]map[string]uint64),
+		artifacts:         make(map[string][]*cachedArtifact),
+		generation:        make(map[string]uint64),
+		generationLoaded:  make(map[string]bool),
 		sessions:          make(map[domainplugin.FiberID]*ServiceSession),
 		bus:               newEventBus(limits.EventQueueDepth),
 	}
@@ -466,6 +593,13 @@ func (h *HostServices) invalidateSubject(subject AuthoritySubject) {
 	h.mu.Unlock()
 	for _, session := range sessions {
 		session.revokeHandles()
+		// A revoked epoch also ends the plugin's remote artifacts through the
+		// exact Host recorded at upload. The cleanup is bounded and queues a
+		// failed removal for a later retry.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(),
+			processArtifactCleanupTimeout)
+		h.releaseArtifacts(cleanupCtx, session, "revoke")
+		cancel()
 	}
 }
 
@@ -487,6 +621,16 @@ func (h *HostServices) invalidateGrant(subject AuthoritySubject, grant domainplu
 	h.mu.Unlock()
 	for _, session := range sessions {
 		session.revokeGrant(grant.ID)
+		if grant.Permission == domainplugin.PermissionHostsProcess {
+			// Only artifacts whose recorded grants no longer cover their exact
+			// Host are deleted. A still-valid grant for another Host keeps its
+			// cached artifact and token usable, and several grants covering one
+			// upload keep it until the last covering grant is revoked.
+			cleanupCtx, cancel := context.WithTimeout(context.Background(),
+				processArtifactCleanupTimeout)
+			h.releaseArtifactsForGrant(cleanupCtx, session, grant, "revoke")
+			cancel()
+		}
 	}
 }
 
@@ -543,26 +687,30 @@ func (h *HostServices) Open(ref PluginRef, fiber domainplugin.FiberID,
 	ui.initEnvironment(UIEnvironment{Locale: locale, Direction: direction})
 	workCtx, cancelWork := context.WithCancel(context.Background())
 	session := &ServiceSession{
-		host:              h,
-		ref:               ref,
-		fiber:             fiber,
-		subject:           SubjectForRef(ref),
-		workCtx:           workCtx,
-		cancelWork:        cancelWork,
-		settings:          cloneSettings(settings),
-		events:            make(map[Handle]*eventSubscription),
-		ui:                ui,
-		views:             make(map[string]*UISession),
-		files:             make(map[Handle]*localFileHandle),
-		terminals:         make(map[Handle]*terminalTap),
-		network:           make(map[Handle]*networkConnection),
-		leases:            make(map[Handle]*secretLease),
-		challenges:        make(map[string]*authChallenge),
-		createdSessions:   make(map[string]struct{}),
-		locale:            locale,
-		catalogs:          declared,
-		catalogGeneration: h.CatalogGeneration(),
-		createdAt:         h.now().UTC(),
+		host:               h,
+		ref:                ref,
+		fiber:              fiber,
+		subject:            SubjectForRef(ref),
+		workCtx:            workCtx,
+		cancelWork:         cancelWork,
+		settings:           cloneSettings(settings),
+		events:             make(map[Handle]*eventSubscription),
+		ui:                 ui,
+		views:              make(map[string]*UISession),
+		files:              make(map[Handle]*localFileHandle),
+		terminals:          make(map[Handle]*terminalTap),
+		network:            make(map[Handle]*networkConnection),
+		leases:             make(map[Handle]*secretLease),
+		challenges:         make(map[string]*authChallenge),
+		processes:          make(map[Handle]*remoteProcess),
+		processHostRunning: make(map[string]int),
+		pendingProcessHost: make(map[string]int),
+		pendingLaunches:    make(map[*processReservation]struct{}),
+		createdSessions:    make(map[string]struct{}),
+		locale:             locale,
+		catalogs:           declared,
+		catalogGeneration:  h.CatalogGeneration(),
+		createdAt:          h.now().UTC(),
 	}
 	h.mu.Lock()
 	if h.closed {
@@ -594,6 +742,15 @@ func (h *HostServices) Close(fiber domainplugin.FiberID) {
 	delete(h.sessions, fiber)
 	h.mu.Unlock()
 	if session != nil {
+		// An unloaded plugin deletes its remote artifacts through the exact
+		// Host grant that authorized each upload, then drops the local cache;
+		// a later activation uploads again instead of reusing bytes the user
+		// no longer trusts. The cleanup is bounded so a dead Host cannot stall
+		// shutdown; failed removals stay queued as orphans for a retry.
+		cleanupCtx, cancel := context.WithTimeout(context.Background(),
+			processArtifactCleanupTimeout)
+		h.releaseArtifacts(cleanupCtx, session, "unload")
+		cancel()
 		session.close()
 	}
 }
@@ -623,9 +780,126 @@ func (h *HostServices) CloseAll() {
 	h.sessions = make(map[domainplugin.FiberID]*ServiceSession)
 	h.closed = true
 	h.mu.Unlock()
+	cleanupCtx, cancel := context.WithTimeout(context.Background(),
+		processArtifactCleanupTimeout)
 	for _, session := range sessions {
+		h.releaseArtifacts(cleanupCtx, session, "close")
 		session.close()
 	}
+	// Artifacts whose plugin no longer has a session, including earlier
+	// failed removals, are retried once with the same bounded context.
+	h.processMu.Lock()
+	orphans := h.orphanArtifacts
+	h.orphanArtifacts = nil
+	h.artifacts = make(map[string][]*cachedArtifact)
+	h.processMu.Unlock()
+	h.removeArtifacts(cleanupCtx, orphans, "close")
+	cancel()
+	// A failed final retry must not leave a stale orphan queue on a closed
+	// host; the next process starts with no in-memory cache.
+	h.processMu.Lock()
+	h.orphanArtifacts = nil
+	h.processMu.Unlock()
+}
+
+// SettingsChanged advances the settings generation for one plugin and
+// publishes settings.changed to that plugin's subscriptions only. The event
+// carries the new generation; settings content is never broadcast. A load or
+// save failure returns the unchanged floor with a typed error and publishes
+// nothing: the in-memory value advances only after the store committed it.
+func (h *HostServices) SettingsChanged(ref PluginRef) (uint64, error) {
+	if h == nil || ref.ID == "" {
+		return 0, nil
+	}
+	if err := h.ensureGenerationLoaded(ref.ID); err != nil {
+		return h.currentGeneration(ref.ID), err
+	}
+	h.processMu.Lock()
+	current := h.generation[ref.ID]
+	next := current + 1
+	// Persist while holding the generation lock so two concurrent saves cannot
+	// commit out of order and leave a lower generation behind at restart. The
+	// store contract never lowers its value.
+	if h.generationStore != nil {
+		if err := h.generationStore.SaveGeneration(context.Background(), ref.ID, next); err != nil {
+			h.processMu.Unlock()
+			return current, settingsGenerationError(ref.ID, err)
+		}
+	}
+	h.generation[ref.ID] = next
+	h.processMu.Unlock()
+	h.PublishTo(ref, domainplugin.EventSettingsChanged,
+		map[string]uint64{"generation": next})
+	return next, nil
+}
+
+// SettingsGeneration returns the current settings generation for one plugin.
+// The first read restores the last persisted value, so a fresh HostServices
+// continues above the generation a previous host emitted instead of resetting
+// to zero. A corrupt store returns the last known floor with a typed error.
+func (h *HostServices) SettingsGeneration(pluginID string) (uint64, error) {
+	if h == nil {
+		return 0, nil
+	}
+	if err := h.ensureGenerationLoaded(pluginID); err != nil {
+		return h.currentGeneration(pluginID), err
+	}
+	return h.currentGeneration(pluginID), nil
+}
+
+// currentGeneration returns one plugin's in-memory generation. A corrupt
+// generation file raises this value to the last known floor before the error
+// is returned, so a fresh host never reports a value below it.
+func (h *HostServices) currentGeneration(pluginID string) uint64 {
+	h.processMu.Lock()
+	defer h.processMu.Unlock()
+	return h.generation[pluginID]
+}
+
+func settingsGenerationError(pluginID string, err error) error {
+	return fmt.Errorf("%w: plugin %q: %w", ErrSettingsGeneration, pluginID, err)
+}
+
+// ensureGenerationLoaded restores one plugin's persisted generation exactly
+// once. It reads outside processMu and merges under it, so a concurrent
+// SettingsChanged never loses the persisted floor. An unreadable or corrupt
+// file is fail-closed: the last known floor is retained, the error is returned,
+// and the plugin stays unloaded so a later call can retry after repair.
+func (h *HostServices) ensureGenerationLoaded(pluginID string) error {
+	if h == nil || pluginID == "" {
+		return nil
+	}
+	h.processMu.Lock()
+	loaded := h.generationLoaded[pluginID]
+	h.processMu.Unlock()
+	if loaded {
+		return nil
+	}
+	var stored uint64
+	if h.generationStore != nil {
+		loadedValue, err := h.generationStore.LoadGeneration(context.Background(), pluginID)
+		if err != nil {
+			h.processMu.Lock()
+			var floored interface{ GenerationFloor() uint64 }
+			if errors.As(err, &floored) {
+				if floor := floored.GenerationFloor(); floor > h.generation[pluginID] {
+					h.generation[pluginID] = floor
+				}
+			}
+			h.processMu.Unlock()
+			return settingsGenerationError(pluginID, err)
+		}
+		stored = loadedValue
+	}
+	h.processMu.Lock()
+	if !h.generationLoaded[pluginID] {
+		if stored > h.generation[pluginID] {
+			h.generation[pluginID] = stored
+		}
+		h.generationLoaded[pluginID] = true
+	}
+	h.processMu.Unlock()
+	return nil
 }
 
 // ServiceSession is the host-service view of one fiber. Every call checks the
@@ -649,17 +923,32 @@ type ServiceSession struct {
 	// closedUI remembers handles whose View the shell closed. The entry is
 	// gone from views, so attach stays stale, but a late guest close is a
 	// no-op instead of an error: the user already closed the View.
-	closedUI       map[string]struct{}
-	attachedUI     string
-	webview        *WebviewSession
-	files          map[Handle]*localFileHandle
-	terminals      map[Handle]*terminalTap
-	network        map[Handle]*networkConnection
-	leases         map[Handle]*secretLease
-	challenges     map[string]*authChallenge
-	pendingNetwork int
-	pendingLeases  int
-	pendingAuth    int
+	closedUI   map[string]struct{}
+	attachedUI string
+	webview    *WebviewSession
+	// packageFS is the calling plugin's own package directory. Remote process
+	// uploads may read only from it; an asset id can never escape it.
+	packageFS  fs.FS
+	files      map[Handle]*localFileHandle
+	terminals  map[Handle]*terminalTap
+	network    map[Handle]*networkConnection
+	leases     map[Handle]*secretLease
+	challenges map[string]*authChallenge
+	// processes holds live and finished-but-unclosed remote processes. The
+	// running counters implement the per-plugin and per-exact-Host quotas.
+	processes          map[Handle]*remoteProcess
+	processRunning     int
+	processHostRunning map[string]int
+	// pendingLaunches tracks reservations whose remote Open call has not
+	// returned yet. Each carries the exact grant ids that authorized it, so a
+	// revocation sweep can cancel the in-flight open and admission can
+	// revalidate the grants in the same critical section that issues a handle.
+	pendingLaunches    map[*processReservation]struct{}
+	pendingNetwork     int
+	pendingLeases      int
+	pendingAuth        int
+	pendingProcess     int
+	pendingProcessHost map[string]int
 	// handleEpoch advances whenever every stateful handle is revoked. A slow
 	// dial or lease fetch captures it so a revoked handle is never inserted
 	// after the sweep.
@@ -839,6 +1128,20 @@ func (s *ServiceSession) Webview() *WebviewSession {
 	return s.webview
 }
 
+// AttachPackage binds the calling plugin's own package directory. Remote
+// process uploads resolve declared asset ids against it, so a plugin can never
+// read another plugin's package through the process service.
+func (s *ServiceSession) AttachPackage(files fs.FS) {
+	if s == nil || files == nil {
+		return
+	}
+	s.mu.Lock()
+	if !s.closed {
+		s.packageFS = files
+	}
+	s.mu.Unlock()
+}
+
 // AttachWebview enables sandboxed pages for this fiber over the plugin's
 // package directory. The container calls it after opening the service
 // session; a nil filesystem leaves previews unavailable but keeps the typed
@@ -907,6 +1210,24 @@ func (s *ServiceSession) Config() map[string]any {
 	return cloneSettings(s.settings)
 }
 
+// SettingsPlugin returns the caller's own effective settings and the current
+// host settings generation. It is permission-free, reads only this session's
+// configuration, and never exposes another plugin's values. A corrupt
+// generation file is a typed error rather than a silent zero.
+func (s *ServiceSession) SettingsPlugin() (map[string]any, uint64, error) {
+	if s == nil {
+		return map[string]any{}, 0, nil
+	}
+	s.mu.Lock()
+	settings := cloneSettings(s.settings)
+	s.mu.Unlock()
+	generation, err := s.host.SettingsGeneration(s.ref.ID)
+	if err != nil {
+		return settings, generation, err
+	}
+	return settings, generation, nil
+}
+
 // UpdateConfig replaces the effective configuration for a live session.
 func (s *ServiceSession) UpdateConfig(values map[string]any) {
 	if s == nil {
@@ -952,6 +1273,8 @@ func (s *ServiceSession) revokeHandles() {
 	network := s.network
 	leases := s.leases
 	challenges := s.challenges
+	processes := s.processes
+	pendingLaunches := s.pendingLaunches
 	handles := s.handles
 	ui := s.ui
 	views := s.views
@@ -959,15 +1282,42 @@ func (s *ServiceSession) revokeHandles() {
 	s.views = make(map[string]*UISession)
 	s.attachedUI = ""
 	s.webview = nil
+	s.packageFS = nil
 	s.events = make(map[Handle]*eventSubscription)
 	s.files = make(map[Handle]*localFileHandle)
 	s.terminals = make(map[Handle]*terminalTap)
 	s.network = make(map[Handle]*networkConnection)
 	s.leases = make(map[Handle]*secretLease)
 	s.challenges = make(map[string]*authChallenge)
+	s.processes = make(map[Handle]*remoteProcess)
+	// The counters are reset here, before the captured processes are
+	// terminated outside this lock. Clear each process's quota claim under the
+	// same lock so its later terminate cannot decrement a slot admitted under
+	// the fresh epoch.
+	for _, process := range processes {
+		if process != nil {
+			process.quotaHeld = false
+		}
+	}
+	s.processRunning = 0
+	s.processHostRunning = make(map[string]int)
+	s.pendingLaunches = make(map[*processReservation]struct{})
+	for reservation := range pendingLaunches {
+		if reservation == nil {
+			continue
+		}
+		// Mark the reservation consumed before a late old-epoch launch
+		// goroutine can reach releaseReservation or admitProcess. Both callbacks
+		// check this flag under the lock, so they become no-ops and cannot
+		// decrement a pending count admitted under the fresh epoch.
+		reservation.released = true
+		reservation.revoke()
+	}
 	s.pendingNetwork = 0
 	s.pendingLeases = 0
 	s.pendingAuth = 0
+	s.pendingProcess = 0
+	s.pendingProcessHost = make(map[string]int)
 	s.handleEpoch++
 	s.createdSessions = make(map[string]struct{})
 	// Cancel host work captured before this revocation and issue a fresh
@@ -1023,6 +1373,14 @@ func (s *ServiceSession) revokeHandles() {
 	}
 	for _, challenge := range challenges {
 		challenge.cancel(s.host.auth)
+	}
+	// A revoked or unloaded fiber never leaves a remote process running: every
+	// handle is terminated and its transport reaped.
+	for handle, process := range processes {
+		if handles != nil {
+			_ = handles.Release(handle)
+		}
+		process.terminate("revoked")
 	}
 }
 

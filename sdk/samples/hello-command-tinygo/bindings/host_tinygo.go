@@ -355,3 +355,11 @@ func rawDataProfilesCall(methodID uint32, reqPtr uint32, reqLen uint32, respPtr 
 func DataProfilesCall(methodID uint32, request, response []byte) int32 {
 	return rawDataProfilesCall(methodID, bytesPtr(request), uint32(len(request)), bytesPtr(response), uint32(len(response)))
 }
+
+//go:wasmimport natcatty:svc/scheduler_v1 call
+func rawSchedulerCall(methodID uint32, reqPtr uint32, reqLen uint32, respPtr uint32, respCap uint32) int32
+
+// SchedulerCall invokes one scheduler method with opaque request and response bytes.
+func SchedulerCall(methodID uint32, request, response []byte) int32 {
+	return rawSchedulerCall(methodID, bytesPtr(request), uint32(len(request)), bytesPtr(response), uint32(len(response)))
+}

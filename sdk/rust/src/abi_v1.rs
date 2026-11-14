@@ -3,7 +3,7 @@
 //! Generated host bindings for the Natcatty plugin ABI.
 
 pub const IDL_NAME: &str = "natcatty";
-pub const IDL_VERSION: &str = "1.21.0";
+pub const IDL_VERSION: &str = "1.22.0";
 pub const ABI_VERSION: i32 = 1;
 
 #[repr(i32)]
@@ -1795,6 +1795,7 @@ pub mod service {
         pub const NAME: &str = "settings";
         pub const MODULE: &str = "natcatty:svc/settings_v1";
         pub const METHOD_READ: u32 = 1;
+        pub const METHOD_PLUGIN: u32 = 2;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/settings_v1")]
@@ -1839,6 +1840,12 @@ pub mod service {
         pub fn read<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_READ, request, response)
+        }
+
+        /// Calls `settings.plugin`.
+        pub fn plugin<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_PLUGIN, request, response)
         }
     }
 
@@ -2521,6 +2528,14 @@ pub mod service {
         pub const NAME: &str = "hosts_process";
         pub const MODULE: &str = "natcatty:svc/hosts_process_v1";
         pub const METHOD_AUTHORIZE: u32 = 1;
+        pub const METHOD_UPLOAD: u32 = 2;
+        pub const METHOD_LAUNCH: u32 = 3;
+        pub const METHOD_READ: u32 = 4;
+        pub const METHOD_WRITE: u32 = 5;
+        pub const METHOD_CLOSE_STDIN: u32 = 6;
+        pub const METHOD_STATUS: u32 = 7;
+        pub const METHOD_CANCEL: u32 = 8;
+        pub const METHOD_CLOSE: u32 = 9;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/hosts_process_v1")]
@@ -2565,6 +2580,54 @@ pub mod service {
         pub fn authorize<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_AUTHORIZE, request, response)
+        }
+
+        /// Calls `hosts_process.upload`.
+        pub fn upload<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_UPLOAD, request, response)
+        }
+
+        /// Calls `hosts_process.launch`.
+        pub fn launch<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_LAUNCH, request, response)
+        }
+
+        /// Calls `hosts_process.read`.
+        pub fn read<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_READ, request, response)
+        }
+
+        /// Calls `hosts_process.write`.
+        pub fn write<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_WRITE, request, response)
+        }
+
+        /// Calls `hosts_process.close_stdin`.
+        pub fn close_stdin<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_CLOSE_STDIN, request, response)
+        }
+
+        /// Calls `hosts_process.status`.
+        pub fn status<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_STATUS, request, response)
+        }
+
+        /// Calls `hosts_process.cancel`.
+        pub fn cancel<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_CANCEL, request, response)
+        }
+
+        /// Calls `hosts_process.close`.
+        pub fn close<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_CLOSE, request, response)
         }
     }
 
@@ -3232,6 +3295,78 @@ pub mod service {
         pub fn resolve<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_RESOLVE, request, response)
+        }
+    }
+
+    pub mod scheduler {
+        pub const NAME: &str = "scheduler";
+        pub const MODULE: &str = "natcatty:svc/scheduler_v1";
+        pub const METHOD_REGISTER: u32 = 1;
+        pub const METHOD_CANCEL: u32 = 2;
+        pub const METHOD_LIST: u32 = 3;
+        pub const METHOD_AUTHORIZE: u32 = 4;
+
+        #[cfg(target_arch = "wasm32")]
+        #[link(wasm_import_module = "natcatty:svc/scheduler_v1")]
+        extern "C" {
+            #[link_name = "call"]
+            fn host_call(method_id: u32, req_ptr: u32, req_len: u32, resp_ptr: u32, resp_cap: u32) -> i32;
+        }
+
+        /// Calls one method with a request and fills the caller's response buffer.
+        pub fn call_method(method_id: u32, request: &[u8], response: &mut [u8]) -> i32 {
+            #[cfg(target_arch = "wasm32")]
+            {
+                unsafe {
+                    host_call(method_id, request.as_ptr() as u32, request.len() as u32,
+                         response.as_mut_ptr() as u32, response.len() as u32)
+                }
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                super::super::host::with(|host| {
+                    host.service_call(NAME, method_id, request, response)
+                })
+                .unwrap_or(super::super::ServiceStatus::Unavailable.code())
+            }
+        }
+
+        /// Calls one method and returns the transport status with the
+        /// response bytes the host copied.
+        pub fn call<'a>(method_id: u32, request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            let status = call_method(method_id, request, response);
+            let length = if status == 0 {
+                let declared = super::super::service_response_len() as usize;
+                declared.min(response.len())
+            } else {
+                0
+            };
+            super::super::ServiceReply { status, payload: &response[..length] }
+        }
+
+        /// Calls `scheduler.register`.
+        pub fn register<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_REGISTER, request, response)
+        }
+
+        /// Calls `scheduler.cancel`.
+        pub fn cancel<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_CANCEL, request, response)
+        }
+
+        /// Calls `scheduler.list`.
+        pub fn list<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_LIST, request, response)
+        }
+
+        /// Calls `scheduler.authorize`.
+        pub fn authorize<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_AUTHORIZE, request, response)
         }
     }
 

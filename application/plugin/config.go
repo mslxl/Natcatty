@@ -17,15 +17,30 @@ type ConfigStore interface {
 	Save(ctx context.Context, pluginID string, values map[string]any) error
 }
 
+// SettingsGenerationStore persists the monotonic settings generation beside a
+// plugin's configuration. The generation is host bookkeeping, not plugin
+// configuration: it never enters the effective settings map, and a schema
+// change cannot reset it. Implementations must not lower a stored generation.
+type SettingsGenerationStore interface {
+	// LoadGeneration returns the last persisted generation, or 0.
+	LoadGeneration(ctx context.Context, pluginID string) (uint64, error)
+	// SaveGeneration persists generation if it is greater than the stored one.
+	SaveGeneration(ctx context.Context, pluginID string, generation uint64) error
+}
+
 // MemoryConfigStore is a deterministic ConfigStore for tests.
 type MemoryConfigStore struct {
-	mu     sync.Mutex
-	values map[string]map[string]any
+	mu          sync.Mutex
+	values      map[string]map[string]any
+	generations map[string]uint64
 }
 
 // NewMemoryConfigStore returns an empty in-memory configuration store.
 func NewMemoryConfigStore() *MemoryConfigStore {
-	return &MemoryConfigStore{values: make(map[string]map[string]any)}
+	return &MemoryConfigStore{
+		values:      make(map[string]map[string]any),
+		generations: make(map[string]uint64),
+	}
 }
 
 // Load implements ConfigStore.
@@ -49,6 +64,24 @@ func (s *MemoryConfigStore) Set(pluginID string, values map[string]any) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.values[pluginID] = cloneSettings(values)
+}
+
+// LoadGeneration implements SettingsGenerationStore.
+func (s *MemoryConfigStore) LoadGeneration(_ context.Context, pluginID string) (uint64, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.generations[pluginID], nil
+}
+
+// SaveGeneration implements SettingsGenerationStore and never moves backward.
+func (s *MemoryConfigStore) SaveGeneration(_ context.Context, pluginID string,
+	generation uint64) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if generation > s.generations[pluginID] {
+		s.generations[pluginID] = generation
+	}
+	return nil
 }
 
 // EffectiveSettings merges the declared defaults with stored values, dropping

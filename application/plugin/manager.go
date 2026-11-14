@@ -85,6 +85,8 @@ type managerOptions struct {
 	sessionCatalog   SessionCatalog
 	terminal         TerminalCatalog
 	remoteFiles      RemoteFiles
+	remoteProcess    RemoteProcess
+	schedulerStore   SchedulerStore
 	network          NetworkBroker
 	trustPins        TrustPinStore
 	trustConfirmer   TrustConfirmer
@@ -299,6 +301,19 @@ func WithRemoteFiles(files RemoteFiles) ManagerOption {
 	return func(o *managerOptions) { o.remoteFiles = files }
 }
 
+// WithRemoteProcess attaches the host-mediated exact-Host execution port used
+// by hosts_process.upload and hosts_process.launch. Without one, both fail
+// with a typed fault; the application never executes a local process.
+func WithRemoteProcess(process RemoteProcess) ManagerOption {
+	return func(o *managerOptions) { o.remoteProcess = process }
+}
+
+// WithSchedulerStore attaches the persistent job store. Without one, jobs
+// survive only for the life of the process.
+func WithSchedulerStore(store SchedulerStore) ManagerOption {
+	return func(o *managerOptions) { o.schedulerStore = store }
+}
+
 // WithNetworkBroker attaches the host-owned transport used by network.dial.
 // Without one, every dial fails with a typed fault: a plugin can never fall
 // back to guest-side sockets.
@@ -470,6 +485,8 @@ type Manager struct {
 	services        *HostServices
 	language        *LanguageHost
 	panel           *SystemPanel
+	scheduler       *Scheduler
+	viewHost        ViewHost
 	audit           AuditSink
 	now             func() time.Time
 	registry        Registry
@@ -558,6 +575,7 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 		store:             store,
 		validator:         validator,
 		manifests:         manifests,
+		viewHost:          o.viewHost,
 		configStore:       o.configStore,
 		authority:         NewAuthority(),
 		audit:             o.audit,
@@ -589,6 +607,13 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 	panel.audit = m.audit
 	panel.now = m.now
 	m.panel = panel
+	// A configuration store that also owns generation bookkeeping persists the
+	// settings generation across host restarts. The generation is deliberately
+	// separate from the plugin's configuration values.
+	var generations SettingsGenerationStore
+	if store, ok := o.configStore.(SettingsGenerationStore); ok {
+		generations = store
+	}
 	m.services = NewHostServices(ServiceDeps{
 		Authority:       m.authority,
 		Audit:           m.audit,
@@ -602,6 +627,7 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 		Sessions:        o.sessionCatalog,
 		Terminal:        o.terminal,
 		RemoteFiles:     o.remoteFiles,
+		RemoteProcess:   o.remoteProcess,
 		Network:         o.network,
 		TrustPins:       o.trustPins,
 		TrustConfirmer:  o.trustConfirmer,
@@ -610,6 +636,7 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 		Consent:         o.consent,
 		Picker:          o.picker,
 		Grants:          m,
+		Generations:     generations,
 		DataProfiles:    dataProfiles,
 		Webview:         o.webview,
 		WebviewDevTools: o.webviewDevTools,
@@ -663,9 +690,153 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 		containerOptions = append(containerOptions, WithDataProviders(o.dataHost))
 	}
 	m.container = NewContainer(runtime, manifests, contributions, containerOptions...)
+	m.scheduler = NewScheduler(SchedulerDeps{
+		Store: o.schedulerStore,
+		Audit: m.audit,
+		Now:   m.now,
+		Dispatch: func(ctx context.Context, ref PluginRef, payload string) error {
+			return m.container.DispatchPayload(ctx, ref, payload)
+		},
+		Resolve:        m.schedulerRef,
+		ValidateTarget: m.schedulerValidateTarget,
+		RunView:        m.schedulerRunView,
+		Allowed:        m.schedulerAllowed,
+		Limits:         m.services.Limits(),
+	})
+	m.services.scheduler = m.scheduler
 	panel.Bind(m.container.PanelFibers)
 	return m
 }
+
+// schedulerRef resolves the live active fiber for one plugin id. A disabled,
+// failed, or unloaded plugin resolves false, so its jobs do not run.
+func (m *Manager) schedulerRef(pluginID string) (PluginRef, bool) {
+	if m == nil || m.container == nil {
+		return PluginRef{}, false
+	}
+	var fallback *Fiber
+	for _, fiber := range m.container.Fibers() {
+		if fiber.Ref().ID != pluginID || fiber.State() != domainplugin.StateActive {
+			continue
+		}
+		if !fiber.Ref().Development {
+			return fiber.Ref(), true
+		}
+		fallback = fiber
+	}
+	if fallback != nil {
+		return fallback.Ref(), true
+	}
+	return PluginRef{}, false
+}
+
+// schedulerValidateTarget proves a job target is one of the exact calling
+// plugin's own declared contributions. A job can never name a host command,
+// another plugin's View, or an arbitrary string.
+func (m *Manager) schedulerValidateTarget(_ context.Context, ref PluginRef,
+	targetKind, target string) error {
+	fiber, ok := m.container.FiberByRef(ref)
+	if !ok || fiber == nil {
+		return fmt.Errorf("%w: %s", ErrNotActive, ref.ID)
+	}
+	manifest := fiber.Manifest()
+	switch targetKind {
+	case domainplugin.ScheduleTargetView:
+		for _, view := range manifest.Contributions.Views {
+			if view.ID == target {
+				return nil
+			}
+		}
+		return fmt.Errorf("view %q is not a declared contribution of %s", target, ref.ID)
+	case domainplugin.ScheduleTargetCommand, "":
+		for _, command := range manifest.Contributions.Commands {
+			if command.ID == target {
+				return nil
+			}
+		}
+		return fmt.Errorf("command %q is not a declared contribution of %s", target, ref.ID)
+	default:
+		return fmt.Errorf("target kind %q is not command or view", targetKind)
+	}
+}
+
+// schedulerRunView opens or focuses one declared View for a view-target job.
+// The opaque payload becomes the View's restore data; the host assigns no
+// meaning to it. An absent or non-declared View fails the run.
+func (m *Manager) schedulerRunView(_ context.Context, ref PluginRef,
+	viewID, payload string) error {
+	if m.viewHost == nil {
+		return ErrViewHostUnavailable
+	}
+	fiber, ok := m.container.FiberByRef(ref)
+	if !ok || fiber == nil {
+		return fmt.Errorf("%w: %s", ErrNotActive, ref.ID)
+	}
+	var contribution domainplugin.ViewContribution
+	found := false
+	for _, view := range fiber.Manifest().Contributions.Views {
+		if view.ID == viewID {
+			contribution = view
+			found = true
+			break
+		}
+	}
+	if !found {
+		return fmt.Errorf("view %q is not a declared contribution of %s", viewID, ref.ID)
+	}
+	placement := domainplugin.PlacementPane
+	if len(contribution.Placements) > 0 {
+		placement = contribution.Placements[0]
+	}
+	_, err := m.viewHost.OpenView(ref, ViewOpenRequest{
+		ViewID:    domainplugin.QualifiedViewID(ref.ID, viewID),
+		Placement: string(placement),
+		Mode:      "focus-existing",
+		State:     []byte(payload),
+	})
+	return err
+}
+
+// releaseRemoteArtifacts deletes one fiber's cached remote uploads through
+// their recorded exact Host grants. Lifecycle paths call it before the
+// authority or package record changes, so cleanup never depends on a grant
+// that is already gone.
+func (m *Manager) releaseRemoteArtifacts(ctx context.Context,
+	fiber domainplugin.FiberID, reason string) {
+	if m == nil || m.services == nil {
+		return
+	}
+	m.services.ReleaseRemoteArtifacts(ctx, fiber, reason)
+}
+
+// schedulerAllowed reports whether a plugin still holds scheduler.jobs. A
+// revocation stops future runs without deleting the schedule.
+func (m *Manager) schedulerAllowed(ref PluginRef) bool {
+	if m.authority == nil {
+		return false
+	}
+	return m.authority.Check(SubjectForRef(ref), domainplugin.PermissionSchedulerJobs,
+		domainplugin.Scope{}) == nil
+}
+
+// StartScheduler loads persisted jobs for every listed plugin and starts the
+// background timer loop. The app calls it once after restore; a test may call
+// Tick directly instead.
+func (m *Manager) StartScheduler(ctx context.Context) {
+	if m == nil || m.scheduler == nil {
+		return
+	}
+	var ids []string
+	if installed, err := m.List(ctx); err == nil {
+		for _, entry := range installed {
+			ids = append(ids, entry.ID)
+		}
+	}
+	m.scheduler.Start(ctx, ids)
+}
+
+// Scheduler exposes the scheduler for diagnostics and tests.
+func (m *Manager) Scheduler() *Scheduler { return m.scheduler }
 
 // Services exposes the host-service implementation for diagnostics and for
 // host-initiated notification actions.
@@ -1311,11 +1482,16 @@ func (m *Manager) Disable(ctx context.Context, id string) error {
 		return fmt.Errorf("%w: %s", ErrNotEnabled, id)
 	}
 	now := m.now().UTC()
+	var unloadErr error
+	if fiber, ok := m.fiberFor(id); ok {
+		// Delete the remote artifacts while the exact Host grants are still
+		// available, before the authority reset removes them.
+		m.releaseRemoteArtifacts(ctx, fiber.ID(), "disable")
+	}
 	m.authority.Reset(installedSubject(record))
 	// An unload failure does not undo the revocation: persist the disabled
 	// record and audit the revoke/disable events first, then report the unload
 	// error. Otherwise a restart would resurrect the revoked grants.
-	var unloadErr error
 	if fiber, ok := m.fiberFor(id); ok {
 		unloadErr = m.container.Unload(ctx, fiber.ID())
 	}
@@ -1383,6 +1559,12 @@ func (m *Manager) Revoke(ctx context.Context, id string,
 		return fmt.Errorf("%w: %s", ErrPermissionNotGranted, permission)
 	}
 	now := m.now().UTC()
+	var unloadErr error
+	if permission == domainplugin.PermissionHostsProcess {
+		if fiber, ok := m.fiberFor(id); ok {
+			m.releaseRemoteArtifacts(ctx, fiber.ID(), "revoke")
+		}
+	}
 	m.authority.Revoke(installedSubject(record), permission)
 	required := recordIsRequired(record, permission)
 	record.RemoveGrant(permission)
@@ -1390,7 +1572,6 @@ func (m *Manager) Revoke(ctx context.Context, id string,
 	// A required revoke unloads the plugin, but a hostile shutdown must not
 	// roll back the revocation. Save the revocation and audit it even when the
 	// unload fails, then return the unload error.
-	var unloadErr error
 	if required {
 		if fiber, ok := m.fiberFor(id); ok {
 			unloadErr = m.container.Unload(ctx, fiber.ID())
@@ -1666,6 +1847,7 @@ func (m *Manager) Uninstall(ctx context.Context, id string, purge bool) error {
 	// record and audit first, then report the unload error.
 	var unloadErr error
 	if fiber, ok := m.fiberFor(id); ok {
+		m.releaseRemoteArtifacts(ctx, fiber.ID(), "uninstall")
 		unloadErr = m.container.Unload(ctx, fiber.ID())
 	}
 	m.authority.Reset(installedSubject(record))
@@ -1695,6 +1877,12 @@ func (m *Manager) Uninstall(ctx context.Context, id string, purge bool) error {
 	removeErr := m.store.Remove(ctx, id, purge)
 	if removeErr != nil {
 		return errors.Join(unloadErr, removeErr)
+	}
+	// The package is gone, so its timer jobs are meaningless. Forgetting them
+	// also removes the persisted job file; a reinstall starts clean.
+	if err := m.scheduler.Forget(ctx, record.ID); err != nil {
+		unloadErr = errors.Join(unloadErr,
+			fmt.Errorf("plugin: forget scheduler jobs for %s: %w", record.ID, err))
 	}
 	now := m.now().UTC()
 	m.audit.Record(domainplugin.AuditEvent{
@@ -1934,6 +2122,7 @@ func (m *Manager) Close(ctx context.Context) error {
 	if m == nil {
 		return nil
 	}
+	m.scheduler.Stop()
 	containerErr := m.container.Close(ctx)
 	m.services.CloseAll()
 	m.language.Close()

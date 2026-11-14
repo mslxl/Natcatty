@@ -103,6 +103,8 @@ func (d serviceDispatcher) dispatch(ctx context.Context, call ServiceCall) servi
 		return d.vault(ctx, call)
 	case ServiceDataProfiles:
 		return d.dataProfiles(ctx, call)
+	case ServiceScheduler:
+		return d.scheduler(ctx, call)
 	default:
 		return invalidEnvelope(ServiceCall{Service: call.Service},
 			fmt.Sprintf("unknown host service %q", call.Service))
@@ -302,6 +304,22 @@ func (d serviceDispatcher) settings(ctx context.Context, call ServiceCall) servi
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]string{"value": value})
+	case domainpluginabi.SettingsMethodPlugin:
+		var request struct{}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		// The caller's own effective settings need no permission: a plugin can
+		// always read its own configuration, and there is no way to name
+		// another plugin.
+		settings, generation, err := d.session.SettingsPlugin()
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]any{
+			"settings":   settings,
+			"generation": generation,
+		})
 	default:
 		return unknownMethodEnvelope(call)
 	}
@@ -842,8 +860,275 @@ func (d serviceDispatcher) hostsProcess(ctx context.Context, call ServiceCall) s
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(grantResponse(grant))
+	case domainpluginabi.HostsProcessMethodUpload:
+		var request struct {
+			Host   string `json:"host"`
+			Asset  string `json:"asset"`
+			Digest string `json:"digest"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		data, err := d.session.HostsProcessUpload(ctx, request.Host, request.Asset, request.Digest)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(data)
+	case domainpluginabi.HostsProcessMethodLaunch:
+		var request struct {
+			Host             string            `json:"host"`
+			Asset            string            `json:"asset"`
+			Digest           string            `json:"digest"`
+			Artifact         string            `json:"artifact"`
+			Arguments        []string          `json:"arguments"`
+			Environment      map[string]string `json:"environment"`
+			WorkingDirectory string            `json:"working_directory"`
+			TimeoutMS        int64             `json:"timeout_ms"`
+			IdleTimeoutMS    int64             `json:"idle_timeout_ms"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		if request.TimeoutMS < 0 || request.IdleTimeoutMS < 0 {
+			return invalidEnvelope(call, "timeouts must not be negative")
+		}
+		handle, err := d.session.HostsProcessLaunch(ctx, ProcessLaunchSpec{
+			Host: request.Host, Asset: request.Asset, Digest: request.Digest,
+			Artifact:         request.Artifact,
+			Arguments:        append([]string(nil), request.Arguments...),
+			Environment:      request.Environment,
+			WorkingDirectory: request.WorkingDirectory,
+			Timeout:          millisDuration(request.TimeoutMS),
+			IdleTimeout:      millisDuration(request.IdleTimeoutMS),
+		})
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]string{"handle": formatServiceHandle(handle)})
+	case domainpluginabi.HostsProcessMethodRead:
+		var request struct {
+			Handle string `json:"handle"`
+			Stream string `json:"stream"`
+			Length int    `json:"length"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		handle, err := parseServiceHandle(request.Handle)
+		if err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		data, eof, err := d.session.HostsProcessRead(ctx, handle, request.Stream, request.Length)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]any{
+			"data": base64.StdEncoding.EncodeToString(data),
+			"eof":  eof,
+		})
+	case domainpluginabi.HostsProcessMethodWrite:
+		var request struct {
+			Handle string `json:"handle"`
+			Data   string `json:"data"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		data, err := base64.StdEncoding.DecodeString(request.Data)
+		if err != nil {
+			return invalidEnvelope(call, "data is not valid base64")
+		}
+		handle, err := parseServiceHandle(request.Handle)
+		if err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		written, err := d.session.HostsProcessWrite(handle, data)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]int{"written": written})
+	case domainpluginabi.HostsProcessMethodCloseStdin:
+		var request struct {
+			Handle string `json:"handle"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		handle, err := parseServiceHandle(request.Handle)
+		if err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		if err := d.session.HostsProcessCloseStdin(handle); err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]any{})
+	case domainpluginabi.HostsProcessMethodStatus:
+		var request struct {
+			Handle string `json:"handle"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		handle, err := parseServiceHandle(request.Handle)
+		if err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		status, err := d.session.HostsProcessStatus(handle)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(status)
+	case domainpluginabi.HostsProcessMethodCancel:
+		var request struct {
+			Handle string `json:"handle"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		handle, err := parseServiceHandle(request.Handle)
+		if err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		if err := d.session.HostsProcessCancel(handle); err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]any{})
+	case domainpluginabi.HostsProcessMethodClose:
+		var request struct {
+			Handle string `json:"handle"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		handle, err := parseServiceHandle(request.Handle)
+		if err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		if err := d.session.HostsProcessClose(handle); err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]any{})
 	default:
 		return unknownMethodEnvelope(call)
+	}
+}
+
+// millisDuration converts one guest-supplied millisecond timeout. A zero value
+// means the host default; the service clamps the result to its own ceiling.
+func millisDuration(ms int64) time.Duration {
+	if ms <= 0 {
+		return 0
+	}
+	const maxMillis = int64(24 * time.Hour / time.Millisecond)
+	if ms > maxMillis {
+		ms = maxMillis
+	}
+	return time.Duration(ms) * time.Millisecond
+}
+
+// scheduler dispatches the host-initiated timer-job surface. A job is one
+// declared plugin command plus an opaque payload; the host never interprets
+// the payload and never records it in audit.
+func (d serviceDispatcher) scheduler(ctx context.Context, call ServiceCall) serviceEnvelope {
+	switch call.Method {
+	case domainpluginabi.SchedulerMethodAuthorize:
+		var request struct {
+			Command    string `json:"command"`
+			Target     string `json:"target"`
+			TargetKind string `json:"target_kind"`
+			Payload    string `json:"payload"`
+			EveryMS    int64  `json:"every_ms"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		if request.EveryMS <= 0 {
+			return invalidEnvelope(call, "every_ms must be positive")
+		}
+		target := request.Target
+		if target == "" {
+			target = request.Command
+		}
+		grant, err := d.session.SchedulerAuthorize(ctx, request.TargetKind, target,
+			request.Payload, millisDuration(request.EveryMS))
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(grantResponse(grant))
+	case domainpluginabi.SchedulerMethodRegister:
+		var request struct {
+			Command    string `json:"command"`
+			Target     string `json:"target"`
+			TargetKind string `json:"target_kind"`
+			Payload    string `json:"payload"`
+			EveryMS    int64  `json:"every_ms"`
+			StartMS    int64  `json:"start_ms"`
+			MissedRun  string `json:"missed_run"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		if request.EveryMS <= 0 || request.StartMS < 0 {
+			return invalidEnvelope(call, "every_ms must be positive and start_ms must not be negative")
+		}
+		var start time.Time
+		if request.StartMS > 0 {
+			start = time.UnixMilli(request.StartMS).UTC()
+		}
+		target := request.Target
+		if target == "" {
+			// Pre-target-kind guests send the command id in "command".
+			target = request.Command
+		}
+		job, err := d.session.SchedulerRegisterTarget(ctx, request.TargetKind, target,
+			request.Payload, millisDuration(request.EveryMS), start, request.MissedRun)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(scheduledJobView(job))
+	case domainpluginabi.SchedulerMethodCancel:
+		var request struct {
+			ID string `json:"id"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		if err := d.session.SchedulerCancel(ctx, request.ID); err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(map[string]any{})
+	case domainpluginabi.SchedulerMethodList:
+		var request struct{}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		jobs, err := d.session.SchedulerList(ctx)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		views := make([]map[string]any, 0, len(jobs))
+		for _, job := range jobs {
+			views = append(views, scheduledJobView(job))
+		}
+		return okEnvelope(map[string]any{"jobs": views})
+	default:
+		return unknownMethodEnvelope(call)
+	}
+}
+
+// scheduledJobView exposes one job to its owner. The opaque payload is
+// returned byte-for-byte.
+func scheduledJobView(job domainplugin.ScheduledJob) map[string]any {
+	return map[string]any{
+		"id":          job.ID,
+		"target_kind": jobTargetKind(&job),
+		"target":      job.Command,
+		"command":     job.Command,
+		"payload":     job.Payload,
+		"every_ms":    job.IntervalMS,
+		"missed_run":  job.MissedRun,
+		"next_run_ms": job.NextRun.UnixMilli(),
+		"created_ms":  job.CreatedAt.UnixMilli(),
 	}
 }
 
