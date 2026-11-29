@@ -7,9 +7,15 @@ Question: what can Natcatty + MyGo decode and play for an animated or video
 wallpaper on desktop, iOS, and Android, and what would it cost?
 
 Method: read the pinned MyGo tree, Natcatty's media plumbing, and the Go
-toolchain's build-constraint rules. No device or simulator run was made; claims
-that depend on runtime behaviour are labelled **unverified**. Every claim cites
-the source that owns it as `path:line`.
+toolchain's build-constraint rules; confirmed backend selection with the Go
+1.27.4 `go list` for `darwin`, `ios`, `android`, `linux`, and `windows`;
+reproduced animated-WebP decoding with a 140-byte, 2-frame `img2webp` file and
+`golang.org/x/image` v0.48.0; and ran MyGo's GIF/APNG/video headless tests on
+`darwin/arm64` (`go test github.com/egoist/mygo/ui -run
+'TestGIFDecoderFrames|TestAPNGDecoderFrames|TestVideoDropsLateFrames|TestVideoPause|TestVideoSeek|TestVideoReduceMotion|TestVideoStopsWhileHidden'
+-count=1` → `ok`). No device or simulator run was made; claims that depend on
+runtime behaviour are labelled **unverified**. Every claim cites the source
+that owns it as `path:line`.
 
 ## Verdict
 
@@ -40,16 +46,22 @@ feature without a new dependency or host patch:
   (`third_party/mygo/plugins/videoplayer/android/VideoPlayerPlugin.kt:14-15`,
   `third_party/mygo/docs/mobile/plugins.md:156-159`).
 - Animated WebP and AVIF are **not supported**. `golang.org/x/image/webp`
-  only decodes a still WebP: it declares the animation bit but never handles
-  `ANIM`/`ANMF` (`golang.org/x/image@v0.48.0/webp/decode.go:57-195,164`).
-  Natcatty's native libwebp path is a still-image incremental decoder, not the
-  `WebPAnimDecoder` (`ui/terminal/lensview/webp_tolerant.go:1-20`).
+  only decodes a still WebP: it declares the animation bit but has no
+  `ANIM`/`ANMF` case, so it skips those chunks and returns
+  `webp: invalid format` at end of file
+  (`golang.org/x/image@v0.48.0/webp/decode.go:48-56,57-195,164`). This is a
+  hard decode error, not a first-frame fallback; a 2-frame `img2webp` file
+  reproduced it. Natcatty's native libwebp path is a still-image incremental
+  decoder, not the `WebPAnimDecoder`
+  (`ui/terminal/lensview/webp_tolerant.go:1-20`).
 
-No new third-party Go dependency is needed for GIF, APNG, or H.264/AAC
-MP4/MOV video on desktop, iOS, or Android. No MyGo host patch is needed for
-those routes. A *composited texture* video wallpaper on Android would need a
-new MyGo backend (host patch, ADR-0022 approval); supporting animated WebP or
-AVIF would need a new dependency.
+No new third-party Go dependency is needed for GIF/APNG anywhere, or for
+H.264/AAC MP4/MOV video on desktop and iOS through `ui/video`. Android video
+works only through the native `plugins/videoplayer` view: no Go dependency, but
+also no composited texture. No MyGo host patch is needed for those routes. A
+*composited texture* video wallpaper on Android would need a new MyGo backend
+(host patch, ADR-0022 approval); supporting animated WebP or AVIF would need a
+new dependency.
 
 ## 1. Animated images
 
@@ -59,7 +71,7 @@ AVIF would need a new dependency.
 | APNG | `ui.NewAPNGDecoder` (`third_party/mygo/ui/apng.go:51`) | All frames, correct dispose/blend | All (pure Go) | Keeps frames compressed, decodes each at play |
 | GIF via `ui.DecodeBitmap` | `image/gif` registration (`third_party/mygo/ui/bitmap.go:7`) | **First frame only** | All | Documented: "GIF (its first frame)" (`third_party/mygo/ui/bitmap.go:124`) |
 | Static WebP | `golang.org/x/image/webp` registration (`third_party/mygo/ui/bitmap.go:14`) | First/only image | All (pure Go) | No animation support |
-| Animated WebP | none | **No** | — | `x/image/webp` ignores `ANIM`/`ANMF`; it declares `animationBit` and never reads it (`golang.org/x/image@v0.48.0/webp/decode.go:164`) |
+| Animated WebP | none | **No — hard decode error** | — | `x/image/webp` has no `ANIM`/`ANMF` case; a real animated WebP returns `webp: invalid format` (`golang.org/x/image@v0.48.0/webp/decode.go:48-56,57-195`) |
 | AVIF | none | **No** | — | No decoder in the dependency graph |
 
 GIF specifics:
@@ -77,7 +89,9 @@ APNG specifics:
 
 - Frames stay compressed as per-frame PNGs and are decoded as they play
   (`third_party/mygo/ui/apng.go:16-19`, `third_party/mygo/ui/apng.go:186-208`), so memory is the compressed file
-  plus one RGBA canvas rather than all frames expanded.
+  plus one RGBA canvas (plus a second saved canvas while a frame uses
+  `DisposalPrevious`) rather than all frames expanded
+  (`third_party/mygo/ui/apng.go:20-27,199-201`).
 - Disposal (`APNG_DISPOSE_OP_BACKGROUND`/`PREVIOUS`) and blend
   (`APNG_BLEND_OP_OVER`) are implemented (`third_party/mygo/ui/apng.go:38-42`,
   `third_party/mygo/ui/apng.go:196-208`).
@@ -182,7 +196,8 @@ Natcatty has no `ui/video`, `ui.VideoPlayer`, `ui.NewGIFDecoder`, or
   (`third_party/mygo/ui/bitmap.go:222-228`), which bumps the scene image version that renderers
   watch (`third_party/mygo/internal/scene/scene.go:452-454`). `scene.Image.Resize` keeps the
   texture-cache identity across size changes so an animated clip does not
-  create a new cached texture per frame (`third_party/mygo/internal/scene/scene.go:555-565`).
+  create a new cached texture per frame
+  (`third_party/mygo/internal/scene/scene.go:563-565,570`).
 - Pause/Play/Seek/SetRate are implemented for decoder videos
   (`third_party/mygo/ui/video.go:190-213`, `third_party/mygo/ui/video.go:294-338`, `third_party/mygo/ui/video.go:516-588`); a
   `VideoSeeker` can seek without decoding every prior frame
@@ -191,9 +206,12 @@ Natcatty has no `ui/video`, `ui.VideoPlayer`, `ui.NewGIFDecoder`, or
   a decoder video does not move while the view is not built or the window is
   occluded; under `Preferences.ReduceMotion` it shows its first frame
   (`third_party/mygo/ui/video.go:439-452`, `third_party/mygo/docs/ui/video.md:116-124`).
-- `SetMuted(true)` turns a video into "a picture only, as a background is":
-  paused while out of sight or under reduced motion
+- For a system-engine video, `SetMuted(true)` turns it into "a picture only,
+  as a background is": paused while out of sight or under reduced motion
   (`third_party/mygo/ui/video.go:343-356`, `third_party/mygo/ui/engine_video.go:159-163`).
+  A pure-Go decoder video has no sound and already pauses when occluded or
+  under reduced motion regardless of `SetMuted`
+  (`third_party/mygo/docs/ui/video.md:123-124`).
 - Loop is gapless and controlled by `SetLoop`, not by the container's loop
   metadata (`third_party/mygo/ui/video.go:171-188`, `third_party/mygo/ui/video.go:685-689`).
 
@@ -216,11 +234,17 @@ Natcatty has no `ui/video`, `ui.VideoPlayer`, `ui.NewGIFDecoder`, or
 
 - GIF: entire animation in memory at once, one byte per pixel per frame plus
   the RGBA canvas (`third_party/mygo/ui/gif.go:24-30`, `third_party/mygo/docs/ui/video.md:128-133`). A 4K,
-  300-frame GIF is roughly 2.4 GB of frame storage before the canvas. Natcatty
-  must cap this itself; MyGo does not.
-- APNG: compressed frames plus one RGBA canvas (`third_party/mygo/ui/apng.go:16-19`), but each
-  frame costs a PNG decode on the playback goroutine at its due time
+  300-frame GIF is ≈2.49 GB of frame storage (3840×2160×300) before the canvas.
+  Natcatty must cap this itself; MyGo does not.
+- APNG: compressed frames plus one RGBA canvas, plus a saved full canvas while
+  a frame uses `DisposalPrevious` (`third_party/mygo/ui/apng.go:16-19,20-27,199-201`),
+  but each frame costs a PNG decode on the playback goroutine at its due time
   (`third_party/mygo/ui/apng.go:186-208`). Large APNGs trade memory for per-frame CPU.
+- A decoder player keeps a bounded RGBA pool: the first frame, a 2-frame send
+  channel, a 4-slot recycle channel, and the frame being decoded — roughly
+  7-8 RGBA buffers (`third_party/mygo/ui/video.go:54,130-139,163,495`). At 4K
+  (4 bytes/pixel) that is roughly 33 MB per buffer and 230-260 MB total
+  (estimate from those counts, not measured).
 - APNG has a dimension-overflow guard (`third_party/mygo/ui/apng.go:93`) and frame-bounds check
   (`third_party/mygo/ui/apng.go:110-112`); GIF has neither.
 - System video memory is the platform decoder's concern, but dimensions and
@@ -240,6 +264,20 @@ Natcatty has no `ui/video`, `ui.VideoPlayer`, `ui.NewGIFDecoder`, or
     fallback for non-cgo builds (`ui/terminal/lensview/native_nocgo.go:1-8`).
     They are still-image streaming decoders and unnecessary for the
     recommended animated formats.
+  - Those cgo files are also selected on phones: `GOOS=ios` matches `darwin`
+    and `GOOS=android` matches `linux` (`go/build/build.go:1965-1994`).
+    `go list` confirms the cgo files are selected for both, but the iOS and
+    Android nix shells declare neither libjpeg nor libwebp, so phone linking
+    of these native decoders is **unverified**
+    (`flake.nix:178-218` versus the default shell at `flake.nix:150-172`).
+    GIF/APNG do not depend on them.
+  - Natcatty's release desktop build is `CGO_ENABLED=0`
+    (`.github/workflows/release.yml:38`), so the shipped app uses the pure-Go
+    `native_nocgo.go` path, not the native JPEG/WebP decoders.
+- There is no software video codec or demuxer in either dependency graph:
+  MyGo's `third_party/mygo/go.mod:5-13` has audio decoders (MP3, Vorbis, FLAC,
+  AAC) but no video codec, and Natcatty has no video library. All video
+  decoding is the platform's.
 - Existing Natcatty caps are useful precedents, not guarantees for wallpaper:
   - 32 MiB per image read by the file lens:
     `application/lens/lens/builtin/viewfile.go:83-84`.
@@ -327,8 +365,10 @@ Notes:
   - Android: `plugins/videoplayer` (MediaPlayer) only; there is no texture
     backend. If the wallpaper must be composited behind opaque terminal
     content, Android needs the MyGo host patch and ADR-0022 approval.
-  - Mute it: only a muted video pauses when occluded and under reduced motion
-    (`third_party/mygo/ui/engine_video.go:159-163`).
+  - For `ui/video` on iOS, mute it: a muted system video pauses when occluded
+    and under reduced motion (`third_party/mygo/ui/engine_video.go:159-163`).
+    The native `plugins/videoplayer` views do not observe window visibility,
+    so the app must call `Pause` itself when the wallpaper is hidden.
 - Do not plan on animated WebP or AVIF on phones.
 
 ## 8. Product decisions needed
@@ -355,6 +395,9 @@ Notes:
 8. **Reduced motion / occlusion.** Confirm the existing first-frame-on-reduced-
    motion and pause-when-occluded behavior is the desired wallpaper policy
    (`third_party/mygo/ui/video.go:439-452`, `third_party/mygo/ui/engine_video.go:159-163`).
+9. **Storage and distribution.** Decide whether wallpaper files are device-local
+   or synced, and whether bundled sample videos raise H.264 licensing
+   questions.
 
 ## Sources
 
@@ -365,7 +408,7 @@ Repo-relative (MyGo in `third_party/mygo`):
 - `third_party/mygo/ui/bitmap.go:7-14,124-148,198-229`
 - `third_party/mygo/ui/gif.go:3-9,11-12,24-68,86-134`
 - `third_party/mygo/ui/apng.go:3-19,38-51,93,110-120,146-152,186-208`
-- `third_party/mygo/ui/video.go:17-54,56-69,103-109,150-213,294-356,421-498,516-620,624-634,641-731`
+- `third_party/mygo/ui/video.go:17-54,56-69,150-213,294-356,421-498,516-620,624-634,641-731`
 - `third_party/mygo/ui/engine_video.go:13-45,62-115,126-163,231-244`
 - `third_party/mygo/ui/video/video.go:1-26,33-38,47-78`
 - `third_party/mygo/ui/video/avf_darwin.go:1,20-25`
@@ -375,7 +418,7 @@ Repo-relative (MyGo in `third_party/mygo`):
 - `third_party/mygo/ui/video/other.go:1-5`
 - `third_party/mygo/ui/gpu_darwin.go:1`
 - `third_party/mygo/internal/gpu/metal/video.go:1`
-- `third_party/mygo/internal/scene/scene.go:452-470,555-565`
+- `third_party/mygo/internal/scene/scene.go:452-470,563-565,570`
 - `third_party/mygo/cmd/mygo/ios.go:98,128`
 - `third_party/mygo/plugins/videoplayer/videoplayer.go:1-11,62-97,127-147`
 - `third_party/mygo/plugins/videoplayer/mygo-plugin.json:4-5`
@@ -386,6 +429,8 @@ Repo-relative (MyGo in `third_party/mygo`):
 - `third_party/mygo/docs/mobile/plugins.md:27-29,156-159`
 - `third_party/mygo/docs/architecture.md:3646-3655`
 - `docs/adr/0022-vendored-mygo-with-host-patch.md:36-40`
+- `flake.nix:150-172,178-218`
+- `.github/workflows/release.yml:38`
 - `ui/terminal/lensview/lensview.go:3473,3509,3521-3523`
 - `ui/terminal/lensview/png_partial.go:1-15`
 - `ui/terminal/lensview/webp_tolerant.go:1-20`
@@ -402,16 +447,31 @@ External primary sources:
 
 - Go 1.27.4 toolchain: `src/go/build/build.go:1965,1994` — files with
   `GOOS=darwin` are also matched when `GOOS=ios`.
-- `golang.org/x/image@v0.48.0/webp/decode.go:57-195,164` — only
-  `ALPH`/`VP8`/`VP8L`/`VP8X` chunks handled; `animationBit` declared but not
-  used, so animated WebP is not decoded.
+- `golang.org/x/image@v0.48.0/webp/decode.go:48-56,57-195,164` — only
+  `ALPH`/`VP8`/`VP8L`/`VP8X` chunks handled; no `ANIM`/`ANMF` case, so an
+  animated WebP reaches `errInvalidFormat`. Reproduced: `img2webp -loop 0 -d
+  100 red.png green.png` produced a 140-byte 2-frame file; `image.Decode` with
+  `x/image/webp` v0.48.0 returned `webp: invalid format`, while a `cwebp`
+  still decoded as 8×8.
 - `github.com/ebitengine/purego@v0.11.1` (via
   `third_party/mygo/go.mod:6`): `is_ios.go:4-9` and `func.go:682-683` show iOS
   is supported when cgo is enabled, which `third_party/mygo/cmd/mygo/ios.go:98` already does.
+- Go 1.27.4 `go list` confirmed backend selection: `ios` →
+  `avf_darwin.go`, `android` → `other.go`, `linux` → `gst_linux.go`,
+  `windows` → `mf_windows.go`, `js` → `element_js.go`.
+- MyGo headless tests, run on `darwin/arm64`:
+  `go test github.com/egoist/mygo/ui -run
+  'TestGIFDecoderFrames|TestAPNGDecoderFrames|TestVideoDropsLateFrames|TestVideoPause|TestVideoSeek|TestVideoReduceMotion|TestVideoStopsWhileHidden'
+  -count=1` → `ok` (0.613s).
 
 Unverified:
 
 - Whether `ui/video`'s AVFoundation backend plays correctly on iOS through
   MyGo's Metal renderer (code compiles and links; no iOS test found).
+- Whether the iOS/Android builds link lensview's cgo libjpeg/libwebp: the
+  phone shells declare neither library. This does not affect GIF/APNG.
+- Whether `plugins/videoplayer` can be layered as a full-window wallpaper
+  behind all content; no z-order test was run.
 - Exact codec support for any particular macOS/Windows/iOS/Android version;
   only the per-system "where the system has the decoder" contract is in-tree.
+- Runtime memory figures are estimates from buffer counts, not measured.
