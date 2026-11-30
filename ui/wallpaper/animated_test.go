@@ -26,16 +26,23 @@ var (
 // centiseconds.
 func animatedWindowFixture(t *testing.T, colors []color.RGBA, delayCS []int) (*surfaceTestSource, domainpreferences.Wallpaper) {
 	t.Helper()
-	name := strings.Repeat("d", 64) + ".gif"
+	return animatedWindowFileFixture(t, "gif", encodeTestGIF(t, 4, 4, colors, delayCS), len(colors))
+}
+
+// animatedWindowFileFixture writes encoded animated media under a canonical
+// stored name and returns the renderer's read side and the block showing it.
+// The frames are 4x4 canvases.
+func animatedWindowFileFixture(t *testing.T, ext string, data []byte, frames int) (*surfaceTestSource, domainpreferences.Wallpaper) {
+	t.Helper()
+	name := strings.Repeat("d", 64) + "." + ext
 	path := filepath.Join(t.TempDir(), name)
-	data := encodeTestGIF(t, 4, 4, colors, delayCS)
 	if err := os.WriteFile(path, data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	source := &surfaceTestSource{
 		info: MediaInfo{
 			Kind: MediaAnimated, Width: 4, Height: 4,
-			Frames: len(colors), Pixels: int64(len(colors)) * 16,
+			Frames: frames, Pixels: int64(frames) * 16,
 		},
 		path: path,
 	}

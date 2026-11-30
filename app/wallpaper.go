@@ -557,8 +557,8 @@ func (r *wallpaperRuntime) cancelImport(target wallpaper.Target) {
 }
 
 // wallpaperImageExtensions names the image formats the picker offers: stills
-// and the animated GIF and APNG. Phones forward extensions only (MIME types
-// are dropped), so the list is concrete; video is absent from the phone
+// and the animated GIF, APNG, and WebP. Phones forward extensions only (MIME
+// types are dropped), so the list is concrete; video is absent from the phone
 // picker because phones never play it.
 var wallpaperImageExtensions = []string{"png", "jpg", "jpeg", "webp", "gif", "apng"}
 

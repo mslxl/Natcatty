@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gen2brain/webp"
+
 	apppreferences "github.com/mslxl/natcatty/application/preferences"
 	appwallpaper "github.com/mslxl/natcatty/application/wallpaper"
 	"github.com/mslxl/natcatty/domain/model"
@@ -740,6 +742,131 @@ func TestWallpaperViewServesTheAnimatedPoster(t *testing.T) {
 	if got := manager.Decodes(); got != 1 {
 		t.Fatalf("decodes = %d, want the poster's one shared decode", got)
 	}
+}
+
+// TestWallpaperViewServesTheAnimatedWebPPoster checks the controls' view of a
+// stored animated WebP: the importer's pre-scan classifies it as animated (so
+// the controls show the badge and refuse Tile), and the first frame loads as a
+// still poster through the shared decode.
+func TestWallpaperViewServesTheAnimatedWebPPoster(t *testing.T) {
+	data := wallpaperAnimatedWebP(t, 4, 3)
+	name := wallpaperStoredName(data, "webp")
+	initial := domainpreferences.DefaultWallpaper()
+	initial.File = name
+	h := newWallpaperHarness(t, initial)
+	h.writeStored(name, data)
+
+	manager := wallpaper.NewManager(h.rt, wallpaper.Options{})
+	h.rt.setManager(manager)
+	target := wallpaper.Target{}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		view := h.rt.View(target)
+		if view.State != wallpaper.StateOK {
+			t.Fatalf("state = %v, problem = %q", view.State, view.Problem)
+		}
+		if view.Kind != wallpaper.MediaAnimated {
+			t.Fatalf("kind = %v, want animated", view.Kind)
+		}
+		if view.Preview != nil {
+			if view.PreviewTile != nil {
+				t.Fatal("animated WebP media offers a Tile preview")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the animated WebP poster never loaded")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := manager.Decodes(); got != 1 {
+		t.Fatalf("decodes = %d, want the poster's one shared decode", got)
+	}
+}
+
+// TestWallpaperImportDescribesEncodedWebP runs WebP files encoded in the test
+// through the import pre-scan: a still stays still, and an animated file is
+// detected from its VP8X animation flag with its canvas and frame count
+// charged before any decode. The test also pins the pure-Go codec, which is
+// what every Natcatty build selects with -tags nodynamic.
+func TestWallpaperImportDescribesEncodedWebP(t *testing.T) {
+	if err := webp.Dynamic(); err == nil {
+		t.Fatal("the dynamic libwebp codec is active; run the wallpaper tests with -tags nodynamic")
+	}
+	svc := appwallpaper.NewService(filepath.Join(t.TempDir(), "wallpapers"), appwallpaper.Limits{})
+	write := func(name string, data []byte) string {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, data, 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	still := wallpaperStillWebP(t, 7, 5)
+	result, problem, err := svc.Import(write("still.webp", still))
+	if err != nil || problem != appwallpaper.ProblemNone {
+		t.Fatalf("still Import = %+v, %q, %v", result, problem, err)
+	}
+	wantStill := appwallpaper.MediaInfo{
+		Kind: appwallpaper.MediaStill, Width: 7, Height: 5, Frames: 1, Pixels: 35,
+	}
+	if result.Info != wantStill || result.Name != wallpaperStoredName(still, "webp") {
+		t.Fatalf("still Import = %+v, want %+v", result, wantStill)
+	}
+
+	animation := wallpaperAnimatedWebP(t, 6, 4)
+	result, problem, err = svc.Import(write("animated.webp", animation))
+	if err != nil || problem != appwallpaper.ProblemNone {
+		t.Fatalf("animated Import = %+v, %q, %v", result, problem, err)
+	}
+	wantAnimated := appwallpaper.MediaInfo{
+		Kind: appwallpaper.MediaAnimated, Width: 6, Height: 4, Frames: 2,
+		Duration: 110 * time.Millisecond, Pixels: 2 * 6 * 4,
+	}
+	if result.Info != wantAnimated || result.Name != wallpaperStoredName(animation, "webp") {
+		t.Fatalf("animated Import = %+v, want %+v", result, wantAnimated)
+	}
+	described, problem, err := svc.Describe(result.Name)
+	if err != nil || problem != appwallpaper.ProblemNone || described != wantAnimated {
+		t.Fatalf("Describe = %+v, %q, %v; want %+v", described, problem, err, wantAnimated)
+	}
+}
+
+// wallpaperStillWebP is a solid still WebP encoded in the test.
+func wallpaperStillWebP(t *testing.T, w, h int) []byte {
+	t.Helper()
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetNRGBA(x, y, color.NRGBA{R: 0x33, G: 0x88, B: 0xcc, A: 0xff})
+		}
+	}
+	var buffer bytes.Buffer
+	if err := webp.Encode(&buffer, img, webp.Options{Lossless: true, Exact: true}); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
+}
+
+// wallpaperAnimatedWebP is an animated WebP of two solid frames.
+func wallpaperAnimatedWebP(t *testing.T, w, h int) []byte {
+	t.Helper()
+	frames := make([]image.Image, 2)
+	for i := range frames {
+		img := image.NewNRGBA(image.Rect(0, 0, w, h))
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				img.SetNRGBA(x, y, color.NRGBA{R: uint8(80 * (i + 1)), A: 255})
+			}
+		}
+		frames[i] = img
+	}
+	var buffer bytes.Buffer
+	anim := &webp.WEBP{Image: frames, Delay: []int{40, 70}}
+	if err := webp.EncodeAll(&buffer, anim, webp.Options{Lossless: true, Exact: true}); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
 }
 
 // wallpaperGIF is an animated GIF of two solid frames.

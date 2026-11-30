@@ -414,14 +414,20 @@ func (m *Manager) load(name string, epoch uint64, path string, kind MediaKind) {
 }
 
 // decodeClip reads and decodes one stored animated file. GIF and APNG use the
-// MyGo decoders; animated WebP playback arrives with ticket 20.
+// MyGo decoders; animated WebP uses the pure-Go libwebp transcoding, so no cgo
+// or system libwebp is involved. A canonical name's extension is the sniffed
+// format.
 func decodeClip(path, name string) (*Animation, Problem) {
-	problem := ProblemCorrupt
+	var decode func([]byte) (*Animation, error)
 	switch {
-	case strings.HasSuffix(name, ".gif"), strings.HasSuffix(name, ".apng"):
+	case strings.HasSuffix(name, ".gif"):
+		decode = DecodeAnimatedGIF
+	case strings.HasSuffix(name, ".apng"):
+		decode = DecodeAnimatedAPNG
+	case strings.HasSuffix(name, ".webp"):
+		decode = DecodeAnimatedWebP
 	default:
-		// A canonical name's extension is the sniffed format. Anything else
-		// is animated media this build does not play.
+		// Anything else is animated media this build does not play.
 		return nil, ProblemUnsupported
 	}
 	if path == "" {
@@ -434,14 +440,9 @@ func decodeClip(path, name string) (*Animation, Problem) {
 		}
 		return nil, ProblemRead
 	}
-	var animation *Animation
-	if strings.HasSuffix(name, ".gif") {
-		animation, err = DecodeAnimatedGIF(data)
-	} else {
-		animation, err = DecodeAnimatedAPNG(data)
-	}
+	animation, err := decode(data)
 	if err != nil {
-		return nil, problem
+		return nil, ProblemCorrupt
 	}
 	return animation, ProblemNone
 }

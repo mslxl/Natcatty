@@ -18,9 +18,9 @@ import (
 const headerBytes = 64 << 10
 
 // mediaFormat is a sniffed media header: the container family, the canvas, and
-// the frame count when the header carries one. An animated GIF's frame count
-// needs the whole file walked, so frames is zero and scanAnimatedFile counts
-// it.
+// the frame count when the header carries one. An animated GIF's and animated
+// WebP's frame counts need the whole file walked, so frames is zero and
+// scanAnimatedFile counts them.
 type mediaFormat struct {
 	ext           string
 	kind          MediaKind
@@ -29,8 +29,7 @@ type mediaFormat struct {
 }
 
 // sniffMedia identifies a supported media header and reads its canvas. Stills
-// are PNG, JPEG, and WebP; animated media is GIF and APNG. Animated WebP is
-// ticket 20 and is rejected here for now.
+// are PNG, JPEG, and WebP; animated media is GIF, APNG, and WebP.
 func sniffMedia(header []byte) (mediaFormat, Problem) {
 	switch {
 	case bytes.HasPrefix(header, pngSignature):
@@ -175,9 +174,12 @@ func sniffJPEG(header []byte) (mediaFormat, Problem) {
 	return mediaFormat{}, ProblemCorrupt
 }
 
-// sniffWebP reads the VP8, VP8L, or VP8X image header. Animation (VP8X's
-// animation flag or an ANIM chunk) is rejected as unsupported: animated WebP
-// playback is ticket 20.
+// sniffWebP reads the VP8, VP8L, or VP8X image header. A VP8X with the
+// animation flag is animated media; its canvas is VP8X's, and its frame count
+// is counted after the file is copied, before any decode. The flag is
+// authoritative, so an ANIM or ANMF chunk without it is an inconsistent
+// container rather than an animation the decoder would not play. A VP8X
+// without the flag (an extended still) and a simple VP8/VP8L are stills.
 func sniffWebP(header []byte) (mediaFormat, Problem) {
 	var format mediaFormat
 	offset := 12
@@ -185,9 +187,6 @@ func sniffWebP(header []byte) (mediaFormat, Problem) {
 		chunk := string(header[offset : offset+4])
 		size := int(binary.LittleEndian.Uint32(header[offset+4:]))
 		payload := offset + 8
-		if chunk == "ANIM" {
-			return mediaFormat{}, ProblemUnsupported
-		}
 		available := len(header) - payload
 		if size > available {
 			// The chunk runs past the header region. The first chunk carries
@@ -202,16 +201,26 @@ func sniffWebP(header []byte) (mediaFormat, Problem) {
 			if size < 10 {
 				return mediaFormat{}, ProblemCorrupt
 			}
-			if header[payload]&0x02 != 0 {
-				return mediaFormat{}, ProblemUnsupported // animation flag
-			}
 			format.width = 1 + (int(header[payload+4]) | int(header[payload+5])<<8 | int(header[payload+6])<<16)
 			format.height = 1 + (int(header[payload+7]) | int(header[payload+8])<<8 | int(header[payload+9])<<16)
 			format.ext = "webp"
-			return format, ProblemNone
+			if header[payload]&0x02 != 0 {
+				format.kind = MediaAnimated
+				return format, ProblemNone
+			}
+		case "ANIM", "ANMF":
+			// The VP8X animation flag is authoritative. An animation chunk
+			// without it would make the pre-scan's frame count disagree with
+			// what the decoder plays, so the container is corrupt instead.
+			return mediaFormat{}, ProblemCorrupt
 		case "VP8 ":
 			if size < 10 {
 				return mediaFormat{}, ProblemCorrupt
+			}
+			// An extended still's canvas is VP8X's; the VP8 header then holds
+			// the frame rectangle, which may be smaller.
+			if format.ext == "webp" {
+				return format, ProblemNone
 			}
 			// Three frame-tag bytes, the 9D 01 2A start code, then 14-bit
 			// dimensions.
@@ -221,10 +230,16 @@ func sniffWebP(header []byte) (mediaFormat, Problem) {
 			format.width = int(binary.LittleEndian.Uint16(header[payload+6:]) & 0x3FFF)
 			format.height = int(binary.LittleEndian.Uint16(header[payload+8:]) & 0x3FFF)
 			format.ext = "webp"
+			if format.width <= 0 || format.height <= 0 {
+				return mediaFormat{}, ProblemCorrupt
+			}
 			return format, ProblemNone
 		case "VP8L":
 			if size < 5 {
 				return mediaFormat{}, ProblemCorrupt
+			}
+			if format.ext == "webp" {
+				return format, ProblemNone
 			}
 			if header[payload] != 0x2F {
 				return mediaFormat{}, ProblemCorrupt
@@ -237,13 +252,17 @@ func sniffWebP(header []byte) (mediaFormat, Problem) {
 		}
 		offset = payload + size + size&1
 	}
+	if format.ext == "webp" {
+		return format, ProblemNone
+	}
 	return mediaFormat{}, ProblemCorrupt
 }
 
-// scanAnimatedFile counts the frames of a stored GIF or APNG and sums their
-// display times. It reads the file as a stream in bounded chunks and decodes
-// nothing. maxFrames is one more than the frame budget allows (the scan stops
-// as soon as a file exceeds it), so a huge animation fails fast.
+// scanAnimatedFile counts the frames of a stored GIF, APNG, or animated WebP
+// and sums their display times. It reads the file as a stream in bounded
+// chunks and decodes nothing. maxFrames is one more than the frame budget
+// allows (the scan stops as soon as a file exceeds it), so a huge animation
+// fails fast.
 func scanAnimatedFile(path string, format mediaFormat, maxFrames int) (int, time.Duration, Problem) {
 	file, err := os.Open(path)
 	if err != nil {
@@ -258,14 +277,16 @@ func scanAnimatedFile(path string, format mediaFormat, maxFrames int) (int, time
 		return scanGIF(file, maxFrames)
 	case "apng":
 		return scanAPNG(file, maxFrames)
+	case "webp":
+		return scanWebP(file, maxFrames)
 	default:
 		return 0, 0, ProblemUnsupported
 	}
 }
 
-// gifDefaultDelay is how long a GIF frame the file gives no usable delay for
-// shows, as browsers show 10 ms-or-less frames.
-const gifDefaultDelay = 100 * time.Millisecond
+// defaultFrameDelay is how long a frame the file gives no usable delay for
+// shows, as browsers and the playback layer show it.
+const defaultFrameDelay = 100 * time.Millisecond
 
 // scanGIF walks a GIF's blocks after the logical screen descriptor, counting
 // image descriptors and summing each frame's graphic-control delay. Only block
@@ -296,7 +317,7 @@ func scanGIF(file *os.File, maxFrames int) (int, time.Duration, Problem) {
 	var (
 		frames   int
 		duration time.Duration
-		pending  = gifDefaultDelay
+		pending  = defaultFrameDelay
 		hasDelay bool
 	)
 	for {
@@ -339,7 +360,7 @@ func scanGIF(file *os.File, maxFrames int) (int, time.Duration, Problem) {
 					if centiseconds > 1 {
 						pending = time.Duration(centiseconds) * 10 * time.Millisecond
 					} else {
-						pending = gifDefaultDelay
+						pending = defaultFrameDelay
 					}
 					hasDelay = true
 					first = false
@@ -377,9 +398,9 @@ func scanGIF(file *os.File, maxFrames int) (int, time.Duration, Problem) {
 			if hasDelay {
 				duration = addDuration(duration, pending)
 			} else {
-				duration = addDuration(duration, gifDefaultDelay)
+				duration = addDuration(duration, defaultFrameDelay)
 			}
-			pending, hasDelay = gifDefaultDelay, false
+			pending, hasDelay = defaultFrameDelay, false
 			if frames > maxFrames {
 				return frames, duration, ProblemAnimationBudget
 			}
@@ -486,6 +507,89 @@ func scanAPNG(file *os.File, maxFrames int) (int, time.Duration, Problem) {
 	return declared, duration, ProblemNone
 }
 
+// scanWebP walks an animated WebP's RIFF chunks, counting ANMF frames and
+// summing their millisecond delays. Only chunk headers and each frame's
+// 16-byte header are read, never the image data. The declared RIFF size bounds
+// the walk, so trailing bytes (a source padded to a file-size cap, say) are
+// never mistaken for chunks.
+func scanWebP(file *os.File, maxFrames int) (int, time.Duration, Problem) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return 0, 0, ProblemRead
+	}
+	reader := bufio.NewReader(file)
+	var header [12]byte
+	if _, err := io.ReadFull(reader, header[:]); err != nil {
+		return 0, 0, scanProblem(err)
+	}
+	if string(header[0:4]) != "RIFF" || string(header[8:12]) != "WEBP" {
+		return 0, 0, ProblemCorrupt
+	}
+	riffSize := int64(binary.LittleEndian.Uint32(header[4:]))
+	if riffSize < 4 {
+		return 0, 0, ProblemCorrupt
+	}
+	// The RIFF size counts everything after its 8-byte header, so it ends the
+	// container at riffSize+8 bytes from the file start.
+	end := riffSize + 8
+
+	var (
+		frames   int
+		duration time.Duration
+		offset   int64 = 12
+	)
+	for offset+8 <= end {
+		var chunk [8]byte
+		if _, err := io.ReadFull(reader, chunk[:]); err != nil {
+			return 0, 0, scanProblem(err)
+		}
+		kind := string(chunk[0:4])
+		size := int64(binary.LittleEndian.Uint32(chunk[4:]))
+		padded := size + size&1 // chunks are padded to an even size
+		offset += 8
+		if offset+padded > end {
+			return 0, 0, ProblemCorrupt
+		}
+		if kind != "ANMF" {
+			if err := skipBytes(reader, padded); err != nil {
+				return 0, 0, scanProblem(err)
+			}
+			offset += padded
+			continue
+		}
+		if size < 16 {
+			return 0, 0, ProblemCorrupt
+		}
+		var frame [16]byte
+		if _, err := io.ReadFull(reader, frame[:]); err != nil {
+			return 0, 0, scanProblem(err)
+		}
+		delay := int(frame[12]) | int(frame[13])<<8 | int(frame[14])<<16
+		duration = addDuration(duration, webpDelay(delay))
+		frames++
+		if err := skipBytes(reader, padded-16); err != nil {
+			return 0, 0, scanProblem(err)
+		}
+		offset += padded
+		if frames > maxFrames {
+			return frames, duration, ProblemAnimationBudget
+		}
+	}
+	if frames <= 0 {
+		return 0, 0, ProblemCorrupt
+	}
+	return frames, duration, ProblemNone
+}
+
+// webpDelay is how long a WebP frame shows. A zero duration gets the same
+// 100 ms fallback the playback layer gives it; other durations are the file's
+// milliseconds.
+func webpDelay(milliseconds int) time.Duration {
+	if milliseconds <= 0 {
+		return defaultFrameDelay
+	}
+	return time.Duration(milliseconds) * time.Millisecond
+}
+
 // apngDelay is how long a frame shows, with the same 100 ms floor browsers and
 // the MyGo decoder give a frame of 10 ms or less.
 func apngDelay(numerator, denominator uint16) time.Duration {
@@ -494,7 +598,7 @@ func apngDelay(numerator, denominator uint16) time.Duration {
 	}
 	delay := time.Duration(numerator) * time.Second / time.Duration(denominator)
 	if delay <= 10*time.Millisecond {
-		return 100 * time.Millisecond
+		return defaultFrameDelay
 	}
 	return delay
 }

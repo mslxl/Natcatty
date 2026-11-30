@@ -84,6 +84,20 @@ const (
 	MaxPhoneAnimatedPixels    int64 = 64 << 20
 )
 
+// Animated WebP limits. They are deliberately smaller than GIF/APNG's: the
+// design budgets animated WebP for a 512 MB peak on desktop and 12 MP on
+// phone, even though the pixel charge is frame count times canvas for every
+// animated format.
+const (
+	MaxDesktopAnimatedWebPFileBytes int64 = 32 << 20
+	MaxDesktopAnimatedWebPSide            = 2048
+	MaxDesktopAnimatedWebPPixels    int64 = 32 << 20
+
+	MaxPhoneAnimatedWebPFileBytes int64 = 16 << 20
+	MaxPhoneAnimatedWebPSide            = 1080
+	MaxPhoneAnimatedWebPPixels    int64 = 12 << 20
+)
+
 // Limits selects the platform's import caps. Still media uses the same caps
 // on desktop and phone; Phone selects the smaller animated caps. Video limits
 // arrive with ticket 21.
@@ -91,15 +105,23 @@ type Limits struct {
 	Phone bool
 }
 
-// caps returns the file-size, side, and decoded-pixel caps for a media kind.
-func (l Limits) caps(kind MediaKind) (fileBytes int64, side int, pixels int64) {
-	if kind != MediaAnimated {
+// caps returns the file-size, side, and decoded-pixel caps for a sniffed
+// media format. The animated caps are selected by media kind: GIF/APNG and
+// animated WebP have separate budgets on each platform. A still, including a
+// still WebP, uses the shared static caps.
+func (l Limits) caps(format mediaFormat) (fileBytes int64, side int, pixels int64) {
+	switch {
+	case format.kind != MediaAnimated:
 		return MaxStaticFileBytes, MaxStaticSide, MaxStaticPixels
-	}
-	if l.Phone {
+	case format.ext == "webp" && l.Phone:
+		return MaxPhoneAnimatedWebPFileBytes, MaxPhoneAnimatedWebPSide, MaxPhoneAnimatedWebPPixels
+	case format.ext == "webp":
+		return MaxDesktopAnimatedWebPFileBytes, MaxDesktopAnimatedWebPSide, MaxDesktopAnimatedWebPPixels
+	case l.Phone:
 		return MaxPhoneAnimatedFileBytes, MaxPhoneAnimatedSide, MaxPhoneAnimatedPixels
+	default:
+		return MaxDesktopAnimatedFileBytes, MaxDesktopAnimatedSide, MaxDesktopAnimatedPixels
 	}
-	return MaxDesktopAnimatedFileBytes, MaxDesktopAnimatedSide, MaxDesktopAnimatedPixels
 }
 
 // tempFilePrefix names an import's same-directory temporary file. The startup
@@ -155,10 +177,10 @@ func NewService(dir string, limits Limits) *Service {
 // only place the startup sweep will read.
 func (s *Service) Dir() string { return s.dir }
 
-// Import copies a still PNG, JPEG, or WebP image, or an animated GIF or APNG,
-// into content-addressed storage. The sequence is header scan, temp file,
-// sync, animated pre-scan, hash, rename; identical content dedupes to the
-// existing file. Animated frame counts and canvases are scanned before any
+// Import copies a still PNG, JPEG, or WebP image, or an animated GIF, APNG, or
+// WebP, into content-addressed storage. The sequence is header scan, temp
+// file, sync, animated pre-scan, hash, rename; identical content dedupes to
+// the existing file. Animated frame counts and canvases are scanned before any
 // decode. A rejected source leaves no temp file and never replaces anything.
 func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	source, err := os.Open(path)
@@ -186,7 +208,7 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	if problem != ProblemNone {
 		return ImportResult{}, problem, nil
 	}
-	fileBytes, side, pixels := s.limits.caps(format.kind)
+	fileBytes, side, pixels := s.limits.caps(format)
 	if problem := checkHeaderLimits(format, side, pixels); problem != ProblemNone {
 		return ImportResult{}, problem, nil
 	}
@@ -274,7 +296,7 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 // Animated media is walked for its frame count and delays; a still is checked
 // from its header. Nothing is decoded.
 func (s *Service) describeFormat(path string, format mediaFormat) (MediaInfo, Problem) {
-	_, side, pixels := s.limits.caps(format.kind)
+	_, side, pixels := s.limits.caps(format)
 	if problem := checkHeaderLimits(format, side, pixels); problem != ProblemNone {
 		return MediaInfo{}, problem
 	}
@@ -483,8 +505,9 @@ func checkStaticLimits(width, height int) Problem {
 }
 
 // checkHeaderLimits applies the caps a sniffed header alone can prove. An
-// animated GIF's frame count is unknown before the file is walked, so its
-// pixel budget is checked after the copy; an APNG's acTL count is checked now.
+// animated GIF's and animated WebP's frame counts are unknown before the file
+// is walked, so their pixel budgets are checked after the copy; an APNG's acTL
+// count is checked now.
 func checkHeaderLimits(format mediaFormat, side int, pixels int64) Problem {
 	if format.kind != MediaAnimated {
 		return checkStaticLimits(format.width, format.height)

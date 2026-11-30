@@ -114,9 +114,10 @@ func copyFrame(source image.Image) *image.RGBA {
 }
 
 // DecodeAnimatedWebP decodes every frame of an animated WebP file. The
-// gen2brain decoder returns full-canvas frames and per-frame millisecond
-// delays. The caller charges frames × canvas against its decode budget before
-// calling this. Playback for this format arrives with ticket 20.
+// gen2brain decoder returns independent full-canvas frames and per-frame
+// millisecond delays, so they feed the same shared clip pipeline as GIF and
+// APNG. The caller charges frames × canvas against its decode budget before
+// calling this.
 func DecodeAnimatedWebP(data []byte) (*Animation, error) {
 	decoded, err := webp.DecodeAll(bytes.NewReader(data))
 	if err != nil {

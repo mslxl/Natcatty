@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	appwallpaper "github.com/mslxl/natcatty/application/wallpaper"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
@@ -109,6 +110,26 @@ func TestPhonePickerOffersWallpaperExtensions(t *testing.T) {
 	desktop := wallpaperPickerFilters(m, true)
 	if len(desktop) != 2 || !slices.Contains(desktop[1].Extensions, "*") {
 		t.Fatalf("the desktop picker filters = %+v, want All files kept", desktop)
+	}
+}
+
+// TestPhoneWallpaperImportsAnimatedWebP runs an encoded animated WebP through
+// the phone's Limits{Phone: true}: the import pre-scan describes it as
+// animated media with the phone caps in force, feeding the same shared manager
+// the desktop uses.
+func TestPhoneWallpaperImportsAnimatedWebP(t *testing.T) {
+	svc := appwallpaper.NewService(t.TempDir(), appwallpaper.Limits{Phone: true})
+	data := wallpaperAnimatedWebP(t, 6, 4)
+	result, problem, err := svc.Import(writtenWallpaperSource(t, "animated.webp", data))
+	if err != nil || problem != appwallpaper.ProblemNone {
+		t.Fatalf("Import = %+v, %q, %v", result, problem, err)
+	}
+	want := appwallpaper.MediaInfo{
+		Kind: appwallpaper.MediaAnimated, Width: 6, Height: 4, Frames: 2,
+		Duration: 110 * time.Millisecond, Pixels: 2 * 6 * 4,
+	}
+	if result.Info != want {
+		t.Fatalf("info = %+v, want %+v", result.Info, want)
 	}
 }
 
