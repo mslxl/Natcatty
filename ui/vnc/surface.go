@@ -31,6 +31,7 @@ import (
 	modelvnc "github.com/mslxl/natcatty/domain/model/vnc"
 	"github.com/mslxl/natcatty/ui/locales"
 	sessionui "github.com/mslxl/natcatty/ui/session"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // unicodeKeysymBase prefixes a Unicode code point as an X11 keysym. Latins 1
@@ -399,13 +400,19 @@ func (s *Surface) view(c *ui.Context, focused bool) ui.Element {
 	s.applyPendingFrame()
 	s.syncRemoteClipboard(c)
 	caret := ui.Rect{X: s.pointerX, Y: s.pointerY, W: 1, H: 1}
-	element := ui.Column(c).Fill().Clip().Background(t.Background).
+	bg, wallpaperDraw := wallpaper.Surface(c, t.Background)
+	element := ui.Column(c).Fill().Clip().Background(bg).
 		Focusable().HandleInput(s.handleInput).TextCaret(caret).
 		// Pure keysym mode: the guest's own layout composes characters, so
 		// the local input method must not intercept keys. The viewer ignores
 		// the InputText events that follow.
 		InputMethod(false).
 		Draw(func(p *ui.Painter, r ui.Rect) {
+			if wallpaperDraw != nil {
+				wallpaperDraw(p, r)
+			}
+			// The remote screen's pixels stay opaque and cover the Wallpaper;
+			// the letterbox around them is the participating surface.
 			s.draw(p, r)
 		})
 	// Marking the element as watching the pointer makes moves over it arrive

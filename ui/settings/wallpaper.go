@@ -23,5 +23,16 @@ func wallpaperSection(c *ui.Context, controller wallpaper.Controller,
 	ui.Text(c, m.SettingsWallpaperTitle()).Bold()
 	ui.Text(c, m.SettingsWallpaperDescription()).
 		FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-	wallpaperui.Controls(c, controller, wallpaperui.Options{Aspect: aspect})
+	// High Contrast turns the image off at the window, so the controls keep
+	// the block and its preview visible but take no edits, and the line says
+	// why the image is gone.
+	highContrast := c.Preferences().HighContrast
+	if highContrast {
+		ui.Text(c, m.SettingsWallpaperHighContrast()).
+			FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+	}
+	controls := ui.Column(c).Children(func() {
+		wallpaperui.Controls(c, controller, wallpaperui.Options{Aspect: aspect})
+	})
+	controls.Disabled(highContrast)
 }

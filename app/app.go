@@ -1683,6 +1683,9 @@ func run(options runOptions) error {
 		},
 		func() string { return mygo.App.Locale() },
 	)
+	// The main, detached, and Dropdown windows bind the Wallpaper to their own
+	// render state as they are created; Settings stays opaque.
+	windows.SetWallpaperManager(wallpaperManager)
 	// A VNC pane that grabbed the keyboard makes its own window stand down its
 	// accelerators, so chords reach the guest. The shell reads the focused
 	// pane's Surface; terminal panes report false, and a detached window reads
@@ -1752,7 +1755,7 @@ func run(options runOptions) error {
 	// by two windows in the same frame.
 	mainShellView := shell.View(shellState)
 	windows.SetMainContentProvider(func() func(*ui.Context) {
-		return wallpaperManager.Window("main").Frame(func(c *ui.Context) {
+		return func(c *ui.Context) {
 			if windows.DropdownOwnsMain() {
 				// The main view built no Workspace frame here. Record the gap so
 				// its first frame after ownership returns warps the events it
@@ -1767,7 +1770,7 @@ func run(options runOptions) error {
 				return
 			}
 			mainShellView(c)
-		})
+		}
 	})
 	// The tray owns show/hide, recent Hosts, active Port Forwarding Rules, and
 	// quit. Close-to-tray asks the current settings live. A development

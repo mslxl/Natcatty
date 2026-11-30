@@ -92,17 +92,28 @@ func HomeLayout(c *ui.Context, slots HomeSlots) {
 		return
 	}
 	bodyRow(c, func() {
+		t := c.Theme()
 		start := CardGap
 		if slots.Sidebar != nil {
 			// FillHeight, not Fill: the sidebar shares the row with the
 			// card, and Fill would set its width to the whole window.
-			ui.Column(c).Width(SidebarWidth).FillHeight().Shrink(0).Padding(4, 8, 8, 8).Gap(2).
-				Children(slots.Sidebar)
+			sidebar := ui.Column(c).Width(SidebarWidth).FillHeight().Shrink(0).Padding(4, 8, 8, 8).Gap(2)
+			bg, draw := wallpaper.Surface(c, t.Background)
+			sidebar.Background(bg)
+			if draw != nil {
+				sidebar.Draw(draw)
+			}
+			sidebar.Children(slots.Sidebar)
 			// The sidebar already leaves room at the card's left.
 			start = 0
 		}
-		t := c.Theme()
-		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, CardGap, CardGap, start).Gap(CardGap).Children(func() {
+		page := ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(0, CardGap, CardGap, start).Gap(CardGap)
+		bg, draw := wallpaper.Surface(c, t.Background)
+		page.Background(bg)
+		if draw != nil {
+			page.Draw(draw)
+		}
+		page.Children(func() {
 			if slots.Notices != nil {
 				slots.Notices()
 			}
@@ -121,7 +132,13 @@ func nativeHome(c *ui.Context, slots HomeSlots) {
 		}
 		// The page fills the rest of the body, and its notices sit above
 		// it on its own background.
-		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Background(t.Background).Children(func() {
+		page := ui.Column(c).Grow(1).FillHeight().MinWidth(0)
+		bg, draw := wallpaper.Surface(c, t.Background)
+		page.Background(bg)
+		if draw != nil {
+			page.Draw(draw)
+		}
+		page.Children(func() {
 			if slots.Notices != nil {
 				ui.Column(c).FillWidth().Padding(CardGap, CardGap, 0, CardGap).Gap(CardGap).Children(slots.Notices)
 			}
@@ -137,7 +154,12 @@ func floatingSidebar(c *ui.Context, width, top, gap float32, children func()) {
 	t := c.Theme()
 	ui.Column(c).Width(width).FillHeight().Shrink(0).Padding(top, 0, CardGap, CardGap).Children(func() {
 		panel := ui.Column(c).Fill().MinHeight(0).Padding(8).Gap(gap).Radius(SidebarRadius).Clip().
-			Border(1, t.Border).Shadow(0, 1, 4, 0, ui.RGB(0, 0, 0).Alpha(0.06)).Background(kit.Raised(t))
+			Border(1, t.Border).Shadow(0, 1, 4, 0, ui.RGB(0, 0, 0).Alpha(0.06))
+		bg, draw := wallpaper.Surface(c, kit.Raised(t))
+		panel.Background(bg)
+		if draw != nil {
+			panel.Draw(draw)
+		}
 		panel.Children(children)
 	})
 }
@@ -390,8 +412,14 @@ func DetachedLayout(c *ui.Context, title string, actions, body func()) {
 	t := c.Theme()
 	WindowFrame(c, FrameOptions{Opaque: true}, func() {
 		left, right := titlebar.Insets(c, titlebar.Popup)
-		ui.Row(c).FillWidth().Height(titlebar.Height).Shrink(0).Padding(0, 4+right, 0, 16+left).Gap(8).
-			AlignItems(ui.Center).Background(t.Background).DragWindow().Children(func() {
+		row := ui.Row(c).FillWidth().Height(titlebar.Height).Shrink(0).Padding(0, 4+right, 0, 16+left).Gap(8).
+			AlignItems(ui.Center)
+		bg, draw := wallpaper.Surface(c, t.Background)
+		row.Background(bg)
+		if draw != nil {
+			row.Draw(draw)
+		}
+		row.DragWindow().Children(func() {
 			ui.Text(c, title).FontSize(kit.M(c).Font.Footnote).FontWeight(500).TextColor(t.Text.Alpha(0.7)).
 				SingleLine().MinWidth(0).Shrink(1)
 			ui.Column(c).Grow(1)
@@ -409,13 +437,19 @@ func DetachedLayout(c *ui.Context, title string, actions, body func()) {
 }
 
 // LockLayout is the lock screen: content centered in a window that, being
-// frameless, drags as a whole.
+// frameless, drags as a whole. The lock screen is always opaque: a Wallpaper
+// never shows through App Lock.
 func LockLayout(c *ui.Context, content func()) {
-	// The macOS style shows the window's material behind the lock.
-	if kit.Vibrant(kit.CurrentStyle()) {
+	lock := ui.Column(c).Fill().DragWindow()
+	// The macOS style shows the window's material behind the lock when there is
+	// no Wallpaper. Everywhere else the lock paints its own opaque background,
+	// covering an image the window root painted before its children.
+	if kit.Vibrant(kit.CurrentStyle()) && !wallpaper.Active() {
 		kit.Fill(c, c.Root(), kit.SurfaceWindow)
+	} else {
+		lock.Background(c.Theme().Background)
 	}
-	ui.Column(c).Fill().DragWindow().Children(func() {
+	lock.Children(func() {
 		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Padding(48).Gap(12).Justify(ui.Center).AlignItems(ui.Center).
 			Children(content)
 	})

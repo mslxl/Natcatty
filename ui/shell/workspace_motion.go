@@ -17,6 +17,7 @@ import (
 	"github.com/mslxl/natcatty/ui/motion"
 	"github.com/mslxl/natcatty/ui/shell/state"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // paneMotionZIndex puts the Pane overlays above the final layout but below
@@ -1944,9 +1945,13 @@ func (wm *workspacePaneMotion) drawOverlay(c *ui.Context, ref tabRef, t *ui.Them
 			if !ok {
 				continue
 			}
+			bg, draw := wallpaper.Mask(c, t.Background)
 			mask := ui.Column(c).Absolute().
 				Left(end.Column.X).Top(end.Column.Y).Size(end.Column.W, end.Column.H).
-				ZIndex(paneMotionZIndex).Background(t.Background).IgnoreInput(true)
+				ZIndex(paneMotionZIndex).Background(bg).IgnoreInput(true)
+			if draw != nil {
+				mask.Draw(draw)
+			}
 			if wm.mode.labels {
 				mask.Label("pane-motion-mask:" + string(v.Pane))
 			}
@@ -1975,11 +1980,15 @@ func (wm *workspacePaneMotion) drawOverlay(c *ui.Context, ref tabRef, t *ui.Them
 			}
 			rect, opacity := run.anim.StateAt(v, now)
 			box := v.Box
+			bg, draw := wallpaper.Mask(c, t.Background)
 			e := ui.Column(c).Absolute().
 				Left(box.X).Top(box.Y).Size(box.W, box.H).
 				ZIndex(paneMotionZIndex).Opacity(opacity).
 				TransformOrigin(0, 0).Transform(paneOverlayTransform(box, rect)).
-				Background(t.Background).Clip().IgnoreInput(true)
+				Background(bg).Clip().IgnoreInput(true)
+			if draw != nil {
+				e.Draw(draw)
+			}
 			if wm.mode.labels {
 				e.Label("pane-close-ghost:" + string(v.Pane))
 			}
@@ -1989,7 +1998,9 @@ func (wm *workspacePaneMotion) drawOverlay(c *ui.Context, ref tabRef, t *ui.Them
 				continue
 			}
 			e.Children(func() {
-				wm.paneMotionPane(c, ref, m, t, ghost.info, ghost.rects, ghost.rects.Framed, v.Pane)
+				wallpaper.Muted(func() {
+					wm.paneMotionPane(c, ref, m, t, ghost.info, ghost.rects, ghost.rects.Framed, v.Pane)
+				})
 			})
 		}
 	})
@@ -2012,18 +2023,30 @@ func (wm *workspacePaneMotion) paneMotionCopy(c *ui.Context, ref tabRef, m local
 		e = ui.Column(c).Absolute().
 			Left(box.X).Top(box.Y).Size(box.W, box.H).
 			ZIndex(paneMotionZIndex).Opacity(opacity).
-			Background(t.Background).Clip().IgnoreInput(true)
+			Clip().IgnoreInput(true)
 	} else {
 		e = ui.Column(c).Absolute().
 			Left(box.X).Top(box.Y).Size(box.W, box.H).
 			ZIndex(paneMotionZIndex).Opacity(opacity).
 			TransformOrigin(0, 0).Transform(paneOverlayTransform(box, rect)).
-			Background(t.Background).Clip().IgnoreInput(true)
+			Clip().IgnoreInput(true)
+	}
+	// The copy paints the stationary crop in window coordinates while the
+	// content built inside it is muted, so nothing in the copy drags the
+	// image along.
+	bg, draw := wallpaper.Mask(c, t.Background)
+	e.Background(bg)
+	if draw != nil {
+		e.Draw(draw)
 	}
 	if wm.mode.labels {
 		e.Label("pane-motion:" + string(v.Pane))
 	}
-	e.Children(func() { wm.paneMotionPane(c, ref, m, t, info, end, end.Framed, v.Pane) })
+	e.Children(func() {
+		wallpaper.Muted(func() {
+			wm.paneMotionPane(c, ref, m, t, info, end, end.Framed, v.Pane)
+		})
+	})
 }
 
 // paneOverlayTransform maps the content laid out in box onto target, around
@@ -2051,7 +2074,11 @@ func (wm *workspacePaneMotion) paneMotionPane(c *ui.Context, ref tabRef, m local
 	if framed {
 		frameTop, _, _, _ = kit.PaneFrameInset()
 	}
-	column := ui.Column(c).Fill().MinWidth(0).Background(t.Background).Clip()
+	bg, draw := wallpaper.Mask(c, t.Background)
+	column := ui.Column(c).Fill().MinWidth(0).Background(bg).Clip()
+	if draw != nil {
+		column.Draw(draw)
+	}
 	if framed {
 		column = kit.PaneFrame(c, column, info.Focused)
 	}
@@ -2099,7 +2126,11 @@ func paneMotionBody(c *ui.Context, m locales.Messages, t *ui.Theme, info state.P
 			inert.ViewInert(c)
 			return
 		}
-		ui.Column(c).Fill().Background(t.Background)
+		bg, draw := wallpaper.Mask(c, t.Background)
+		blank := ui.Column(c).Fill().Background(bg)
+		if draw != nil {
+			blank.Draw(draw)
+		}
 	default:
 		ui.Column(c).Fill().Gap(10).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
 			ui.Icon(c, icons.Lucide(icons.Loader)).Size(22, 22).TextColor(t.TextMuted)

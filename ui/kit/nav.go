@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mslxl/natcatty/ui/icons"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // NavRole picks a navigation column's recipe.
@@ -108,6 +109,12 @@ func NavItemWith(c *ui.Context, role NavRole, key, icon, label string, active bo
 	// own fill rather than the page's.
 	if role == NavSettings || CurrentStyle().Native() {
 		strong, subtle = t.Text.Alpha(0.08), t.Text.Alpha(0.04)
+		// A translucent shade would show the Wallpaper through a selected or
+		// hovered row. Composite it over the raised sidebar fill, so the row
+		// stays opaque and reads the same as it does with no Wallpaper.
+		if role == NavHome && wallpaper.Active() {
+			strong, subtle = strong.Over(Raised(t)), subtle.Over(Raised(t))
+		}
 	}
 	switch {
 	case active:

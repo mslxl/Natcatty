@@ -3915,6 +3915,7 @@
   "terminalSelectAll": "Seleccionar todo",
   "settingsWallpaperTitle": "Fondo de pantalla",
   "settingsWallpaperDescription": "Una imagen dibujada detrás del contenido del espacio de trabajo en este dispositivo.",
+  "settingsWallpaperHighContrast": "El alto contraste está activado, así que el fondo de pantalla se desactiva hasta que se desactive el alto contraste.",
   "settingsWallpaperChoose": "Elegir imagen…",
   "settingsWallpaperClear": "Quitar",
   "settingsWallpaperImporting": "Importando…",

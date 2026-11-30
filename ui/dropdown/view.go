@@ -10,6 +10,7 @@ import (
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // View puts the panel's frame around bar and content. bar draws the routed
@@ -22,10 +23,16 @@ func View(onHide func(), bar, content func(*ui.Context)) func(*ui.Context) {
 	return func(c *ui.Context) {
 		t := c.Theme()
 		m := locales.In(c.Locale())
-		if kit.Vibrant(kit.CurrentStyle()) {
+		// A Wallpaper is opaque and replaces the window material; only a
+		// window with none shows its vibrancy.
+		if kit.Vibrant(kit.CurrentStyle()) && !wallpaper.Active() {
 			kit.Fill(c, c.Root(), kit.SurfaceWindow)
 		} else {
-			c.Root().Background(t.Background)
+			bg, draw := wallpaper.Surface(c, t.Background)
+			c.Root().Background(bg)
+			if draw != nil {
+				c.Root().Draw(draw)
+			}
 		}
 		ui.Column(c).Fill().Children(func() {
 			ui.Row(c).FillWidth().Height(kit.M(c).Bar.Title).Shrink(0).

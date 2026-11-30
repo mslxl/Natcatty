@@ -3,6 +3,8 @@ package kit
 import (
 	"github.com/egoist/mygo/plugins/glass"
 	"github.com/egoist/mygo/ui"
+
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // IconRole is where an icon button sits, which decides its size.
@@ -150,7 +152,11 @@ func Bar(c *ui.Context, role BarRole) ui.Element {
 	}
 	bar := ui.Row(c).FillWidth().Height(height).AlignItems(ui.Center).Shrink(0).BorderColor(t.Border)
 	if fill != ui.Transparent {
-		bar.Background(fill)
+		bg, draw := wallpaper.Surface(c, fill)
+		bar.Background(bg)
+		if draw != nil {
+			bar.Draw(draw)
+		}
 	}
 	if below {
 		bar.BorderWidth(0, 0, 1, 0)
@@ -257,11 +263,17 @@ func Badge(c *ui.Context, tone ui.Color, text string) ui.Element {
 func TitleBar(c *ui.Context, bar ui.Element, flush bool) ui.Element {
 	t := c.Theme()
 	bar.AlignItems(workTabAlign())
-	if !CurrentStyle().Native() {
-		return bar.Background(Muted(t))
+	fill := Muted(t)
+	if CurrentStyle().Native() {
+		if !flush {
+			return bar
+		}
+		fill = t.Background
 	}
-	if flush {
-		return bar.Background(t.Background)
+	bg, draw := wallpaper.Surface(c, fill)
+	bar.Background(bg)
+	if draw != nil {
+		bar.Draw(draw)
 	}
 	return bar
 }

@@ -3915,6 +3915,7 @@
   "terminalSelectAll": "Выбрать всё",
   "settingsWallpaperTitle": "Обои",
   "settingsWallpaperDescription": "Изображение, отрисовываемое за содержимым рабочей области на этом устройстве.",
+  "settingsWallpaperHighContrast": "Включён режим высокой контрастности, поэтому обои отключены до его выключения.",
   "settingsWallpaperChoose": "Выбрать изображение…",
   "settingsWallpaperClear": "Убрать",
   "settingsWallpaperImporting": "Импорт…",

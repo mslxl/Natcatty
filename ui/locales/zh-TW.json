@@ -3915,6 +3915,7 @@
   "terminalSelectAll": "全選",
   "settingsWallpaperTitle": "桌布",
   "settingsWallpaperDescription": "在此設備的工作區內容後方繪製的圖片。",
+  "settingsWallpaperHighContrast": "高對比度已開啟，桌布將關閉，直到關閉高對比度。",
   "settingsWallpaperChoose": "選擇圖片…",
   "settingsWallpaperClear": "清除",
   "settingsWallpaperImporting": "正在匯入…",

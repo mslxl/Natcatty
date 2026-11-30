@@ -30336,6 +30336,16 @@ func (msgs Messages) SettingsWallpaperDescription() string {
 	return Catalog.Format(msgs.locale, "settingsWallpaperDescription", nil)
 }
 
+// SettingsWallpaperHighContrast says "High Contrast is on, so the wallpaper is turned off until High Contrast is turned off."
+// in the language the app shows.
+func SettingsWallpaperHighContrast() string { return In(i18n.Locale()).SettingsWallpaperHighContrast() }
+
+// SettingsWallpaperHighContrast says "High Contrast is on, so the wallpaper is turned off until High Contrast is turned off."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperHighContrast() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperHighContrast", nil)
+}
+
 // SettingsWallpaperChoose says "Choose Image…"
 // in the language the app shows.
 func SettingsWallpaperChoose() string { return In(i18n.Locale()).SettingsWallpaperChoose() }

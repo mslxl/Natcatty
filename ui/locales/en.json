@@ -5947,6 +5947,7 @@
   "terminalSelectAll": "Select All",
   "settingsWallpaperTitle": "Wallpaper",
   "settingsWallpaperDescription": "Show an image behind the terminal and the workspace.",
+  "settingsWallpaperHighContrast": "High Contrast is on, so the wallpaper is turned off until High Contrast is turned off.",
   "settingsWallpaperChoose": "Choose Image…",
   "settingsWallpaperClear": "Clear",
   "settingsWallpaperImporting": "Importing…",

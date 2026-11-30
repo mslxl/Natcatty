@@ -18,6 +18,7 @@ import (
 	"github.com/mslxl/natcatty/ui/shell"
 	"github.com/mslxl/natcatty/ui/shell/state"
 	"github.com/mslxl/natcatty/ui/titlebar"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // windowBounds is a window's screen rectangle in DIPs.
@@ -272,6 +273,10 @@ type windowManager struct {
 	mainContent     func() func(*ui.Context)
 	settingsContent func() func(*ui.Context)
 	locale          func() string
+	// wallpaper binds each participating native window's content to its own
+	// render state, so every window paints the same image anchored to its own
+	// bounds. Settings is excluded and stays opaque.
+	wallpaper *wallpaper.Manager
 	// closeToTray asks whether a main-window close should hide the window
 	// instead. It is consulted live, so disabling the tray icon or
 	// close-to-tray takes effect without reopening the window.
@@ -536,6 +541,11 @@ func (m *windowManager) each(fn func(hostWindow)) {
 // windows invisibly, so the first Show lands at the requested rectangle with
 // no flash at a stale position.
 func (m *windowManager) create(spec windowSpec, hooks windowHooks) hostWindow {
+	// The main, detached, and Dropdown windows paint the Wallpaper; Settings
+	// is one of the surfaces that stays opaque.
+	if m.wallpaper != nil && spec.Key != "settings" {
+		spec.Content = m.wallpaper.Window(spec.Key).Frame(spec.Content)
+	}
 	window := m.host.Create(spec, hooks)
 	if spec.Bounds != nil {
 		window.SetBounds(*spec.Bounds)
@@ -589,6 +599,19 @@ func (m *windowManager) SetMainContentProvider(fn func() func(*ui.Context)) {
 // SetMainClosedHandler installs the cleanup that runs when the main window
 // closes. Nil does nothing.
 func (m *windowManager) SetMainClosedHandler(fn func()) { m.mainClosed = fn }
+
+// SetWallpaperManager installs the render manager that binds each
+// participating window's content. It is set once before any window opens.
+func (m *windowManager) SetWallpaperManager(manager *wallpaper.Manager) {
+	m.wallpaper = manager
+}
+
+// closeWallpaperWindow forgets a closed window's render state.
+func (m *windowManager) closeWallpaperWindow(key string) {
+	if m.wallpaper != nil {
+		m.wallpaper.CloseWindow(key)
+	}
+}
 
 func (m *windowManager) mainView() func(*ui.Context) {
 	if m.mainContent != nil {
@@ -960,6 +983,7 @@ func (m *windowManager) OpenDetached(tabID model.TabID) {
 			delete(m.detached, tabID)
 			m.windowsMu.Unlock()
 			delete(m.forceClose, "detached:"+string(tabID))
+			m.closeWallpaperWindow("detached:" + string(tabID))
 			// Detached Tabs are not part of the persisted Workspace, so a
 			// saved credential pair could never be reattached after a restart.
 			// Closing the window therefore clears it, whether this is a quit or
@@ -1255,6 +1279,7 @@ func (m *windowManager) createDropdown(bounds windowBounds) hostWindow {
 		OnClosed: func() {
 			m.dropdownClosing = false
 			m.forgetDropdown(window)
+			m.closeWallpaperWindow("dropdown")
 			m.restoreMainOwnership(!m.quitting)
 		},
 	})

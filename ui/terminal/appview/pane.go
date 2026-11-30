@@ -622,7 +622,11 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 		// background across the box it is given, and a full-screen program
 		// expects that background to reach the pane's edges (yazi paints the
 		// whole screen black; a ring of the flow's colour around it is wrong).
-		outer := ui.Column(c.Key(key)).Gap(0).FillWidth().Grow(1).Background(bg)
+		hostBG, hostDraw := wallpaper.Surface(c, bg)
+		outer := ui.Column(c.Key(key)).Gap(0).FillWidth().Grow(1).Background(hostBG)
+		if hostDraw != nil {
+			outer.Draw(hostDraw)
+		}
 		if !hasHistory {
 			outer.MinHeight(viewportHeight)
 		}
