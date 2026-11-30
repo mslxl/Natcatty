@@ -257,22 +257,30 @@ func (t *Tap) applyCSI(final byte) {
 	}
 	switch final {
 	case 'H', 'f':
-		row := arg(0, 1) - 1
-		if row > r.curR {
-			// Jumping down: the rows in between are finished and go out first.
-			r.advanceTo(row, &t.rowsOut)
-			t.drain()
-		}
-		r.moveTo(row, arg(1, 1)-1)
+		r.position(arg(0, 1)-1, arg(1, 1)-1, &t.rowsOut)
+		t.drain()
 	case 'A':
-		r.moveTo(r.curR-arg(0, 1), r.curC)
+		r.position(r.curR-arg(0, 1), r.curC, &t.rowsOut)
 	case 'B':
-		row := r.curR + arg(0, 1)
-		if row > r.curR {
-			r.advanceTo(row, &t.rowsOut)
-			t.drain()
+		r.position(r.curR+arg(0, 1), r.curC, &t.rowsOut)
+		t.drain()
+	case 'r':
+		for _, c := range t.csi {
+			if c != ';' && (c < '0' || c > '9') {
+				return
+			}
 		}
-		r.moveTo(row, r.curC)
+		if len(parts) <= 2 {
+			r.setScrollRegion(arg(0, 1)-1, arg(1, 0))
+		}
+	case 's':
+		if len(t.csi) == 0 {
+			r.saveCursor()
+		}
+	case 'u':
+		if len(t.csi) == 0 {
+			r.restoreCursor()
+		}
 	case 'C':
 		r.moveTo(r.curR, r.curC+arg(0, 1))
 	case 'D':
@@ -280,7 +288,9 @@ func (t *Tap) applyCSI(final byte) {
 	case 'G':
 		r.moveTo(r.curR, arg(0, 1)-1)
 	case 'K':
-		r.eraseLine()
+		if !r.drawingFixedRow {
+			r.eraseLine()
+		}
 	case 'J':
 		v := arg(0, 1)
 		if v == 2 {
@@ -293,9 +303,11 @@ func (t *Tap) applyCSI(final byte) {
 			t.tookOver.Store(true)
 		}
 	case 'm':
-		r.style[r.curR] = append(r.style[r.curR], 0x1b, '[')
-		r.style[r.curR] = append(r.style[r.curR], t.csi...)
-		r.style[r.curR] = append(r.style[r.curR], 'm')
+		if !r.drawingFixedRow {
+			r.styleBytes([]byte{0x1b, '['})
+			r.styleBytes(t.csi)
+			r.styleBytes([]byte{'m'})
+		}
 	}
 }
 
@@ -397,10 +409,8 @@ func (t *Tap) FeedFilter(b []byte) []byte {
 			case !t.inCommand:
 				// Between the marks the screen shows the prompt and the typed line;
 				// none of that is the command's output.
-			case t.alt:
-				// A full-screen program's alternate screen; the terminal
-				// restores the main screen when it quits, so there is
-				// nothing to add to the command's output.
+			case t.alt || t.screen().drawingFixedRow:
+				// Alternate screens and fixed status rows stay in the live terminal.
 			case c == '\n':
 				t.screen().newline(&t.rowsOut)
 				t.drain()
@@ -425,6 +435,15 @@ func (t *Tap) FeedFilter(b []byte) []byte {
 			}
 		case stEsc:
 			switch c {
+			case '7', '8':
+				if t.inCommand && !t.alt {
+					if c == '7' {
+						t.screen().saveCursor()
+					} else {
+						t.screen().restoreCursor()
+					}
+				}
+				t.state = stGround
 			case '[':
 				t.state = stCSI
 			case ']':
