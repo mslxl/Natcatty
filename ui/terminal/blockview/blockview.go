@@ -233,7 +233,7 @@ func renderFoot(c *ui.Context, b *model.Block) {
 		}
 
 		// OSC 9;4 progress and OSC 7501 status, as Terminal shows on the block.
-		if b.Progress != nil {
+		if _, hasProgressLog := b.Native.(lens.ProgressLog); b.Progress != nil && !hasProgressLog {
 			v := *b.Progress
 			pct := v
 			if v < 0 {
@@ -450,6 +450,15 @@ func renderSegmented(c *ui.Context, store *model.Store, b *model.Block, hasNativ
 
 func renderBody(c *ui.Context, store *model.Store, b *model.Block, native lens.Node, hasNative bool, engine *lens.Engine, menu func(*ui.Menu)) {
 	if store.EffectiveView(b) == model.ViewNative && hasNative && native != nil {
+		if progress, ok := native.(lens.ProgressLog); ok {
+			renderRaw(c, store, b, menu)
+			lensview.RenderInto(c, lens.Progress{
+				Known: true,
+				Value: float64(progress.Percent) / 100,
+				Label: []lens.Span{{Text: itoa(progress.Percent) + "%"}},
+			}, lensScope(store, b), nil)
+			return
+		}
 		ui.Column(c).FillWidth().Children(func() {
 			// Empty lines the program printed first stay rows: the live grid showed
 			// them, so without them the body jumps up when the command ends. The raw

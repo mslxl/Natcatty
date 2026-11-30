@@ -568,6 +568,16 @@ func (s *Store) AddLine(l Line) {
 	}
 }
 
+// FixedLine offers a status row to the lens without appending it to the output.
+func (s *Store) FixedLine(text string) {
+	s.mu.Lock()
+	running, hooks := s.cur != nil, s.hooks
+	s.mu.Unlock()
+	if sink, ok := hooks.(interface{ FixedLine(string) }); running && ok {
+		sink.FixedLine(text)
+	}
+}
+
 // binaryRawWrapCols wraps long runs of binary output that have no newlines,
 // matching how a terminal wraps raw binary bytes onto screen rows.
 const binaryRawWrapCols = 120

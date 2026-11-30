@@ -361,6 +361,10 @@ type Progress struct {
 	Label []Span
 }
 
+// ProgressLog uses the command's captured output as its body so native and
+// Raw views share one selectable transcript.
+type ProgressLog struct{ Percent int }
+
 type Bars struct{ Series []Series }
 type Spark struct{ Series []Series }
 
@@ -401,6 +405,7 @@ func (Rule) isNode()        {}
 func (Markdown) isNode()    {}
 func (Meter) isNode()       {}
 func (Progress) isNode()    {}
+func (ProgressLog) isNode() {}
 func (Bars) isNode()        {}
 func (Spark) isNode()       {}
 func (TestSummary) isNode() {}

@@ -189,6 +189,13 @@ const flowPadY = 10
 
 func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal.Terminal, size Size, images []lens.Image, scroll *ui.ScrollState, followState *Follow, ripple *effects.Ripple, bell Bell, tail Tail, cursor Cursor, theme *terminal.Theme, hooks Hooks, onCopy func(string)) ui.Element {
 	blocks := store.Snapshot()
+	if len(blocks) > 0 {
+		last := &blocks[len(blocks)-1]
+		if _, ok := last.Native.(lens.ProgressLog); ok && !last.Exited {
+			tail.RunningHasView = true
+			tail.progressLog = true
+		}
+	}
 	// Measure the cell before anything is built: the rows, the cursor and the
 	// pointer all use it, and MeasureText lays the text out in this same frame.
 	measureCell(c)
@@ -706,7 +713,11 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	// The screen is always as tall as the grid, but the live area is only as tall as
 	// what it shows: trailing blank rows would push the blocks above out of view
 	// (Terminal's live line is the prompt, not 45 blank rows).
-	if last := lastContentRow(lines, cursorRow); last >= 0 && last+1 < len(lines) {
+	if tail.progressLog && !frame.AltScreen() {
+		// The fixed progress row is below the restored input cursor and
+		// already has a representation in the block.
+		lines = lines[:cursorRow+1]
+	} else if last := lastContentRow(lines, cursorRow); last >= 0 && last+1 < len(lines) {
 		lines = lines[:last+1]
 	}
 	// The selection is the Pane's own (see Selection): the live rows carry it
@@ -1251,6 +1262,7 @@ type Tail struct {
 	// it. A running command with no view yet keeps its rows, which is what a
 	// lens that has not built anything (or a command no lens claimed) shows.
 	RunningHasView bool
+	progressLog    bool
 }
 
 // tailFrom is the first screen row the live area shows: the prompt line when idle,
