@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/mslxl/natcatty/domain/model"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	"github.com/mslxl/natcatty/ui/dropdown"
 	"github.com/mslxl/natcatty/ui/icons"
@@ -420,7 +421,7 @@ func TestPaneMotionKeepsTheWallpaperGoneFromTheCopyAndFixedOnScreen(t *testing.T
 	}
 	g.waitForSurfaces(t, 1)
 	view, wm := viewWithPaneMotion(g.state, paneMotionMode{labels: true})
-	tester := ui.NewTester(manager.Window("motion-pane").Frame(view), 900, 600)
+	tester := ui.NewTester(manager.Window("motion-pane", wallpaper.WindowOptions{}).Frame(view), 900, 600)
 	tester.SetLocale("en")
 	tester.SetDark(true)
 	tester.Frame()
@@ -502,7 +503,7 @@ func TestTabBodyMotionBuildsItsCopyMuted(t *testing.T) {
 	}
 	g.waitForSurfaces(t, 2)
 	view, wm := viewWithPaneMotion(g.state, paneMotionMode{labels: true})
-	tester := ui.NewTester(manager.Window("motion-tab").Frame(view), 900, 600)
+	tester := ui.NewTester(manager.Window("motion-tab", wallpaper.WindowOptions{}).Frame(view), 900, 600)
 	tester.SetLocale("en")
 	tester.SetDark(true)
 	// Show both bodies once so a later switch builds their final layouts.
@@ -616,7 +617,7 @@ func wallpaperSurfaceBlock(imageName string, opacity float64) domainpreferences.
 func wallpaperSurfaceRender(t *testing.T, manager *wallpaper.Manager, id string,
 	width, height int, view func(*ui.Context)) *ui.Tester {
 	t.Helper()
-	tester := ui.NewTester(manager.Window(id).Frame(view), width, height)
+	tester := ui.NewTester(manager.Window(id, wallpaper.WindowOptions{}).Frame(view), width, height)
 	tester.SetLocale("en")
 	tester.SetDark(true)
 	tester.Frame()
@@ -627,7 +628,7 @@ func wallpaperSurfaceRender(t *testing.T, manager *wallpaper.Manager, id string,
 // later windows adopt the committed bitmap on their first frame.
 func wallpaperSurfaceWarm(t *testing.T, manager *wallpaper.Manager, want color.RGBA) {
 	t.Helper()
-	tester := ui.NewTester(manager.Window("wallpaper-surface-warm").Frame(func(c *ui.Context) {
+	tester := ui.NewTester(manager.Window("wallpaper-surface-warm", wallpaper.WindowOptions{}).Frame(func(c *ui.Context) {
 		bg, draw := wallpaper.Surface(c, ui.RGB(1, 1, 1))
 		box := ui.Column(c).Fill().Background(bg)
 		if draw != nil {
@@ -705,3 +706,7 @@ func (wallpaperSurfaceController) Set(wallpaper.Target, func(*domainpreferences.
 func (wallpaperSurfaceController) Choose(wallpaper.Target) {}
 
 func (wallpaperSurfaceController) ClearImage(wallpaper.Target) {}
+
+func (wallpaperSurfaceController) HasOverride(model.HostID) bool { return false }
+
+func (wallpaperSurfaceController) UseGlobalDefault(wallpaper.Target) {}

@@ -17,11 +17,11 @@ import (
 	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
-// Options select what the controls edit. The override mode and the stacked
-// phone layout arrive with later slices; this slice edits the app-wide block
-// from desktop Settings.
+// Options select what the controls edit. A Target with a Host edits that
+// Host's override and adds the override affordances; the zero Target edits the
+// app-wide block from desktop Settings.
 type Options struct {
-	// Target selects the Wallpaper block: the global block in this slice.
+	// Target selects the Wallpaper block.
 	Target wallpaper.Target
 	// Aspect reports the main window's width/height for the thumbnail, so the
 	// preview shows the shape the Wallpaper will fill. Nil, or a non-positive
@@ -80,6 +80,26 @@ func Controls(c *ui.Context, ctl wallpaper.Controller, opts Options) {
 	fillRow(c, ctl, opts.Target, view, m)
 	anchorRow(c, ctl, opts.Target, view, m)
 	flipRow(c, ctl, opts.Target, view, m)
+	overrideRow(c, ctl, opts.Target, m, t)
+}
+
+// overrideRow is the Host override's own affordance: while the Host has no
+// snapshot it says the controls show the global default, and once an edit has
+// created one it offers the way back.
+func overrideRow(c *ui.Context, ctl wallpaper.Controller, target wallpaper.Target,
+	m locales.Messages, t *ui.Theme) {
+	if target.Host == "" {
+		return
+	}
+	if !ctl.HasOverride(target.Host) {
+		ui.Text(c, m.SettingsWallpaperUsingGlobal()).
+			FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+		return
+	}
+	if kit.GhostButton(c, "", m.SettingsWallpaperUseGlobal()).Clicked() {
+		ctl.UseGlobalDefault(target)
+		c.Invalidate()
+	}
 }
 
 // thumbnail draws the composed preview for the current window aspect: the

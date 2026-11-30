@@ -15,6 +15,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	appsession "github.com/mslxl/natcatty/application/session"
+	"github.com/mslxl/natcatty/domain/model"
 	domaintheme "github.com/mslxl/natcatty/domain/model/theme"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	domainterminal "github.com/mslxl/natcatty/domain/terminal"
@@ -40,6 +41,10 @@ func (s *wallpaperTestSource) Global() domainpreferences.Wallpaper {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.block
+}
+
+func (s *wallpaperTestSource) Effective(model.HostID) domainpreferences.Wallpaper {
+	return s.Global()
 }
 
 func (s *wallpaperTestSource) Info(name string) (wallpaper.MediaInfo, bool) {
@@ -125,7 +130,7 @@ func TestMainWindowWallpaperRendersCoversAndClears(t *testing.T) {
 
 	src, imageName, sourceColor := wallpaperTestFixture(t)
 	manager := wallpaper.NewManager(src, wallpaper.Options{})
-	window := manager.Window("main")
+	window := manager.Window("main", wallpaper.WindowOptions{})
 	tester := ui.NewTester(window.Frame(View(st)), 1200, 800)
 	tester.SetLocale("en")
 	tester.SetDark(true)
@@ -231,7 +236,7 @@ func TestWallpaperPaintsTheWindowFrameAndWorkBody(t *testing.T) {
 		Fill: domainpreferences.WallpaperFillScale, Anchor: domainpreferences.WallpaperAnchorCenter,
 	}
 
-	frameWindow := manager.Window("frame")
+	frameWindow := manager.Window("frame", wallpaper.WindowOptions{})
 	frameTester := ui.NewTester(frameWindow.Frame(func(c *ui.Context) {
 		layout.WindowFrame(c, layout.FrameOptions{Opaque: true}, func() {}, func() {})
 	}), 200, 200)
@@ -240,7 +245,7 @@ func TestWallpaperPaintsTheWindowFrameAndWorkBody(t *testing.T) {
 	frameTester.Frame()
 	frameBase := frameTester.Image().RGBAAt(100, 100)
 
-	bodyWindow := manager.Window("body")
+	bodyWindow := manager.Window("body", wallpaper.WindowOptions{})
 	bodyTester := ui.NewTester(bodyWindow.Frame(func(c *ui.Context) {
 		layout.WorkLayout(c, layout.WorkSlots{})
 	}), 200, 200)
@@ -276,7 +281,7 @@ func TestSettingsStaysOpaqueUnderAWallpaper(t *testing.T) {
 
 	// Decode first through a surface that does paint, so a Settings view that
 	// mistakenly asked Surface would receive a ready bitmap, not a base fill.
-	warm := manager.Window("settings-warmup")
+	warm := manager.Window("settings-warmup", wallpaper.WindowOptions{})
 	warmTester := ui.NewTester(warm.Frame(func(c *ui.Context) {
 		bg, draw := wallpaper.Surface(c, c.Theme().Background)
 		box := ui.Column(c).Fill().Background(bg)
@@ -304,7 +309,7 @@ func TestSettingsStaysOpaqueUnderAWallpaper(t *testing.T) {
 		return wallpaperTestClone(tester.Image())
 	}
 	plain := render(settings.ViewWithSettings(settings.Config{}))
-	underWallpaper := render(manager.Window("settings").Frame(settings.ViewWithSettings(settings.Config{})))
+	underWallpaper := render(manager.Window("settings", wallpaper.WindowOptions{}).Frame(settings.ViewWithSettings(settings.Config{})))
 	if diff := wallpaperTestPixelDiff(plain, underWallpaper); diff != 0 {
 		t.Fatalf("Settings changed %d pixels under a Wallpaper; it must stay opaque", diff)
 	}

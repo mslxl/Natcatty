@@ -1,10 +1,10 @@
 package state
 
 import (
-	"encoding/json"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -1256,6 +1256,25 @@ func (s *State) DetachedPaneInfoAt(tabID model.TabID, paneID model.PaneID) (Pane
 		return PaneInfo{}, false
 	}
 	return s.paneInfo(tab, paneID)
+}
+
+// DetachedFocusedHostID is FocusedHostID for one detached Tab: the Vault Host
+// of that window's focused Session, or false for a local shell or when no
+// Session is focused.
+func (s *State) DetachedFocusedHostID(tabID model.TabID) (model.HostID, bool) {
+	tab := s.detachedTabByID(tabID)
+	if tab == nil {
+		return "", false
+	}
+	value, _ := tab.focusedPane()
+	if value == nil || value.session == nil {
+		return "", false
+	}
+	hostID := value.session.HostID()
+	if hostID == "" {
+		return "", false
+	}
+	return hostID, true
 }
 
 // DetachedTabExists reports whether a detached window still owns the Tab.

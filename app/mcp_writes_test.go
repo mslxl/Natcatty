@@ -696,6 +696,10 @@ func TestMCPHostCreateCarriesTheSSHTransport(t *testing.T) {
 // success. The ordinary CRUD flow lives in mcp_writes_e2e_test.go.
 func TestMCPWriteVaultDryRunAndGroupDeleteHosts(t *testing.T) {
 	fixture := newMCPWriteFixture(t)
+	var deletedHosts []model.HostID
+	fixture.executor.SetHostDeleted(func(id model.HostID) {
+		deletedHosts = append(deletedHosts, id)
+	})
 
 	// dryRun previews the create without writing the Vault.
 	hostsBefore, err := fixture.vault.List(fixture.ctx)
@@ -741,11 +745,35 @@ func TestMCPWriteVaultDryRunAndGroupDeleteHosts(t *testing.T) {
 	if _, err := fixture.vault.Get(fixture.ctx, model.HostID(hostID)); err == nil {
 		t.Fatal("vault_groups_delete deleteHosts left a member Host")
 	}
+	// Every cascade deletion reports the Host, so its memory-only Wallpaper
+	// override can be released.
+	if len(deletedHosts) != 1 || deletedHosts[0] != model.HostID(hostID) {
+		t.Fatalf("deleted Hosts after the group delete = %v, want [%s]", deletedHosts, hostID)
+	}
+
+	// A direct Host deletion reports too.
+	standalone := callMCPTool(t, fixture, "vault_hosts_create", map[string]any{
+		"hosts": `[{"hostname":"standalone.example","label":"standalone"}]`,
+	})
+	requireMCPWriteOK(t, "vault_hosts_create", standalone)
+	standaloneHosts, _ := standalone["created"].([]map[string]any)
+	if len(standaloneHosts) != 1 {
+		t.Fatalf("created = %#v", standalone["created"])
+	}
+	standaloneID := fmt.Sprint(standaloneHosts[0]["id"])
+	hostDelete := callMCPTool(t, fixture, "vault_hosts_delete", map[string]any{"hostId": standaloneID})
+	requireMCPWriteOK(t, "vault_hosts_delete", hostDelete)
+	if len(deletedHosts) != 2 || deletedHosts[1] != model.HostID(standaloneID) {
+		t.Fatalf("deleted Hosts after the direct delete = %v", deletedHosts)
+	}
 
 	// Deleting the same Host again is a typed not-found rather than a silent
-	// success.
-	hostDelete := callMCPTool(t, fixture, "vault_hosts_delete", map[string]any{"hostId": hostID})
-	requireMCPWriteCode(t, "vault_hosts_delete", hostDelete, appmcp.CodeInvalidArgument)
+	// success, and reports nothing a second time.
+	again := callMCPTool(t, fixture, "vault_hosts_delete", map[string]any{"hostId": standaloneID})
+	requireMCPWriteCode(t, "vault_hosts_delete", again, appmcp.CodeInvalidArgument)
+	if len(deletedHosts) != 2 {
+		t.Fatalf("a failed deletion reported %d Hosts (%v), want 2", len(deletedHosts), deletedHosts)
+	}
 }
 
 // TestMCPWriteHostReuseDoesNotGrantSessionClose pins the original bridge's

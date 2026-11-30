@@ -5978,5 +5978,9 @@
   "settingsWallpaperFlipHorizontal": "Flip horizontal",
   "settingsWallpaperFlipVertical": "Flip vertical",
   "settingsWallpaperNoImage": "No image",
-  "settingsWallpaperPreview": "Wallpaper preview, {fill}, {anchor}, {opacity}"
+  "settingsWallpaperPreview": "Wallpaper preview, {fill}, {anchor}, {opacity}",
+  "settingsWallpaperUsingGlobal": "Using global default",
+  "settingsWallpaperUseGlobal": "Use Global Default",
+  "settingsWallpaperThisHost": "Wallpaper (this Host)",
+  "settingsWallpaperLocalSession": "Local sessions use the app-wide wallpaper."
 }

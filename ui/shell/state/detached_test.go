@@ -6,6 +6,7 @@ import (
 
 	appsession "github.com/mslxl/natcatty/application/session"
 	"github.com/mslxl/natcatty/domain/model"
+	domainvault "github.com/mslxl/natcatty/domain/vault"
 )
 
 // waitClosed reports whether the Session ended within a short deadline.
@@ -79,6 +80,64 @@ func TestDetachPaneKeepsItsSessionAndReturnsOnReattach(t *testing.T) {
 	}
 	if waitClosed(t, rightSession.Done()) {
 		t.Fatal("reattaching closed the Session")
+	}
+}
+
+func TestDetachedFocusedHostIDReportsThePanesHost(t *testing.T) {
+	graph := newWorkspaceGraph(t)
+	if err := graph.state.OpenHost(domainvault.Host{
+		ID: "host-1", Label: "web", Hostname: "example.com", Port: 22,
+		Username: "root", Protocol: domainvault.ProtocolSSH,
+	}); err != nil {
+		t.Fatalf("OpenHost: %v", err)
+	}
+	graph.flushUntil(t, "the SSH Session", func() bool {
+		return tabAttached(graph.state, 0)
+	})
+	if !graph.state.DetachTab(0) {
+		t.Fatal("DetachTab returned false")
+	}
+	ids := graph.state.DetachedTabIDs()
+	if len(ids) != 1 {
+		t.Fatalf("detached = %v, want one Tab", ids)
+	}
+	sshTab := ids[0]
+	if host, ok := graph.state.DetachedFocusedHostID(sshTab); !ok || host != "host-1" {
+		t.Fatalf("DetachedFocusedHostID = %q, %v; want host-1", host, ok)
+	}
+	if host, ok := graph.state.DetachedFocusedHostID("tab-missing"); ok || host != "" {
+		t.Fatalf("a missing detached Tab reported Host %q, %v", host, ok)
+	}
+
+	// A separate local Session in its own detached window reports no Host.
+	if err := graph.state.NewTab(); err != nil {
+		t.Fatal(err)
+	}
+	graph.flushUntil(t, "the local Session", func() bool {
+		return tabAttached(graph.state, 0)
+	})
+	if !graph.state.DetachTab(0) {
+		t.Fatal("DetachTab of the local Tab returned false")
+	}
+	var localTab model.TabID
+	for _, id := range graph.state.DetachedTabIDs() {
+		if id != sshTab {
+			localTab = id
+		}
+	}
+	if localTab == "" {
+		t.Fatal("the local detached Tab was not found")
+	}
+	if host, ok := graph.state.DetachedFocusedHostID(localTab); ok || host != "" {
+		t.Fatalf("a local detached Session reported Host %q, %v", host, ok)
+	}
+
+	// Reattaching ends the window binding with the Tab.
+	if !graph.state.ReattachDetachedTab(sshTab) {
+		t.Fatal("ReattachDetachedTab returned false")
+	}
+	if _, ok := graph.state.DetachedFocusedHostID(sshTab); ok {
+		t.Fatal("a reattached Tab still reports a detached focused Host")
 	}
 }
 

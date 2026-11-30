@@ -3946,5 +3946,9 @@
   "settingsWallpaperFlipHorizontal": "水平翻转",
   "settingsWallpaperFlipVertical": "垂直翻转",
   "settingsWallpaperNoImage": "无图片",
-  "settingsWallpaperPreview": "壁纸预览，{fill}，{anchor}，{opacity}"
+  "settingsWallpaperPreview": "壁纸预览，{fill}，{anchor}，{opacity}",
+  "settingsWallpaperUsingGlobal": "正在使用全局默认",
+  "settingsWallpaperUseGlobal": "使用全局默认",
+  "settingsWallpaperThisHost": "壁纸（此主机）",
+  "settingsWallpaperLocalSession": "本地会话使用全局壁纸。"
 }

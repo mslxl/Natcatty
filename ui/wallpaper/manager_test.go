@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/mslxl/natcatty/domain/model"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 )
 
@@ -43,6 +44,10 @@ type managerTestSource struct {
 
 func (s *managerTestSource) Global() domainpreferences.Wallpaper {
 	return domainpreferences.Wallpaper{File: s.name, Opacity: 0.5}
+}
+
+func (s *managerTestSource) Effective(model.HostID) domainpreferences.Wallpaper {
+	return s.Global()
 }
 
 func (s *managerTestSource) Info(string) (MediaInfo, bool) {

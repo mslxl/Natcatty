@@ -913,6 +913,13 @@ func run(options runOptions) error {
 
 	vaultState = vaultstate.NewState(
 		vaultService,
+		// Removing a Host also removes its memory-only Wallpaper override and
+		// releases the media it referenced.
+		vaultstate.WithHostDeleted(func(id model.HostID) {
+			if wallpaperRT != nil {
+				wallpaperRT.RemoveHost(id)
+			}
+		}),
 		vaultstate.WithSecrets(vaultService),
 		vaultstate.WithKeys(vaultService),
 		vaultstate.WithIdentities(vaultService),
@@ -1270,6 +1277,9 @@ func run(options runOptions) error {
 				_ = adapterslaunch.New().OpenSystem(context.Background(), path)
 			}),
 			sessionui.WithRedraw(invalidate),
+			// The Session menu's Host Wallpaper item edits the memory-only
+			// override; the controller resolves the Session's own Host.
+			sessionui.WithWallpaper(wallpaperRT),
 			sessionui.WithPastePolicy(terminalService.PasteConfirmation),
 			sessionui.WithDropAction(func() domainterminal.DropAction {
 				return terminalService.Settings().DropAction
@@ -1619,7 +1629,7 @@ func run(options runOptions) error {
 	// The write executor is attached after the shell exists because host_open
 	// can open a new Tab; the closure resolves the shell lazily so MCP calls
 	// arriving at any point after startup still work.
-	mcpHandler.attachWrites(newMCPWriteExecutor(
+	mcpWrites := newMCPWriteExecutor(
 		mcpPolicy, sessions, vaultService, forwardingManager, transferService,
 		func(ctx context.Context, host domainvault.Host) (model.SessionID, error) {
 			if shellState == nil {
@@ -1627,7 +1637,13 @@ func run(options runOptions) error {
 			}
 			return shellState.OpenHostForMCP(ctx, host)
 		},
-	))
+	)
+	// An MCP Host delete bypasses the Vault surface, so it releases the
+	// Host's Wallpaper override here too.
+	if wallpaperRT != nil {
+		mcpWrites.SetHostDeleted(wallpaperRT.RemoveHost)
+	}
+	mcpHandler.attachWrites(mcpWrites)
 	registry = newRegistry(shellState, mygo.App.Quit, gate.Lock, vaultState, func() {
 		if windows != nil {
 			windows.FocusMain()
@@ -1729,6 +1745,16 @@ func run(options runOptions) error {
 			}
 		}),
 	)
+	// The Dropdown Panel draws the Wallpaper of its active Quake Tab's Host.
+	// The Quake state exists only now, so the provider is installed here,
+	// before the Panel's first show; it is read every frame.
+	windows.SetWallpaperDropdownHost(func() (model.HostID, bool) {
+		tab, ok := quakeState.Active()
+		if !ok || tab.HostID == "" {
+			return "", false
+		}
+		return tab.HostID, true
+	})
 	wireDropdownQuake(windows, quakeState, shellState,
 		func() appdesktop.HotkeyMode {
 			return desktopService.Settings().HotkeyMode

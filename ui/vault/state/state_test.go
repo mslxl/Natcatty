@@ -630,6 +630,40 @@ func TestDeleteNeedsConfirmation(t *testing.T) {
 	}
 }
 
+func TestConfirmDeleteReportsOnlySuccessfulDeletions(t *testing.T) {
+	repo := &fakeHosts{items: []domainvault.Host{
+		{ID: "host-1", Label: "web"},
+		{ID: "host-2", Label: "db"},
+	}}
+	var deleted []model.HostID
+	state := NewState(repo,
+		WithRedrawRequest(func() {}),
+		WithHostDeleted(func(id model.HostID) { deleted = append(deleted, id) }),
+	)
+	if err := state.Reload(); err != nil {
+		t.Fatal(err)
+	}
+
+	state.RequestDelete("host-1")
+	if err := state.ConfirmDelete(); err != nil {
+		t.Fatalf("ConfirmDelete: %v", err)
+	}
+	if len(deleted) != 1 || deleted[0] != "host-1" {
+		t.Fatalf("deleted Hosts = %v, want [host-1]", deleted)
+	}
+
+	// A failed deletion leaves the Host in the Vault and reports nothing, so
+	// the memory-only state keyed by it stays reachable.
+	repo.err = errors.New("delete failed")
+	state.RequestDelete("host-2")
+	if err := state.ConfirmDelete(); err != nil {
+		t.Fatalf("ConfirmDelete after a failure: %v", err)
+	}
+	if len(deleted) != 1 {
+		t.Fatalf("a failed deletion reported %v", deleted[1:])
+	}
+}
+
 func TestTogglePinnedPersistsThePreferenceThroughUpdate(t *testing.T) {
 	repo := &fakeHosts{items: []domainvault.Host{{
 		ID: "host-1", Label: "web", Hostname: "example.com", Port: 22,

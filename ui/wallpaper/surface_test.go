@@ -19,7 +19,7 @@ func TestMutedSuppressesSurfaceButMaskStillPaints(t *testing.T) {
 
 	render := func(id string, build func(*ui.Context)) *ui.Tester {
 		t.Helper()
-		window := manager.Window(id)
+		window := manager.Window(id, WindowOptions{})
 		tester := ui.NewTester(window.Frame(build), 20, 20)
 		tester.Frame()
 		return tester

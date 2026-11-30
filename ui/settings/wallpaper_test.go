@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/mslxl/natcatty/domain/model"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/wallpaper"
@@ -27,6 +28,10 @@ func (f *fakeWallpaperSectionController) Set(wallpaper.Target, func(*domainprefe
 func (f *fakeWallpaperSectionController) Choose(wallpaper.Target) {}
 
 func (f *fakeWallpaperSectionController) ClearImage(wallpaper.Target) {}
+
+func (f *fakeWallpaperSectionController) HasOverride(model.HostID) bool { return false }
+
+func (f *fakeWallpaperSectionController) UseGlobalDefault(wallpaper.Target) {}
 
 // TestAppearanceWallpaperThumbnailUsesTheInjectedWindowAspect proves the
 // desktop Settings section previews the Wallpaper in the main window's shape:

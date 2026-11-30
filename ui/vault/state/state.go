@@ -322,9 +322,12 @@ type State struct {
 	problem             Problem
 	pendingDelete       model.HostID
 	requestRedraw       func()
-	connect             func(domainvault.Host)
-	tester              ConnectionTester
-	credentials         HostCredentials
+	// hostDeleted runs after a Host deletion succeeds, so the app can drop
+	// that Host's memory-only state (the Wallpaper override).
+	hostDeleted func(model.HostID)
+	connect     func(domainvault.Host)
+	tester      ConnectionTester
+	credentials HostCredentials
 
 	// Test results are keyed by Host. The maps are mutated only on the UI
 	// thread; completed attempts arrive through the lock-protected queue.
@@ -448,6 +451,12 @@ type Option func(*State)
 // WithRedrawRequest sets the function called when the Vault surface changes.
 func WithRedrawRequest(fn func()) Option {
 	return func(s *State) { s.requestRedraw = fn }
+}
+
+// WithHostDeleted observes a successful Host deletion. The app uses it to
+// release memory-only state keyed by Host, such as its Wallpaper override.
+func WithHostDeleted(fn func(model.HostID)) Option {
+	return func(s *State) { s.hostDeleted = fn }
 }
 
 // WithKeys gives the Vault surface SSH Key management.
@@ -1370,6 +1379,9 @@ func (s *State) ConfirmDelete() error {
 		s.problem = problemFor(err)
 		s.redraw()
 		return nil
+	}
+	if s.hostDeleted != nil {
+		s.hostDeleted(id)
 	}
 	if s.selected == id {
 		s.selected = ""

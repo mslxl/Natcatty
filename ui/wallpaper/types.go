@@ -53,8 +53,7 @@ const (
 )
 
 // Target selects the Wallpaper block a control edits. Host == "" means the
-// app-wide block; any other value means that Host's override. This slice wires
-// the global block only; overrides arrive with a later slice.
+// app-wide block; any other value means that Host's override.
 type Target struct {
 	Host model.HostID
 }
@@ -88,17 +87,23 @@ type ViewModel struct {
 
 // Controller is the view-facing seam the shared Wallpaper controls use. The
 // app runtime implements it; view code never reads files, opens a picker, or
-// owns Wallpaper state. Later slices extend it with Host overrides.
+// owns Wallpaper state.
 type Controller interface {
 	// View returns the effective block and its inline import/load state.
 	View(target Target) ViewModel
-	// Set applies edit to the target's display block and saves it. Every
-	// display edit is draw-time: it changes how the committed media is drawn,
-	// never which media is loaded.
+	// Set applies edit to the target's display block. A global edit saves the
+	// preferences document; an override edit is memory-only. Every display
+	// edit is draw-time: it changes how the committed media is drawn, never
+	// which media is loaded.
 	Set(target Target, edit func(*domainpreferences.Wallpaper))
 	// Choose opens the native picker and starts an asynchronous import.
 	Choose(target Target)
 	// ClearImage removes the media from the target while keeping the display
 	// settings.
 	ClearImage(target Target)
+	// HasOverride reports whether the Host has its own Wallpaper block.
+	HasOverride(host model.HostID) bool
+	// UseGlobalDefault deletes the target Host's override, so it shows the
+	// app-wide block again, and releases its media reference.
+	UseGlobalDefault(target Target)
 }

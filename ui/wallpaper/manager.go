@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/mslxl/natcatty/domain/model"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 )
 
@@ -16,10 +17,14 @@ import (
 // media description and path for a stored name, and the media epoch.
 //
 // The epoch changes whenever the media a block names may have changed (an
-// import, a replacement, or an override edit in later slices). A media that
-// failed to load is not retried until the epoch changes.
+// import, a replacement, or an override edit). A media that failed to load is
+// not retried until the epoch changes.
 type Source interface {
 	Global() domainpreferences.Wallpaper
+	// Effective returns the block a window showing host draws: that Host's
+	// override when it has one, else the global block. An empty Host has no
+	// override.
+	Effective(host model.HostID) domainpreferences.Wallpaper
 	Info(name string) (MediaInfo, bool)
 	Path(name string) string
 	Epoch() uint64
@@ -73,14 +78,17 @@ func NewManager(src Source, opts Options) *Manager {
 }
 
 // Window returns the render state bound to id, creating it on first use. A
-// window is created once per native window and forgotten by CloseWindow.
-func (m *Manager) Window(id string) *Window {
+// window is created once per native window and forgotten by CloseWindow. The
+// options are refreshed on every call, so a test or a rebuilt window can point
+// an existing id at a different Host without recreating it.
+func (m *Manager) Window(id string, opts WindowOptions) *Window {
 	m.windowsMu.Lock()
 	defer m.windowsMu.Unlock()
 	if window, ok := m.windows[id]; ok {
+		window.opts = opts
 		return window
 	}
-	window := &Window{manager: m, id: id}
+	window := &Window{manager: m, id: id, opts: opts}
 	m.windows[id] = window
 	return window
 }

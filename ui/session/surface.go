@@ -32,6 +32,8 @@ import (
 	terminaleffects "github.com/mslxl/natcatty/ui/terminal/effects"
 	terminalsurface "github.com/mslxl/natcatty/ui/terminal/surface"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
+	"github.com/mslxl/natcatty/ui/wallpaper"
+	"github.com/mslxl/natcatty/ui/wallpaperui"
 )
 
 // Options configure a Surface. The app supplies logging defaults from Settings
@@ -106,6 +108,9 @@ type Options struct {
 	// to this computer. Nil leaves the Session menu's Open Browser item
 	// disabled, as for a serial Session.
 	Browser func(onClose func()) (BrowserPanel, error)
+	// Wallpaper edits the Session Host's Wallpaper override. Nil leaves the
+	// Session menu's Wallpaper item disabled and draws no popover.
+	Wallpaper wallpaper.Controller
 }
 
 // BrowserPanel is the browser surface a Session shows in place of its chrome
@@ -318,6 +323,12 @@ func WithBrowser(open func(onClose func()) (BrowserPanel, error)) Option {
 	return func(options *Options) { options.Browser = open }
 }
 
+// WithWallpaper supplies the controller the Session menu's Host Wallpaper
+// item and its popover edit.
+func WithWallpaper(ctl wallpaper.Controller) Option {
+	return func(options *Options) { options.Wallpaper = ctl }
+}
+
 // terminalScrollback is how much output the terminal keeps above its screen.
 // The Shell's boundary mirror keeps the same amount, so its absolute rows and
 // the visible terminal's replay rows name the same line: a prompt row recorded
@@ -363,6 +374,9 @@ type Surface struct {
 	renaming     bool
 	renameValue  string
 	paneActions  PaneActions
+	// wallpaperOpen is the Host Wallpaper popover's open state. It lives with
+	// the view, so closing the Pane closes the popover.
+	wallpaperOpen bool
 	// terminalKey names this Surface's terminal in the element tree. It is
 	// unique per Session so two Tabs never share one node's keyboard, editor,
 	// or focus state.
@@ -1095,36 +1109,51 @@ func (s *Surface) chrome(c *ui.Context, snapshot appsession.Snapshot) (chromeMod
 	if s.paneActions.Rename != nil {
 		renameAction = s.beginRename
 	}
+	// A Host override belongs to the Session's Vault Host. A local or serial
+	// Session has none, so its menu item is disabled with the reason.
+	host := s.session.HostID()
+	canWallpaper := host != ""
+	var openWallpaper func()
+	if canWallpaper && s.options.Wallpaper != nil {
+		openWallpaper = func() {
+			s.wallpaperOpen = true
+			s.redraw()
+		}
+	}
+	wallpaperOverride := canWallpaper && s.options.Wallpaper != nil &&
+		s.options.Wallpaper.HasOverride(host)
 	model := chromeModel{
-		Command:          snapshot.Command,
-		Busy:             snapshot.Busy,
-		Transfer:         snapshot.Transfer,
-		Logging:          snapshot.Logging,
-		ClipboardPending: clipboardPending,
-		LogFormat:        s.logFormat,
-		LogDirectory:     directory,
-		LogProblem:       s.logError || snapshot.Logging.Problem != "",
-		Encoding:         snapshot.Encoding,
-		PendingPaste:     pending,
-		RawConfirm:       rawConfirm,
-		RawConfirmTarget: rawConfirmTarget,
-		DropActive:       s.dropOver,
-		DropCount:        dropCount,
-		DropAction:       dropAction,
-		DropNotice:       dropNotice,
-		ScreenNotice:     s.screenNotice,
-		MenuLabel:        s.paneActions.MenuLabel,
-		CanPaste:         clipboardText != "",
-		CanReconnect:     canReconnect,
-		Input:            snapshot.Input,
-		Suggestions:      append([]autocomplete.Suggestion(nil), s.suggestions...),
-		SuggestionIndex:  s.suggestionIndex,
-		ShowAutocomplete: s.showAutocomplete,
-		ShowGhost:        s.showGhost,
-		GhostText:        ghostText,
-		Hibernated:       hibernated,
-		FilesOpen:        s.paneActions.FilesOpen,
-		FilesIcon:        s.paneActions.FilesIcon,
+		Command:           snapshot.Command,
+		Busy:              snapshot.Busy,
+		Transfer:          snapshot.Transfer,
+		Logging:           snapshot.Logging,
+		ClipboardPending:  clipboardPending,
+		LogFormat:         s.logFormat,
+		LogDirectory:      directory,
+		LogProblem:        s.logError || snapshot.Logging.Problem != "",
+		Encoding:          snapshot.Encoding,
+		PendingPaste:      pending,
+		RawConfirm:        rawConfirm,
+		RawConfirmTarget:  rawConfirmTarget,
+		DropActive:        s.dropOver,
+		DropCount:         dropCount,
+		DropAction:        dropAction,
+		DropNotice:        dropNotice,
+		ScreenNotice:      s.screenNotice,
+		MenuLabel:         s.paneActions.MenuLabel,
+		CanPaste:          clipboardText != "",
+		CanReconnect:      canReconnect,
+		CanWallpaper:      canWallpaper,
+		WallpaperOverride: wallpaperOverride,
+		Input:             snapshot.Input,
+		Suggestions:       append([]autocomplete.Suggestion(nil), s.suggestions...),
+		SuggestionIndex:   s.suggestionIndex,
+		ShowAutocomplete:  s.showAutocomplete,
+		ShowGhost:         s.showGhost,
+		GhostText:         ghostText,
+		Hibernated:        hibernated,
+		FilesOpen:         s.paneActions.FilesOpen,
+		FilesIcon:         s.paneActions.FilesIcon,
 	}
 	var saveScreen, clearBuffer func()
 	if !hibernated && s.terminal != nil {
@@ -1186,6 +1215,7 @@ func (s *Surface) chrome(c *ui.Context, snapshot appsession.Snapshot) (chromeMod
 		},
 		SplitRight:  s.paneActions.SplitRight,
 		SplitDown:   s.paneActions.SplitDown,
+		Wallpaper:   openWallpaper,
 		Detach:      s.paneActions.Detach,
 		ClosePane:   s.paneActions.Close,
 		Hibernate:   func() { s.Hibernate() },
@@ -1206,7 +1236,31 @@ func (s *Surface) chrome(c *ui.Context, snapshot appsession.Snapshot) (chromeMod
 // right edge, so the terminal itself starts right under the header.
 func (s *Surface) Toolbar(c *ui.Context) {
 	model, actions := s.chrome(c, s.session.Snapshot())
-	toolbar(c, model, locales.In(c.Locale()), c.Theme(), actions)
+	trigger := toolbar(c, model, locales.In(c.Locale()), c.Theme(), actions)
+	s.wallpaperPopover(c, trigger, model)
+}
+
+// wallpaperPopover floats the Host Wallpaper controls under the Pane's own
+// Session menu trigger. Both triggers (the toolbar's ⋮ and the terminal
+// context menu, which opens the same menu) set the one open state, so the
+// popover always appears under that ⋮. It is built after the trigger in the
+// same frame, as an anchored popover requires.
+func (s *Surface) wallpaperPopover(c *ui.Context, anchor ui.Element, model chromeModel) {
+	ctl := s.options.Wallpaper
+	if !s.wallpaperOpen || ctl == nil || !model.CanWallpaper {
+		s.wallpaperOpen = false
+		return
+	}
+	host := s.session.HostID()
+	m := locales.In(c.Locale())
+	kit.Popover(c, kit.PopoverPanel, anchor, &s.wallpaperOpen, func() {
+		ui.Column(c).Width(320).Padding(12).Gap(8).Children(func() {
+			ui.Text(c, m.SettingsWallpaperThisHost()).Bold()
+			wallpaperui.Controls(c, ctl, wallpaperui.Options{
+				Target: wallpaper.Target{Host: host},
+			})
+		})
+	})
 }
 
 // clearBuffer is the Session menu's "Clear blocks" action. It keeps the

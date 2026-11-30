@@ -3946,5 +3946,9 @@
   "settingsWallpaperFlipHorizontal": "Отразить по горизонтали",
   "settingsWallpaperFlipVertical": "Отразить по вертикали",
   "settingsWallpaperNoImage": "Нет изображения",
-  "settingsWallpaperPreview": "Предпросмотр обоев, {fill}, {anchor}, {opacity}"
+  "settingsWallpaperPreview": "Предпросмотр обоев, {fill}, {anchor}, {opacity}",
+  "settingsWallpaperUsingGlobal": "Используется глобальное значение",
+  "settingsWallpaperUseGlobal": "Использовать глобальное значение",
+  "settingsWallpaperThisHost": "Обои (этот хост)",
+  "settingsWallpaperLocalSession": "В локальных сеансах используются общие обои."
 }

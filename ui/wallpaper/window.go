@@ -3,14 +3,25 @@ package wallpaper
 import (
 	"github.com/egoist/mygo/ui"
 
+	"github.com/mslxl/natcatty/domain/model"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 )
+
+// WindowOptions bind a Window to the Hosts it shows. One window shows at most
+// one Host's Wallpaper at a time, so the focused Host is resolved every frame
+// and a multi-Host window swaps only when the effective block differs.
+type WindowOptions struct {
+	// Host is the window's active Host, nil or false when the window has
+	// none; such a window draws the global block.
+	Host func() (model.HostID, bool)
+}
 
 // Window is one native window's committed Wallpaper render state: the block
 // and bitmap the next draw uses. It is UI-thread only.
 type Window struct {
 	manager *Manager
 	id      string
+	opts    WindowOptions
 
 	block  domainpreferences.Wallpaper
 	bitmap *ui.Bitmap
@@ -43,6 +54,11 @@ func (w *Window) Frame(content func(*ui.Context)) func(*ui.Context) {
 // never flashes the base; a terminal failure clears it.
 func (w *Window) begin(c *ui.Context) {
 	block := w.manager.src.Global()
+	if w.opts.Host != nil {
+		if host, ok := w.opts.Host(); ok {
+			block = w.manager.src.Effective(host)
+		}
+	}
 	w.block = block
 	w.off = true
 	// A finished tile build is adopted here, before the surfaces paint, so the

@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/mslxl/natcatty/domain/model"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/wallpaper"
@@ -18,10 +19,12 @@ import (
 // model and applies every edit to it, as the app runtime writes the changed
 // block to preferences.
 type fakeWallpaperController struct {
-	view    wallpaper.ViewModel
-	edits   int
-	chosen  int
-	cleared int
+	view       wallpaper.ViewModel
+	edits      int
+	chosen     int
+	cleared    int
+	override   bool
+	usedGlobal int
 }
 
 func (f *fakeWallpaperController) View(wallpaper.Target) wallpaper.ViewModel {
@@ -36,6 +39,13 @@ func (f *fakeWallpaperController) Set(_ wallpaper.Target, edit func(*domainprefe
 func (f *fakeWallpaperController) Choose(wallpaper.Target) { f.chosen++ }
 
 func (f *fakeWallpaperController) ClearImage(wallpaper.Target) { f.cleared++ }
+
+func (f *fakeWallpaperController) HasOverride(model.HostID) bool { return f.override }
+
+func (f *fakeWallpaperController) UseGlobalDefault(wallpaper.Target) {
+	f.override = false
+	f.usedGlobal++
+}
 
 // readyWallpaperView is a still with the default display settings.
 func readyWallpaperView() wallpaper.ViewModel {
@@ -452,6 +462,52 @@ func TestControlsSpeakTheLocale(t *testing.T) {
 		if !tester.HasText(name) {
 			t.Errorf("the frame does not show %q", name)
 		}
+	}
+}
+
+// TestOverrideTargetAddsTheGlobalDefaultAffordances checks the one part of
+// the controls that a Host target adds: the global-default note before the
+// first edit, and the button back to it afterwards. The app-wide target draws
+// neither.
+func TestOverrideTargetAddsTheGlobalDefaultAffordances(t *testing.T) {
+	m := locales.In("en")
+	target := wallpaper.Target{Host: "host-1"}
+
+	ctl := &fakeWallpaperController{view: readyWallpaperView()}
+	tester := newControlsHarness(t, ctl, Options{Target: target})
+	tester.Frame()
+	if !tester.HasText(m.SettingsWallpaperUsingGlobal()) {
+		t.Fatal("a Host without an override does not say it uses the global default")
+	}
+	if tester.HasText(m.SettingsWallpaperUseGlobal()) {
+		t.Fatal("a Host without an override offers Use Global Default")
+	}
+
+	// Once the Host has its own block, the button removes it through the
+	// shared controller.
+	ctl.override = true
+	tester.Frame()
+	if tester.HasText(m.SettingsWallpaperUsingGlobal()) {
+		t.Fatal("a Host with an override still says it uses the global default")
+	}
+	if err := tester.Click(m.SettingsWallpaperUseGlobal()); err != nil {
+		t.Fatalf("Use Global Default: %v", err)
+	}
+	if ctl.usedGlobal != 1 || ctl.override {
+		t.Fatalf("Use Global Default: %d calls, override %v", ctl.usedGlobal, ctl.override)
+	}
+	tester.Frame()
+	if !tester.HasText(m.SettingsWallpaperUsingGlobal()) {
+		t.Fatal("the controls did not return to the global-default note")
+	}
+
+	// The app-wide target never shows either override affordance.
+	global := &fakeWallpaperController{view: readyWallpaperView()}
+	globalTester := newControlsHarness(t, global, Options{})
+	globalTester.Frame()
+	if globalTester.HasText(m.SettingsWallpaperUsingGlobal()) ||
+		globalTester.HasText(m.SettingsWallpaperUseGlobal()) {
+		t.Fatal("the app-wide controls show a Host override affordance")
 	}
 }
 

@@ -19,7 +19,9 @@ import (
 
 	apppreferences "github.com/mslxl/natcatty/application/preferences"
 	appwallpaper "github.com/mslxl/natcatty/application/wallpaper"
+	"github.com/mslxl/natcatty/domain/model"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
+	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
@@ -113,10 +115,17 @@ func (h *wallpaperHarness) writeStored(name string, data []byte) {
 	}
 }
 
-// choose runs Choose and waits for its inline state to settle.
+// choose runs Choose for the app-wide block and waits for its inline state to
+// settle.
 func (h *wallpaperHarness) choose() wallpaper.ViewModel {
 	h.t.Helper()
-	target := wallpaper.Target{}
+	return h.chooseTarget(wallpaper.Target{})
+}
+
+// chooseTarget runs Choose for target and waits for its inline state to
+// settle.
+func (h *wallpaperHarness) chooseTarget(target wallpaper.Target) wallpaper.ViewModel {
+	h.t.Helper()
 	h.rt.Choose(target)
 	timeout := time.NewTimer(5 * time.Second)
 	defer timeout.Stop()
@@ -130,6 +139,37 @@ func (h *wallpaperHarness) choose() wallpaper.ViewModel {
 		case <-timeout.C:
 			h.t.Fatal("the wallpaper import did not settle")
 		}
+	}
+}
+
+// refCount reads a stored media name's reference count.
+func (h *wallpaperHarness) refCount(name string) int {
+	h.rt.mu.Lock()
+	defer h.rt.mu.Unlock()
+	return h.rt.refs[name]
+}
+
+// requireMedia checks whether a stored name is still on disk.
+func (h *wallpaperHarness) requireMedia(name string, want bool) {
+	h.t.Helper()
+	_, err := os.Stat(h.svc.Path(name))
+	if want && err != nil {
+		h.t.Fatalf("stored media %q is missing: %v", name, err)
+	}
+	if !want && err == nil {
+		h.t.Fatalf("stored media %q should have been deleted", name)
+	}
+}
+
+// saveGlobal writes an app-wide block through the preferences service, as the
+// Settings window does, and waits for the change hook.
+func (h *wallpaperHarness) saveGlobal(edit func(*domainpreferences.Wallpaper)) {
+	h.t.Helper()
+	err := h.prefs.Update(func(settings *domainpreferences.Settings) {
+		edit(&settings.Appearance.Wallpaper)
+	})
+	if err != nil {
+		h.t.Fatalf("save the app-wide Wallpaper: %v", err)
 	}
 }
 
@@ -531,14 +571,21 @@ func TestWallpaperDisplayEditsSaveWithoutReimporting(t *testing.T) {
 		t.Fatalf("view = %+v", view)
 	}
 
-	// The global slice ignores Host targets and nil edits; the override block
-	// arrives with ticket 17.
-	h.rt.Set(wallpaper.Target{Host: "host-1"}, func(block *domainpreferences.Wallpaper) {
+	// A Host edit creates a memory-only snapshot and never touches the saved
+	// app-wide block; a nil edit does nothing.
+	host := wallpaper.Target{Host: "host-1"}
+	h.rt.Set(host, func(block *domainpreferences.Wallpaper) {
 		block.Opacity = 1
 	})
+	if got := h.prefs.Settings().Appearance.Wallpaper; got != want {
+		t.Fatalf("an override edit changed the saved block: %+v", got)
+	}
+	if effective := h.rt.Effective("host-1"); effective.File != name || effective.Opacity != 1 {
+		t.Fatalf("override block = %+v, want the snapshot with opacity 1", effective)
+	}
 	h.rt.Set(target, nil)
 	if got := h.prefs.Settings().Appearance.Wallpaper; got != want {
-		t.Fatalf("an ignored edit changed the block: %+v", got)
+		t.Fatalf("a nil edit changed the block: %+v", got)
 	}
 }
 
@@ -713,5 +760,498 @@ func TestWallpaperStartupSweepsOnlyAfterALoadedPreferences(t *testing.T) {
 	}
 	if _, err := os.Stat(staleTemp); !os.IsNotExist(err) {
 		t.Fatalf("the stale temporary file was not swept: %v", err)
+	}
+}
+
+func TestWallpaperHostOverrideSnapshotsTheEffectiveBlock(t *testing.T) {
+	first := wallpaperPNG(t, 2, 2)
+	firstName := wallpaperStoredName(first, "png")
+	initial := domainpreferences.DefaultWallpaper()
+	initial.File = firstName
+	initial.Opacity = 0.5
+	h := newWallpaperHarness(t, initial)
+	h.writeStored(firstName, first)
+
+	host := model.HostID("host-1")
+	target := wallpaper.Target{Host: host}
+	if h.rt.HasOverride(host) {
+		t.Fatal("a fresh Host started with an override")
+	}
+	if got := h.rt.Effective(host); got != initial {
+		t.Fatalf("effective block without an override = %+v, want the global block", got)
+	}
+
+	// The first edit snapshots the effective block; it is not an edit of the
+	// app-wide block.
+	h.rt.Set(target, func(block *domainpreferences.Wallpaper) {
+		block.Opacity = 0.8
+		block.Fill = domainpreferences.WallpaperFillTile
+	})
+	if !h.rt.HasOverride(host) {
+		t.Fatal("the first Host edit did not create an override")
+	}
+	if got := h.rt.Effective(host); got.File != firstName || got.Opacity != 0.8 ||
+		got.Fill != domainpreferences.WallpaperFillTile {
+		t.Fatalf("override block = %+v, want the snapshot with the edit", got)
+	}
+	if got := h.rt.Global(); got != initial {
+		t.Fatalf("a Host edit changed the global block: %+v", got)
+	}
+	if got := h.prefs.Settings().Appearance.Wallpaper; got != initial {
+		t.Fatalf("a Host edit reached preferences: %+v", got)
+	}
+	if got := h.refCount(firstName); got != 2 {
+		t.Fatalf("the override and global share one file: refs = %d, want 2", got)
+	}
+	if view := h.rt.View(target); view.Block != h.rt.Effective(host) || view.State != wallpaper.StateOK {
+		t.Fatalf("Host view = %+v, want the override block in OK", view)
+	}
+
+	// A later global change never reaches the snapshot.
+	second := wallpaperPNG(t, 3, 2)
+	secondName := wallpaperStoredName(second, "png")
+	h.writeStored(secondName, second)
+	h.saveGlobal(func(block *domainpreferences.Wallpaper) {
+		block.File = secondName
+		block.Opacity = 0.2
+	})
+	if got := h.rt.Effective(host); got.File != firstName || got.Opacity != 0.8 ||
+		got.Fill != domainpreferences.WallpaperFillTile {
+		t.Fatalf("a global change reached the override: %+v", got)
+	}
+	if got := h.rt.Effective("host-2"); got.File != secondName || got.Opacity != 0.2 {
+		t.Fatalf("a Host without an override = %+v, want the new global block", got)
+	}
+	if got := h.refCount(firstName); got != 1 {
+		t.Fatalf("the global file count = %d, want the override's remaining reference", got)
+	}
+	if got := h.refCount(secondName); got != 1 {
+		t.Fatalf("the new global file count = %d, want 1", got)
+	}
+
+	// Another Host's first edit snapshots the block in effect then, not the
+	// block of any other Host.
+	h.rt.Set(wallpaper.Target{Host: "host-2"}, func(block *domainpreferences.Wallpaper) {
+		block.Opacity = 0.3
+	})
+	if got := h.rt.Effective("host-2"); got.File != secondName || got.Opacity != 0.3 {
+		t.Fatalf("second Host override = %+v", got)
+	}
+	if got := h.rt.Effective(host); got.Opacity != 0.8 {
+		t.Fatalf("the second Host edit changed the first override: %+v", got)
+	}
+
+	// A nil edit creates nothing.
+	h.rt.Set(wallpaper.Target{Host: "host-nil"}, nil)
+	if h.rt.HasOverride("host-nil") {
+		t.Fatal("a nil edit created an override")
+	}
+}
+
+func TestWallpaperTwoHostsRenderIndependently(t *testing.T) {
+	first := wallpaperPNG(t, 2, 2)
+	firstName := wallpaperStoredName(first, "png")
+	initial := domainpreferences.DefaultWallpaper()
+	initial.File = firstName
+	initial.Opacity = 0.5
+	h := newWallpaperHarness(t, initial)
+	h.writeStored(firstName, first)
+
+	one := wallpaper.Target{Host: "host-1"}
+	two := wallpaper.Target{Host: "host-2"}
+	h.rt.Set(one, func(block *domainpreferences.Wallpaper) { block.Opacity = 0.25 })
+	h.rt.Set(two, func(block *domainpreferences.Wallpaper) {
+		block.Opacity = 0.9
+		block.Fill = domainpreferences.WallpaperFillPlain
+	})
+
+	oneView := h.rt.View(one)
+	twoView := h.rt.View(two)
+	if oneView.State != wallpaper.StateOK || twoView.State != wallpaper.StateOK {
+		t.Fatalf("state = %v and %v, want OK", oneView.State, twoView.State)
+	}
+	if oneView.Block.Opacity != 0.25 ||
+		oneView.Block.Fill != domainpreferences.WallpaperFillScale {
+		t.Fatalf("first Host block = %+v", oneView.Block)
+	}
+	if twoView.Block.Opacity != 0.9 ||
+		twoView.Block.Fill != domainpreferences.WallpaperFillPlain {
+		t.Fatalf("second Host block = %+v", twoView.Block)
+	}
+	if got := h.rt.Global().Opacity; got != 0.5 {
+		t.Fatalf("two Host edits changed the global opacity to %v", got)
+	}
+
+	h.rt.Set(one, func(block *domainpreferences.Wallpaper) { block.Opacity = 0.35 })
+	if got := h.rt.Effective(two.Host).Opacity; got != 0.9 {
+		t.Fatalf("the first Host's second edit changed the second Host: opacity %v", got)
+	}
+	if got := h.rt.Effective("host-3"); got != h.rt.Global() {
+		t.Fatalf("an unedited Host = %+v, want the global block", got)
+	}
+}
+
+func TestWallpaperUseGlobalDefaultDeletesTheOverrideAndReleasesMedia(t *testing.T) {
+	h := newWallpaperHarness(t, domainpreferences.Wallpaper{})
+	data := wallpaperPNG(t, 2, 2)
+	name := wallpaperStoredName(data, "png")
+	h.writeStored(name, data)
+
+	host := model.HostID("host-1")
+	target := wallpaper.Target{Host: host}
+	h.pick(writtenWallpaperSource(t, "chosen.png", data))
+	view := h.chooseTarget(target)
+	if view.State != wallpaper.StateOK || view.Block.File != name {
+		t.Fatalf("after choosing for the Host: %+v", view)
+	}
+	if got := h.prefs.Settings().Appearance.Wallpaper.File; got != "" {
+		t.Fatalf("a Host import was saved to preferences: %q", got)
+	}
+	if got := h.refCount(name); got != 1 {
+		t.Fatalf("refs after the Host import = %d, want 1", got)
+	}
+
+	epoch := h.rt.Epoch()
+	h.rt.UseGlobalDefault(target)
+	if h.rt.HasOverride(host) {
+		t.Fatal("Use Global Default kept the override")
+	}
+	if got := h.rt.Effective(host); got != h.rt.Global() || got.File != "" {
+		t.Fatalf("after Use Global Default effective = %+v, want the global block", got)
+	}
+	if got := h.refCount(name); got != 0 {
+		t.Fatalf("refs after Use Global Default = %d, want 0", got)
+	}
+	h.requireMedia(name, false)
+	if got := h.rt.Epoch(); got <= epoch {
+		t.Fatalf("Use Global Default did not bump the media epoch: %d then %d", epoch, got)
+	}
+	if view := h.rt.View(target); view.State != wallpaper.StateOK || view.Block.File != "" {
+		t.Fatalf("Host view after Use Global Default = %+v", view)
+	}
+
+	// A Host with no override and the global target are no-ops.
+	h.rt.UseGlobalDefault(target)
+	h.rt.UseGlobalDefault(wallpaper.Target{})
+}
+
+func TestWallpaperRemoveHostDropsTheOverrideAndReleasesMedia(t *testing.T) {
+	first := wallpaperPNG(t, 2, 2)
+	firstName := wallpaperStoredName(first, "png")
+	initial := domainpreferences.DefaultWallpaper()
+	initial.File = firstName
+	h := newWallpaperHarness(t, initial)
+	h.writeStored(firstName, first)
+
+	host := model.HostID("host-1")
+	target := wallpaper.Target{Host: host}
+	data := wallpaperPNG(t, 3, 2)
+	name := wallpaperStoredName(data, "png")
+	h.pick(writtenWallpaperSource(t, "chosen.png", data))
+	if view := h.chooseTarget(target); view.State != wallpaper.StateOK || view.Block.File != name {
+		t.Fatalf("after choosing for the Host: %+v", view)
+	}
+	if got := h.refCount(name); got != 1 {
+		t.Fatalf("override refs = %d, want 1", got)
+	}
+
+	epoch := h.rt.Epoch()
+	h.rt.RemoveHost(host)
+	if h.rt.HasOverride(host) {
+		t.Fatal("RemoveHost kept the override")
+	}
+	if got := h.rt.Effective(host); got != initial {
+		t.Fatalf("after RemoveHost effective = %+v, want the global block", got)
+	}
+	if got := h.refCount(name); got != 0 {
+		t.Fatalf("refs after RemoveHost = %d, want 0", got)
+	}
+	h.requireMedia(name, false)
+	h.requireMedia(firstName, true)
+	if got := h.rt.Epoch(); got <= epoch {
+		t.Fatalf("RemoveHost did not bump the media epoch: %d then %d", epoch, got)
+	}
+
+	// Removing an unknown Host changes nothing.
+	epoch = h.rt.Epoch()
+	h.rt.RemoveHost("host-unknown")
+	h.rt.RemoveHost("")
+	if got := h.rt.Epoch(); got != epoch {
+		t.Fatalf("removing an unknown Host bumped the epoch: %d then %d", epoch, got)
+	}
+}
+
+func TestWallpaperRefCountsSpanTheGlobalBlockAndOverrides(t *testing.T) {
+	first := wallpaperPNG(t, 2, 2)
+	firstName := wallpaperStoredName(first, "png")
+	initial := domainpreferences.DefaultWallpaper()
+	initial.File = firstName
+	h := newWallpaperHarness(t, initial)
+	h.writeStored(firstName, first)
+
+	one := wallpaper.Target{Host: "host-1"}
+	two := wallpaper.Target{Host: "host-2"}
+	h.rt.Set(one, func(block *domainpreferences.Wallpaper) { block.Opacity = 0.4 })
+	h.rt.Set(two, func(block *domainpreferences.Wallpaper) { block.Opacity = 0.6 })
+	if got := h.refCount(firstName); got != 3 {
+		t.Fatalf("refs across the global block and two overrides = %d, want 3", got)
+	}
+
+	// Replacing one override's file releases only that override's reference.
+	second := wallpaperPNG(t, 3, 2)
+	secondName := wallpaperStoredName(second, "png")
+	secondPath := writtenWallpaperSource(t, "second.png", second)
+	h.pick(secondPath)
+	if view := h.chooseTarget(one); view.State != wallpaper.StateOK || view.Block.File != secondName {
+		t.Fatalf("after the first replacement: %+v", view)
+	}
+	if got := h.refCount(firstName); got != 2 {
+		t.Fatalf("old file refs after one replacement = %d, want 2", got)
+	}
+	if got := h.refCount(secondName); got != 1 {
+		t.Fatalf("new file refs after one replacement = %d, want 1", got)
+	}
+
+	// The same imported content shares one stored file across both overrides.
+	h.pick(secondPath)
+	if view := h.chooseTarget(two); view.State != wallpaper.StateOK || view.Block.File != secondName {
+		t.Fatalf("after choosing the same content twice: %+v", view)
+	}
+	if got := h.refCount(firstName); got != 1 {
+		t.Fatalf("old file refs after two replacements = %d, want the global's 1", got)
+	}
+	if got := h.refCount(secondName); got != 2 {
+		t.Fatalf("shared file refs = %d, want 2", got)
+	}
+
+	// Switching the global block releases its last reference to the old file.
+	third := wallpaperPNG(t, 4, 2)
+	thirdName := wallpaperStoredName(third, "png")
+	h.writeStored(thirdName, third)
+	h.saveGlobal(func(block *domainpreferences.Wallpaper) { block.File = thirdName })
+	if got := h.refCount(firstName); got != 0 {
+		t.Fatalf("old file refs after the global switch = %d, want 0", got)
+	}
+	if got := h.refCount(secondName); got != 2 {
+		t.Fatalf("override file refs after the global switch = %d, want 2", got)
+	}
+	if got := h.refCount(thirdName); got != 1 {
+		t.Fatalf("new global file refs = %d, want 1", got)
+	}
+	h.requireMedia(firstName, false)
+	h.requireMedia(secondName, true)
+	h.requireMedia(thirdName, true)
+
+	// Each Use Global Default releases that Host's share of the shared file.
+	h.rt.UseGlobalDefault(one)
+	if got := h.refCount(secondName); got != 1 {
+		t.Fatalf("after the first Use Global Default refs = %d, want 1", got)
+	}
+	h.requireMedia(secondName, true)
+	h.rt.UseGlobalDefault(two)
+	if got := h.refCount(secondName); got != 0 {
+		t.Fatalf("after the second Use Global Default refs = %d, want 0", got)
+	}
+	h.requireMedia(secondName, false)
+	if got := h.rt.Effective(one.Host); got.File != thirdName {
+		t.Fatalf("Hosts did not return to the global block: %+v", got)
+	}
+	if view := h.rt.View(one); view.State != wallpaper.StateOK || view.Block.File != thirdName {
+		t.Fatalf("Host view after both overrides were removed: %+v", view)
+	}
+}
+
+func TestWallpaperClearImageSnapshotsTheEffectiveBlockForAHost(t *testing.T) {
+	first := wallpaperPNG(t, 2, 2)
+	firstName := wallpaperStoredName(first, "png")
+	initial := domainpreferences.DefaultWallpaper()
+	initial.File = firstName
+	initial.Opacity = 0.5
+	h := newWallpaperHarness(t, initial)
+	h.writeStored(firstName, first)
+
+	host := model.HostID("host-1")
+	target := wallpaper.Target{Host: host}
+
+	// A clear is an edit too: the first one snapshots the effective block
+	// with its display settings and no file.
+	h.rt.ClearImage(target)
+	if !h.rt.HasOverride(host) {
+		t.Fatal("clearing a Host with no override created nothing")
+	}
+	if got := h.rt.Effective(host); got.File != "" || got.Opacity != 0.5 ||
+		got.Fill != initial.Fill || got.Anchor != initial.Anchor {
+		t.Fatalf("cleared override = %+v, want the display settings without a file", got)
+	}
+	if got := h.rt.Global(); got != initial {
+		t.Fatalf("a Host clear changed the global block: %+v", got)
+	}
+	if got := h.prefs.Settings().Appearance.Wallpaper; got != initial {
+		t.Fatalf("a Host clear reached preferences: %+v", got)
+	}
+	if got := h.refCount(firstName); got != 1 {
+		t.Fatalf("global file refs after a Host clear = %d, want 1", got)
+	}
+	h.requireMedia(firstName, true)
+	if view := h.rt.View(target); view.State != wallpaper.StateOK || view.Block.File != "" {
+		t.Fatalf("cleared Host view = %+v", view)
+	}
+
+	// Choosing from the cleared override stores a file in it only.
+	data := wallpaperPNG(t, 3, 2)
+	name := wallpaperStoredName(data, "png")
+	h.pick(writtenWallpaperSource(t, "chosen.png", data))
+	if view := h.chooseTarget(target); view.State != wallpaper.StateOK || view.Block.File != name {
+		t.Fatalf("after choosing from a cleared override: %+v", view)
+	}
+	if got := h.prefs.Settings().Appearance.Wallpaper.File; got != firstName {
+		t.Fatalf("a Host choose changed the global file to %q", got)
+	}
+	if got := h.refCount(name); got != 1 {
+		t.Fatalf("override file refs = %d, want 1", got)
+	}
+
+	// Clearing again releases the override's own media and keeps the
+	// snapshot.
+	h.rt.ClearImage(target)
+	if got := h.refCount(name); got != 0 {
+		t.Fatalf("override file refs after clear = %d, want 0", got)
+	}
+	h.requireMedia(name, false)
+	if !h.rt.HasOverride(host) {
+		t.Fatal("the second clear removed the override")
+	}
+
+	// Use Global Default goes back to the app-wide block.
+	h.rt.UseGlobalDefault(target)
+	if got := h.rt.Effective(host); got != initial {
+		t.Fatalf("after Use Global Default effective = %+v", got)
+	}
+}
+
+// TestWallpaperClosingSessionsTabsAndWindowsKeepsTheOverrideReference pins the
+// release rule: an override's file stays referenced until the override edits
+// it, Use Global Default runs, or the Host is removed. Closing the Session,
+// its Tab, or the window that showed it only forgets render state.
+func TestWallpaperClosingSessionsTabsAndWindowsKeepsTheOverrideReference(t *testing.T) {
+	data := wallpaperPNG(t, 2, 2)
+	name := wallpaperStoredName(data, "png")
+	h := newWallpaperHarness(t, domainpreferences.Wallpaper{})
+	h.writeStored(name, data)
+
+	host := model.HostID("host-1")
+	target := wallpaper.Target{Host: host}
+	h.pick(writtenWallpaperSource(t, "chosen.png", data))
+	if view := h.chooseTarget(target); view.State != wallpaper.StateOK || view.Block.File != name {
+		t.Fatalf("after choosing for the Host: %+v", view)
+	}
+
+	// One runtime feeds one window manager exactly as the composition root
+	// wires them, so these are the production close paths.
+	manager := wallpaper.NewManager(h.rt, wallpaper.Options{})
+	graph := newWindowGraph(t, nil)
+	graph.manager.SetWallpaperManager(manager)
+	graph.manager.SetMainClosedHandler(func() { manager.CloseWindow("main") })
+	graph.confirmer.answer = true
+	graph.manager.OpenMain()
+
+	openHost := func() {
+		t.Helper()
+		if err := graph.state.OpenHost(domainvault.Host{
+			ID: host, Label: "web", Hostname: "example.com", Port: 22,
+			Username: "root", Protocol: domainvault.ProtocolSSH,
+		}); err != nil {
+			t.Fatalf("OpenHost: %v", err)
+		}
+		waitFor(t, "the SSH Session surface", func() bool {
+			graph.state.Flush()
+			tab := graph.state.ActiveTab()
+			pane, ok := graph.state.FocusedPaneID(tab)
+			if !ok {
+				return false
+			}
+			info, ok := graph.state.PaneInfoAt(tab, pane)
+			return ok && info.Surface != nil
+		})
+	}
+
+	// Closing the Session closes its Tab and ends it.
+	openHost()
+	if !graph.state.CloseActiveTab() {
+		t.Fatal("CloseActiveTab returned false")
+	}
+	if got := h.refCount(name); got != 1 {
+		t.Fatalf("refs after closing the Session = %d, want 1", got)
+	}
+	if !h.rt.HasOverride(host) {
+		t.Fatal("closing the Session removed the override")
+	}
+
+	// Closing a detached Tab's window ends its Session too.
+	openHost()
+	if !graph.state.DetachTab(graph.state.ActiveTab()) {
+		t.Fatal("DetachTab returned false")
+	}
+	if len(graph.host.windows) != 2 {
+		t.Fatalf("windows = %d, want the main and one detached window", len(graph.host.windows))
+	}
+	detached := graph.host.windows[1]
+	detached.Close()
+	if !detached.IsDestroyed() {
+		t.Fatal("the detached window did not close")
+	}
+	if ids := graph.state.DetachedTabIDs(); len(ids) != 0 {
+		t.Fatalf("detached Tabs after the close = %v", ids)
+	}
+	if got := h.refCount(name); got != 1 {
+		t.Fatalf("refs after closing the detached Tab = %d, want 1", got)
+	}
+
+	// Closing the main window forgets its render state and ends its Sessions.
+	main := graph.manager.Main()
+	if main == nil {
+		t.Fatal("the main window is not open")
+	}
+	main.Close()
+	if !main.IsDestroyed() {
+		t.Fatal("the main window did not close")
+	}
+	if got := h.refCount(name); got != 1 {
+		t.Fatalf("refs after closing the main window = %d, want 1", got)
+	}
+	if got := h.rt.Effective(host); got.File != name {
+		t.Fatalf("effective Host block after the closes = %+v", got)
+	}
+	h.requireMedia(name, true)
+}
+
+func TestWallpaperHostEditsNeverWritePreferences(t *testing.T) {
+	first := wallpaperPNG(t, 2, 2)
+	firstName := wallpaperStoredName(first, "png")
+	initial := domainpreferences.DefaultWallpaper()
+	initial.File = firstName
+	h := newWallpaperHarness(t, initial)
+	h.writeStored(firstName, first)
+	h.store.saveErr = errors.New("preferences write failed")
+
+	host := model.HostID("host-1")
+	target := wallpaper.Target{Host: host}
+	h.rt.Set(target, func(block *domainpreferences.Wallpaper) { block.Opacity = 0.7 })
+	if view := h.rt.View(target); view.State != wallpaper.StateOK || view.Block.Opacity != 0.7 {
+		t.Fatalf("a display edit failed because preferences cannot be saved: %+v", view)
+	}
+
+	// A Host import also succeeds: it has no preferences write to fail.
+	data := wallpaperPNG(t, 3, 2)
+	name := wallpaperStoredName(data, "png")
+	h.pick(writtenWallpaperSource(t, "chosen.png", data))
+	if view := h.chooseTarget(target); view.State != wallpaper.StateOK || view.Block.File != name {
+		t.Fatalf("a Host import failed because preferences cannot be saved: %+v", view)
+	}
+	if got := h.prefs.Settings().Appearance.Wallpaper; got != initial {
+		t.Fatalf("a Host import changed preferences: %+v", got)
+	}
+	if !h.rt.HasOverride(host) {
+		t.Fatal("a Host import with a preferences save error left no override")
 	}
 }

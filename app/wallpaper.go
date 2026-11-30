@@ -10,19 +10,17 @@ import (
 
 	apppreferences "github.com/mslxl/natcatty/application/preferences"
 	appwallpaper "github.com/mslxl/natcatty/application/wallpaper"
+	"github.com/mslxl/natcatty/domain/model"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // wallpaperRuntime is the composition root's Wallpaper state: it owns the
-// stored media reference counts, serves the rendering core's Source, and
-// implements the controls' Controller. It is the only place that opens the
-// native picker or writes the Wallpaper preference.
-//
-// The global block is wired in this slice. An override map and its Host
-// lookups arrive with the override surface; until then every target reads,
-// edits, and clears the global block, and a Host target is ignored.
+// stored media reference counts, the memory-only per-Host overrides, serves
+// the rendering core's Source, and implements the controls' Controller. It is
+// the only place that opens the native picker or writes the Wallpaper
+// preference.
 type wallpaperRuntime struct {
 	mu        sync.Mutex
 	svc       *appwallpaper.Service
@@ -41,7 +39,10 @@ type wallpaperRuntime struct {
 	pick        func() (string, wallpaper.Problem)
 	importMedia func(string) (appwallpaper.ImportResult, appwallpaper.Problem, error)
 
-	global    domainpreferences.Wallpaper
+	global domainpreferences.Wallpaper
+	// overrides holds each Host's full Wallpaper snapshot. It is memory-only:
+	// nothing here is written to preferences or travels in Portable.
+	overrides map[model.HostID]domainpreferences.Wallpaper
 	refs      map[string]int
 	described map[string]wallpaperDescription
 	imports   map[wallpaper.Target]wallpaperImport
@@ -79,6 +80,7 @@ func newWallpaperRuntime(svc *appwallpaper.Service, prefs *apppreferences.Servic
 		prefs:     prefs,
 		runOnMain: runOnMain,
 		notify:    notify,
+		overrides: make(map[model.HostID]domainpreferences.Wallpaper),
 		refs:      make(map[string]int),
 		described: make(map[string]wallpaperDescription),
 		imports:   make(map[wallpaper.Target]wallpaperImport),
@@ -113,9 +115,9 @@ func startWallpaper(loadErr error, userData string, prefs *apppreferences.Servic
 }
 
 // sweep deletes stored media that no loaded reference names and stale
-// temporary files. The runtime passes every reference it holds, so a later
-// Host override (ticket 17) is protected by the same map with no change here.
-// A failed delete is logged and left for the next startup.
+// temporary files. The runtime passes every reference it holds, so a Host
+// override is protected by the same map. A failed delete is logged and left
+// for the next startup.
 func (r *wallpaperRuntime) sweep() {
 	r.mu.Lock()
 	referenced := make(map[string]bool, len(r.refs))
@@ -151,15 +153,10 @@ func (r *wallpaperRuntime) SyncGlobal(block domainpreferences.Wallpaper) {
 	if changed {
 		r.acquireLocked(block.File)
 		remove = r.releaseLocked(old)
-		r.epoch++
-		r.described = make(map[string]wallpaperDescription)
+		r.noteMediaChangeLocked()
 	}
 	r.mu.Unlock()
-	if remove != "" {
-		if err := r.svc.Remove(remove); err != nil {
-			log.Printf("natcatty: wallpaper: remove %s: %v", remove, err)
-		}
-	}
+	r.removeStored(remove)
 }
 
 // Global returns the current app-wide block.
@@ -167,6 +164,33 @@ func (r *wallpaperRuntime) Global() domainpreferences.Wallpaper {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.global
+}
+
+// Effective returns the block a window showing host draws: the Host's override
+// when it has one, else the app-wide block.
+func (r *wallpaperRuntime) Effective(host model.HostID) domainpreferences.Wallpaper {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.effectiveLocked(host)
+}
+
+// effectiveLocked is Effective under the runtime lock. A Host has either its
+// own full snapshot or the global block; the two are never merged.
+func (r *wallpaperRuntime) effectiveLocked(host model.HostID) domainpreferences.Wallpaper {
+	if host != "" {
+		if block, ok := r.overrides[host]; ok {
+			return block
+		}
+	}
+	return r.global
+}
+
+// HasOverride reports whether the Host has its own Wallpaper snapshot.
+func (r *wallpaperRuntime) HasOverride(host model.HostID) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	_, ok := r.overrides[host]
+	return ok
 }
 
 // Epoch returns the media epoch the rendering core caches read against.
@@ -224,7 +248,7 @@ func (r *wallpaperRuntime) describe(name string) (wallpaper.MediaInfo, appwallpa
 // in flight wins over a missing file, which wins over a failed import or
 // load, which wins over OK.
 func (r *wallpaperRuntime) View(target wallpaper.Target) wallpaper.ViewModel {
-	block := r.Global()
+	block := r.Effective(target.Host)
 	view := wallpaper.ViewModel{Block: block, State: wallpaper.StateOK}
 
 	r.mu.Lock()
@@ -265,12 +289,18 @@ func (r *wallpaperRuntime) View(target wallpaper.Target) wallpaper.ViewModel {
 	return view
 }
 
-// Set applies one display edit to the target's block and saves it. The edit
-// is draw-time: the media is unchanged, so no decode, upload, or tile build
-// happens; only a flip with Tile rebuilds the pattern, by design. A save
-// failure is reported inline and leaves the previous block in effect.
+// Set applies one display edit to the target's block. The global block is
+// saved to preferences; a Host override is a memory-only snapshot, created
+// from the currently effective block on the first edit. The edit is draw-time:
+// the media is unchanged, so no decode, upload, or tile build happens; only a
+// flip with Tile rebuilds the pattern, by design. A global save failure is
+// reported inline and leaves the previous block in effect.
 func (r *wallpaperRuntime) Set(target wallpaper.Target, edit func(*domainpreferences.Wallpaper)) {
-	if target.Host != "" || edit == nil {
+	if edit == nil {
+		return
+	}
+	if target.Host != "" {
+		r.setOverride(target, edit)
 		return
 	}
 	err := r.prefs.Update(func(settings *domainpreferences.Settings) {
@@ -288,6 +318,53 @@ func (r *wallpaperRuntime) Set(target wallpaper.Target, edit func(*domainprefere
 	}
 	r.mu.Unlock()
 	r.notifyInvalidate()
+}
+
+// setOverride applies a display edit to a Host snapshot. The first edit
+// copies the effective block, so later global changes never reach it; when no
+// override exists yet, its file is referenced now because the snapshot owns a
+// reference of its own.
+func (r *wallpaperRuntime) setOverride(target wallpaper.Target, edit func(*domainpreferences.Wallpaper)) {
+	r.mu.Lock()
+	_, existed := r.overrides[target.Host]
+	block := r.effectiveLocked(target.Host)
+	beforeFile := block.File
+	edit(&block)
+	remove := ""
+	if block.File != beforeFile {
+		r.acquireLocked(block.File)
+		if existed {
+			remove = r.releaseLocked(beforeFile)
+		}
+		r.noteMediaChangeLocked()
+	} else if !existed {
+		r.acquireLocked(block.File)
+	}
+	r.overrides[target.Host] = block
+	if state := r.imports[target]; !state.running {
+		delete(r.imports, target)
+	}
+	r.mu.Unlock()
+	r.removeStored(remove)
+	r.notifyInvalidate()
+}
+
+// noteMediaChangeLocked starts a new media epoch, so a file that previously
+// failed to load is described and decoded again. The caller holds the lock.
+func (r *wallpaperRuntime) noteMediaChangeLocked() {
+	r.epoch++
+	r.described = make(map[string]wallpaperDescription)
+}
+
+// removeStored deletes a stored file whose last reference was released. A
+// failed delete is logged and left for the next startup sweep.
+func (r *wallpaperRuntime) removeStored(name string) {
+	if name == "" {
+		return
+	}
+	if err := r.svc.Remove(name); err != nil {
+		log.Printf("natcatty: wallpaper: remove %s: %v", name, err)
+	}
 }
 
 // preview returns the decoded still for the controls' thumbnail, or nil while
@@ -321,9 +398,6 @@ func (r *wallpaperRuntime) previewTile(name string, deviceW, deviceH int,
 // result apply run on the UI thread, so a clear or a newer choose that lands
 // while the import runs is ordered before the stale result is rejected.
 func (r *wallpaperRuntime) Choose(target wallpaper.Target) {
-	if target.Host != "" {
-		return
-	}
 	seq := r.beginImport(target)
 	r.notifyInvalidate()
 
@@ -364,21 +438,96 @@ func (r *wallpaperRuntime) storeImport(target wallpaper.Target, state wallpaperI
 	return state.seq
 }
 
-// ClearImage removes the media from the target and saves the effect. The
-// display settings stay. An in-flight import for the target is cancelled
-// first, so its late result cannot restore the file this clear removes. The
-// old file is released by the preferences change hook once the save succeeds.
+// ClearImage removes the media from the target. The display settings stay. An
+// in-flight import for the target is cancelled first, so its late result
+// cannot restore the file this clear removes. A global clear is saved to
+// preferences and its old file is released by the preferences change hook; a
+// Host clear snapshots the effective block without its file and releases the
+// override's own reference.
 func (r *wallpaperRuntime) ClearImage(target wallpaper.Target) {
+	r.cancelImport(target)
 	if target.Host != "" {
+		r.clearOverride(target.Host)
 		return
 	}
-	r.cancelImport(target)
 	err := r.prefs.Update(func(settings *domainpreferences.Settings) {
 		settings.Appearance.Wallpaper.File = ""
 	})
 	if err != nil {
 		r.storeImport(target, wallpaperImport{problem: wallpaper.ProblemSave})
 	}
+	r.notifyInvalidate()
+}
+
+// clearOverride stores host's snapshot with no media, creating it from the
+// effective block on the first edit. Only a snapshot that already existed owns
+// a reference to release.
+func (r *wallpaperRuntime) clearOverride(host model.HostID) {
+	r.mu.Lock()
+	previous, existed := r.overrides[host]
+	block := r.effectiveLocked(host)
+	beforeFile := block.File
+	block.File = ""
+	r.overrides[host] = block
+	remove := ""
+	if existed {
+		remove = r.releaseLocked(previous.File)
+	}
+	if beforeFile != "" {
+		r.noteMediaChangeLocked()
+	}
+	r.mu.Unlock()
+	r.removeStored(remove)
+	r.notifyInvalidate()
+}
+
+// UseGlobalDefault deletes a Host's override, so every window showing that
+// Host draws the app-wide block again, and releases the snapshot's media
+// reference. An in-flight import is cancelled first: its late result must not
+// recreate the override the user just removed.
+func (r *wallpaperRuntime) UseGlobalDefault(target wallpaper.Target) {
+	if target.Host == "" {
+		return
+	}
+	r.cancelImport(target)
+	r.mu.Lock()
+	previous, existed := r.overrides[target.Host]
+	if existed {
+		delete(r.overrides, target.Host)
+		remove := r.releaseLocked(previous.File)
+		r.noteMediaChangeLocked()
+		r.mu.Unlock()
+		r.removeStored(remove)
+		r.notifyInvalidate()
+		return
+	}
+	r.mu.Unlock()
+}
+
+// RemoveHost drops a deleted Host's override and releases its media. It is
+// called by every Vault deletion path that can reach the runtime; when a path
+// cannot, the override never existed on disk, so the next startup sweep sees
+// the file as unreferenced.
+func (r *wallpaperRuntime) RemoveHost(host model.HostID) {
+	if host == "" {
+		return
+	}
+	target := wallpaper.Target{Host: host}
+	r.mu.Lock()
+	previous, existed := r.overrides[host]
+	delete(r.overrides, host)
+	// A late import result checks this state's sequence and is rejected.
+	delete(r.imports, target)
+	remove := ""
+	if existed {
+		remove = r.releaseLocked(previous.File)
+		r.noteMediaChangeLocked()
+	}
+	r.mu.Unlock()
+	if !existed {
+		return
+	}
+	r.removeStored(remove)
 	r.notifyInvalidate()
 }
 
@@ -427,6 +576,10 @@ func (r *wallpaperRuntime) applyImport(target wallpaper.Target, seq uint64,
 		r.notifyInvalidate()
 		return
 	}
+	if target.Host != "" {
+		r.applyOverrideImport(target, seq, result)
+		return
+	}
 	err := r.prefs.Update(func(settings *domainpreferences.Settings) {
 		settings.Appearance.Wallpaper.File = result.Name
 	})
@@ -442,6 +595,32 @@ func (r *wallpaperRuntime) applyImport(target wallpaper.Target, seq uint64,
 	// import. Bump once more and seed the header result, so a name that had
 	// been missing or failed is described and loaded again.
 	r.acceptImport(result)
+	r.setImport(target, seq, wallpaperImport{seq: seq})
+	r.notifyInvalidate()
+}
+
+// applyOverrideImport lands a finished import on a Host override. The snapshot
+// is the effective block with the imported file; the override acquires the new
+// name and releases the one it held. There is no preferences write to fail, so
+// a successful import cannot leave the previous state behind.
+func (r *wallpaperRuntime) applyOverrideImport(target wallpaper.Target, seq uint64,
+	result appwallpaper.ImportResult) {
+	r.mu.Lock()
+	_, existed := r.overrides[target.Host]
+	block := r.effectiveLocked(target.Host)
+	beforeFile := block.File
+	block.File = result.Name
+	r.overrides[target.Host] = block
+	r.acquireLocked(result.Name)
+	remove := ""
+	if existed {
+		remove = r.releaseLocked(beforeFile)
+	}
+	r.mu.Unlock()
+	// The epoch change makes the rendering core describe and load the new
+	// name, and the seeded header result makes the controls show it at once.
+	r.acceptImport(result)
+	r.removeStored(remove)
 	r.setImport(target, seq, wallpaperImport{seq: seq})
 	r.notifyInvalidate()
 }
@@ -525,9 +704,8 @@ func (r *wallpaperRuntime) onMain(fn func()) {
 	fn()
 }
 
-// acquireLocked adds one reference. The global block holds one; each Host
-// override (ticket 17) will hold its own, so the same stored file can reach a
-// count above one without any change here.
+// acquireLocked adds one reference. The global block holds one and each Host
+// override holds its own, so the same stored file can reach a count above one.
 func (r *wallpaperRuntime) acquireLocked(name string) {
 	if name != "" {
 		r.refs[name]++

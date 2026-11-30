@@ -30671,3 +30671,43 @@ func SettingsWallpaperPreview(fill string, anchor string, opacity string) string
 func (msgs Messages) SettingsWallpaperPreview(fill string, anchor string, opacity string) string {
 	return Catalog.Format(msgs.locale, "settingsWallpaperPreview", map[string]any{"fill": fill, "anchor": anchor, "opacity": opacity})
 }
+
+// SettingsWallpaperUsingGlobal says "Using global default"
+// in the language the app shows.
+func SettingsWallpaperUsingGlobal() string { return In(i18n.Locale()).SettingsWallpaperUsingGlobal() }
+
+// SettingsWallpaperUsingGlobal says "Using global default"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperUsingGlobal() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperUsingGlobal", nil)
+}
+
+// SettingsWallpaperUseGlobal says "Use Global Default"
+// in the language the app shows.
+func SettingsWallpaperUseGlobal() string { return In(i18n.Locale()).SettingsWallpaperUseGlobal() }
+
+// SettingsWallpaperUseGlobal says "Use Global Default"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperUseGlobal() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperUseGlobal", nil)
+}
+
+// SettingsWallpaperThisHost says "Wallpaper (this Host)"
+// in the language the app shows.
+func SettingsWallpaperThisHost() string { return In(i18n.Locale()).SettingsWallpaperThisHost() }
+
+// SettingsWallpaperThisHost says "Wallpaper (this Host)"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperThisHost() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperThisHost", nil)
+}
+
+// SettingsWallpaperLocalSession says "Local sessions use the app-wide wallpaper."
+// in the language the app shows.
+func SettingsWallpaperLocalSession() string { return In(i18n.Locale()).SettingsWallpaperLocalSession() }
+
+// SettingsWallpaperLocalSession says "Local sessions use the app-wide wallpaper."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperLocalSession() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperLocalSession", nil)
+}

@@ -3946,5 +3946,9 @@
   "settingsWallpaperFlipHorizontal": "Voltear horizontalmente",
   "settingsWallpaperFlipVertical": "Voltear verticalmente",
   "settingsWallpaperNoImage": "Sin imagen",
-  "settingsWallpaperPreview": "Vista previa del fondo de pantalla, {fill}, {anchor}, {opacity}"
+  "settingsWallpaperPreview": "Vista previa del fondo de pantalla, {fill}, {anchor}, {opacity}",
+  "settingsWallpaperUsingGlobal": "Usando el valor global",
+  "settingsWallpaperUseGlobal": "Usar el valor global",
+  "settingsWallpaperThisHost": "Fondo de pantalla (este Host)",
+  "settingsWallpaperLocalSession": "Las sesiones locales usan el fondo de pantalla global."
 }

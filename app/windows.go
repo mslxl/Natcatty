@@ -4,6 +4,7 @@ package app
 
 import (
 	"math"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo"
@@ -277,6 +278,10 @@ type windowManager struct {
 	// render state, so every window paints the same image anchored to its own
 	// bounds. Settings is excluded and stays opaque.
 	wallpaper *wallpaper.Manager
+	// wallpaperDropdownHost reports the Dropdown Panel's active Host. The
+	// Panel renders the Quake Workspace, whose state is wired after this
+	// manager, so the provider is installed later and read every frame.
+	wallpaperDropdownHost func() (model.HostID, bool)
 	// closeToTray asks whether a main-window close should hide the window
 	// instead. It is consulted live, so disabling the tray icon or
 	// close-to-tray takes effect without reopening the window.
@@ -544,7 +549,8 @@ func (m *windowManager) create(spec windowSpec, hooks windowHooks) hostWindow {
 	// The main, detached, and Dropdown windows paint the Wallpaper; Settings
 	// is one of the surfaces that stays opaque.
 	if m.wallpaper != nil && spec.Key != "settings" {
-		spec.Content = m.wallpaper.Window(spec.Key).Frame(spec.Content)
+		options := wallpaper.WindowOptions{Host: m.wallpaperHost(spec.Key)}
+		spec.Content = m.wallpaper.Window(spec.Key, options).Frame(spec.Content)
 	}
 	window := m.host.Create(spec, hooks)
 	if spec.Bounds != nil {
@@ -604,6 +610,33 @@ func (m *windowManager) SetMainClosedHandler(fn func()) { m.mainClosed = fn }
 // participating window's content. It is set once before any window opens.
 func (m *windowManager) SetWallpaperManager(manager *wallpaper.Manager) {
 	m.wallpaper = manager
+}
+
+// SetWallpaperDropdownHost installs the Dropdown Panel's active Host provider.
+// The Quake Workspace is built after the window manager, so this is set before
+// the Panel's first show; the provider itself is read every frame.
+func (m *windowManager) SetWallpaperDropdownHost(fn func() (model.HostID, bool)) {
+	m.wallpaperDropdownHost = fn
+}
+
+// wallpaperHost resolves the focused Host each window kind follows: the main
+// window the active Tab's focused Pane, a detached window its own Tab's, and
+// the Dropdown Panel its active Quake Tab. Settings never renders a Wallpaper,
+// so it asks for none.
+func (m *windowManager) wallpaperHost(key string) func() (model.HostID, bool) {
+	switch {
+	case key == "main":
+		return m.state.FocusedHostID
+	case strings.HasPrefix(key, "detached:"):
+		tabID := model.TabID(strings.TrimPrefix(key, "detached:"))
+		return func() (model.HostID, bool) {
+			return m.state.DetachedFocusedHostID(tabID)
+		}
+	case key == "dropdown":
+		return m.wallpaperDropdownHost
+	default:
+		return nil
+	}
 }
 
 // closeWallpaperWindow forgets a closed window's render state.

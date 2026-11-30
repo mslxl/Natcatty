@@ -40,6 +40,10 @@ type mcpWriteExecutor struct {
 	transfer   *apptransfer.Service
 	jobs       *mcpJobManager
 	openHost   mcpHostOpener
+	// hostDeleted runs after a Host delete succeeds, so the app drops that
+	// Host's memory-only state. It is set once at startup, before any MCP
+	// call can run, and never changed afterwards.
+	hostDeleted func(model.HostID)
 
 	toolTimeout time.Duration
 }
@@ -57,6 +61,11 @@ func newMCPWriteExecutor(policy *appmcp.Service, sessions *appsession.Service,
 		openHost:    opener,
 		toolTimeout: appmcp.DefaultToolTimeout,
 	}
+}
+
+// SetHostDeleted installs the observer that runs after a Host delete succeeds.
+func (e *mcpWriteExecutor) SetHostDeleted(fn func(model.HostID)) {
+	e.hostDeleted = fn
 }
 
 // Execute runs one authorized write. The handler has already checked policy;

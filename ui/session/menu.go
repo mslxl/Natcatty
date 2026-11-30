@@ -26,6 +26,11 @@ type sessionMenuModel struct {
 	CanDetach    bool
 	CanClosePane bool
 	Hibernated   bool
+	// CanWallpaper reports that the Session has a Vault Host, so its Wallpaper
+	// override is meaningful. WallpaperOverride reports that the Host already
+	// has one, which the item checks.
+	CanWallpaper      bool
+	WallpaperOverride bool
 }
 
 // sessionMenuActions are the Session menu's commands. Nil entries show their
@@ -49,6 +54,7 @@ type sessionMenuActions struct {
 	SetLogFormat   func(domainterminal.LogFormat)
 	SplitRight     func()
 	SplitDown      func()
+	Wallpaper      func()
 	Detach         func()
 	ClosePane      func()
 	Hibernate      func()
@@ -61,20 +67,22 @@ type sessionMenuActions struct {
 // agree on every command and its disabled state.
 func sessionMenu(menu *ui.Menu, model chromeModel, m locales.Messages, actions chromeActions) {
 	buildSessionMenu(menu, sessionMenuModel{
-		Encoding:     domainterminal.NormalizeEncoding(model.Encoding),
-		Logging:      model.Logging.Active,
-		LogFormat:    model.LogFormat,
-		LogDirectory: model.LogDirectory,
-		LogPath:      model.Logging.Path,
-		CanPaste:     model.CanPaste && actions.Paste != nil,
-		CanReconnect: model.CanReconnect && actions.Reconnect != nil,
-		CanClear:     actions.ClearBuffer != nil,
-		CanSave:      actions.SaveScreen != nil,
-		CanRename:    actions.Rename != nil,
-		CanSplit:     actions.SplitRight != nil || actions.SplitDown != nil,
-		CanDetach:    actions.Detach != nil,
-		CanClosePane: actions.ClosePane != nil,
-		Hibernated:   model.Hibernated,
+		Encoding:          domainterminal.NormalizeEncoding(model.Encoding),
+		Logging:           model.Logging.Active,
+		LogFormat:         model.LogFormat,
+		LogDirectory:      model.LogDirectory,
+		LogPath:           model.Logging.Path,
+		CanPaste:          model.CanPaste && actions.Paste != nil,
+		CanReconnect:      model.CanReconnect && actions.Reconnect != nil,
+		CanClear:          actions.ClearBuffer != nil,
+		CanSave:           actions.SaveScreen != nil,
+		CanRename:         actions.Rename != nil,
+		CanSplit:          actions.SplitRight != nil || actions.SplitDown != nil,
+		CanDetach:         actions.Detach != nil,
+		CanClosePane:      actions.ClosePane != nil,
+		Hibernated:        model.Hibernated,
+		CanWallpaper:      model.CanWallpaper,
+		WallpaperOverride: model.WallpaperOverride,
 	}, m, sessionMenuActions{
 		Copy:           actions.Copy,
 		Paste:          actions.Paste,
@@ -93,6 +101,7 @@ func sessionMenu(menu *ui.Menu, model chromeModel, m locales.Messages, actions c
 		SetLogFormat:   actions.SetLogFormat,
 		SplitRight:     actions.SplitRight,
 		SplitDown:      actions.SplitDown,
+		Wallpaper:      actions.Wallpaper,
 		Detach:         actions.Detach,
 		ClosePane:      actions.ClosePane,
 		Hibernate:      actions.Hibernate,
@@ -248,6 +257,20 @@ func buildSessionMenu(menu *ui.Menu, model sessionMenuModel, m locales.Messages,
 	rename := menu.Item(m.SessionMenuRename()).Disabled(actions.Rename == nil || !model.CanRename)
 	if rename.Chosen() && actions.Rename != nil {
 		actions.Rename()
+	}
+
+	menu.Separator()
+	// The override edits the Pane's Host, so a local or serial Session with
+	// no Vault Host has none. The reason sits beside the disabled item where
+	// the user looks for it, as the logging submenu does.
+	wallpaper := menu.Item(m.SettingsWallpaperThisHost()).
+		Disabled(actions.Wallpaper == nil || !model.CanWallpaper).
+		Checked(model.WallpaperOverride)
+	if wallpaper.Chosen() && actions.Wallpaper != nil {
+		actions.Wallpaper()
+	}
+	if !model.CanWallpaper {
+		menu.Item(m.SettingsWallpaperLocalSession()).Disabled(true)
 	}
 
 	menu.Separator()
