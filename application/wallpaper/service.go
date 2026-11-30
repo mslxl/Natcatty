@@ -71,11 +71,35 @@ const (
 	MaxStaticPixels int64 = 32 << 20
 )
 
+// Animated GIF and APNG limits. Both platforms charge every frame a full
+// canvas, because the decoder allocates one per frame, and the file-size and
+// side caps keep the decoded frames within the platform's memory budget.
+const (
+	MaxDesktopAnimatedFileBytes int64 = 32 << 20
+	MaxDesktopAnimatedSide            = 2048
+	MaxDesktopAnimatedPixels    int64 = 256 << 20
+
+	MaxPhoneAnimatedFileBytes int64 = 16 << 20
+	MaxPhoneAnimatedSide            = 1080
+	MaxPhoneAnimatedPixels    int64 = 64 << 20
+)
+
 // Limits selects the platform's import caps. Still media uses the same caps
-// on desktop and phone; Phone is carried for the animated and video limits a
-// later slice adds.
+// on desktop and phone; Phone selects the smaller animated caps. Video limits
+// arrive with ticket 21.
 type Limits struct {
 	Phone bool
+}
+
+// caps returns the file-size, side, and decoded-pixel caps for a media kind.
+func (l Limits) caps(kind MediaKind) (fileBytes int64, side int, pixels int64) {
+	if kind != MediaAnimated {
+		return MaxStaticFileBytes, MaxStaticSide, MaxStaticPixels
+	}
+	if l.Phone {
+		return MaxPhoneAnimatedFileBytes, MaxPhoneAnimatedSide, MaxPhoneAnimatedPixels
+	}
+	return MaxDesktopAnimatedFileBytes, MaxDesktopAnimatedSide, MaxDesktopAnimatedPixels
 }
 
 // tempFilePrefix names an import's same-directory temporary file. The startup
@@ -131,10 +155,11 @@ func NewService(dir string, limits Limits) *Service {
 // only place the startup sweep will read.
 func (s *Service) Dir() string { return s.dir }
 
-// Import copies a still PNG, JPEG, or WebP file into content-addressed
-// storage. The sequence is temp file, sync, hash, sniff, rename; identical
-// content dedupes to the existing file. A rejected source leaves no temp file
-// and never replaces anything.
+// Import copies a still PNG, JPEG, or WebP image, or an animated GIF or APNG,
+// into content-addressed storage. The sequence is header scan, temp file,
+// sync, animated pre-scan, hash, rename; identical content dedupes to the
+// existing file. Animated frame counts and canvases are scanned before any
+// decode. A rejected source leaves no temp file and never replaces anything.
 func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	source, err := os.Open(path)
 	if err != nil {
@@ -157,14 +182,15 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
 		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: read source header: %w", err)
 	}
-	format, problem := sniffStill(header[:n])
+	format, problem := sniffMedia(header[:n])
 	if problem != ProblemNone {
 		return ImportResult{}, problem, nil
 	}
-	if problem := checkStaticLimits(format.width, format.height); problem != ProblemNone {
+	fileBytes, side, pixels := s.limits.caps(format.kind)
+	if problem := checkHeaderLimits(format, side, pixels); problem != ProblemNone {
 		return ImportResult{}, problem, nil
 	}
-	if stat.Size() > MaxStaticFileBytes {
+	if stat.Size() > fileBytes {
 		return ImportResult{}, ProblemTooLarge, nil
 	}
 
@@ -191,12 +217,12 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	}
 
 	hasher := sha256.New()
-	written, err := io.Copy(io.MultiWriter(temp, hasher), io.LimitReader(source, MaxStaticFileBytes+1))
+	written, err := io.Copy(io.MultiWriter(temp, hasher), io.LimitReader(source, fileBytes+1))
 	if err != nil {
 		_ = temp.Close()
 		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: copy media: %w", err)
 	}
-	if written > MaxStaticFileBytes {
+	if written > fileBytes {
 		_ = temp.Close()
 		return ImportResult{}, ProblemTooLarge, nil
 	}
@@ -214,11 +240,12 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	if problem != ProblemNone {
 		return ImportResult{}, problem, nil
 	}
-	format, problem = sniffStill(tempHeader)
+	format, problem = sniffMedia(tempHeader)
 	if problem != ProblemNone {
 		return ImportResult{}, problem, nil
 	}
-	if problem := checkStaticLimits(format.width, format.height); problem != ProblemNone {
+	info, problem := s.describeFormat(tempPath, format)
+	if problem != ProblemNone {
 		return ImportResult{}, problem, nil
 	}
 
@@ -227,7 +254,7 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	if _, err := os.Stat(finalPath); err == nil {
 		return ImportResult{
 			Name:    name,
-			Info:    stillInfo(format.width, format.height),
+			Info:    info,
 			Deduped: true,
 		}, ProblemNone, nil
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -239,8 +266,30 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	tempPath = ""
 	return ImportResult{
 		Name: name,
-		Info: stillInfo(format.width, format.height),
+		Info: info,
 	}, ProblemNone, nil
+}
+
+// describeFormat scans a sniffed stored file and applies the platform's caps.
+// Animated media is walked for its frame count and delays; a still is checked
+// from its header. Nothing is decoded.
+func (s *Service) describeFormat(path string, format mediaFormat) (MediaInfo, Problem) {
+	_, side, pixels := s.limits.caps(format.kind)
+	if problem := checkHeaderLimits(format, side, pixels); problem != ProblemNone {
+		return MediaInfo{}, problem
+	}
+	if format.kind != MediaAnimated {
+		return stillInfo(format.width, format.height), ProblemNone
+	}
+	maxFrames := maxAnimatedFrames(format.width, format.height, pixels)
+	frames, duration, problem := scanAnimatedFile(path, format, maxFrames)
+	if problem != ProblemNone {
+		return MediaInfo{}, problem
+	}
+	if problem := checkAnimatedLimits(format.width, format.height, frames, side, pixels); problem != ProblemNone {
+		return MediaInfo{}, problem
+	}
+	return animatedInfo(format.width, format.height, frames, duration), ProblemNone
 }
 
 // Describe reads a stored file's header and returns its media info. Names are
@@ -259,22 +308,24 @@ func (s *Service) Describe(name string) (MediaInfo, Problem, error) {
 	}
 	s.mu.Unlock()
 
-	header, problem := readHeader(filepath.Join(s.dir, name))
+	path := filepath.Join(s.dir, name)
+	header, problem := readHeader(path)
 	if problem == ProblemMissing {
 		return MediaInfo{}, ProblemMissing, nil
 	}
 	if problem != ProblemNone {
 		return MediaInfo{}, problem, nil
 	}
-	format, problem := sniffStill(header)
+	format, problem := sniffMedia(header)
 	if problem != ProblemNone {
 		s.storeDescription(name, MediaInfo{}, problem)
 		return MediaInfo{}, problem, nil
 	}
-	if problem := checkStaticLimits(format.width, format.height); problem != ProblemNone {
+	info, problem := s.describeFormat(path, format)
+	if problem != ProblemNone {
+		s.storeDescription(name, MediaInfo{}, problem)
 		return MediaInfo{}, problem, nil
 	}
-	info := stillInfo(format.width, format.height)
 	s.storeDescription(name, info, ProblemNone)
 	return info, ProblemNone, nil
 }
@@ -402,6 +453,20 @@ func stillInfo(width, height int) MediaInfo {
 	}
 }
 
+// animatedInfo is the media description of a validated animated image. Its
+// charge is one full canvas per frame, which is what the decoder allocates:
+// the sum of the frames' cropped rectangles undercounts it.
+func animatedInfo(width, height, frames int, duration time.Duration) MediaInfo {
+	return MediaInfo{
+		Kind:     MediaAnimated,
+		Width:    width,
+		Height:   height,
+		Frames:   frames,
+		Duration: duration,
+		Pixels:   int64(frames) * int64(width) * int64(height),
+	}
+}
+
 // checkStaticLimits applies the side and decoded-pixel caps. A zero dimension
 // means the header did not carry one and is corrupt.
 func checkStaticLimits(width, height int) Problem {
@@ -415,4 +480,51 @@ func checkStaticLimits(width, height int) Problem {
 		return ProblemTooManyPixels
 	}
 	return ProblemNone
+}
+
+// checkHeaderLimits applies the caps a sniffed header alone can prove. An
+// animated GIF's frame count is unknown before the file is walked, so its
+// pixel budget is checked after the copy; an APNG's acTL count is checked now.
+func checkHeaderLimits(format mediaFormat, side int, pixels int64) Problem {
+	if format.kind != MediaAnimated {
+		return checkStaticLimits(format.width, format.height)
+	}
+	if format.width <= 0 || format.height <= 0 {
+		return ProblemCorrupt
+	}
+	if format.width > side || format.height > side {
+		return ProblemDimension
+	}
+	if format.frames > 0 {
+		return checkAnimatedLimits(format.width, format.height, format.frames, side, pixels)
+	}
+	return ProblemNone
+}
+
+// checkAnimatedLimits applies the animated side and frame-times-canvas caps.
+func checkAnimatedLimits(width, height, frames, side int, pixels int64) Problem {
+	if width <= 0 || height <= 0 || frames <= 0 {
+		return ProblemCorrupt
+	}
+	if width > side || height > side {
+		return ProblemDimension
+	}
+	canvas := int64(width) * int64(height)
+	if canvas <= 0 {
+		return ProblemCorrupt
+	}
+	if int64(frames) > pixels/canvas {
+		return ProblemAnimationBudget
+	}
+	return ProblemNone
+}
+
+// maxAnimatedFrames is the most frames a canvas may charge: the budget
+// divided by one full canvas.
+func maxAnimatedFrames(width, height int, pixels int64) int {
+	canvas := int64(width) * int64(height)
+	if canvas <= 0 {
+		return 0
+	}
+	return int(pixels / canvas)
 }

@@ -85,28 +85,28 @@ func TestPhonePickRejectsAnOverLimitFileBeforeStaging(t *testing.T) {
 	}
 }
 
-// TestPhonePickerOffersStillExtensionsOnly pins the picker filters: phones
+// TestPhonePickerOffersWallpaperExtensions pins the picker filters: phones
 // forward extensions and drop MIME types, so every offered format is concrete;
 // the phone picker has no All-files filter, so video is never offered. The
 // desktop keeps its All-files filter for choosing a file to be rejected.
-func TestPhonePickerOffersStillExtensionsOnly(t *testing.T) {
+func TestPhonePickerOffersWallpaperExtensions(t *testing.T) {
 	m := locales.In("en")
-	phone := stillPickerFilters(m, false)
+	phone := wallpaperPickerFilters(m, false)
 	if len(phone) != 1 || phone[0].Name != m.SettingsWallpaperTitle() {
 		t.Fatalf("the phone picker filters = %+v, want the Wallpaper filter only", phone)
 	}
-	for _, ext := range []string{"png", "jpg", "jpeg", "webp"} {
+	for _, ext := range []string{"png", "jpg", "jpeg", "webp", "gif", "apng"} {
 		if !slices.Contains(phone[0].Extensions, ext) {
 			t.Fatalf("the phone picker does not offer %q: %v", ext, phone[0].Extensions)
 		}
 	}
-	for _, ext := range []string{"mp4", "mov", "gif", "apng", "*"} {
+	for _, ext := range []string{"mp4", "mov", "*"} {
 		if slices.Contains(phone[0].Extensions, ext) {
 			t.Fatalf("the phone picker offers %q: %v", ext, phone[0].Extensions)
 		}
 	}
 
-	desktop := stillPickerFilters(m, true)
+	desktop := wallpaperPickerFilters(m, true)
 	if len(desktop) != 2 || !slices.Contains(desktop[1].Extensions, "*") {
 		t.Fatalf("the desktop picker filters = %+v, want All files kept", desktop)
 	}

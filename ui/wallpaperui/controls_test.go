@@ -262,6 +262,87 @@ func TestTileDisablesTheAnchorGrid(t *testing.T) {
 	}
 }
 
+// TestProblemMessagesNameEachFailure checks the inline import and load reasons,
+// including the animated budget a cap rejection reports.
+func TestProblemMessagesNameEachFailure(t *testing.T) {
+	m := locales.In("en")
+	tooLarge := m.SettingsWallpaperTooManyPixels()
+	cases := []struct {
+		problem wallpaper.Problem
+		want    string
+	}{
+		{wallpaper.ProblemTooLarge, m.SettingsWallpaperTooLarge()},
+		{wallpaper.ProblemTooManyPixels, tooLarge},
+		{wallpaper.ProblemDimension, tooLarge},
+		{wallpaper.ProblemAnimationBudget, m.SettingsWallpaperAnimationBudget()},
+		{wallpaper.ProblemUnsupported, m.SettingsWallpaperUnsupported()},
+		{wallpaper.ProblemCorrupt, m.SettingsWallpaperCorrupt()},
+		{wallpaper.ProblemRead, m.SettingsWallpaperRead()},
+		{wallpaper.ProblemMissing, m.SettingsWallpaperMissing()},
+		{wallpaper.ProblemSave, m.SettingsWallpaperSave()},
+		{wallpaper.Problem("unknown"), m.SettingsWallpaperCorrupt()},
+	}
+	for _, c := range cases {
+		if got := ProblemMessage(m, c.problem); got != c.want {
+			t.Errorf("ProblemMessage(%q) = %q, want %q", c.problem, got, c.want)
+		}
+	}
+}
+
+// TestAnimatedRefusesTileAndShowsThePosterBadge covers the animated rules: a
+// stored Tile draws as Scale, the Tile radio is disabled with its reason, the
+// stored value is untouched, the anchor grid stays enabled, and the thumbnail
+// draws the poster with the Animated pill.
+func TestAnimatedRefusesTileAndShowsThePosterBadge(t *testing.T) {
+	view := readyWallpaperView()
+	view.Block.File = "wallpaper.gif"
+	view.Block.Fill = domainpreferences.WallpaperFillTile
+	view.Block.Opacity = 1
+	view.Kind = wallpaper.MediaAnimated
+	view.Preview = solidBitmap(2, 2, color.RGBA{R: 220, A: 255})
+	ctl := &fakeWallpaperController{view: view}
+	tester := newControlsHarness(t, ctl, Options{Aspect: func() float64 { return 1.5 }})
+	m := locales.In("en")
+
+	tile, ok := tester.AccessByRole(ui.RoleRadio, m.SettingsWallpaperFillTile())
+	if !ok || !tile.Disabled {
+		t.Fatalf("the animated Tile radio = %+v, %v, want disabled", tile, ok)
+	}
+	scale, ok := tester.AccessByRole(ui.RoleRadio, m.SettingsWallpaperFillScale())
+	if !ok || !scale.Checked {
+		t.Fatalf("the animated fill radios = %+v, %v, want Scale checked", scale, ok)
+	}
+	tester.ClickAt(tile.Bounds.X+tile.Bounds.W/2, tile.Bounds.Y+tile.Bounds.H/2)
+	if ctl.edits != 0 || ctl.view.Block.Fill != domainpreferences.WallpaperFillTile {
+		t.Fatalf("a refused Tile: %d edits, stored fill %q", ctl.edits, ctl.view.Block.Fill)
+	}
+	if !tester.HasText(m.SettingsWallpaperTileAnimated()) {
+		t.Error("the disabled Tile has no reason")
+	}
+
+	// Scale, not Tile, keeps the anchor choices usable.
+	if radio, ok := tester.AccessByRole(ui.RoleRadio, m.SettingsWallpaperAnchorTopLeft()); !ok || radio.Disabled {
+		t.Fatalf("the animated anchor radio = %+v, %v, want enabled", radio, ok)
+	}
+
+	if !tester.HasText(m.SettingsWallpaperAnimated()) {
+		t.Error("the thumbnail has no Animated badge")
+	}
+	description := m.SettingsWallpaperPreview(
+		m.SettingsWallpaperFillScale(), m.SettingsWallpaperAnchorCenter(),
+		m.SettingsWallpaperOpacityValue("100"))
+	preview, ok := tester.AccessByRole(ui.RoleButton, description)
+	if !ok {
+		t.Fatalf("the animated thumbnail is not described as %q", description)
+	}
+	// The poster is drawn through the Scale path: no PreviewTile exists, so a
+	// Tile draw would have left only the theme base.
+	want := color.RGBA{R: 220, A: 255}
+	if got := tester.Image().RGBAAt(int(preview.Bounds.X+preview.Bounds.W/2), int(preview.Bounds.Y+preview.Bounds.H/2)); got != want {
+		t.Fatalf("the animated thumbnail center = %v, want the poster's %v", got, want)
+	}
+}
+
 // TestFlipCheckboxesEditTheBlock toggles each axis on and off.
 func TestFlipCheckboxesEditTheBlock(t *testing.T) {
 	ctl := &fakeWallpaperController{view: readyWallpaperView()}

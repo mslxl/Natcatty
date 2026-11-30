@@ -1,46 +1,61 @@
 package wallpaper
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/binary"
+	"errors"
+	"io"
+	"math"
+	"os"
+	"time"
 )
 
 // headerBytes is how much of a file is read for format sniffing. Every header
-// field the still formats need sits well inside it, and an APNG's acTL or a
-// WebP's animation chunks are before the image data.
+// field the still formats and the animated formats' frame counts need sits
+// well inside it: a PNG's acTL, a GIF's logical screen descriptor, and a
+// WebP's animation chunks are all before the image data.
 const headerBytes = 64 << 10
 
-// stillFormat is a sniffed still image header.
-type stillFormat struct {
+// mediaFormat is a sniffed media header: the container family, the canvas, and
+// the frame count when the header carries one. An animated GIF's frame count
+// needs the whole file walked, so frames is zero and scanAnimatedFile counts
+// it.
+type mediaFormat struct {
 	ext           string
+	kind          MediaKind
 	width, height int
+	frames        int
 }
 
-// sniffStill identifies a still PNG, JPEG, or WebP header and reads its
-// dimensions. Animated containers are rejected with ProblemUnsupported: this
-// slice imports still media only.
-func sniffStill(header []byte) (stillFormat, Problem) {
+// sniffMedia identifies a supported media header and reads its canvas. Stills
+// are PNG, JPEG, and WebP; animated media is GIF and APNG. Animated WebP is
+// ticket 20 and is rejected here for now.
+func sniffMedia(header []byte) (mediaFormat, Problem) {
 	switch {
 	case bytes.HasPrefix(header, pngSignature):
 		return sniffPNG(header)
+	case len(header) >= 6 && (string(header[0:6]) == "GIF87a" || string(header[0:6]) == "GIF89a"):
+		return sniffGIF(header)
 	case len(header) >= 2 && header[0] == 0xFF && header[1] == 0xD8:
 		return sniffJPEG(header)
 	case len(header) >= 12 && string(header[0:4]) == "RIFF" && string(header[8:12]) == "WEBP":
 		return sniffWebP(header)
 	default:
-		return stillFormat{}, ProblemUnsupported
+		return mediaFormat{}, ProblemUnsupported
 	}
 }
 
 var pngSignature = []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
 
-// sniffPNG reads the IHDR dimensions and rejects an APNG (an acTL chunk before
-// the image data), which is animated media this slice does not import.
-func sniffPNG(header []byte) (stillFormat, Problem) {
+// sniffPNG reads the IHDR canvas and the acTL frame count. A PNG with an acTL
+// chunk is an APNG whose frame count the header carries; one without is a
+// still.
+func sniffPNG(header []byte) (mediaFormat, Problem) {
 	if len(header) < 8+8+8 {
-		return stillFormat{}, ProblemCorrupt
+		return mediaFormat{}, ProblemCorrupt
 	}
-	var format stillFormat
+	var format mediaFormat
 	sawIHDR := false
 	offset := len(pngSignature)
 	for offset+8 <= len(header) {
@@ -49,46 +64,77 @@ func sniffPNG(header []byte) (stillFormat, Problem) {
 		switch chunk {
 		case "IHDR":
 			if length < 8 || offset+16+8 > len(header) {
-				return stillFormat{}, ProblemCorrupt
+				return mediaFormat{}, ProblemCorrupt
 			}
 			format.width = int(binary.BigEndian.Uint32(header[offset+8:]))
 			format.height = int(binary.BigEndian.Uint32(header[offset+12:]))
 			sawIHDR = true
 		case "acTL":
-			return stillFormat{}, ProblemUnsupported
+			if !sawIHDR || length < 8 || offset+8+8 > len(header) {
+				return mediaFormat{}, ProblemCorrupt
+			}
+			format.kind = MediaAnimated
+			format.frames = int(binary.BigEndian.Uint32(header[offset+8:]))
+			if format.frames <= 0 {
+				return mediaFormat{}, ProblemCorrupt
+			}
 		case "IDAT", "IEND":
 			if !sawIHDR {
-				return stillFormat{}, ProblemCorrupt
+				return mediaFormat{}, ProblemCorrupt
 			}
-			format.ext = "png"
+			if format.kind == MediaAnimated {
+				format.ext = "apng"
+			} else {
+				format.ext = "png"
+			}
 			return format, ProblemNone
 		}
 		if length < 0 || offset+12+length > len(header) {
-			// The chunk runs past the header region. The IHDR precedes every
-			// chunk this function needs, so stop once we have it.
+			// The chunk runs past the header region. The IHDR and any acTL
+			// precede every chunk this function needs, so stop once they are
+			// read.
 			break
 		}
 		offset += 12 + length
 	}
 	if !sawIHDR {
-		return stillFormat{}, ProblemCorrupt
+		return mediaFormat{}, ProblemCorrupt
 	}
-	format.ext = "png"
+	if format.kind == MediaAnimated {
+		format.ext = "apng"
+	} else {
+		format.ext = "png"
+	}
 	return format, ProblemNone
+}
+
+// sniffGIF reads the logical screen descriptor's canvas. Every GIF is animated
+// media (a one-frame GIF is a clip of one frame); its frame count is counted
+// after the file is copied, before any decode.
+func sniffGIF(header []byte) (mediaFormat, Problem) {
+	if len(header) < 13 {
+		return mediaFormat{}, ProblemCorrupt
+	}
+	width := int(binary.LittleEndian.Uint16(header[6:]))
+	height := int(binary.LittleEndian.Uint16(header[8:]))
+	if width <= 0 || height <= 0 {
+		return mediaFormat{}, ProblemCorrupt
+	}
+	return mediaFormat{ext: "gif", kind: MediaAnimated, width: width, height: height}, ProblemNone
 }
 
 // sniffJPEG walks the marker segments to the frame header that carries the
 // dimensions.
-func sniffJPEG(header []byte) (stillFormat, Problem) {
+func sniffJPEG(header []byte) (mediaFormat, Problem) {
 	if len(header) < 4 {
-		return stillFormat{}, ProblemCorrupt
+		return mediaFormat{}, ProblemCorrupt
 	}
 	offset := 2
 	for offset+2 <= len(header) {
 		if header[offset] != 0xFF {
 			// A JPEG's marker segments are contiguous; a stray byte here means
 			// a broken header rather than a marker we can skip.
-			return stillFormat{}, ProblemCorrupt
+			return mediaFormat{}, ProblemCorrupt
 		}
 		for offset < len(header) && header[offset] == 0xFF {
 			offset++
@@ -103,7 +149,7 @@ func sniffJPEG(header []byte) (stillFormat, Problem) {
 			// Standalone markers carry no length.
 			continue
 		case 0xD9:
-			return stillFormat{}, ProblemCorrupt
+			return mediaFormat{}, ProblemCorrupt
 		}
 		if offset+2 > len(header) {
 			break
@@ -116,9 +162,9 @@ func sniffJPEG(header []byte) (stillFormat, Problem) {
 		case 0xC0, 0xC1, 0xC2:
 			// SOF0/SOF1/SOF2: precision, height, width.
 			if length < 7 {
-				return stillFormat{}, ProblemCorrupt
+				return mediaFormat{}, ProblemCorrupt
 			}
-			return stillFormat{
+			return mediaFormat{
 				ext:    "jpg",
 				width:  int(binary.BigEndian.Uint16(header[offset+5:])),
 				height: int(binary.BigEndian.Uint16(header[offset+3:])),
@@ -126,20 +172,21 @@ func sniffJPEG(header []byte) (stillFormat, Problem) {
 		}
 		offset += length
 	}
-	return stillFormat{}, ProblemCorrupt
+	return mediaFormat{}, ProblemCorrupt
 }
 
 // sniffWebP reads the VP8, VP8L, or VP8X image header. Animation (VP8X's
-// animation flag or an ANIM chunk) is rejected as unsupported for now.
-func sniffWebP(header []byte) (stillFormat, Problem) {
-	var format stillFormat
+// animation flag or an ANIM chunk) is rejected as unsupported: animated WebP
+// playback is ticket 20.
+func sniffWebP(header []byte) (mediaFormat, Problem) {
+	var format mediaFormat
 	offset := 12
 	for offset+8 <= len(header) {
 		chunk := string(header[offset : offset+4])
 		size := int(binary.LittleEndian.Uint32(header[offset+4:]))
 		payload := offset + 8
 		if chunk == "ANIM" {
-			return stillFormat{}, ProblemUnsupported
+			return mediaFormat{}, ProblemUnsupported
 		}
 		available := len(header) - payload
 		if size > available {
@@ -153,10 +200,10 @@ func sniffWebP(header []byte) (stillFormat, Problem) {
 		switch chunk {
 		case "VP8X":
 			if size < 10 {
-				return stillFormat{}, ProblemCorrupt
+				return mediaFormat{}, ProblemCorrupt
 			}
 			if header[payload]&0x02 != 0 {
-				return stillFormat{}, ProblemUnsupported // animation flag
+				return mediaFormat{}, ProblemUnsupported // animation flag
 			}
 			format.width = 1 + (int(header[payload+4]) | int(header[payload+5])<<8 | int(header[payload+6])<<16)
 			format.height = 1 + (int(header[payload+7]) | int(header[payload+8])<<8 | int(header[payload+9])<<16)
@@ -164,12 +211,12 @@ func sniffWebP(header []byte) (stillFormat, Problem) {
 			return format, ProblemNone
 		case "VP8 ":
 			if size < 10 {
-				return stillFormat{}, ProblemCorrupt
+				return mediaFormat{}, ProblemCorrupt
 			}
 			// Three frame-tag bytes, the 9D 01 2A start code, then 14-bit
 			// dimensions.
 			if header[payload+3] != 0x9D || header[payload+4] != 0x01 || header[payload+5] != 0x2A {
-				return stillFormat{}, ProblemCorrupt
+				return mediaFormat{}, ProblemCorrupt
 			}
 			format.width = int(binary.LittleEndian.Uint16(header[payload+6:]) & 0x3FFF)
 			format.height = int(binary.LittleEndian.Uint16(header[payload+8:]) & 0x3FFF)
@@ -177,10 +224,10 @@ func sniffWebP(header []byte) (stillFormat, Problem) {
 			return format, ProblemNone
 		case "VP8L":
 			if size < 5 {
-				return stillFormat{}, ProblemCorrupt
+				return mediaFormat{}, ProblemCorrupt
 			}
 			if header[payload] != 0x2F {
-				return stillFormat{}, ProblemCorrupt
+				return mediaFormat{}, ProblemCorrupt
 			}
 			bits := binary.LittleEndian.Uint32(header[payload+1:])
 			format.width = int(bits&0x3FFF) + 1
@@ -190,5 +237,311 @@ func sniffWebP(header []byte) (stillFormat, Problem) {
 		}
 		offset = payload + size + size&1
 	}
-	return stillFormat{}, ProblemCorrupt
+	return mediaFormat{}, ProblemCorrupt
+}
+
+// scanAnimatedFile counts the frames of a stored GIF or APNG and sums their
+// display times. It reads the file as a stream in bounded chunks and decodes
+// nothing. maxFrames is one more than the frame budget allows (the scan stops
+// as soon as a file exceeds it), so a huge animation fails fast.
+func scanAnimatedFile(path string, format mediaFormat, maxFrames int) (int, time.Duration, Problem) {
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return 0, 0, ProblemMissing
+		}
+		return 0, 0, ProblemRead
+	}
+	defer file.Close()
+	switch format.ext {
+	case "gif":
+		return scanGIF(file, maxFrames)
+	case "apng":
+		return scanAPNG(file, maxFrames)
+	default:
+		return 0, 0, ProblemUnsupported
+	}
+}
+
+// gifDefaultDelay is how long a GIF frame the file gives no usable delay for
+// shows, as browsers show 10 ms-or-less frames.
+const gifDefaultDelay = 100 * time.Millisecond
+
+// scanGIF walks a GIF's blocks after the logical screen descriptor, counting
+// image descriptors and summing each frame's graphic-control delay. Only block
+// lengths are read, never the LZW data.
+func scanGIF(file *os.File, maxFrames int) (int, time.Duration, Problem) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return 0, 0, ProblemRead
+	}
+	reader := bufio.NewReader(file)
+	head := make([]byte, 13)
+	if _, err := io.ReadFull(reader, head); err != nil {
+		if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+			return 0, 0, ProblemCorrupt
+		}
+		return 0, 0, ProblemRead
+	}
+	if string(head[0:6]) != "GIF87a" && string(head[0:6]) != "GIF89a" {
+		return 0, 0, ProblemCorrupt
+	}
+	packed := head[10]
+	if packed&0x80 != 0 {
+		tableSize := 3 << ((packed & 0x07) + 1)
+		if err := skipBytes(reader, int64(tableSize)); err != nil {
+			return 0, 0, scanProblem(err)
+		}
+	}
+
+	var (
+		frames   int
+		duration time.Duration
+		pending  = gifDefaultDelay
+		hasDelay bool
+	)
+	for {
+		tag, err := reader.ReadByte()
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return 0, 0, scanProblem(err)
+		}
+		switch tag {
+		case 0x3B: // trailer
+			if frames == 0 {
+				return 0, 0, ProblemCorrupt
+			}
+			return frames, duration, ProblemNone
+		case 0x21: // extension
+			label, err := reader.ReadByte()
+			if err != nil {
+				return 0, 0, scanProblem(err)
+			}
+			first := true
+			for {
+				size, err := reader.ReadByte()
+				if err != nil {
+					return 0, 0, scanProblem(err)
+				}
+				if size == 0 {
+					break
+				}
+				if label == 0xF9 && first {
+					if size < 3 {
+						return 0, 0, ProblemCorrupt
+					}
+					block := make([]byte, size)
+					if _, err := io.ReadFull(reader, block); err != nil {
+						return 0, 0, scanProblem(err)
+					}
+					centiseconds := int(binary.LittleEndian.Uint16(block[1:3]))
+					if centiseconds > 1 {
+						pending = time.Duration(centiseconds) * 10 * time.Millisecond
+					} else {
+						pending = gifDefaultDelay
+					}
+					hasDelay = true
+					first = false
+					continue
+				}
+				first = false
+				if err := skipBytes(reader, int64(size)); err != nil {
+					return 0, 0, scanProblem(err)
+				}
+			}
+		case 0x2C: // image descriptor
+			descriptor := make([]byte, 9)
+			if _, err := io.ReadFull(reader, descriptor); err != nil {
+				return 0, 0, scanProblem(err)
+			}
+			width := int(binary.LittleEndian.Uint16(descriptor[4:]))
+			height := int(binary.LittleEndian.Uint16(descriptor[6:]))
+			if width <= 0 || height <= 0 {
+				return 0, 0, ProblemCorrupt
+			}
+			if descriptor[8]&0x80 != 0 {
+				tableSize := 3 << ((descriptor[8] & 0x07) + 1)
+				if err := skipBytes(reader, int64(tableSize)); err != nil {
+					return 0, 0, scanProblem(err)
+				}
+			}
+			// The LZW minimum code size, then the image data's sub-blocks.
+			if _, err := reader.ReadByte(); err != nil {
+				return 0, 0, scanProblem(err)
+			}
+			if err := skipSubBlocks(reader); err != nil {
+				return 0, 0, scanProblem(err)
+			}
+			frames++
+			if hasDelay {
+				duration = addDuration(duration, pending)
+			} else {
+				duration = addDuration(duration, gifDefaultDelay)
+			}
+			pending, hasDelay = gifDefaultDelay, false
+			if frames > maxFrames {
+				return frames, duration, ProblemAnimationBudget
+			}
+		default:
+			return 0, 0, ProblemCorrupt
+		}
+	}
+	if frames == 0 {
+		return 0, 0, ProblemCorrupt
+	}
+	return frames, duration, ProblemNone
+}
+
+// scanAPNG walks an APNG's chunks, counting frame controls and summing their
+// delays. The acTL frame count is authoritative for the cap; frame controls
+// are counted too, so a file whose header under-reports cannot slip past it.
+func scanAPNG(file *os.File, maxFrames int) (int, time.Duration, Problem) {
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		return 0, 0, ProblemRead
+	}
+	reader := bufio.NewReader(file)
+	signature := make([]byte, len(pngSignature))
+	if _, err := io.ReadFull(reader, signature); err != nil {
+		return 0, 0, scanProblem(err)
+	}
+	if !bytes.Equal(signature, pngSignature) {
+		return 0, 0, ProblemCorrupt
+	}
+
+	var (
+		declared int
+		frames   int
+		duration time.Duration
+	)
+	for {
+		var header [8]byte
+		if _, err := io.ReadFull(reader, header[:]); err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			if errors.Is(err, io.ErrUnexpectedEOF) {
+				return 0, 0, ProblemCorrupt
+			}
+			return 0, 0, ProblemRead
+		}
+		length := int64(binary.BigEndian.Uint32(header[:4]))
+		kind := string(header[4:8])
+		if length < 0 {
+			return 0, 0, ProblemCorrupt
+		}
+		switch kind {
+		case "acTL":
+			if length < 8 {
+				return 0, 0, ProblemCorrupt
+			}
+			data := make([]byte, 8)
+			if _, err := io.ReadFull(reader, data); err != nil {
+				return 0, 0, scanProblem(err)
+			}
+			declared = int(binary.BigEndian.Uint32(data))
+			if err := skipBytes(reader, length-8+4); err != nil {
+				return 0, 0, scanProblem(err)
+			}
+			if declared > maxFrames {
+				return declared, duration, ProblemAnimationBudget
+			}
+		case "fcTL":
+			if length != 26 {
+				return 0, 0, ProblemCorrupt
+			}
+			data := make([]byte, 26)
+			if _, err := io.ReadFull(reader, data); err != nil {
+				return 0, 0, scanProblem(err)
+			}
+			delay := apngDelay(binary.BigEndian.Uint16(data[20:]), binary.BigEndian.Uint16(data[22:]))
+			duration = addDuration(duration, delay)
+			frames++
+			if err := skipBytes(reader, 4); err != nil { // CRC
+				return 0, 0, scanProblem(err)
+			}
+			if frames > maxFrames {
+				return frames, duration, ProblemAnimationBudget
+			}
+		case "IEND":
+			if declared < frames {
+				declared = frames
+			}
+			if declared <= 0 || frames <= 0 {
+				return 0, 0, ProblemCorrupt
+			}
+			return declared, duration, ProblemNone
+		default:
+			if err := skipBytes(reader, length+4); err != nil {
+				return 0, 0, scanProblem(err)
+			}
+		}
+	}
+	if declared < frames {
+		declared = frames
+	}
+	if declared <= 0 || frames <= 0 {
+		return 0, 0, ProblemCorrupt
+	}
+	return declared, duration, ProblemNone
+}
+
+// apngDelay is how long a frame shows, with the same 100 ms floor browsers and
+// the MyGo decoder give a frame of 10 ms or less.
+func apngDelay(numerator, denominator uint16) time.Duration {
+	if denominator == 0 {
+		denominator = 100
+	}
+	delay := time.Duration(numerator) * time.Second / time.Duration(denominator)
+	if delay <= 10*time.Millisecond {
+		return 100 * time.Millisecond
+	}
+	return delay
+}
+
+// addDuration sums frame delays, saturating at the largest duration instead of
+// wrapping on a malformed file.
+func addDuration(total, delay time.Duration) time.Duration {
+	if delay <= 0 {
+		return total
+	}
+	if total > math.MaxInt64-delay {
+		return math.MaxInt64
+	}
+	return total + delay
+}
+
+// skipBytes discards n bytes.
+func skipBytes(reader io.Reader, n int64) error {
+	if n <= 0 {
+		return nil
+	}
+	_, err := io.CopyN(io.Discard, reader, n)
+	return err
+}
+
+// skipSubBlocks discards a GIF sub-block sequence up to and including its
+// zero-length terminator.
+func skipSubBlocks(reader *bufio.Reader) error {
+	for {
+		size, err := reader.ReadByte()
+		if err != nil {
+			return err
+		}
+		if size == 0 {
+			return nil
+		}
+		if err := skipBytes(reader, int64(size)); err != nil {
+			return err
+		}
+	}
+}
+
+// scanProblem maps a read failure while scanning to a Problem. A truncated
+// file is corrupt, not unreadable.
+func scanProblem(err error) Problem {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
+		return ProblemCorrupt
+	}
+	return ProblemRead
 }

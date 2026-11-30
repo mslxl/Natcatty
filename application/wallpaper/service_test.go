@@ -108,9 +108,9 @@ func TestImportRejectsUnusableSources(t *testing.T) {
 		data    []byte
 		problem Problem
 	}{
-		{name: "unsupported", data: []byte("GIF89a this slice does not import"), problem: ProblemUnsupported},
+		{name: "unsupported", data: []byte("BM this slice does not import"), problem: ProblemUnsupported},
 		{name: "corrupt", data: []byte("\x89PNG\r\n\x1a\nnot enough"), problem: ProblemCorrupt},
-		{name: "animated png", data: apngBytes(t), problem: ProblemUnsupported},
+		{name: "zero-frame apng", data: apngBytes(t), problem: ProblemCorrupt},
 		{
 			name:    "side too long",
 			data:    pngHeaderBytes(8193, 16),
@@ -499,8 +499,8 @@ func pngHeaderBytes(w, h int) []byte {
 	return data
 }
 
-// apngBytes is a PNG signature, an IHDR, and the acTL chunk that marks an
-// animated PNG.
+// apngBytes is a PNG signature, an IHDR, and an acTL that declares zero
+// frames, the invalid header that must be rejected.
 func apngBytes(t *testing.T) []byte {
 	t.Helper()
 	data := pngHeaderBytes(4, 4)

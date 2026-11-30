@@ -77,7 +77,7 @@ func Controls(c *ui.Context, ctl wallpaper.Controller, opts Options) {
 	}
 
 	opacityRow(c, ctl, opts.Target, view, m, t)
-	fillRow(c, ctl, opts.Target, view, m)
+	fillRow(c, ctl, opts.Target, view, m, t)
 	anchorRow(c, ctl, opts.Target, view, m)
 	flipRow(c, ctl, opts.Target, view, m)
 	overrideRow(c, ctl, opts.Target, m, t)
@@ -138,6 +138,12 @@ func thumbnail(c *ui.Context, ctl wallpaper.Controller, opts Options, view wallp
 		case view.State == wallpaper.StateFailed:
 			ui.Text(c, m.SettingsWallpaperFailed()).
 				FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+		case view.Kind == wallpaper.MediaAnimated:
+			// The poster is a still, so the pill is what says the wallpaper
+			// moves; the thumbnail itself still costs one draw.
+			ui.Row(c.Key("wallpaper-animated-pill")).Absolute().Top(6).Left(6).Children(func() {
+				kit.Pill(c, m.SettingsWallpaperAnimated())
+			})
 		}
 	})
 	preview.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -146,7 +152,7 @@ func thumbnail(c *ui.Context, ctl wallpaper.Controller, opts Options, view wallp
 			return
 		}
 		p.Clip(r, kit.M(c).Radius.Card, func() {
-			if view.Block.Fill == domainpreferences.WallpaperFillTile {
+			if displayFill(view) == domainpreferences.WallpaperFillTile {
 				if view.PreviewTile == nil {
 					return
 				}
@@ -177,10 +183,20 @@ func previewDescription(m locales.Messages, view wallpaper.ViewModel) string {
 	}
 	percent := int(math.Round(view.Block.Opacity * 100))
 	return m.SettingsWallpaperPreview(
-		fillLabel(m, view.Block.Fill),
+		fillLabel(m, displayFill(view)),
 		anchorLabel(m, view.Block.Anchor),
 		m.SettingsWallpaperOpacityValue(strconv.Itoa(percent)),
 	)
+}
+
+// displayFill is the Fill the media actually draws with. Animated and video
+// media cannot tile: a stored Tile draws as Scale, while the stored block
+// keeps the user's choice for when still media returns.
+func displayFill(view wallpaper.ViewModel) string {
+	if view.Block.Fill == domainpreferences.WallpaperFillTile && view.Kind != wallpaper.MediaStill {
+		return domainpreferences.WallpaperFillScale
+	}
+	return view.Block.Fill
 }
 
 // opacityRow pairs the continuous slider with the numeric 0-100 percentage.
@@ -203,11 +219,14 @@ func opacityRow(c *ui.Context, ctl wallpaper.Controller, target wallpaper.Target
 	})
 }
 
-// fillRow offers Scale, Plain, and Tile in one radio group.
+// fillRow offers Scale, Plain, and Tile in one radio group. Animated and video
+// media cannot tile, so their Tile radio is disabled, the group shows the fill
+// they actually draw with, and a one-line reason says why. Refusing the edit
+// leaves the stored block untouched.
 func fillRow(c *ui.Context, ctl wallpaper.Controller, target wallpaper.Target,
-	view wallpaper.ViewModel, m locales.Messages) {
+	view wallpaper.ViewModel, m locales.Messages, t *ui.Theme) {
 	kit.FormRow(c, m.SettingsWallpaperFill(), func() {
-		fill := view.Block.Fill
+		fill := displayFill(view)
 		changed := false
 		ui.RadioGroup(c, func() {
 			ui.Row(c).Gap(16).Children(func() {
@@ -217,12 +236,21 @@ func fillRow(c *ui.Context, ctl wallpaper.Controller, target wallpaper.Target,
 					domainpreferences.WallpaperFillTile,
 				} {
 					option := option
-					if ui.Radio(c, &fill, option, fillLabel(m, option)).Changed() {
+					tile := option == domainpreferences.WallpaperFillTile
+					radio := ui.Radio(c, &fill, option, fillLabel(m, option))
+					if tile && view.Kind != wallpaper.MediaStill {
+						radio.Disabled(true)
+					}
+					if radio.Changed() {
 						changed = true
 					}
 				}
 			})
 		}).Label(m.SettingsWallpaperFill())
+		if view.Kind != wallpaper.MediaStill {
+			ui.Text(c, m.SettingsWallpaperTileAnimated()).
+				FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+		}
 		if changed {
 			ctl.Set(target, func(block *domainpreferences.Wallpaper) { block.Fill = fill })
 			c.Invalidate()
@@ -250,7 +278,7 @@ func anchorRow(c *ui.Context, ctl wallpaper.Controller, target wallpaper.Target,
 				})
 			}
 		}).Label(m.SettingsWallpaperAnchor())
-		group.Disabled(view.Block.Fill == domainpreferences.WallpaperFillTile)
+		group.Disabled(displayFill(view) == domainpreferences.WallpaperFillTile)
 		if changed {
 			ctl.Set(target, func(block *domainpreferences.Wallpaper) { block.Anchor = anchor })
 			c.Invalidate()

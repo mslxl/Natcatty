@@ -58,6 +58,11 @@ func (s *Shell) bindWallpaperWindows() {
 		}
 		s.sections[i].wallpaper = s.wallpaperManager.Window(
 			"phone:"+sectionKeys[i],
-			wallpaper.WindowOptions{Host: s.wallpaperHost})
+			wallpaper.WindowOptions{
+				Host: s.wallpaperHost,
+				// The app leaving the foreground pauses animation playback;
+				// returning invalidates the sections so it resumes here.
+				Paused: func() bool { return s.backgrounded },
+			})
 	}
 }

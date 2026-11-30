@@ -332,6 +332,9 @@ func run(options runOptions) error {
 	if loadErr != nil {
 		return loadErr
 	}
+	// Animated Wallpapers hold while the system sleeps or locks and resume on
+	// wake or unlock, like the window hiding and focusing rules.
+	watchWallpaperPower(wallpaperManager)
 
 	preferencesState = settings.NewPreferencesState(preferenceService,
 		settings.WithPreferencesRedrawRequest(invalidate),

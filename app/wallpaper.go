@@ -119,7 +119,10 @@ func startWallpaperWithLimits(loadErr error, userData string, prefs *apppreferen
 	}
 	svc := appwallpaper.NewService(filepath.Join(userData, "wallpapers"), limits)
 	runtime := newWallpaperRuntime(svc, prefs, runOnMain, notify)
-	manager := wallpaper.NewManager(runtime, wallpaper.Options{Notify: notify})
+	manager := wallpaper.NewManager(runtime, wallpaper.Options{
+		Notify:   notify,
+		LowPower: wallpaperLowPower,
+	})
 	runtime.setManager(manager)
 	runtime.sweep()
 	return runtime, manager
@@ -281,11 +284,17 @@ func (r *wallpaperRuntime) View(target wallpaper.Target) wallpaper.ViewModel {
 			view.Problem = wallpaper.Problem(problem)
 			return view
 		}
-		if info.Kind == wallpaper.MediaStill {
+		view.Kind = info.Kind
+		switch info.Kind {
+		case wallpaper.MediaStill:
 			view.Preview = r.preview(block.File)
 			view.PreviewTile = func(deviceW, deviceH int, scale float32) *ui.Bitmap {
 				return r.previewTile(block.File, deviceW, deviceH, scale, block.FlipH, block.FlipV)
 			}
+		case wallpaper.MediaAnimated:
+			// The thumbnail shows the animation's first frame; the manager
+			// adopts it as the poster once the shared frames decode.
+			view.Preview = r.preview(block.File)
 		}
 	}
 	if importing.problem != wallpaper.ProblemNone {
@@ -547,48 +556,49 @@ func (r *wallpaperRuntime) cancelImport(target wallpaper.Target) {
 	r.storeImport(target, wallpaperImport{})
 }
 
-// stillWallpaperExtensions names the still formats the picker offers. Phones
-// forward extensions only (MIME types are dropped), so the list is concrete;
-// video is absent because this slice imports stills only.
-var stillWallpaperExtensions = []string{"png", "jpg", "jpeg", "webp"}
+// wallpaperImageExtensions names the image formats the picker offers: stills
+// and the animated GIF and APNG. Phones forward extensions only (MIME types
+// are dropped), so the list is concrete; video is absent from the phone
+// picker because phones never play it.
+var wallpaperImageExtensions = []string{"png", "jpg", "jpeg", "webp", "gif", "apng"}
 
 // wallpaperStagingPrefix names the durable copy of a phone picker's temporary
 // file. It carries the media service's ".tmp-" prefix, so the startup sweep
 // deletes a leftover after a crash.
 const wallpaperStagingPrefix = ".tmp-pick-"
 
-// pickPath opens the desktop still-image picker and returns the chosen path.
-// A cancelled pick returns an empty path and ProblemNone; a dialog failure
+// pickPath opens the desktop image picker and returns the chosen path. A
+// cancelled pick returns an empty path and ProblemNone; a dialog failure
 // reports Read.
 func (r *wallpaperRuntime) pickPath() (string, wallpaper.Problem) {
-	return r.openStillPicker(true)
+	return r.openImagePicker(true)
 }
 
-// pickPhonePath is the phone pick seam. Its picker offers still image types
-// only, because phones forward extensions and drop MIME types and video is
-// not offered there. The system picker hands the app a copy in its temporary
+// pickPhonePath is the phone pick seam. Its picker offers image types only,
+// because phones forward extensions and drop MIME types and video is not
+// offered there. The system picker hands the app a copy in its temporary
 // directory, which may be reclaimed once the picker returns, so the chosen
 // file is copied into the media directory before this returns. The
 // asynchronous import then reads that durable copy.
 func (r *wallpaperRuntime) pickPhonePath() (string, wallpaper.Problem) {
-	path, problem := r.openStillPicker(false)
+	path, problem := r.openImagePicker(false)
 	if path == "" {
 		return "", problem
 	}
 	return r.stagePhonePick(path)
 }
 
-// openStillPicker opens the still-image picker. allFiles adds the desktop's
+// openImagePicker opens the image picker. allFiles adds the desktop's
 // All-files filter, which lets a media file be chosen and rejected with its
 // reason; the phone leaves it out so video is never offered.
-func (r *wallpaperRuntime) openStillPicker(allFiles bool) (string, wallpaper.Problem) {
+func (r *wallpaperRuntime) openImagePicker(allFiles bool) (string, wallpaper.Problem) {
 	m := locales.In("en")
 	if tag := mygo.App.Locale(); tag != "" {
 		m = locales.In(tag)
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
 		Title:   m.SettingsWallpaperChoose(),
-		Filters: stillPickerFilters(m, allFiles),
+		Filters: wallpaperPickerFilters(m, allFiles),
 	})
 	if err != nil {
 		return "", wallpaper.ProblemRead
@@ -599,12 +609,12 @@ func (r *wallpaperRuntime) openStillPicker(allFiles bool) (string, wallpaper.Pro
 	return paths[0], wallpaper.ProblemNone
 }
 
-// stillPickerFilters are the filters the still picker offers. The named
+// wallpaperPickerFilters are the filters the image picker offers. The named
 // filter lists concrete extensions, so a picker that drops MIME types still
 // offers the image formats; the optional All-files filter is the desktop's.
-func stillPickerFilters(m locales.Messages, allFiles bool) []mygo.FileFilter {
+func wallpaperPickerFilters(m locales.Messages, allFiles bool) []mygo.FileFilter {
 	filters := []mygo.FileFilter{
-		{Name: m.SettingsWallpaperTitle(), Extensions: stillWallpaperExtensions},
+		{Name: m.SettingsWallpaperTitle(), Extensions: wallpaperImageExtensions},
 	}
 	if allFiles {
 		filters = append(filters, mygo.FileFilter{

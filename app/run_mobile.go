@@ -224,6 +224,9 @@ func newPhoneShell(ctx context.Context) (*phoneshell.Shell, *store.Store, *phone
 				shell.Invalidate()
 			}
 		})
+	// Animated Wallpapers hold while the system sleeps or locks and resume on
+	// wake or unlock; the shell's background flag pauses them as well.
+	watchWallpaperPower(wallpaperManager)
 	// A phone picker hands over a temporary copy, so the chosen file is
 	// copied durably before the import goroutine starts; the staged copy is
 	// removed once the import lands.

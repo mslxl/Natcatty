@@ -72,12 +72,16 @@ const (
 
 // ViewModel is what the shared controls draw for one target.
 type ViewModel struct {
-	Block   domainpreferences.Wallpaper
-	State   State
+	Block domainpreferences.Wallpaper
+	State State
+	// Kind is the effective media's family. The controls refuse Tile for
+	// animated and video media and show the animated badge.
+	Kind    MediaKind
 	Problem Problem
 
-	// Preview is the decoded still the thumbnail composes, or nil while it
-	// loads, when no media is set, and when the media is missing or failed.
+	// Preview is the decoded still or an animated image's poster that the
+	// thumbnail composes, or nil while it loads, when no media is set, and
+	// when the media is missing or failed.
 	Preview *ui.Bitmap
 	// PreviewTile composes the thumbnail's tile synchronously for a device
 	// pixel size and scale, cached with the media. It is nil when no still is

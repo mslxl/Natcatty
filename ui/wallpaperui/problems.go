@@ -14,6 +14,8 @@ func ProblemMessage(m locales.Messages, problem wallpaper.Problem) string {
 		return m.SettingsWallpaperTooLarge()
 	case wallpaper.ProblemTooManyPixels, wallpaper.ProblemDimension:
 		return m.SettingsWallpaperTooManyPixels()
+	case wallpaper.ProblemAnimationBudget:
+		return m.SettingsWallpaperAnimationBudget()
 	case wallpaper.ProblemUnsupported:
 		return m.SettingsWallpaperUnsupported()
 	case wallpaper.ProblemCorrupt:

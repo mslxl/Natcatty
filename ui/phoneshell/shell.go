@@ -911,6 +911,9 @@ func (s *Shell) Background() {
 // whose reconnect then fails stays reconnecting and retryable.
 func (s *Shell) Foreground() {
 	s.backgrounded = false
+	// A backgrounded animation paused by scheduling nothing; rebuilding the
+	// sections on return lets it resume from the current frame.
+	s.invalidateWindows()
 	// The credential service may have been unavailable at launch. A foreground
 	// transition is the safe moment to try it again: the device is unlocked and
 	// the user can still navigate while it is failing.

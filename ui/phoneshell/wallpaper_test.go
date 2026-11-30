@@ -10,6 +10,7 @@ import (
 	"bytes"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -137,6 +138,47 @@ func solidPhoneWallpaper(t *testing.T, c color.RGBA) (*phoneWallpaperSource, dom
 	}
 	source := &phoneWallpaperSource{
 		info: wallpaper.MediaInfo{Kind: wallpaper.MediaStill, Width: 8, Height: 8, Frames: 1, Pixels: 64},
+		path: path,
+	}
+	return source, domainpreferences.Wallpaper{
+		File: name, Opacity: 1,
+		Fill:   domainpreferences.WallpaperFillScale,
+		Anchor: domainpreferences.WallpaperAnchorCenter,
+	}
+}
+
+// animatedPhoneWallpaper writes a GIF of solid frames and returns the source
+// with the block that shows it at full opacity.
+func animatedPhoneWallpaper(t *testing.T, colors []color.RGBA, delayCS []int) (*phoneWallpaperSource, domainpreferences.Wallpaper) {
+	t.Helper()
+	name := strings.Repeat("b", 64) + ".gif"
+	path := filepath.Join(t.TempDir(), name)
+	palette := make(color.Palette, len(colors))
+	for i, c := range colors {
+		palette[i] = c
+	}
+	frames := make([]*image.Paletted, len(colors))
+	for i := range frames {
+		frame := image.NewPaletted(image.Rect(0, 0, 8, 8), palette)
+		for y := 0; y < 8; y++ {
+			for x := 0; x < 8; x++ {
+				frame.SetColorIndex(x, y, uint8(i))
+			}
+		}
+		frames[i] = frame
+	}
+	var buffer bytes.Buffer
+	if err := gif.EncodeAll(&buffer, &gif.GIF{Image: frames, Delay: delayCS}); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, buffer.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	source := &phoneWallpaperSource{
+		info: wallpaper.MediaInfo{
+			Kind: wallpaper.MediaAnimated, Width: 8, Height: 8,
+			Frames: len(colors), Pixels: int64(len(colors)) * 64,
+		},
 		path: path,
 	}
 	return source, domainpreferences.Wallpaper{
@@ -478,5 +520,49 @@ func TestPhoneTerminalBaseRevealsTheWallpaper(t *testing.T) {
 	tester.Frame()
 	if got, want := tester.Image().RGBAAt(20, 15), rgba(theme.Background); got != want {
 		t.Fatalf("the terminal base = %v, want the terminal background %v", got, want)
+	}
+}
+
+// TestPhoneBackgroundPausesAnimatedWallpaper is the phone lifecycle rule: the
+// section windows' Paused binding holds the clip while the app is backgrounded,
+// with no upload and no scheduled wake-up, and Foreground resumes it with the
+// held frame's full delay.
+func TestPhoneBackgroundPausesAnimatedWallpaper(t *testing.T) {
+	red := color.RGBA{R: 230, G: 30, B: 40, A: 255}
+	green := color.RGBA{G: 190, B: 40, A: 255}
+	source, block := animatedPhoneWallpaper(t, []color.RGBA{red, green}, []int{4, 4})
+	source.setBlock(block)
+	manager := wallpaper.NewManager(source, wallpaper.Options{})
+	shell := New(WithWallpaper(manager, &phoneWallpaperController{}))
+	shell.lastFocusedHost = "host-1"
+	shell.bindWallpaperWindows()
+
+	tester := ui.NewTester(shell.View(Hosts), 390, 844)
+	settleWallpaperFrames(t, tester, "the animated section frame", func() bool {
+		return tester.Image().RGBAAt(5, 100) == red
+	})
+	uploads := manager.BitmapUploads()
+
+	shell.Background()
+	tester.Frame()
+	if got := manager.BitmapUploads(); got != uploads {
+		t.Fatalf("backgrounding uploaded: %d, want %d", got, uploads)
+	}
+	tester.Advance(10 * time.Second)
+	if got := manager.BitmapUploads(); got != uploads {
+		t.Fatalf("a backgrounded window uploaded: %d, want %d", got, uploads)
+	}
+	if got := tester.Image().RGBAAt(5, 100); got != red {
+		t.Fatalf("a backgrounded window shows %v, want the held red frame", got)
+	}
+
+	shell.Foreground()
+	tester.Frame()
+	if got := manager.BitmapUploads(); got != uploads {
+		t.Fatalf("foregrounding uploaded at once: %d, want %d", got, uploads)
+	}
+	tester.Advance(40 * time.Millisecond)
+	if got := tester.Image().RGBAAt(5, 100); got != green {
+		t.Fatalf("after the foreground resume: %v, want green", got)
 	}
 }

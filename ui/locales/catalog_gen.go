@@ -30418,6 +30418,18 @@ func (msgs Messages) SettingsWallpaperTooManyPixels() string {
 	return Catalog.Format(msgs.locale, "settingsWallpaperTooManyPixels", nil)
 }
 
+// SettingsWallpaperAnimationBudget says "The animation is too large."
+// in the language the app shows.
+func SettingsWallpaperAnimationBudget() string {
+	return In(i18n.Locale()).SettingsWallpaperAnimationBudget()
+}
+
+// SettingsWallpaperAnimationBudget says "The animation is too large."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnimationBudget() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnimationBudget", nil)
+}
+
 // SettingsWallpaperUnsupported says "This file type is not supported."
 // in the language the app shows.
 func SettingsWallpaperUnsupported() string { return In(i18n.Locale()).SettingsWallpaperUnsupported() }
@@ -30518,6 +30530,26 @@ func SettingsWallpaperFillTile() string { return In(i18n.Locale()).SettingsWallp
 // in the language of msgs.
 func (msgs Messages) SettingsWallpaperFillTile() string {
 	return Catalog.Format(msgs.locale, "settingsWallpaperFillTile", nil)
+}
+
+// SettingsWallpaperAnimated says "Animated"
+// in the language the app shows.
+func SettingsWallpaperAnimated() string { return In(i18n.Locale()).SettingsWallpaperAnimated() }
+
+// SettingsWallpaperAnimated says "Animated"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnimated() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnimated", nil)
+}
+
+// SettingsWallpaperTileAnimated says "Animated wallpapers cannot tile."
+// in the language the app shows.
+func SettingsWallpaperTileAnimated() string { return In(i18n.Locale()).SettingsWallpaperTileAnimated() }
+
+// SettingsWallpaperTileAnimated says "Animated wallpapers cannot tile."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperTileAnimated() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperTileAnimated", nil)
 }
 
 // SettingsWallpaperAnchor says "Anchor"

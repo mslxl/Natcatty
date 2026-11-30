@@ -2,8 +2,12 @@ package wallpaper
 
 import (
 	"bytes"
+	"compress/zlib"
+	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/jpeg"
 	"image/png"
 	"testing"
@@ -96,6 +100,170 @@ func TestDecodeStill(t *testing.T) {
 			}
 			assertFrame(t, got, src, tc.tolerance)
 		})
+	}
+}
+
+// encodeTestGIF encodes full-canvas solid frames with the given centisecond
+// delays through the standard library encoder.
+func encodeTestGIF(t *testing.T, width, height int, colors []color.RGBA, delayCS []int) []byte {
+	t.Helper()
+	palette := make(color.Palette, len(colors))
+	frames := make([]*image.Paletted, len(colors))
+	for i, c := range colors {
+		palette[i] = c
+		frame := image.NewPaletted(image.Rect(0, 0, width, height), palette)
+		for y := 0; y < height; y++ {
+			for x := 0; x < width; x++ {
+				frame.SetColorIndex(x, y, uint8(i))
+			}
+		}
+		frames[i] = frame
+	}
+	var encoded bytes.Buffer
+	if err := gif.EncodeAll(&encoded, &gif.GIF{Image: frames, Delay: delayCS}); err != nil {
+		t.Fatalf("encode GIF: %v", err)
+	}
+	return encoded.Bytes()
+}
+
+// TestDecodeAnimatedGIF decodes real GIF frames into independent canvases:
+// every frame keeps its own pixels after the whole decode, and each delay
+// arrives with it.
+func TestDecodeAnimatedGIF(t *testing.T) {
+	wantFrames := []image.Image{
+		solidFrame(6, 4, color.NRGBA{R: 0xff, A: 0xff}),
+		solidFrame(6, 4, color.NRGBA{G: 0xff, A: 0xff}),
+		solidFrame(6, 4, color.NRGBA{B: 0xff, A: 0xff}),
+	}
+	encoded := encodeTestGIF(t, 6, 4,
+		[]color.RGBA{{R: 0xff, A: 0xff}, {G: 0xff, A: 0xff}, {B: 0xff, A: 0xff}},
+		[]int{4, 7, 11})
+	got, err := DecodeAnimatedGIF(encoded)
+	if err != nil {
+		t.Fatalf("DecodeAnimatedGIF: %v", err)
+	}
+	if len(got.Frames) != len(wantFrames) {
+		t.Fatalf("frames = %d, want %d", len(got.Frames), len(wantFrames))
+	}
+	for i, want := range wantFrames {
+		// The decoder composites every frame over one shared canvas; the
+		// adapter must have copied each one, or the first two would now show
+		// the last frame's blue.
+		assertFrame(t, got.Frames[i], want.(*image.NRGBA), 0)
+		wantDelay := time.Duration([]int{40, 70, 110}[i]) * time.Millisecond
+		if got.Delays[i] != wantDelay {
+			t.Errorf("frame %d delay = %v, want %v", i, got.Delays[i], wantDelay)
+		}
+	}
+}
+
+// writeAPNGChunk writes one PNG chunk with the valid CRC the MyGo decoder
+// reads.
+func writeAPNGChunk(b *bytes.Buffer, kind string, data []byte) {
+	var length [4]byte
+	binary.BigEndian.PutUint32(length[:], uint32(len(data)))
+	b.Write(length[:])
+	b.WriteString(kind)
+	b.Write(data)
+	crc := crc32.NewIEEE()
+	crc.Write([]byte(kind))
+	crc.Write(data)
+	var sum [4]byte
+	binary.BigEndian.PutUint32(sum[:], crc.Sum32())
+	b.Write(sum[:])
+}
+
+// encodeTestAPNG writes a valid RGBA APNG: an fcTL and its pixel data per
+// frame, the first frame in IDAT and the rest in fdAT.
+func encodeTestAPNG(t *testing.T, frames []*image.NRGBA, delays [][2]uint16) []byte {
+	t.Helper()
+	bounds := frames[0].Bounds()
+	var b bytes.Buffer
+	b.Write([]byte("\x89PNG\r\n\x1a\n"))
+	ihdr := make([]byte, 13)
+	binary.BigEndian.PutUint32(ihdr, uint32(bounds.Dx()))
+	binary.BigEndian.PutUint32(ihdr[4:], uint32(bounds.Dy()))
+	ihdr[8] = 8 // bit depth
+	ihdr[9] = 6 // RGBA
+	writeAPNGChunk(&b, "IHDR", ihdr)
+	actl := make([]byte, 8)
+	binary.BigEndian.PutUint32(actl, uint32(len(frames)))
+	writeAPNGChunk(&b, "acTL", actl)
+
+	sequence := uint32(0)
+	for i, frame := range frames {
+		control := make([]byte, 26)
+		binary.BigEndian.PutUint32(control, sequence)
+		sequence++
+		binary.BigEndian.PutUint32(control[4:], uint32(bounds.Dx()))
+		binary.BigEndian.PutUint32(control[8:], uint32(bounds.Dy()))
+		binary.BigEndian.PutUint16(control[20:], delays[i][0])
+		binary.BigEndian.PutUint16(control[22:], delays[i][1])
+		writeAPNGChunk(&b, "fcTL", control)
+
+		var raw bytes.Buffer
+		for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+			raw.WriteByte(0) // filter: none
+			for x := bounds.Min.X; x < bounds.Max.X; x++ {
+				c := frame.NRGBAAt(x, y)
+				raw.Write([]byte{c.R, c.G, c.B, c.A})
+			}
+		}
+		var compressed bytes.Buffer
+		writer := zlib.NewWriter(&compressed)
+		if _, err := writer.Write(raw.Bytes()); err != nil {
+			t.Fatal(err)
+		}
+		if err := writer.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if i == 0 {
+			writeAPNGChunk(&b, "IDAT", compressed.Bytes())
+			continue
+		}
+		payload := make([]byte, 4)
+		binary.BigEndian.PutUint32(payload, sequence)
+		sequence++
+		payload = append(payload, compressed.Bytes()...)
+		writeAPNGChunk(&b, "fdAT", payload)
+	}
+	writeAPNGChunk(&b, "IEND", nil)
+	return b.Bytes()
+}
+
+// TestDecodeAnimatedAPNG decodes real APNG frames into independent canvases
+// with their own delays; a zero denominator means hundredths of a second and a
+// zero delay gets the 100 ms floor.
+func TestDecodeAnimatedAPNG(t *testing.T) {
+	wantFrames := []*image.NRGBA{
+		solidFrame(5, 4, color.NRGBA{R: 0xff, A: 0xff}),
+		solidFrame(5, 4, color.NRGBA{G: 0xff, A: 0xff}),
+		solidFrame(5, 4, color.NRGBA{B: 0xff, A: 0xff}),
+	}
+	encoded := encodeTestAPNG(t, wantFrames, [][2]uint16{
+		{4, 100},
+		{7, 100},
+		{0, 0},
+	})
+	got, err := DecodeAnimatedAPNG(encoded)
+	if err != nil {
+		t.Fatalf("DecodeAnimatedAPNG: %v", err)
+	}
+	if len(got.Frames) != len(wantFrames) {
+		t.Fatalf("frames = %d, want %d", len(got.Frames), len(wantFrames))
+	}
+	wantDelays := []time.Duration{40 * time.Millisecond, 70 * time.Millisecond, 100 * time.Millisecond}
+	for i, want := range wantFrames {
+		assertFrame(t, got.Frames[i], want, 0)
+		if got.Delays[i] != wantDelays[i] {
+			t.Errorf("frame %d delay = %v, want %v", i, got.Delays[i], wantDelays[i])
+		}
+	}
+
+	// A truncated file is an error, never a partial animation. The cut lands
+	// inside the last fdAT, whose declared length then runs past the data.
+	if _, err := DecodeAnimatedAPNG(encoded[:len(encoded)-20]); err == nil {
+		t.Fatal("a truncated APNG decoded")
 	}
 }
 

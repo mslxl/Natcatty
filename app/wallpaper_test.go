@@ -9,6 +9,7 @@ import (
 	"errors"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/png"
 	"log"
 	"os"
@@ -214,6 +215,17 @@ func wallpaperPNGHeader(w, h int) []byte {
 	return data
 }
 
+// wallpaperAPNGHeader is a PNG signature, an IHDR, and an acTL carrying the
+// frame count, enough for the import's frame-budget pre-check.
+func wallpaperAPNGHeader(w, h, frames int) []byte {
+	data := wallpaperPNGHeader(w, h)
+	actl := make([]byte, 12+8)
+	binary.BigEndian.PutUint32(actl, 8)
+	copy(actl[4:], "acTL")
+	binary.BigEndian.PutUint32(actl[8:], uint32(frames))
+	return append(data, actl...)
+}
+
 func writtenWallpaperSource(t *testing.T, name string, data []byte) string {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), name)
@@ -282,10 +294,11 @@ func TestWallpaperRejectedImportKeepsThePreviousWallpaper(t *testing.T) {
 		source  string
 		problem wallpaper.Problem
 	}{
-		{"unsupported", writtenWallpaperSource(t, "source.gif", []byte("GIF89a unsupported")), wallpaper.ProblemUnsupported},
+		{"unsupported", writtenWallpaperSource(t, "source.bmp", []byte("BM not a wallpaper")), wallpaper.ProblemUnsupported},
 		{"corrupt", writtenWallpaperSource(t, "source.png", []byte("\x89PNG\r\n\x1a\nshort")), wallpaper.ProblemCorrupt},
 		{"dimension", writtenWallpaperSource(t, "wide.png", wallpaperPNGHeader(8193, 2)), wallpaper.ProblemDimension},
 		{"pixels", writtenWallpaperSource(t, "dense.png", wallpaperPNGHeader(8000, 5000)), wallpaper.ProblemTooManyPixels},
+		{"animation budget", writtenWallpaperSource(t, "frames.apng", wallpaperAPNGHeader(2048, 1024, 129)), wallpaper.ProblemAnimationBudget},
 		{"large", largePath, wallpaper.ProblemTooLarge},
 	}
 	for _, c := range cases {
@@ -688,6 +701,69 @@ func TestWallpaperViewServesTheStillPreview(t *testing.T) {
 		}
 		time.Sleep(time.Millisecond)
 	}
+}
+
+// TestWallpaperViewServesTheAnimatedPoster checks the controls' view of an
+// animated block: it reports the animated kind and serves the first frame as a
+// still poster, with no Tile function (Tile renders as Scale for clips).
+func TestWallpaperViewServesTheAnimatedPoster(t *testing.T) {
+	data := wallpaperGIF(t, 4, 3)
+	name := wallpaperStoredName(data, "gif")
+	initial := domainpreferences.DefaultWallpaper()
+	initial.File = name
+	h := newWallpaperHarness(t, initial)
+	h.writeStored(name, data)
+
+	manager := wallpaper.NewManager(h.rt, wallpaper.Options{})
+	h.rt.setManager(manager)
+	target := wallpaper.Target{}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		view := h.rt.View(target)
+		if view.State != wallpaper.StateOK {
+			t.Fatalf("state = %v, problem = %q", view.State, view.Problem)
+		}
+		if view.Kind != wallpaper.MediaAnimated {
+			t.Fatalf("kind = %v, want animated", view.Kind)
+		}
+		if view.Preview != nil {
+			if view.PreviewTile != nil {
+				t.Fatal("animated media offers a Tile preview")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the animated poster never loaded")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got := manager.Decodes(); got != 1 {
+		t.Fatalf("decodes = %d, want the poster's one shared decode", got)
+	}
+}
+
+// wallpaperGIF is an animated GIF of two solid frames.
+func wallpaperGIF(t *testing.T, w, h int) []byte {
+	t.Helper()
+	palette := color.Palette{
+		color.RGBA{R: 220, A: 255},
+		color.RGBA{G: 180, A: 255},
+	}
+	frames := make([]*image.Paletted, 2)
+	for i := range frames {
+		img := image.NewPaletted(image.Rect(0, 0, w, h), palette)
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				img.SetColorIndex(x, y, uint8(i))
+			}
+		}
+		frames[i] = img
+	}
+	var buffer bytes.Buffer
+	if err := gif.EncodeAll(&buffer, &gif.GIF{Image: frames, Delay: []int{4, 7}}); err != nil {
+		t.Fatal(err)
+	}
+	return buffer.Bytes()
 }
 
 func TestWallpaperStartupSweepsOnlyAfterALoadedPreferences(t *testing.T) {
