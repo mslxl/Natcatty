@@ -28,6 +28,7 @@ import (
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	vaultsection "github.com/mslxl/natcatty/ui/vault/section"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // Section identifies one of the phone's five navigation sections.
@@ -103,6 +104,9 @@ type section struct {
 	// gate wraps this section's frame while App Lock is closed. Every section
 	// shares the shell's gate, so the lock covers whichever one shows.
 	gate *lockGate
+	// wallpaper is this section window's Wallpaper render state, bound by
+	// Show for every section except Settings. Nil leaves the window opaque.
+	wallpaper *wallpaper.Window
 }
 
 // Shell is the five sections of the phone app. Construct it with New; its
@@ -117,6 +121,15 @@ type Shell struct {
 	settings *settingsPages
 	hosts    *hostPages
 	sessions *sessionTabs
+	// wallpaperManager owns each section window's render state; the controller
+	// holds the shared global block and the per-Host override map. Both come
+	// from the app runtime so the phone edits the same state the desktop does.
+	wallpaperManager *wallpaper.Manager
+	wallpaper        wallpaper.Controller
+	// lastFocusedHost is the Vault Host of the Session the user focused last.
+	// Every section window shows that Host's override, so leaving a Session
+	// for Hosts, Monitoring, or Vault keeps the same image on screen.
+	lastFocusedHost domainmodel.HostID
 	// terminalKeybinds supplies the external-keyboard bindings a new terminal
 	// captures. Nil keeps MyGo's stock terminal defaults.
 	terminalKeybinds terminalKeybindsFunc
@@ -211,6 +224,20 @@ func WithVault(store VaultStore) Option {
 // behavior services.
 func WithSettings(service SettingsService) Option {
 	return func(s *Shell) { s.settings.service = service }
+}
+
+// WithWallpaper gives every phone surface the shared Wallpaper runtime: the
+// manager binds each section window except Settings, and the controller edits
+// the global block from Settings and the focused Host's override from the
+// Session quick bar. A nil manager leaves the section windows opaque; a nil
+// controller hides the controls and the quick-bar button.
+func WithWallpaper(manager *wallpaper.Manager, controller wallpaper.Controller) Option {
+	return func(s *Shell) {
+		s.wallpaperManager = manager
+		s.wallpaper = controller
+		s.settings.wallpaper = controller
+		s.sessions.wallpaper = controller
+	}
 }
 
 // WithHistorySync gives the Settings pages the phone's Command History sync
@@ -553,7 +580,24 @@ func (s *Shell) syncLiveView() {
 	if s.backgrounded {
 		return
 	}
-	s.sessions.syncVisible(s.visibleSession())
+	visible := s.visibleSession()
+	// Remember the Host the visible Session belongs to before the section's
+	// Wallpaper window resolves its block. An unsaved Quick Connect target has
+	// no Vault Host, so it leaves the previous Host in place rather than
+	// dropping the image every other section shows.
+	if visible != "" {
+		if view, ok := s.sessions.view(visible); ok && view.host.ID != "" {
+			s.lastFocusedHost = view.host.ID
+		}
+	}
+	s.sessions.syncVisible(visible)
+}
+
+// wallpaperHost reports the Host every section window follows: the Host of the
+// Session focused last. No focused Session leaves the windows on the global
+// block, exactly as a desktop window with no Host does.
+func (s *Shell) wallpaperHost() (domainmodel.HostID, bool) {
+	return s.lastFocusedHost, s.lastFocusedHost != ""
 }
 
 // visibleSession is the Session the current route shows: the top page behind
@@ -784,6 +828,12 @@ func (s *Shell) Router(sec Section) *ui.Router { return s.sections[sec].router }
 // Selected returns the section the tab bar shows.
 func (s *Shell) Selected() Section { return s.selected }
 
+// Invalidate repaints every open section. The Wallpaper runtime calls it when
+// a decode, tile, or import state changes, from any goroutine; MyGo's window
+// invalidation is thread-safe, and offscreen testers observe the state on the
+// next Frame.
+func (s *Shell) Invalidate() { s.invalidateWindows() }
+
 // Select chooses a section, as the tab bar does when the user taps it. Each
 // section keeps its own router, so selecting another leaves the first's stack
 // where it was. Before Show it only records the choice; after it, it also
@@ -892,6 +942,17 @@ func (s *Shell) Close() {
 	// each holds a channel lease until it is stopped.
 	if s.system != nil {
 		s.system.close()
+	}
+	// The Wallpaper writer owns each section window's render state. Settings
+	// was never bound, so it has nothing to release.
+	if s.wallpaperManager != nil {
+		for i, sec := range s.sections {
+			if sec.wallpaper == nil {
+				continue
+			}
+			s.wallpaperManager.CloseWindow("phone:" + sectionKeys[i])
+			sec.wallpaper = nil
+		}
 	}
 	s.sessions.closeAll()
 }
@@ -1263,19 +1324,43 @@ func (sec *section) view(c *ui.Context) {
 // drawFrame is the section as it draws when App Lock is open.
 func (sec *section) drawFrame(c *ui.Context) {
 	// Apply the Session lifecycle before anything draws: the route that is
-	// about to render decides which Session owns the one live terminal view.
+	// about to render decides which Session owns the one live terminal view,
+	// and the Host its Wallpaper window follows.
 	if sec.before != nil {
 		sec.before()
 	}
+	// The bound section window paints the Wallpaper behind the frame and its
+	// back bar. Settings is never bound, so its frame stays opaque.
+	if sec.wallpaper != nil {
+		sec.wallpaper.Frame(sec.drawSurfaces)(c)
+		return
+	}
+	sec.drawSurfaces(c)
+}
+
+// drawSurfaces builds the section frame and its back bar. Both participate in
+// the section's Wallpaper; the system's own navigation bar, pages, dialogs,
+// and the App Lock screen do not.
+func (sec *section) drawSurfaces(c *ui.Context) {
 	// A section's router is the window's first, so its history is the
 	// system's stack of screens. On devices this draws the system bar; in
 	// the tester it is a no-op and the view draws its own bar below.
 	sec.router.SystemStack = true
-	ui.Column(c).Fill().Children(func() {
+	t := c.Theme()
+	bg, draw := wallpaper.Surface(c, t.Background)
+	frame := ui.Column(c).Fill().Background(bg)
+	if draw != nil {
+		frame.Draw(draw)
+	}
+	frame.Children(func() {
 		if !sec.router.InSystemStack(c) {
-			t := c.Theme()
-			bar := ui.Row(c).FillWidth().Shrink(0).Padding(8, 12).Gap(8).AlignItems(ui.Center)
-			bar.Background(t.Background).Children(func() {
+			barBG, barDraw := wallpaper.Surface(c, t.Background)
+			bar := ui.Row(c).FillWidth().Shrink(0).Padding(8, 12).Gap(8).
+				AlignItems(ui.Center).Background(barBG)
+			if barDraw != nil {
+				bar.Draw(barDraw)
+			}
+			bar.Children(func() {
 				ui.BackButton(c, sec.router)
 				ui.Text(c, sec.router.Title()).Bold()
 			})

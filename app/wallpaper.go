@@ -1,7 +1,10 @@
 package app
 
 import (
+	"errors"
+	"io"
 	"log"
+	"os"
 	"path/filepath"
 	"sync"
 
@@ -99,14 +102,22 @@ func newWallpaperRuntime(svc *appwallpaper.Service, prefs *apppreferences.Servic
 // sweeps crash leftovers. loadErr is the preferences load result; when it is
 // non-nil the loaded state is defaults, which name no file, so a sweep would
 // delete the user's media. The hook then skips entirely and the caller returns
-// the error. The phone composition root wires its own Wallpaper startup,
-// including this sweep, with the phone slice (ticket 18).
+// the error. The phone composition root calls startWallpaperWithLimits with
+// the phone slice (ticket 18).
 func startWallpaper(loadErr error, userData string, prefs *apppreferences.Service,
 	runOnMain func(func()), notify func()) (*wallpaperRuntime, *wallpaper.Manager) {
+	return startWallpaperWithLimits(loadErr, userData, prefs, appwallpaper.Limits{},
+		runOnMain, notify)
+}
+
+// startWallpaperWithLimits is startWallpaper for a platform whose import caps
+// differ. Desktop passes the zero Limits; phones pass Limits{Phone: true}.
+func startWallpaperWithLimits(loadErr error, userData string, prefs *apppreferences.Service,
+	limits appwallpaper.Limits, runOnMain func(func()), notify func()) (*wallpaperRuntime, *wallpaper.Manager) {
 	if loadErr != nil {
 		return nil, nil
 	}
-	svc := appwallpaper.NewService(filepath.Join(userData, "wallpapers"), appwallpaper.Limits{})
+	svc := appwallpaper.NewService(filepath.Join(userData, "wallpapers"), limits)
 	runtime := newWallpaperRuntime(svc, prefs, runOnMain, notify)
 	manager := wallpaper.NewManager(runtime, wallpaper.Options{Notify: notify})
 	runtime.setManager(manager)
@@ -536,20 +547,48 @@ func (r *wallpaperRuntime) cancelImport(target wallpaper.Target) {
 	r.storeImport(target, wallpaperImport{})
 }
 
-// pickPath opens the still-image picker and returns the chosen path. A
-// cancelled pick returns an empty path and ProblemNone; a dialog failure
+// stillWallpaperExtensions names the still formats the picker offers. Phones
+// forward extensions only (MIME types are dropped), so the list is concrete;
+// video is absent because this slice imports stills only.
+var stillWallpaperExtensions = []string{"png", "jpg", "jpeg", "webp"}
+
+// wallpaperStagingPrefix names the durable copy of a phone picker's temporary
+// file. It carries the media service's ".tmp-" prefix, so the startup sweep
+// deletes a leftover after a crash.
+const wallpaperStagingPrefix = ".tmp-pick-"
+
+// pickPath opens the desktop still-image picker and returns the chosen path.
+// A cancelled pick returns an empty path and ProblemNone; a dialog failure
 // reports Read.
 func (r *wallpaperRuntime) pickPath() (string, wallpaper.Problem) {
+	return r.openStillPicker(true)
+}
+
+// pickPhonePath is the phone pick seam. Its picker offers still image types
+// only, because phones forward extensions and drop MIME types and video is
+// not offered there. The system picker hands the app a copy in its temporary
+// directory, which may be reclaimed once the picker returns, so the chosen
+// file is copied into the media directory before this returns. The
+// asynchronous import then reads that durable copy.
+func (r *wallpaperRuntime) pickPhonePath() (string, wallpaper.Problem) {
+	path, problem := r.openStillPicker(false)
+	if path == "" {
+		return "", problem
+	}
+	return r.stagePhonePick(path)
+}
+
+// openStillPicker opens the still-image picker. allFiles adds the desktop's
+// All-files filter, which lets a media file be chosen and rejected with its
+// reason; the phone leaves it out so video is never offered.
+func (r *wallpaperRuntime) openStillPicker(allFiles bool) (string, wallpaper.Problem) {
 	m := locales.In("en")
 	if tag := mygo.App.Locale(); tag != "" {
 		m = locales.In(tag)
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
-		Title: m.SettingsWallpaperChoose(),
-		Filters: []mygo.FileFilter{
-			{Name: m.SettingsWallpaperTitle(), Extensions: []string{"png", "jpg", "jpeg", "webp"}},
-			{Name: m.VaultImportFileFilterAll(), Extensions: []string{"*"}},
-		},
+		Title:   m.SettingsWallpaperChoose(),
+		Filters: stillPickerFilters(m, allFiles),
 	})
 	if err != nil {
 		return "", wallpaper.ProblemRead
@@ -558,6 +597,94 @@ func (r *wallpaperRuntime) pickPath() (string, wallpaper.Problem) {
 		return "", wallpaper.ProblemNone
 	}
 	return paths[0], wallpaper.ProblemNone
+}
+
+// stillPickerFilters are the filters the still picker offers. The named
+// filter lists concrete extensions, so a picker that drops MIME types still
+// offers the image formats; the optional All-files filter is the desktop's.
+func stillPickerFilters(m locales.Messages, allFiles bool) []mygo.FileFilter {
+	filters := []mygo.FileFilter{
+		{Name: m.SettingsWallpaperTitle(), Extensions: stillWallpaperExtensions},
+	}
+	if allFiles {
+		filters = append(filters, mygo.FileFilter{
+			Name: m.VaultImportFileFilterAll(), Extensions: []string{"*"},
+		})
+	}
+	return filters
+}
+
+// stagePhonePick copies one picked file into a durable staging file. The file
+// size cap is applied before the copy; Import still applies the header and
+// pixel caps to the staged bytes.
+func (r *wallpaperRuntime) stagePhonePick(path string) (string, wallpaper.Problem) {
+	info, err := os.Stat(path)
+	if err != nil {
+		log.Printf("natcatty: wallpaper: stat picked file: %v", err)
+		return "", wallpaper.ProblemRead
+	}
+	if info.Size() > appwallpaper.MaxStaticFileBytes {
+		return "", wallpaper.ProblemTooLarge
+	}
+	staged, err := stageWallpaperSource(r.svc.Dir(), path)
+	if err != nil {
+		log.Printf("natcatty: wallpaper: stage picked file: %v", err)
+		return "", wallpaper.ProblemRead
+	}
+	return staged, wallpaper.ProblemNone
+}
+
+// importStagedPhone imports the durable copy pickPhonePath made and removes
+// the copy afterwards, whichever way the import ended. Import stores its own
+// content-addressed file before returning, so removing the copy never removes
+// the Wallpaper.
+func (r *wallpaperRuntime) importStagedPhone(path string) (appwallpaper.ImportResult, appwallpaper.Problem, error) {
+	result, problem, err := r.svc.Import(path)
+	if path != "" {
+		if removeErr := os.Remove(path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			log.Printf("natcatty: wallpaper: remove staged pick %s: %v", path, removeErr)
+		}
+	}
+	return result, problem, err
+}
+
+// stageWallpaperSource copies src into a synced temporary file in dir. The
+// caller owns the file and removes it after the import. The copy is bounded
+// by the file-size cap, so a source that grows between the stat and the copy
+// is still rejected by Import instead of filling the disk.
+func stageWallpaperSource(dir, src string) (string, error) {
+	source, err := os.Open(src)
+	if err != nil {
+		return "", err
+	}
+	defer source.Close()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	temp, err := os.CreateTemp(dir, wallpaperStagingPrefix+"*")
+	if err != nil {
+		return "", err
+	}
+	path := temp.Name()
+	fail := func(err error) (string, error) {
+		_ = temp.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if err := temp.Chmod(0o600); err != nil {
+		return fail(err)
+	}
+	if _, err := io.Copy(temp, io.LimitReader(source, appwallpaper.MaxStaticFileBytes+1)); err != nil {
+		return fail(err)
+	}
+	if err := temp.Sync(); err != nil {
+		return fail(err)
+	}
+	if err := temp.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
 }
 
 // applyImport lands a finished import on the UI thread. A result for a

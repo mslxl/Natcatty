@@ -17,6 +17,9 @@ import (
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
+	"github.com/mslxl/natcatty/ui/locales"
+	"github.com/mslxl/natcatty/ui/wallpaper"
+	"github.com/mslxl/natcatty/ui/wallpaperui"
 )
 
 // togglePaneAppearance shows or hides one Pane's quick appearance bar. The
@@ -37,8 +40,38 @@ func (t *sessionTabs) togglePaneAppearance(tabID, paneID string) {
 	pane.appearanceOpen = !pane.appearanceOpen
 	if !pane.appearanceOpen {
 		pane.appearanceProblem = ""
+		// The Wallpaper button lives on the bar, so closing the bar closes
+		// the sheet its button opened.
+		pane.wallpaperOpen = false
 	}
 	t.mu.Unlock()
+}
+
+// togglePaneWallpaper opens or closes one Pane's Host Wallpaper sheet. The
+// state lives on the Pane, so a focus change cannot carry it to another Host.
+func (t *sessionTabs) togglePaneWallpaper(tabID, paneID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tab := t.find(tabID)
+	if tab == nil {
+		return
+	}
+	if pane := tab.paneOf(domainmodel.PaneID(paneID)); pane != nil {
+		pane.wallpaperOpen = !pane.wallpaperOpen
+	}
+}
+
+// closePaneWallpaper closes one Pane's Wallpaper sheet after it was dismissed.
+func (t *sessionTabs) closePaneWallpaper(tabID, paneID string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	tab := t.find(tabID)
+	if tab == nil {
+		return
+	}
+	if pane := tab.paneOf(domainmodel.PaneID(paneID)); pane != nil {
+		pane.wallpaperOpen = false
+	}
 }
 
 // drawQuickAppearance is the bar the Palette header button opens. It writes
@@ -81,8 +114,58 @@ func (t *sessionTabs) drawQuickAppearance(c *ui.Context, view tabView) {
 			if kit.IconButton(c, icons.ChevronRight, "Next color scheme").Clicked() {
 				t.stepTerminalScheme(view, 1, c.Theme().Dark)
 			}
+			// The Wallpaper button edits the focused Pane's Host override. Its
+			// dot is the same marker the desktop Session trigger paints.
+			if t.wallpaper != nil {
+				label := locales.In(c.Locale()).SettingsWallpaperTitle()
+				button := kit.IconButton(c, icons.Image, label)
+				if view.host.ID != "" && t.wallpaper.HasOverride(view.host.ID) {
+					accent := c.Theme().Accent
+					button.DrawOver(func(p *ui.Painter, r ui.Rect) {
+						p.Fill(ui.Rect{X: r.X + r.W - 5, Y: r.Y + 1, W: 4, H: 4}, accent, 2)
+					})
+				}
+				if button.Clicked() {
+					t.togglePaneWallpaper(view.id, view.focus)
+				}
+			}
 		})
 	})
+}
+
+// drawWallpaperSheet renders the Host override sheet over the Session page.
+// It uses the shared controls, so the values, the inline states, and Use
+// Global Default are exactly the desktop popover's. A Session with no Vault
+// Host keeps the button visible and explains that its override cannot apply.
+func (t *sessionTabs) drawWallpaperSheet(c *ui.Context, view tabView) {
+	if t.wallpaper == nil || !view.wallpaperOpen {
+		return
+	}
+	m := locales.In(c.Locale())
+	open := true
+	kit.DialogWith(c, &open, kit.DialogOptions{
+		Role:  kit.DialogSheet,
+		Width: 320,
+		Label: m.SettingsWallpaperThisHost(),
+	}, func() {
+		ui.Column(c).FillWidth().Padding(16).Gap(12).Children(func() {
+			ui.Text(c, m.SettingsWallpaperThisHost()).FontSize(17).FontWeight(600)
+			if view.host.ID == "" {
+				ui.Text(c, m.SettingsWallpaperLocalSession()).
+					FontSize(12).TextColor(c.Theme().TextMuted)
+			} else {
+				wallpaperui.Controls(c, t.wallpaper, wallpaperui.Options{
+					Target: wallpaper.Target{Host: view.host.ID},
+				})
+			}
+			if kit.SecondaryButton(c, "", "Close").Clicked() {
+				open = false
+			}
+		})
+	}, nil)
+	if !open {
+		t.closePaneWallpaper(view.id, view.focus)
+	}
 }
 
 // stepTerminalFont moves the shared font size by one within the same bounds

@@ -13,6 +13,7 @@ import (
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/terminal"
 	"github.com/mslxl/natcatty/ui/terminal/appview"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // newTerminalScreen builds the phone's real terminal over a Session handle.
@@ -51,7 +52,12 @@ func newTerminalScreen(conn io.ReadWriteCloser, appearance TerminalAppearance) (
 		pasteKeys:    phonePasteKeys(appearance.Keybinds),
 	}
 	term, err := terminal.New(terminal.Options{
-		Conn:         &lensTapConn{conn: conn, flow: flow},
+		Conn: &lensTapConn{conn: conn, flow: flow},
+		// The screen paints the terminal base behind the grid, so default
+		// cells reveal the Wallpaper while explicit backgrounds, selection,
+		// the cursor, and program-set backgrounds still cover it. With no
+		// Wallpaper the base is the terminal background the view used.
+		Transparent:  true,
 		ResizeByConn: remoteScreen,
 		Scrollback:   phoneLensScrollback,
 		Font:         appearance.Font,
@@ -167,10 +173,29 @@ func (s *ghosttyScreen) View(c *ui.Context) ui.Element {
 	s.services = c.Services()
 	s.runPendingTap(c)
 	s.flow.setRedraw(c.Invalidate)
-	if !s.lensMode {
-		return terminal.View(c, s.term)
+	return terminalWallpaperBase(c, s.appearance.Theme, func() ui.Element {
+		if !s.lensMode {
+			return terminal.View(c, s.term).Fill()
+		}
+		return s.lensView(c)
+	})
+}
+
+// terminalWallpaperBase paints the terminal's plain background and the
+// section's Wallpaper behind a transparent terminal. The terminal skips its
+// default cell fill, so default cells reveal the image; explicit cell
+// backgrounds, selection, the cursor, and program-set backgrounds still paint
+// over it. With no Wallpaper the base is the terminal background the view
+// previously filled itself, so a plain terminal renders as before.
+func terminalWallpaperBase(c *ui.Context, theme *terminal.Theme, build func() ui.Element) ui.Element {
+	_, bg := appview.TermColors(c, theme)
+	base, draw := wallpaper.Surface(c, bg)
+	box := ui.Box(c).Fill().Background(base)
+	if draw != nil {
+		box.Draw(draw)
 	}
-	return s.lensView(c)
+	box.Children(func() { build() })
+	return box
 }
 
 // SetLensMode follows the global Lens terminal mode. Turning it on requests
