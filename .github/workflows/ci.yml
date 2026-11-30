@@ -42,6 +42,8 @@ jobs:
         shell: bash
     env:
       CGO_ENABLED: "0"
+      # Build and test the pure-Go WebP decoder, never a system libwebp.
+      GOFLAGS: -tags=nodynamic
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -147,6 +149,8 @@ jobs:
     env:
       # The race detector needs cgo. Release builds stay CGO_ENABLED=0.
       CGO_ENABLED: "1"
+      # Build and test the pure-Go WebP decoder, never a system libwebp.
+      GOFLAGS: -tags=nodynamic
     steps:
       - name: Checkout
         uses: actions/checkout@v7

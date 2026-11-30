@@ -3,6 +3,11 @@
 # arriving. The nix dev shells supply both libraries (see flake.nix).
 export CGO_ENABLED := "1"
 
+# Every recipe builds the Wallpaper decoder as the pure-Go gen2brain/webp one;
+# without the tag the library dlopens a system libwebp at run time. A command
+# line -tags overrides GOFLAGS, so explicit tag lists must append nodynamic.
+export GOFLAGS := "-tags=nodynamic"
+
 # Apply the MyGo patches to the submodule after checking it out.
 prepare-mygo:
     scripts/apply-mygo-patches.sh

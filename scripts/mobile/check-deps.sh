@@ -15,6 +15,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# Walk the graph exactly as the phone build selects it: the pure-Go
+# gen2brain/webp decoder, never a system libwebp.
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=nodynamic"
+
 module=github.com/mslxl/natcatty
 
 # Exact import paths, never prefixes: ui/shell/state, ui/vault/state and

@@ -184,6 +184,8 @@ jobs:
     env:
       NATCATTY_VERSION: ${{ needs.validate.outputs.version }}
       NATCATTY_TAG: ${{ needs.validate.outputs.tag }}
+      # Ship the pure-Go WebP decoder, never a system libwebp.
+      GOFLAGS: -tags=nodynamic
     strategy:
       fail-fast: false
       matrix:
@@ -460,6 +462,8 @@ jobs:
       NATCATTY_VERSION: ${{ needs.validate.outputs.version }}
       NATCATTY_TAG: ${{ needs.validate.outputs.tag }}
       NATCATTY_ANDROID_VERSION_CODE: ${{ needs.validate.outputs.version_code }}
+      # Ship the pure-Go WebP decoder, never a system libwebp.
+      GOFLAGS: -tags=nodynamic
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -670,6 +674,8 @@ jobs:
         shell: bash
     env:
       NATCATTY_VERSION: ${{ needs.validate.outputs.version }}
+      # Ship the pure-Go WebP decoder, never a system libwebp.
+      GOFLAGS: -tags=nodynamic
     steps:
       - name: Checkout
         uses: actions/checkout@v7

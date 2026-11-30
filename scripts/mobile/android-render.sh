@@ -21,6 +21,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# Every build uses the pure-Go gen2brain/webp decoder; without the tag the
+# library would dlopen a system libwebp at run time.
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=nodynamic"
+
 serial=
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -113,7 +117,9 @@ fi
 
 echo "android-render.sh: building the test binaries for $abi"
 env "${build_env[@]}" go test -c -o "$work/terminal.test" ./ui/terminal
-env "${build_env[@]}" go test -c -tags natcatty_smoke -o "$work/phoneshell.test" ./ui/phoneshell
+# The explicit tag list carries nodynamic because the app ships the pure-Go
+# gen2brain/webp decoder.
+env "${build_env[@]}" go test -c -tags natcatty_smoke,nodynamic -o "$work/phoneshell.test" ./ui/phoneshell
 
 "${adb[@]}" shell rm -rf "$remote"
 "${adb[@]}" shell mkdir -p "$remote"
