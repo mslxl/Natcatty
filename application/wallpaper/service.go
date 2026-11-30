@@ -11,6 +11,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -77,6 +78,24 @@ type Limits struct {
 	Phone bool
 }
 
+// tempFilePrefix names an import's same-directory temporary file. The startup
+// sweep removes leftovers older than tempFileMaxAge.
+const (
+	tempFilePrefix = ".tmp-"
+	tempFileMaxAge = 24 * time.Hour
+)
+
+// SweepReport records what a startup sweep removed and what it could not.
+type SweepReport struct {
+	// Removed lists the canonical stored names deleted as unreferenced.
+	Removed []string
+	// Temps lists the stale temporary files deleted.
+	Temps []string
+	// Errors lists the files the sweep could not remove. A failed delete is
+	// left for the next startup.
+	Errors []error
+}
+
 // ImportResult is a successful import.
 type ImportResult struct {
 	// Name is the canonical stored name, <sha256>.<ext>.
@@ -130,10 +149,9 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	if stat.IsDir() {
 		return ImportResult{}, ProblemRead, errors.New("wallpaper: source is a directory")
 	}
-	if stat.Size() > MaxStaticFileBytes {
-		return ImportResult{}, ProblemTooLarge, nil
-	}
 
+	// The header scan runs before any copy, so an unsupported, corrupt, or
+	// over-limit file is rejected without touching the media directory.
 	header := make([]byte, headerBytes)
 	n, err := io.ReadFull(source, header)
 	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
@@ -146,6 +164,9 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	if problem := checkStaticLimits(format.width, format.height); problem != ProblemNone {
 		return ImportResult{}, problem, nil
 	}
+	if stat.Size() > MaxStaticFileBytes {
+		return ImportResult{}, ProblemTooLarge, nil
+	}
 
 	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: create media directory: %w", err)
@@ -154,7 +175,7 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: rewind source: %w", err)
 	}
 
-	temp, err := os.CreateTemp(s.dir, ".tmp-*")
+	temp, err := os.CreateTemp(s.dir, tempFilePrefix+"*")
 	if err != nil {
 		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: create temporary media file: %w", err)
 	}
@@ -295,6 +316,61 @@ func (s *Service) Remove(name string) error {
 		return err
 	}
 	return nil
+}
+
+// Sweep is the startup cleanup for media orphaned by a crash or a failed
+// delete. It removes only regular files directly inside the media directory
+// whose names have the canonical stored shape and that no reference names, and
+// temporary files older than a day. Every name in referenced is kept even when
+// its file is absent: an unresolved reference is still a reference, so the
+// sweep can never mistake it for an orphan. Unknown names, directories, and a
+// missing media directory are left alone.
+//
+// The caller must have loaded the preferences successfully and acquired the
+// references of the loaded state; the phone wires its own call with the rest
+// of the phone Wallpaper slice.
+func (s *Service) Sweep(referenced map[string]bool) SweepReport {
+	var report SweepReport
+	entries, err := os.ReadDir(s.dir)
+	if err != nil {
+		if !errors.Is(err, os.ErrNotExist) {
+			report.Errors = append(report.Errors, fmt.Errorf("wallpaper: read media directory: %w", err))
+		}
+		return report
+	}
+
+	cutoff := time.Now().Add(-tempFileMaxAge)
+	for _, entry := range entries {
+		if !entry.Type().IsRegular() {
+			continue
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, tempFilePrefix) {
+			info, err := entry.Info()
+			if err != nil {
+				report.Errors = append(report.Errors, fmt.Errorf("wallpaper: stat temporary file %s: %w", name, err))
+				continue
+			}
+			if !info.ModTime().Before(cutoff) {
+				continue
+			}
+			if err := os.Remove(filepath.Join(s.dir, name)); err != nil {
+				report.Errors = append(report.Errors, fmt.Errorf("wallpaper: remove temporary file %s: %w", name, err))
+				continue
+			}
+			report.Temps = append(report.Temps, name)
+			continue
+		}
+		if !domainpreferences.ValidWallpaperFile(name) || referenced[name] {
+			continue
+		}
+		if err := os.Remove(filepath.Join(s.dir, name)); err != nil {
+			report.Errors = append(report.Errors, fmt.Errorf("wallpaper: remove orphaned media %s: %w", name, err))
+			continue
+		}
+		report.Removed = append(report.Removed, name)
+	}
+	return report
 }
 
 // readHeader reads the bounded header region of a stored file.

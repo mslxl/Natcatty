@@ -71,7 +71,6 @@ import (
 	apptransfer "github.com/mslxl/natcatty/application/transfer"
 	appvault "github.com/mslxl/natcatty/application/vault"
 	appbackup "github.com/mslxl/natcatty/application/vaultbackup"
-	appwallpaper "github.com/mslxl/natcatty/application/wallpaper"
 	appworkspace "github.com/mslxl/natcatty/application/workspace"
 	domainhistory "github.com/mslxl/natcatty/domain/history"
 	domainkeybindings "github.com/mslxl/natcatty/domain/keybindings"
@@ -162,6 +161,7 @@ func run(options runOptions) error {
 	var terminalService *appterminalsettings.Service
 	var preferenceService *apppreferences.Service
 	var wallpaperRT *wallpaperRuntime
+	var wallpaperManager *wallpaper.Manager
 	var themeService *appthemes.Service
 	var themesState *settings.ThemesState
 	var licensesState *settings.LicensesState
@@ -322,20 +322,17 @@ func run(options runOptions) error {
 			invalidate()
 			notifySyncLocalChange()
 		}))
-	if err := preferenceService.Load(context.Background()); err != nil {
-		return err
+	loadErr := preferenceService.Load(context.Background())
+	// Wallpaper media lives beside the preferences. The runtime holds the
+	// loaded global reference, serves the rendering core, and sweeps crash
+	// leftovers; the manager is the per-window render state the main window
+	// binds below. A failed load returns before anything uses the defaults.
+	wallpaperRT, wallpaperManager = startWallpaper(loadErr, userData, preferenceService,
+		mygo.RunOnMain, invalidate)
+	if loadErr != nil {
+		return loadErr
 	}
 
-	// Wallpaper media lives beside the preferences. The runtime holds the
-	// loaded global reference and serves the rendering core; the manager is
-	// the per-window render state the main window binds below.
-	wallpaperService := appwallpaper.NewService(filepath.Join(userData, "wallpapers"),
-		appwallpaper.Limits{})
-	wallpaperRT = newWallpaperRuntime(wallpaperService, preferenceService,
-		mygo.RunOnMain, invalidate)
-	wallpaperManager := wallpaper.NewManager(wallpaperRT,
-		wallpaper.Options{Notify: invalidate})
-	wallpaperRT.setManager(wallpaperManager)
 	preferencesState = settings.NewPreferencesState(preferenceService,
 		settings.WithPreferencesRedrawRequest(invalidate),
 		settings.WithLocaleRequest(func(tag string) { mygo.App.SetLocale(tag) }),

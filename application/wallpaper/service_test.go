@@ -11,7 +11,10 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestImportStoresPNGJPEGAndWebP(t *testing.T) {
@@ -217,6 +220,184 @@ func TestDescribeRetriesAfterFileReappears(t *testing.T) {
 	want := MediaInfo{Kind: MediaStill, Width: 6, Height: 5, Frames: 1, Pixels: 30}
 	if info != want {
 		t.Fatalf("info = %+v, want %+v", info, want)
+	}
+}
+
+func TestImportAcceptsTheStaticLimitBoundary(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "wallpapers")
+	svc := NewService(dir, Limits{})
+	source := filepath.Join(t.TempDir(), "source.png")
+	// 8192 × 4096 is exactly the 32 MP budget with the longest accepted side.
+	data := pngHeaderBytes(MaxStaticSide, int(MaxStaticPixels)/MaxStaticSide)
+	if err := os.WriteFile(source, data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	result, problem, err := svc.Import(source)
+	if err != nil || problem != ProblemNone {
+		t.Fatalf("Import = %+v, %q, %v", result, problem, err)
+	}
+	want := int64(MaxStaticPixels)
+	if result.Info.Pixels != want || result.Info.Width != MaxStaticSide {
+		t.Fatalf("info = %+v, want %d px wide and %d charged", result.Info, MaxStaticSide, want)
+	}
+
+	// One more row exceeds the pixel budget while every side stays legal.
+	over := pngHeaderBytes(MaxStaticSide, int(MaxStaticPixels)/MaxStaticSide+1)
+	if err := os.WriteFile(source, over, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, problem, err := svc.Import(source); err != nil || problem != ProblemTooManyPixels {
+		t.Fatalf("over-limit Import = %q, %v, want %q", problem, err, ProblemTooManyPixels)
+	}
+}
+
+func TestImportRejectsUnreadableSources(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "wallpapers")
+	svc := NewService(dir, Limits{})
+
+	missing := filepath.Join(t.TempDir(), "missing.png")
+	if _, problem, err := svc.Import(missing); err == nil || problem != ProblemRead {
+		t.Fatalf("Import(missing) = %q, %v; want %q and an error", problem, err, ProblemRead)
+	}
+	if _, problem, err := svc.Import(t.TempDir()); err == nil || problem != ProblemRead {
+		t.Fatalf("Import(directory) = %q, %v; want %q and an error", problem, err, ProblemRead)
+	}
+	if entries, err := os.ReadDir(dir); err == nil && len(entries) != 0 {
+		t.Fatalf("a rejected source left files: %v", entryNames(entries))
+	}
+}
+
+func TestDescribeReportsACorruptStoredFile(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "wallpapers")
+	svc := NewService(dir, Limits{})
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	name := contentName([]byte("corrupt"), "png")
+	if err := os.WriteFile(svc.Path(name), []byte("\x89PNG\r\n\x1a\nnot enough"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, problem, err := svc.Describe(name); err != nil || problem != ProblemCorrupt {
+		t.Fatalf("Describe(corrupt) = %q, %v; want %q", problem, err, ProblemCorrupt)
+	}
+}
+
+func TestSweepRemovesOnlyUnreferencedMediaAndStaleTemps(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "wallpapers")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(dir, Limits{})
+
+	referenced := contentName([]byte("referenced"), "png")
+	orphanPNG := contentName([]byte("orphan png"), "png")
+	orphanWebP := contentName([]byte("orphan webp"), "webp")
+	unknown := []string{
+		strings.Repeat("a", 63) + ".png",        // short digest
+		strings.Repeat("A", 64) + ".png",        // uppercase digest
+		contentName([]byte("svg"), "svg"),       // unknown extension
+		contentName([]byte("upper ext"), "PNG"), // uppercase extension
+		"notes.txt",                             // no digest
+	}
+	for _, name := range append([]string{referenced, orphanPNG, orphanWebP}, unknown...) {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	subdir := filepath.Join(dir, contentName([]byte("directory"), "png"))
+	if err := os.Mkdir(subdir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	staleTemp := filepath.Join(dir, ".tmp-stale")
+	freshTemp := filepath.Join(dir, ".tmp-fresh")
+	for _, path := range []string{staleTemp, freshTemp} {
+		if err := os.WriteFile(path, []byte("temp"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	old := time.Now().Add(-25 * time.Hour)
+	if err := os.Chtimes(staleTemp, old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	report := svc.Sweep(map[string]bool{referenced: true})
+	if len(report.Errors) != 0 {
+		t.Fatalf("sweep errors = %v", report.Errors)
+	}
+	removed := append([]string(nil), report.Removed...)
+	sort.Strings(removed)
+	wantRemoved := []string{orphanPNG, orphanWebP}
+	sort.Strings(wantRemoved)
+	if strings.Join(removed, ",") != strings.Join(wantRemoved, ",") {
+		t.Fatalf("removed = %v, want %v", report.Removed, wantRemoved)
+	}
+	if len(report.Temps) != 1 || report.Temps[0] != ".tmp-stale" {
+		t.Fatalf("temps = %v, want only .tmp-stale", report.Temps)
+	}
+
+	for _, name := range append([]string{referenced}, unknown...) {
+		if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+			t.Fatalf("%s was removed: %v", name, err)
+		}
+	}
+	if _, err := os.Stat(subdir); err != nil {
+		t.Fatalf("the directory was removed: %v", err)
+	}
+	if _, err := os.Stat(freshTemp); err != nil {
+		t.Fatalf("the fresh temporary file was removed: %v", err)
+	}
+	if _, err := os.Stat(staleTemp); !os.IsNotExist(err) {
+		t.Fatalf("the stale temporary file was not removed: %v", err)
+	}
+	for _, name := range wantRemoved {
+		if _, err := os.Stat(filepath.Join(dir, name)); !os.IsNotExist(err) {
+			t.Fatalf("%s was not removed: %v", name, err)
+		}
+	}
+}
+
+func TestSweepKeepsUnresolvedReferences(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "wallpapers")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	svc := NewService(dir, Limits{})
+	orphan := contentName([]byte("orphan"), "png")
+	unresolvedFile := "custom-name.png"
+	for _, name := range []string{orphan, unresolvedFile} {
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("bytes"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// An unresolved reference (a canonical name with no file) and a reference
+	// that is not canonical are both references. The sweep must not fail on
+	// them, must keep a file named by one, and must still remove a real
+	// orphan.
+	report := svc.Sweep(map[string]bool{
+		contentName([]byte("never stored"), "png"): true,
+		unresolvedFile: true,
+	})
+	if len(report.Errors) != 0 {
+		t.Fatalf("sweep errors = %v", report.Errors)
+	}
+	if _, err := os.Stat(filepath.Join(dir, unresolvedFile)); err != nil {
+		t.Fatalf("a file named by an unresolved reference was removed: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, orphan)); !os.IsNotExist(err) {
+		t.Fatalf("the orphan was not removed: %v", err)
+	}
+}
+
+func TestSweepWithoutAMediaDirectoryDoesNothing(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "absent")
+	svc := NewService(dir, Limits{})
+	report := svc.Sweep(nil)
+	if len(report.Removed) != 0 || len(report.Temps) != 0 || len(report.Errors) != 0 {
+		t.Fatalf("sweep of an absent directory = %+v", report)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("the sweep created the media directory: %v", err)
 	}
 }
 

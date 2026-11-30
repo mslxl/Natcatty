@@ -1,6 +1,8 @@
 package app
 
 import (
+	"log"
+	"path/filepath"
 	"sync"
 
 	"github.com/egoist/mygo"
@@ -32,10 +34,19 @@ type wallpaperRuntime struct {
 	// runtime without one.
 	manager *wallpaper.Manager
 
+	// pick and importMedia are the two effect seams Choose drives. They are
+	// fields so a test can supply a fixed picker and a controlled import
+	// without a native dialog or a live filesystem race.
+	pick        func() (string, wallpaper.Problem)
+	importMedia func(string) (appwallpaper.ImportResult, appwallpaper.Problem, error)
+
 	global    domainpreferences.Wallpaper
 	refs      map[string]int
 	described map[string]wallpaperDescription
 	imports   map[wallpaper.Target]wallpaperImport
+	// importSeq orders imports per target. Clear or a newer Choose bumps it,
+	// so a result that arrives late is ignored instead of undoing the edit.
+	importSeq uint64
 	epoch     uint64
 }
 
@@ -50,10 +61,12 @@ type wallpaperDescription struct {
 
 // wallpaperImport is one target's in-flight or failed import. A failed import
 // is remembered until the next Choose or Clear, so closing Settings does not
-// lose the reason.
+// lose the reason. seq identifies the import the state belongs to: a result
+// carrying another sequence is stale and must not touch the setting.
 type wallpaperImport struct {
 	running bool
 	problem wallpaper.Problem
+	seq     uint64
 }
 
 // newWallpaperRuntime builds the runtime from the loaded preferences and
@@ -69,11 +82,51 @@ func newWallpaperRuntime(svc *appwallpaper.Service, prefs *apppreferences.Servic
 		described: make(map[string]wallpaperDescription),
 		imports:   make(map[wallpaper.Target]wallpaperImport),
 	}
+	r.pick = r.pickPath
+	r.importMedia = svc.Import
 	r.global = prefs.Settings().Appearance.Wallpaper
 	if r.global.File != "" {
 		r.refs[r.global.File] = 1
 	}
 	return r
+}
+
+// startWallpaper is the desktop Wallpaper startup hook: it builds the media
+// service and rendering manager, acquires the loaded global reference, and
+// sweeps crash leftovers. loadErr is the preferences load result; when it is
+// non-nil the loaded state is defaults, which name no file, so a sweep would
+// delete the user's media. The hook then skips entirely and the caller returns
+// the error. The phone composition root wires its own Wallpaper startup,
+// including this sweep, with the phone slice (ticket 18).
+func startWallpaper(loadErr error, userData string, prefs *apppreferences.Service,
+	runOnMain func(func()), notify func()) (*wallpaperRuntime, *wallpaper.Manager) {
+	if loadErr != nil {
+		return nil, nil
+	}
+	svc := appwallpaper.NewService(filepath.Join(userData, "wallpapers"), appwallpaper.Limits{})
+	runtime := newWallpaperRuntime(svc, prefs, runOnMain, notify)
+	manager := wallpaper.NewManager(runtime, wallpaper.Options{Notify: notify})
+	runtime.setManager(manager)
+	runtime.sweep()
+	return runtime, manager
+}
+
+// sweep deletes stored media that no loaded reference names and stale
+// temporary files. The runtime passes every reference it holds, so a later
+// Host override (ticket 17) is protected by the same map with no change here.
+// A failed delete is logged and left for the next startup.
+func (r *wallpaperRuntime) sweep() {
+	r.mu.Lock()
+	referenced := make(map[string]bool, len(r.refs))
+	for name := range r.refs {
+		referenced[name] = true
+	}
+	r.mu.Unlock()
+
+	report := r.svc.Sweep(referenced)
+	for _, err := range report.Errors {
+		log.Printf("natcatty: wallpaper sweep: %v", err)
+	}
 }
 
 // setManager attaches the rendering manager. It runs once during composition,
@@ -102,7 +155,9 @@ func (r *wallpaperRuntime) SyncGlobal(block domainpreferences.Wallpaper) {
 	}
 	r.mu.Unlock()
 	if remove != "" {
-		_ = r.svc.Remove(remove)
+		if err := r.svc.Remove(remove); err != nil {
+			log.Printf("natcatty: wallpaper: remove %s: %v", remove, err)
+		}
 	}
 }
 
@@ -125,16 +180,26 @@ func (r *wallpaperRuntime) Path(name string) string { return r.svc.Path(name) }
 
 // Info describes a stored file, caching the header result for the media
 // epoch. A missing or failed description reports false, so the window renders
-// its plain base.
+// its plain base. A stored file that disappears (or is restored on disk) is
+// described once per epoch: the result stays until the media changes, so a
+// failure is not retried on every frame.
 func (r *wallpaperRuntime) Info(name string) (wallpaper.MediaInfo, bool) {
 	if name == "" {
 		return wallpaper.MediaInfo{}, false
 	}
+	info, problem := r.describe(name)
+	return info, problem == appwallpaper.ProblemNone
+}
+
+// describe returns the epoch-cached header description of a stored file. A
+// failure is logged once per name and epoch, when the description is read:
+// the cached result replays without another log or file access.
+func (r *wallpaperRuntime) describe(name string) (wallpaper.MediaInfo, appwallpaper.Problem) {
 	r.mu.Lock()
 	epoch := r.epoch
 	if entry, ok := r.described[name]; ok && entry.epoch == epoch {
 		r.mu.Unlock()
-		return entry.info, entry.problem == appwallpaper.ProblemNone
+		return entry.info, entry.problem
 	}
 	r.mu.Unlock()
 
@@ -148,7 +213,10 @@ func (r *wallpaperRuntime) Info(name string) (wallpaper.MediaInfo, bool) {
 		r.described[name] = wallpaperDescription{epoch: epoch, info: converted, problem: problem}
 	}
 	r.mu.Unlock()
-	return converted, problem == appwallpaper.ProblemNone
+	if problem != appwallpaper.ProblemNone {
+		log.Printf("natcatty: wallpaper %s unavailable: %s", name, problem)
+	}
+	return converted, problem
 }
 
 // View reports the effective block and its inline import/load state. Import
@@ -165,9 +233,18 @@ func (r *wallpaperRuntime) View(target wallpaper.Target) wallpaper.ViewModel {
 		view.State = wallpaper.StateImporting
 		return view
 	}
-	if block.File != "" && !r.svc.Exists(block.File) {
-		view.State = wallpaper.StateMissing
-		return view
+	if block.File != "" {
+		_, problem := r.describe(block.File)
+		switch problem {
+		case appwallpaper.ProblemNone:
+		case appwallpaper.ProblemMissing:
+			view.State = wallpaper.StateMissing
+			return view
+		default:
+			view.State = wallpaper.StateFailed
+			view.Problem = wallpaper.Problem(problem)
+			return view
+		}
 	}
 	if importing.problem != wallpaper.ProblemNone {
 		view.State = wallpaper.StateFailed
@@ -183,52 +260,80 @@ func (r *wallpaperRuntime) View(target wallpaper.Target) wallpaper.ViewModel {
 
 // Choose opens the native picker and imports the chosen file on a goroutine.
 // The previous Wallpaper stays in effect until the import succeeds; a
-// cancelled or failed pick leaves it unchanged.
+// cancelled or failed pick leaves it unchanged. Choose, ClearImage, and the
+// result apply run on the UI thread, so a clear or a newer choose that lands
+// while the import runs is ordered before the stale result is rejected.
 func (r *wallpaperRuntime) Choose(target wallpaper.Target) {
 	if target.Host != "" {
 		return
 	}
-	r.setImport(target, wallpaperImport{running: true})
+	seq := r.beginImport(target)
 	r.notifyInvalidate()
 
 	path, problem := r.pick()
 	if path == "" {
-		r.setImport(target, wallpaperImport{problem: problem})
-		r.notifyInvalidate()
+		if r.setImport(target, seq, wallpaperImport{problem: problem, seq: seq}) {
+			r.notifyInvalidate()
+		}
 		return
 	}
 
 	go func() {
-		result, importProblem, err := r.svc.Import(path)
+		result, importProblem, err := r.importMedia(path)
 		if err != nil && importProblem == appwallpaper.ProblemNone {
 			importProblem = appwallpaper.ProblemRead
 		}
 		r.onMain(func() {
-			r.applyImport(target, result, importProblem)
+			r.applyImport(target, seq, result, importProblem)
 		})
 	}()
 }
 
+// beginImport marks the target importing under a fresh sequence. A later
+// Clear or Choose advances the sequence, which makes this import's result
+// stale.
+func (r *wallpaperRuntime) beginImport(target wallpaper.Target) uint64 {
+	return r.storeImport(target, wallpaperImport{running: true})
+}
+
+// storeImport replaces the target's state under a fresh sequence and returns
+// that sequence.
+func (r *wallpaperRuntime) storeImport(target wallpaper.Target, state wallpaperImport) uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.importSeq++
+	state.seq = r.importSeq
+	r.imports[target] = state
+	return state.seq
+}
+
 // ClearImage removes the media from the target and saves the effect. The
-// display settings stay. The old file is released by the preferences change
-// hook once the save succeeds.
+// display settings stay. An in-flight import for the target is cancelled
+// first, so its late result cannot restore the file this clear removes. The
+// old file is released by the preferences change hook once the save succeeds.
 func (r *wallpaperRuntime) ClearImage(target wallpaper.Target) {
 	if target.Host != "" {
 		return
 	}
-	r.setImport(target, wallpaperImport{})
+	r.cancelImport(target)
 	err := r.prefs.Update(func(settings *domainpreferences.Settings) {
 		settings.Appearance.Wallpaper.File = ""
 	})
 	if err != nil {
-		r.setImport(target, wallpaperImport{problem: wallpaper.ProblemSave})
+		r.storeImport(target, wallpaperImport{problem: wallpaper.ProblemSave})
 	}
 	r.notifyInvalidate()
 }
 
-// pick opens the still-image picker and returns the chosen path. A cancelled
-// pick returns an empty path and ProblemNone; a dialog failure reports Read.
-func (r *wallpaperRuntime) pick() (string, wallpaper.Problem) {
+// cancelImport invalidates the target's in-flight import and clears its state.
+func (r *wallpaperRuntime) cancelImport(target wallpaper.Target) {
+	r.storeImport(target, wallpaperImport{})
+}
+
+// pickPath opens the still-image picker and returns the chosen path. A
+// cancelled pick returns an empty path and ProblemNone; a dialog failure
+// reports Read.
+func (r *wallpaperRuntime) pickPath() (string, wallpaper.Problem) {
 	m := locales.In("en")
 	if tag := mygo.App.Locale(); tag != "" {
 		m = locales.In(tag)
@@ -249,13 +354,19 @@ func (r *wallpaperRuntime) pick() (string, wallpaper.Problem) {
 	return paths[0], wallpaper.ProblemNone
 }
 
-// applyImport lands a finished import on the UI thread. Success saves the new
-// file name through the preferences service; a save failure discards the
-// just-imported file when nothing else references it.
-func (r *wallpaperRuntime) applyImport(target wallpaper.Target, result appwallpaper.ImportResult,
-	problem appwallpaper.Problem) {
+// applyImport lands a finished import on the UI thread. A result for a
+// superseded import (the user cleared or chose again meanwhile) is ignored, so
+// a finishing import never undoes a later edit; any file it stored is left for
+// the startup sweep. Success saves the new file name through the preferences
+// service; a save failure discards the just-imported file when nothing else
+// references it and keeps the old setting.
+func (r *wallpaperRuntime) applyImport(target wallpaper.Target, seq uint64,
+	result appwallpaper.ImportResult, problem appwallpaper.Problem) {
+	if !r.importCurrent(target, seq) {
+		return
+	}
 	if problem != appwallpaper.ProblemNone {
-		r.setImport(target, wallpaperImport{problem: wallpaper.Problem(problem)})
+		r.setImport(target, seq, wallpaperImport{problem: wallpaper.Problem(problem), seq: seq})
 		r.notifyInvalidate()
 		return
 	}
@@ -263,17 +374,28 @@ func (r *wallpaperRuntime) applyImport(target wallpaper.Target, result appwallpa
 		settings.Appearance.Wallpaper.File = result.Name
 	})
 	if err != nil {
-		r.discardImport(result.Name)
-		r.setImport(target, wallpaperImport{problem: wallpaper.ProblemSave})
-		r.notifyInvalidate()
+		if r.importCurrent(target, seq) {
+			r.discardImport(result.Name)
+			r.setImport(target, seq, wallpaperImport{problem: wallpaper.ProblemSave, seq: seq})
+			r.notifyInvalidate()
+		}
 		return
 	}
 	// The change hook ran SyncGlobal with the epoch in effect before this
 	// import. Bump once more and seed the header result, so a name that had
 	// been missing or failed is described and loaded again.
 	r.acceptImport(result)
-	r.setImport(target, wallpaperImport{})
+	r.setImport(target, seq, wallpaperImport{seq: seq})
 	r.notifyInvalidate()
+}
+
+// importCurrent reports whether the target's state still belongs to seq's
+// import.
+func (r *wallpaperRuntime) importCurrent(target wallpaper.Target, seq uint64) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current := r.imports[target]
+	return current.seq == seq && current.running
 }
 
 // acceptImport caches the imported header result and makes the rendering core
@@ -299,7 +421,9 @@ func (r *wallpaperRuntime) discardImport(name string) {
 	}
 	r.mu.Unlock()
 	if unreferenced {
-		_ = r.svc.Remove(name)
+		if err := r.svc.Remove(name); err != nil {
+			log.Printf("natcatty: wallpaper: remove %s: %v", name, err)
+		}
 	}
 }
 
@@ -317,10 +441,17 @@ func (r *wallpaperRuntime) managerProblem(name string) wallpaper.Problem {
 	return manager.Problem(name)
 }
 
-func (r *wallpaperRuntime) setImport(target wallpaper.Target, state wallpaperImport) {
+// setImport stores state only if the target's import is still seq's. It
+// reports whether the state was stored, so a late result cannot overwrite a
+// newer one.
+func (r *wallpaperRuntime) setImport(target wallpaper.Target, seq uint64, state wallpaperImport) bool {
 	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.imports[target].seq != seq {
+		return false
+	}
 	r.imports[target] = state
-	r.mu.Unlock()
+	return true
 }
 
 func (r *wallpaperRuntime) notifyInvalidate() {
@@ -337,24 +468,32 @@ func (r *wallpaperRuntime) onMain(fn func()) {
 	fn()
 }
 
+// acquireLocked adds one reference. The global block holds one; each Host
+// override (ticket 17) will hold its own, so the same stored file can reach a
+// count above one without any change here.
 func (r *wallpaperRuntime) acquireLocked(name string) {
 	if name != "" {
 		r.refs[name]++
 	}
 }
 
-// releaseLocked drops one reference and returns the name to delete when none
-// remain.
+// releaseLocked drops one reference and returns the name to delete when the
+// last one is gone.
 func (r *wallpaperRuntime) releaseLocked(name string) string {
 	if name == "" {
 		return ""
 	}
-	if r.refs[name] > 1 {
-		r.refs[name]--
+	switch count := r.refs[name]; {
+	case count > 1:
+		r.refs[name] = count - 1
+		return ""
+	case count == 1:
+		delete(r.refs, name)
+		return name
+	default:
+		// A name with no reference is not ours to delete.
 		return ""
 	}
-	delete(r.refs, name)
-	return name
 }
 
 // toUIMediaInfo converts the application service's description to the UI

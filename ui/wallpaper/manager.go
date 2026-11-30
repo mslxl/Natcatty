@@ -3,6 +3,7 @@ package wallpaper
 import (
 	"errors"
 	"image"
+	"log"
 	"os"
 	"sync"
 
@@ -149,8 +150,11 @@ func (m *Manager) bitmap(name string) (*ui.Bitmap, bool) {
 
 // load reads and decodes one still off the UI thread and publishes the result
 // for the next frame's adoption. A result for a superseded epoch is dropped.
+// A terminal failure is logged once, when it is recorded: the material is not
+// retried until the media epoch changes.
 func (m *Manager) load(name string, epoch uint64, path string) {
 	decoded, problem := decodeStill(path)
+	logged := false
 	m.mu.Lock()
 	entry := m.materials[name]
 	if entry != nil && entry.epoch == epoch {
@@ -160,8 +164,12 @@ func (m *Manager) load(name string, epoch uint64, path string) {
 		} else {
 			entry.decoded = decoded
 		}
+		logged = problem != ProblemNone
 	}
 	m.mu.Unlock()
+	if logged {
+		log.Printf("natcatty: wallpaper %s unavailable: %s", name, problem)
+	}
 	if m.opts.Notify != nil {
 		m.opts.Notify()
 	}
