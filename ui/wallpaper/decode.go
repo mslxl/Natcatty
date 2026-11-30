@@ -1,6 +1,6 @@
 // Package wallpaper decodes and composes the image media drawn behind
 // workspace content. This file is the decoder adapter for still images and
-// animated WebP; the manager, windows, and surfaces arrive in later slices.
+// animated WebP.
 package wallpaper
 
 import (

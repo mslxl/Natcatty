@@ -273,6 +273,11 @@ func TestAppearanceSelectionSurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "preferences.json")
 	ctx := context.Background()
 
+	wantWallpaper := domainpreferences.Wallpaper{
+		File: strings.Repeat("d", 64) + ".png", Opacity: 0.35,
+		Fill: domainpreferences.WallpaperFillPlain, Anchor: domainpreferences.WallpaperAnchorTop,
+		FlipH: true,
+	}
 	first := apppreferences.NewService(OpenPreferences(path))
 	if err := first.Load(ctx); err != nil {
 		t.Fatal(err)
@@ -287,6 +292,7 @@ func TestAppearanceSelectionSurvivesRestart(t *testing.T) {
 		appearance.AppIcon = "rainbow"
 		appearance.WindowOpacity = 0.7
 		appearance.TerminalTheme = "custom-imported"
+		appearance.Wallpaper = wantWallpaper
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -299,7 +305,50 @@ func TestAppearanceSelectionSurvivesRestart(t *testing.T) {
 	if got.ThemeMode != domainpreferences.ThemeDark || got.LightTheme != "ivory" ||
 		got.DarkTheme != "vscode" || got.AccentMode != domainpreferences.AccentCustom ||
 		got.AccentColor != "48 96% 53%" || got.AppIcon != "rainbow" ||
-		got.WindowOpacity != 0.7 || got.TerminalTheme != "custom-imported" {
+		got.WindowOpacity != 0.7 || got.TerminalTheme != "custom-imported" ||
+		got.Wallpaper != wantWallpaper {
 		t.Fatalf("appearance after restart = %+v", got)
+	}
+}
+
+// TestPreferencesStoreAddsWallpaperWithoutVersionBump proves a version-2
+// document written before the Wallpaper block existed loads its defaults and
+// saves them back without changing the version.
+func TestPreferencesStoreAddsWallpaperWithoutVersionBump(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	ctx := context.Background()
+	if err := os.WriteFile(path,
+		[]byte(`{"version":2,"appearance":{"terminalFontSize":22}}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	store := OpenPreferences(path)
+	settings, err := store.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := settings.Appearance.Wallpaper; got != domainpreferences.DefaultWallpaper() {
+		t.Fatalf("absent Wallpaper loaded as %+v, want the defaults", got)
+	}
+	if err := store.Save(ctx, settings); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(data), `"version": 2`) {
+		t.Fatalf("save changed the document version:\n%s", data)
+	}
+	if !strings.Contains(string(data), `"wallpaper"`) {
+		t.Fatalf("save omitted the Wallpaper block:\n%s", data)
+	}
+
+	reloaded, err := store.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := reloaded.Appearance.Wallpaper; got != domainpreferences.DefaultWallpaper() {
+		t.Fatalf("reloaded Wallpaper = %+v, want the defaults", got)
 	}
 }

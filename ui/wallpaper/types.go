@@ -1,0 +1,91 @@
+package wallpaper
+
+import (
+	"time"
+
+	"github.com/mslxl/natcatty/domain/model"
+	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
+)
+
+// MediaKind is the media family a Wallpaper file belongs to. It mirrors
+// application/wallpaper.MediaKind; the app runtime converts at the package
+// boundary.
+type MediaKind int
+
+const (
+	MediaStill MediaKind = iota
+	MediaAnimated
+	MediaVideo
+)
+
+// MediaInfo describes a stored Wallpaper's decoded shape.
+type MediaInfo struct {
+	Kind     MediaKind
+	Width    int
+	Height   int
+	Frames   int
+	Duration time.Duration
+	FPS      float64
+	Pixels   int64
+}
+
+// Problem names why media is unavailable. Its values are stable and shared
+// with application/wallpaper; the app runtime converts between the two.
+type Problem string
+
+const (
+	ProblemNone             Problem = ""
+	ProblemRead             Problem = "read"
+	ProblemTooLarge         Problem = "too-large"
+	ProblemTooManyPixels    Problem = "too-many-pixels"
+	ProblemDimension        Problem = "dimension"
+	ProblemUnsupported      Problem = "unsupported"
+	ProblemCorrupt          Problem = "corrupt"
+	ProblemAnimationBudget  Problem = "animation-budget"
+	ProblemVideoUnsupported Problem = "video-unsupported"
+	ProblemVideoBudget      Problem = "video-budget"
+	ProblemMissing          Problem = "missing"
+	// ProblemSave is a UI-only addition: a display edit parsed but the
+	// preferences document could not be written.
+	ProblemSave Problem = "save"
+)
+
+// Target selects the Wallpaper block a control edits. Host == "" means the
+// app-wide block; any other value means that Host's override. This slice wires
+// the global block only; overrides arrive with a later slice.
+type Target struct {
+	Host model.HostID
+}
+
+// State is the inline state the Wallpaper controls show. The order is the
+// display precedence: an import in flight wins over a missing file, which
+// wins over a failed load, which wins over OK.
+type State int
+
+const (
+	StateOK State = iota
+	StateImporting
+	StateMissing
+	StateFailed
+)
+
+// ViewModel is what the shared controls draw for one target.
+type ViewModel struct {
+	Block   domainpreferences.Wallpaper
+	State   State
+	Problem Problem
+}
+
+// Controller is the view-facing seam the shared Wallpaper controls use. The
+// app runtime implements it; view code never reads files, opens a picker, or
+// owns Wallpaper state. Later slices extend it with display edits and Host
+// overrides.
+type Controller interface {
+	// View returns the effective block and its inline import/load state.
+	View(target Target) ViewModel
+	// Choose opens the native picker and starts an asynchronous import.
+	Choose(target Target)
+	// ClearImage removes the media from the target while keeping the display
+	// settings.
+	ClearImage(target Target)
+}

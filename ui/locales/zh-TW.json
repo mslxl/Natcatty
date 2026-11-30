@@ -3912,5 +3912,18 @@
   "terminalClipboardReadEmpty": "剪貼簿是空的。",
   "terminalCopy": "複製",
   "terminalPaste": "貼上",
-  "terminalSelectAll": "全選"
+  "terminalSelectAll": "全選",
+  "settingsWallpaperTitle": "桌布",
+  "settingsWallpaperDescription": "在此設備的工作區內容後方繪製的圖片。",
+  "settingsWallpaperChoose": "選擇圖片…",
+  "settingsWallpaperClear": "清除",
+  "settingsWallpaperImporting": "正在匯入…",
+  "settingsWallpaperMissing": "圖片遺失",
+  "settingsWallpaperFailed": "無法載入圖片。",
+  "settingsWallpaperTooLarge": "圖片大於 32 MiB。",
+  "settingsWallpaperTooManyPixels": "圖片過大，無法顯示。",
+  "settingsWallpaperUnsupported": "不支援此圖片格式。",
+  "settingsWallpaperCorrupt": "無法讀取圖片。",
+  "settingsWallpaperRead": "無法讀取圖片檔案。",
+  "settingsWallpaperSave": "無法儲存桌布設定。"
 }

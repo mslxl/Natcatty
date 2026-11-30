@@ -1,0 +1,342 @@
+// Package wallpaper owns the app's Wallpaper media files: it validates and
+// imports still images into content-addressed storage and describes stored
+// files by their header. It touches no UI state and imports no ui package.
+package wallpaper
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
+)
+
+// MediaKind is the media family a stored Wallpaper file belongs to.
+type MediaKind int
+
+const (
+	// MediaStill is a non-animated PNG, JPEG, or WebP image.
+	MediaStill MediaKind = iota
+	// MediaAnimated is an animated GIF, APNG, or WebP image.
+	MediaAnimated
+	// MediaVideo is a muted H.264 video.
+	MediaVideo
+)
+
+// MediaInfo describes a stored Wallpaper's decoded shape.
+type MediaInfo struct {
+	Kind     MediaKind
+	Width    int // canvas pixels
+	Height   int
+	Frames   int           // 1 for a still
+	Duration time.Duration // clips and video
+	FPS      float64       // video only; 0 when unknown
+	Pixels   int64         // the decoded-pixel charge
+}
+
+// Problem names why media could not be imported or described. It is a stable
+// value the UI maps to a localized message.
+type Problem string
+
+const (
+	ProblemNone             Problem = ""
+	ProblemRead             Problem = "read"
+	ProblemTooLarge         Problem = "too-large"
+	ProblemTooManyPixels    Problem = "too-many-pixels"
+	ProblemDimension        Problem = "dimension"
+	ProblemUnsupported      Problem = "unsupported"
+	ProblemCorrupt          Problem = "corrupt"
+	ProblemAnimationBudget  Problem = "animation-budget"
+	ProblemVideoUnsupported Problem = "video-unsupported"
+	ProblemVideoBudget      Problem = "video-budget"
+	ProblemMissing          Problem = "missing"
+)
+
+// Static media limits. Static images use the same caps on every platform, as
+// the design's limits table states.
+const (
+	// MaxStaticFileBytes is the largest accepted source file.
+	MaxStaticFileBytes int64 = 32 << 20
+	// MaxStaticSide is the largest accepted width or height.
+	MaxStaticSide = 8192
+	// MaxStaticPixels is the largest accepted decoded-pixel charge. Animated
+	// media charges frames times the canvas; a still charges its one canvas.
+	MaxStaticPixels int64 = 32 << 20
+)
+
+// Limits selects the platform's import caps. Still media uses the same caps
+// on desktop and phone; Phone is carried for the animated and video limits a
+// later slice adds.
+type Limits struct {
+	Phone bool
+}
+
+// ImportResult is a successful import.
+type ImportResult struct {
+	// Name is the canonical stored name, <sha256>.<ext>.
+	Name string
+	Info MediaInfo
+	// Deduped reports that identical content was already stored.
+	Deduped bool
+}
+
+// Service stores Wallpaper media in one directory. It is safe from any
+// goroutine; its header cache is guarded because imports and descriptions may
+// run off the UI thread.
+type Service struct {
+	dir    string
+	limits Limits
+
+	mu    sync.Mutex
+	cache map[string]described
+}
+
+type described struct {
+	info    MediaInfo
+	problem Problem
+}
+
+// NewService returns a Service whose files live in dir. The directory is
+// created lazily with mode 0700 on the first import.
+func NewService(dir string, limits Limits) *Service {
+	return &Service{dir: dir, limits: limits, cache: make(map[string]described)}
+}
+
+// Dir returns the media directory. It is the only place Import writes and the
+// only place the startup sweep will read.
+func (s *Service) Dir() string { return s.dir }
+
+// Import copies a still PNG, JPEG, or WebP file into content-addressed
+// storage. The sequence is temp file, sync, hash, sniff, rename; identical
+// content dedupes to the existing file. A rejected source leaves no temp file
+// and never replaces anything.
+func (s *Service) Import(path string) (ImportResult, Problem, error) {
+	source, err := os.Open(path)
+	if err != nil {
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: open source: %w", err)
+	}
+	defer source.Close()
+
+	stat, err := source.Stat()
+	if err != nil {
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: stat source: %w", err)
+	}
+	if stat.IsDir() {
+		return ImportResult{}, ProblemRead, errors.New("wallpaper: source is a directory")
+	}
+	if stat.Size() > MaxStaticFileBytes {
+		return ImportResult{}, ProblemTooLarge, nil
+	}
+
+	header := make([]byte, headerBytes)
+	n, err := io.ReadFull(source, header)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: read source header: %w", err)
+	}
+	format, problem := sniffStill(header[:n])
+	if problem != ProblemNone {
+		return ImportResult{}, problem, nil
+	}
+	if problem := checkStaticLimits(format.width, format.height); problem != ProblemNone {
+		return ImportResult{}, problem, nil
+	}
+
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: create media directory: %w", err)
+	}
+	if _, err := source.Seek(0, io.SeekStart); err != nil {
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: rewind source: %w", err)
+	}
+
+	temp, err := os.CreateTemp(s.dir, ".tmp-*")
+	if err != nil {
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: create temporary media file: %w", err)
+	}
+	tempPath := temp.Name()
+	defer func() {
+		if tempPath != "" {
+			_ = os.Remove(tempPath)
+		}
+	}()
+	if err := temp.Chmod(0o600); err != nil {
+		_ = temp.Close()
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: set media file mode: %w", err)
+	}
+
+	hasher := sha256.New()
+	written, err := io.Copy(io.MultiWriter(temp, hasher), io.LimitReader(source, MaxStaticFileBytes+1))
+	if err != nil {
+		_ = temp.Close()
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: copy media: %w", err)
+	}
+	if written > MaxStaticFileBytes {
+		_ = temp.Close()
+		return ImportResult{}, ProblemTooLarge, nil
+	}
+	if err := temp.Sync(); err != nil {
+		_ = temp.Close()
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: sync media: %w", err)
+	}
+	if err := temp.Close(); err != nil {
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: close media: %w", err)
+	}
+
+	// Re-sniff what was actually written. The source could have changed
+	// between the first read and the copy.
+	tempHeader, problem := readHeader(tempPath)
+	if problem != ProblemNone {
+		return ImportResult{}, problem, nil
+	}
+	format, problem = sniffStill(tempHeader)
+	if problem != ProblemNone {
+		return ImportResult{}, problem, nil
+	}
+	if problem := checkStaticLimits(format.width, format.height); problem != ProblemNone {
+		return ImportResult{}, problem, nil
+	}
+
+	name := hex.EncodeToString(hasher.Sum(nil)) + "." + format.ext
+	finalPath := filepath.Join(s.dir, name)
+	if _, err := os.Stat(finalPath); err == nil {
+		return ImportResult{
+			Name:    name,
+			Info:    stillInfo(format.width, format.height),
+			Deduped: true,
+		}, ProblemNone, nil
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: check stored media: %w", err)
+	}
+	if err := os.Rename(tempPath, finalPath); err != nil {
+		return ImportResult{}, ProblemRead, fmt.Errorf("wallpaper: store media: %w", err)
+	}
+	tempPath = ""
+	return ImportResult{
+		Name: name,
+		Info: stillInfo(format.width, format.height),
+	}, ProblemNone, nil
+}
+
+// Describe reads a stored file's header and returns its media info. Names are
+// content-addressed, so a readable file's result is cached forever. Presence
+// is not content: a missing file reports ProblemMissing without an error and
+// is not cached, so a file that reappears (say, after a restore) is described
+// on the next call rather than staying Missing for the process's lifetime.
+func (s *Service) Describe(name string) (MediaInfo, Problem, error) {
+	if !domainpreferences.ValidWallpaperFile(name) {
+		return MediaInfo{}, ProblemRead, errors.New("wallpaper: invalid media name")
+	}
+	s.mu.Lock()
+	if cached, ok := s.cache[name]; ok {
+		s.mu.Unlock()
+		return cached.info, cached.problem, nil
+	}
+	s.mu.Unlock()
+
+	header, problem := readHeader(filepath.Join(s.dir, name))
+	if problem == ProblemMissing {
+		return MediaInfo{}, ProblemMissing, nil
+	}
+	if problem != ProblemNone {
+		return MediaInfo{}, problem, nil
+	}
+	format, problem := sniffStill(header)
+	if problem != ProblemNone {
+		s.storeDescription(name, MediaInfo{}, problem)
+		return MediaInfo{}, problem, nil
+	}
+	if problem := checkStaticLimits(format.width, format.height); problem != ProblemNone {
+		return MediaInfo{}, problem, nil
+	}
+	info := stillInfo(format.width, format.height)
+	s.storeDescription(name, info, ProblemNone)
+	return info, ProblemNone, nil
+}
+
+func (s *Service) storeDescription(name string, info MediaInfo, problem Problem) {
+	s.mu.Lock()
+	s.cache[name] = described{info: info, problem: problem}
+	s.mu.Unlock()
+}
+
+// Path returns the absolute path of a stored file, or "" for a name that is
+// not canonical. It never touches the filesystem.
+func (s *Service) Path(name string) string {
+	if !domainpreferences.ValidWallpaperFile(name) {
+		return ""
+	}
+	return filepath.Join(s.dir, name)
+}
+
+// Exists reports whether the stored file is present.
+func (s *Service) Exists(name string) bool {
+	path := s.Path(name)
+	if path == "" {
+		return false
+	}
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// Remove deletes a stored file. A missing file is not an error. A name that is
+// not canonical is refused, so a malformed block can never delete outside the
+// media directory.
+func (s *Service) Remove(name string) error {
+	path := s.Path(name)
+	if path == "" {
+		return errors.New("wallpaper: invalid media name")
+	}
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+// readHeader reads the bounded header region of a stored file.
+func readHeader(path string) ([]byte, Problem) {
+	file, err := os.Open(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return nil, ProblemMissing
+		}
+		return nil, ProblemRead
+	}
+	defer file.Close()
+	header := make([]byte, headerBytes)
+	n, err := io.ReadFull(file, header)
+	if err != nil && !errors.Is(err, io.ErrUnexpectedEOF) && !errors.Is(err, io.EOF) {
+		return nil, ProblemRead
+	}
+	return header[:n], ProblemNone
+}
+
+// stillInfo is the media description of a validated still image.
+func stillInfo(width, height int) MediaInfo {
+	return MediaInfo{
+		Kind:   MediaStill,
+		Width:  width,
+		Height: height,
+		Frames: 1,
+		Pixels: int64(width) * int64(height),
+	}
+}
+
+// checkStaticLimits applies the side and decoded-pixel caps. A zero dimension
+// means the header did not carry one and is corrupt.
+func checkStaticLimits(width, height int) Problem {
+	if width <= 0 || height <= 0 {
+		return ProblemCorrupt
+	}
+	if width > MaxStaticSide || height > MaxStaticSide {
+		return ProblemDimension
+	}
+	if int64(width)*int64(height) > MaxStaticPixels {
+		return ProblemTooManyPixels
+	}
+	return ProblemNone
+}

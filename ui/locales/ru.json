@@ -3912,5 +3912,18 @@
   "terminalClipboardReadEmpty": "Буфер обмена пуст.",
   "terminalCopy": "Копировать",
   "terminalPaste": "Вставить",
-  "terminalSelectAll": "Выбрать всё"
+  "terminalSelectAll": "Выбрать всё",
+  "settingsWallpaperTitle": "Обои",
+  "settingsWallpaperDescription": "Изображение, отрисовываемое за содержимым рабочей области на этом устройстве.",
+  "settingsWallpaperChoose": "Выбрать изображение…",
+  "settingsWallpaperClear": "Убрать",
+  "settingsWallpaperImporting": "Импорт…",
+  "settingsWallpaperMissing": "Изображение отсутствует",
+  "settingsWallpaperFailed": "Не удалось загрузить изображение.",
+  "settingsWallpaperTooLarge": "Изображение больше 32 МиБ.",
+  "settingsWallpaperTooManyPixels": "Изображение слишком велико для отображения.",
+  "settingsWallpaperUnsupported": "Этот формат изображения не поддерживается.",
+  "settingsWallpaperCorrupt": "Не удалось прочитать изображение.",
+  "settingsWallpaperRead": "Не удалось прочитать файл изображения.",
+  "settingsWallpaperSave": "Не удалось сохранить настройку обоев."
 }

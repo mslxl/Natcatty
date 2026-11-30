@@ -71,6 +71,7 @@ import (
 	apptransfer "github.com/mslxl/natcatty/application/transfer"
 	appvault "github.com/mslxl/natcatty/application/vault"
 	appbackup "github.com/mslxl/natcatty/application/vaultbackup"
+	appwallpaper "github.com/mslxl/natcatty/application/wallpaper"
 	appworkspace "github.com/mslxl/natcatty/application/workspace"
 	domainhistory "github.com/mslxl/natcatty/domain/history"
 	domainkeybindings "github.com/mslxl/natcatty/domain/keybindings"
@@ -104,6 +105,7 @@ import (
 	vaultsection "github.com/mslxl/natcatty/ui/vault/section"
 	vaultstate "github.com/mslxl/natcatty/ui/vault/state"
 	vncui "github.com/mslxl/natcatty/ui/vnc"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // Run starts Natcatty and blocks until the application quits.
@@ -159,6 +161,7 @@ func run(options runOptions) error {
 	var desktopService *appdesktop.Service
 	var terminalService *appterminalsettings.Service
 	var preferenceService *apppreferences.Service
+	var wallpaperRT *wallpaperRuntime
 	var themeService *appthemes.Service
 	var themesState *settings.ThemesState
 	var licensesState *settings.LicensesState
@@ -310,13 +313,29 @@ func run(options runOptions) error {
 	// reads the current font and key bindings.
 	preferenceService = apppreferences.NewService(
 		store.OpenPreferences(filepath.Join(userData, "preferences.json")),
-		apppreferences.WithChangeHook(func(domainpreferences.Settings) {
+		apppreferences.WithChangeHook(func(current domainpreferences.Settings) {
+			// The Wallpaper runtime acquires the new media reference and
+			// releases the old one before any window paints the change.
+			if wallpaperRT != nil {
+				wallpaperRT.SyncGlobal(current.Appearance.Wallpaper)
+			}
 			invalidate()
 			notifySyncLocalChange()
 		}))
 	if err := preferenceService.Load(context.Background()); err != nil {
 		return err
 	}
+
+	// Wallpaper media lives beside the preferences. The runtime holds the
+	// loaded global reference and serves the rendering core; the manager is
+	// the per-window render state the main window binds below.
+	wallpaperService := appwallpaper.NewService(filepath.Join(userData, "wallpapers"),
+		appwallpaper.Limits{})
+	wallpaperRT = newWallpaperRuntime(wallpaperService, preferenceService,
+		mygo.RunOnMain, invalidate)
+	wallpaperManager := wallpaper.NewManager(wallpaperRT,
+		wallpaper.Options{Notify: invalidate})
+	wallpaperRT.setManager(wallpaperManager)
 	preferencesState = settings.NewPreferencesState(preferenceService,
 		settings.WithPreferencesRedrawRequest(invalidate),
 		settings.WithLocaleRequest(func(tag string) { mygo.App.SetLocale(tag) }),
@@ -1645,6 +1664,7 @@ func run(options runOptions) error {
 				MCP:          mcpSettingsState,
 				Atuin:        atuinState,
 				Licenses:     licensesState,
+				Wallpaper:    wallpaperRT,
 			})
 		},
 		func() string { return mygo.App.Locale() },
@@ -1654,6 +1674,10 @@ func run(options runOptions) error {
 	// pane's Surface; terminal panes report false, and a detached window reads
 	// its own Tab rather than the main window's.
 	windows.SetKeyboardGrabProvider(shellState.KeyboardGrab, shellState.DetachedKeyboardGrab)
+	// Closing the main window releases its Wallpaper render state. The
+	// content-addressed media stays cached for the Settings preview and a
+	// later window showing the same file.
+	windows.SetMainClosedHandler(func() { wallpaperManager.CloseWindow("main") })
 	// The Dropdown Panel's Quake workspace is separate from the main shell's
 	// Workspace: its Tabs never enter the main Tab strip, and the Panel is
 	// created lazily on the first hotkey press. Its state is memory-only.
@@ -1714,7 +1738,7 @@ func run(options runOptions) error {
 	// by two windows in the same frame.
 	mainShellView := shell.View(shellState)
 	windows.SetMainContentProvider(func() func(*ui.Context) {
-		return func(c *ui.Context) {
+		return wallpaperManager.Window("main").Frame(func(c *ui.Context) {
 			if windows.DropdownOwnsMain() {
 				// The main view built no Workspace frame here. Record the gap so
 				// its first frame after ownership returns warps the events it
@@ -1729,7 +1753,7 @@ func run(options runOptions) error {
 				return
 			}
 			mainShellView(c)
-		}
+		})
 	})
 	// The tray owns show/hide, recent Hosts, active Port Forwarding Rules, and
 	// quit. Close-to-tray asks the current settings live. A development

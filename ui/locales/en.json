@@ -5944,5 +5944,18 @@
   "terminalClipboardReadEmpty": "The clipboard is empty.",
   "terminalCopy": "Copy",
   "terminalPaste": "Paste",
-  "terminalSelectAll": "Select All"
+  "terminalSelectAll": "Select All",
+  "settingsWallpaperTitle": "Wallpaper",
+  "settingsWallpaperDescription": "Show an image behind the terminal and the workspace.",
+  "settingsWallpaperChoose": "Choose Image…",
+  "settingsWallpaperClear": "Clear",
+  "settingsWallpaperImporting": "Importing…",
+  "settingsWallpaperMissing": "Image missing",
+  "settingsWallpaperFailed": "The image could not be loaded.",
+  "settingsWallpaperTooLarge": "The file is too large.",
+  "settingsWallpaperTooManyPixels": "The image is too large.",
+  "settingsWallpaperUnsupported": "This file type is not supported.",
+  "settingsWallpaperCorrupt": "The file is damaged.",
+  "settingsWallpaperRead": "The file could not be read.",
+  "settingsWallpaperSave": "Could not save the wallpaper setting."
 }

@@ -16,6 +16,7 @@ import (
 	"github.com/mslxl/natcatty/ui/terminal/blockview"
 	"github.com/mslxl/natcatty/ui/terminal/effects"
 	"github.com/mslxl/natcatty/ui/terminal/lensview"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // Size is the live grid: the terminal is resized to it, and its snapshot is replayed
@@ -436,7 +437,11 @@ func renderCommandPrompt(c *ui.Context, b *model.Block, hooks Hooks, termFG, ter
 	// The live grid's rows start livePad inside the pane, above the first one
 	// too: the band stands in for those rows, so it takes the same top inset.
 	// Without it the prompt jumped up 6 DIP the moment a command ended.
-	band := ui.Column(c).Gap(0).FillWidth().Background(termBG).Padding(livePad, livePad, 0, livePad)
+	bandBG, bandDraw := wallpaper.Surface(c, termBG)
+	band := ui.Column(c).Gap(0).FillWidth().Background(bandBG).Padding(livePad, livePad, 0, livePad)
+	if bandDraw != nil {
+		band.Draw(bandDraw)
+	}
 	band.Children(func() {
 		for _, row := range rows {
 			gridRow(c, row, cellFontSize)
@@ -757,7 +762,11 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	// hides those blocks above the fold. An empty flow still gets the minimum so
 	// clicking its blank area focuses the terminal, while a populated flow lets
 	// the live child grow into the space that remains after its history.
-	outer := ui.Column(c.Key(key)).Gap(0).FillWidth().Grow(1).Background(bg).Radius(4).Padding(livePad)
+	liveBG, liveDraw := wallpaper.Surface(c, bg)
+	outer := ui.Column(c.Key(key)).Gap(0).FillWidth().Grow(1).Background(liveBG).Radius(4).Padding(livePad)
+	if liveDraw != nil {
+		outer.Draw(liveDraw)
+	}
 	if hooks.LiveAnchor != nil {
 		// The box is the previous frame's: it exists only once the grid has
 		// been laid out, and it moves as finished blocks are inserted above

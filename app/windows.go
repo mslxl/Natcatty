@@ -321,6 +321,9 @@ type windowManager struct {
 	// onFocus runs after any window gains focus, beside the App Lock activity
 	// record. The sync engine uses it for its debounced focus trigger.
 	onFocus func()
+	// mainClosed runs when the main window has gone, before its Sessions
+	// close. The Wallpaper runtime releases the window's render state here.
+	mainClosed func()
 	// windowsMu guards the window collections that windows() enumerates. A
 	// background redraw can call it while the UI thread creates or destroys a
 	// window, so the list must be built under a lock even though every writer
@@ -583,6 +586,10 @@ func (m *windowManager) SetMainContentProvider(fn func() func(*ui.Context)) {
 	m.mainContent = fn
 }
 
+// SetMainClosedHandler installs the cleanup that runs when the main window
+// closes. Nil does nothing.
+func (m *windowManager) SetMainClosedHandler(fn func()) { m.mainClosed = fn }
+
 func (m *windowManager) mainView() func(*ui.Context) {
 	if m.mainContent != nil {
 		if content := m.mainContent(); content != nil {
@@ -836,6 +843,9 @@ func (m *windowManager) OpenMain() hostWindow {
 		OnFocus:        m.recordActivity,
 		OnCloseRequest: m.allowMainClose,
 		OnClosed: func() {
+			if m.mainClosed != nil {
+				m.mainClosed()
+			}
 			m.state.Persist()
 			// A detached window keeps the app alive: closing the main window
 			// ends only its own Sessions. Their resumable credentials survive so

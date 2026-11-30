@@ -549,7 +549,13 @@ func (s *Surface) attach(conn io.ReadWriteCloser) error {
 	remoteScreen := s.session.ScreenSizeFromRemote()
 	cursor, blink := s.terminalCursor()
 	options := terminal.Options{
-		Conn:             conn,
+		Conn: conn,
+		// The Pane paints the terminal's base behind the grid, so default
+		// cells reveal a Wallpaper while explicit cell backgrounds, the
+		// selection, the cursor, program-set backgrounds, and images still
+		// cover it. A terminal with no Wallpaper draws the same pixels as
+		// before: the Pane's base is the theme background the view used.
+		Transparent:      true,
 		Scrollback:       terminalScrollback,
 		Font:             s.terminalFont(),
 		Theme:            s.terminalTheme(),

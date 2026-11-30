@@ -9,6 +9,7 @@ import (
 
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/titlebar"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // SidebarWidth is the fixed width of the home Tab's navigation column. Only
@@ -45,12 +46,18 @@ const SidebarRadius float32 = 18
 // WindowFrame is a window's root: its title bar, then its body below.
 func WindowFrame(c *ui.Context, o FrameOptions, bar, body func()) {
 	frame := ui.Column(c).Fill()
-	vibrant := o.Vibrant && kit.Vibrant(kit.CurrentStyle())
+	// A wallpaper disables the window material: the image replaces it, and the
+	// window must be opaque for the frame's base to sit under it.
+	vibrant := o.Vibrant && kit.Vibrant(kit.CurrentStyle()) && !wallpaper.Active()
 	switch {
 	case vibrant:
 		kit.Fill(c, c.Root(), kit.SurfaceWindow)
 	case o.Opaque:
-		frame.Background(c.Theme().Background)
+		bg, draw := wallpaper.Surface(c, c.Theme().Background)
+		frame.Background(bg)
+		if draw != nil {
+			frame.Draw(draw)
+		}
 	}
 	frame.Children(func() {
 		bar()
@@ -200,7 +207,12 @@ func WorkLayout(c *ui.Context, slots WorkSlots) {
 	bodyRow(c, func() {
 		// The body paints its own background, so a vibrant window shows its
 		// material only beside the home pages, never around a terminal.
-		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Background(c.Theme().Background).Children(func() {
+		bg, draw := wallpaper.Surface(c, c.Theme().Background)
+		work := ui.Column(c).Grow(1).FillHeight().MinWidth(0).Background(bg)
+		if draw != nil {
+			work.Draw(draw)
+		}
+		work.Children(func() {
 			if slots.Top != nil {
 				slots.Top()
 			}
