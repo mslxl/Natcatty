@@ -5,25 +5,35 @@
 package wallpaperui
 
 import (
+	"math"
+	"strconv"
+
 	"github.com/egoist/mygo/ui"
 
+	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
 	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
-// Options select what the controls edit. The layout, thumbnail aspect, and
-// override mode arrive with later slices; this slice edits the app-wide block
+// Options select what the controls edit. The override mode and the stacked
+// phone layout arrive with later slices; this slice edits the app-wide block
 // from desktop Settings.
 type Options struct {
 	// Target selects the Wallpaper block: the global block in this slice.
 	Target wallpaper.Target
+	// Aspect reports the main window's width/height for the thumbnail, so the
+	// preview shows the shape the Wallpaper will fill. Nil, or a non-positive
+	// result, uses 16:9.
+	Aspect func() float64
 }
 
-// Controls draws the Wallpaper media row: Choose Image…, Clear when media is
-// set, and the inline import/load state. Every change applies immediately
-// through the controller and asks for a frame.
+// Controls draws the shared Wallpaper controls: the composite thumbnail, the
+// media row, the inline import/load state, opacity, fill, the 3x3 anchor grid,
+// and the flips. Every change applies immediately through the controller and
+// asks for a frame. All display edits are draw-time: they change the committed
+// image's geometry, never its decode or upload.
 func Controls(c *ui.Context, ctl wallpaper.Controller, opts Options) {
 	if ctl == nil {
 		return
@@ -32,6 +42,8 @@ func Controls(c *ui.Context, ctl wallpaper.Controller, opts Options) {
 	t := c.Theme()
 	view := ctl.View(opts.Target)
 	importing := view.State == wallpaper.StateImporting
+
+	thumbnail(c, ctl, opts, view, m, t)
 
 	// The buttons carry their own accessible names, so the media row needs no
 	// separate label beside the subsection title.
@@ -62,5 +74,220 @@ func Controls(c *ui.Context, ctl wallpaper.Controller, opts Options) {
 	case wallpaper.StateFailed:
 		ui.Text(c, ProblemMessage(m, view.Problem)).
 			FontSize(kit.M(c).Font.Footnote).TextColor(uitheme.DangerText(t))
+	}
+
+	opacityRow(c, ctl, opts.Target, view, m, t)
+	fillRow(c, ctl, opts.Target, view, m)
+	anchorRow(c, ctl, opts.Target, view, m)
+	flipRow(c, ctl, opts.Target, view, m)
+}
+
+// thumbnail draws the composed preview for the current window aspect: the
+// theme base, the still at its real opacity and fill/anchor/flip, the tile
+// pattern for Tile, and the missing/failed placeholders. With no image it is
+// a button opening the picker.
+func thumbnail(c *ui.Context, ctl wallpaper.Controller, opts Options, view wallpaper.ViewModel,
+	m locales.Messages, t *ui.Theme) {
+	const height float32 = 120
+	aspect := 16.0 / 9.0
+	if opts.Aspect != nil {
+		if reported := opts.Aspect(); reported > 0 {
+			aspect = reported
+		}
+	}
+	width := max(float32(96), min(height*float32(aspect), 480))
+
+	label := previewDescription(m, view)
+	preview := ui.ButtonBase(c).Label(label).Width(width).MaxWidthPercent(100).Height(height).Shrink(0).
+		Radius(kit.M(c).Radius.Card).Border(1, t.Border).Background(t.Background).
+		Justify(ui.Center).AlignItems(ui.Center)
+	if view.Block.File == "" && view.State != wallpaper.StateImporting {
+		if preview.Clicked() {
+			ctl.Choose(opts.Target)
+			c.Invalidate()
+		}
+	}
+	preview.Children(func() {
+		switch {
+		case view.Block.File == "":
+			ui.Text(c, m.SettingsWallpaperNoImage()).
+				FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+		case view.State == wallpaper.StateMissing:
+			ui.Text(c, m.SettingsWallpaperMissing()).
+				FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+		case view.State == wallpaper.StateFailed:
+			ui.Text(c, m.SettingsWallpaperFailed()).
+				FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+		}
+	})
+	preview.Draw(func(p *ui.Painter, r ui.Rect) {
+		if view.Preview == nil ||
+			view.State == wallpaper.StateMissing || view.State == wallpaper.StateFailed {
+			return
+		}
+		p.Clip(r, kit.M(c).Radius.Card, func() {
+			if view.Block.Fill == domainpreferences.WallpaperFillTile {
+				if view.PreviewTile == nil {
+					return
+				}
+				scale := p.Scale()
+				tile := view.PreviewTile(
+					int(math.Round(float64(r.W*scale))),
+					int(math.Round(float64(r.H*scale))),
+					scale,
+				)
+				wallpaper.DrawPreviewTile(p, r, tile, view.Block.Opacity)
+				return
+			}
+			wallpaper.DrawPreview(p, r, view.Preview, view.Block)
+		})
+	})
+}
+
+// previewDescription is the thumbnail's accessible name: the media state, or
+// the composed fill, anchor, and opacity.
+func previewDescription(m locales.Messages, view wallpaper.ViewModel) string {
+	switch {
+	case view.Block.File == "":
+		return m.SettingsWallpaperNoImage()
+	case view.State == wallpaper.StateMissing:
+		return m.SettingsWallpaperMissing()
+	case view.State == wallpaper.StateFailed:
+		return m.SettingsWallpaperFailed()
+	}
+	percent := int(math.Round(view.Block.Opacity * 100))
+	return m.SettingsWallpaperPreview(
+		fillLabel(m, view.Block.Fill),
+		anchorLabel(m, view.Block.Anchor),
+		m.SettingsWallpaperOpacityValue(strconv.Itoa(percent)),
+	)
+}
+
+// opacityRow pairs the continuous slider with the numeric 0-100 percentage.
+// The slider announces that percentage, and the edit is stored to the block's
+// two decimals.
+func opacityRow(c *ui.Context, ctl wallpaper.Controller, target wallpaper.Target,
+	view wallpaper.ViewModel, m locales.Messages, t *ui.Theme) {
+	percent := int(math.Round(view.Block.Opacity * 100))
+	kit.FormRow(c, m.SettingsWallpaperOpacity(), func() {
+		opacity := view.Block.Opacity
+		if ui.Slider(c, &opacity, 0, 1).Width(220).
+			Label(m.SettingsWallpaperOpacity()).
+			Value(m.SettingsWallpaperOpacityValue(strconv.Itoa(percent))).Changed() {
+			value := math.Round(opacity*100) / 100
+			ctl.Set(target, func(block *domainpreferences.Wallpaper) { block.Opacity = value })
+			c.Invalidate()
+		}
+		ui.Text(c, m.SettingsWallpaperOpacityValue(strconv.Itoa(percent))).
+			Width(42).TextColor(t.TextMuted)
+	})
+}
+
+// fillRow offers Scale, Plain, and Tile in one radio group.
+func fillRow(c *ui.Context, ctl wallpaper.Controller, target wallpaper.Target,
+	view wallpaper.ViewModel, m locales.Messages) {
+	kit.FormRow(c, m.SettingsWallpaperFill(), func() {
+		fill := view.Block.Fill
+		changed := false
+		ui.RadioGroup(c, func() {
+			ui.Row(c).Gap(16).Children(func() {
+				for _, option := range []string{
+					domainpreferences.WallpaperFillScale,
+					domainpreferences.WallpaperFillPlain,
+					domainpreferences.WallpaperFillTile,
+				} {
+					option := option
+					if ui.Radio(c, &fill, option, fillLabel(m, option)).Changed() {
+						changed = true
+					}
+				}
+			})
+		}).Label(m.SettingsWallpaperFill())
+		if changed {
+			ctl.Set(target, func(block *domainpreferences.Wallpaper) { block.Fill = fill })
+			c.Invalidate()
+		}
+	})
+}
+
+// anchorRow is the 3x3 radio group: arrows move and choose, and each direction
+// is named for assistive technology and tests. Tile disables it because the
+// pattern starts at the window origin; the flips below stay enabled.
+func anchorRow(c *ui.Context, ctl wallpaper.Controller, target wallpaper.Target,
+	view wallpaper.ViewModel, m locales.Messages) {
+	kit.FormRow(c, m.SettingsWallpaperAnchor(), func() {
+		anchor := view.Block.Anchor
+		changed := false
+		group := ui.RadioGroup(c, func() {
+			for row := 0; row < 3; row++ {
+				ui.Row(c).Gap(16).Children(func() {
+					for column := 0; column < 3; column++ {
+						option := row*3 + column
+						if ui.Radio(c, &anchor, option, anchorLabel(m, option)).Changed() {
+							changed = true
+						}
+					}
+				})
+			}
+		}).Label(m.SettingsWallpaperAnchor())
+		group.Disabled(view.Block.Fill == domainpreferences.WallpaperFillTile)
+		if changed {
+			ctl.Set(target, func(block *domainpreferences.Wallpaper) { block.Anchor = anchor })
+			c.Invalidate()
+		}
+	})
+}
+
+// flipRow offers both mirror axes. Flips are applied at draw time; with Tile
+// they bake into the precomposed pattern, which is the one tile rebuild.
+func flipRow(c *ui.Context, ctl wallpaper.Controller, target wallpaper.Target,
+	view wallpaper.ViewModel, m locales.Messages) {
+	ui.Row(c).Gap(16).Children(func() {
+		flipH := view.Block.FlipH
+		if ui.Checkbox(c, &flipH, m.SettingsWallpaperFlipHorizontal()).Changed() {
+			ctl.Set(target, func(block *domainpreferences.Wallpaper) { block.FlipH = flipH })
+			c.Invalidate()
+		}
+		flipV := view.Block.FlipV
+		if ui.Checkbox(c, &flipV, m.SettingsWallpaperFlipVertical()).Changed() {
+			ctl.Set(target, func(block *domainpreferences.Wallpaper) { block.FlipV = flipV })
+			c.Invalidate()
+		}
+	})
+}
+
+// fillLabel names one Wallpaper Fill.
+func fillLabel(m locales.Messages, fill string) string {
+	switch fill {
+	case domainpreferences.WallpaperFillPlain:
+		return m.SettingsWallpaperFillPlain()
+	case domainpreferences.WallpaperFillTile:
+		return m.SettingsWallpaperFillTile()
+	default:
+		return m.SettingsWallpaperFillScale()
+	}
+}
+
+// anchorLabel names one of the nine anchors.
+func anchorLabel(m locales.Messages, anchor int) string {
+	switch anchor {
+	case domainpreferences.WallpaperAnchorTopLeft:
+		return m.SettingsWallpaperAnchorTopLeft()
+	case domainpreferences.WallpaperAnchorTop:
+		return m.SettingsWallpaperAnchorTop()
+	case domainpreferences.WallpaperAnchorTopRight:
+		return m.SettingsWallpaperAnchorTopRight()
+	case domainpreferences.WallpaperAnchorLeft:
+		return m.SettingsWallpaperAnchorLeft()
+	case domainpreferences.WallpaperAnchorRight:
+		return m.SettingsWallpaperAnchorRight()
+	case domainpreferences.WallpaperAnchorBottomLeft:
+		return m.SettingsWallpaperAnchorBottomLeft()
+	case domainpreferences.WallpaperAnchorBottom:
+		return m.SettingsWallpaperAnchorBottom()
+	case domainpreferences.WallpaperAnchorBottomRight:
+		return m.SettingsWallpaperAnchorBottomRight()
+	default:
+		return m.SettingsWallpaperAnchorCenter()
 	}
 }

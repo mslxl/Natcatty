@@ -1662,6 +1662,23 @@ func run(options runOptions) error {
 				Atuin:        atuinState,
 				Licenses:     licensesState,
 				Wallpaper:    wallpaperRT,
+				// The Wallpaper thumbnail takes the main window's shape. The
+				// manager resolves lazily because the window is created by the
+				// manager this closure is built for.
+				WallpaperAspect: func() float64 {
+					if windows == nil {
+						return 0
+					}
+					main := windows.Main()
+					if main == nil {
+						return 0
+					}
+					bounds := main.Bounds()
+					if bounds.Width <= 0 || bounds.Height <= 0 {
+						return 0
+					}
+					return float64(bounds.Width) / float64(bounds.Height)
+				},
 			})
 		},
 		func() string { return mygo.App.Locale() },

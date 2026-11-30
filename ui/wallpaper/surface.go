@@ -38,9 +38,8 @@ func surface(c *ui.Context, base ui.Color) (ui.Color, func(*ui.Painter, ui.Rect)
 	}
 	win := c.Root().LayoutBounds()
 	block := window.block
-	bitmap := window.bitmap
 	return base, func(p *ui.Painter, box ui.Rect) {
-		drawStill(p, box, win, bitmap, block)
+		window.draw(p, box, win, block)
 	}
 }
 

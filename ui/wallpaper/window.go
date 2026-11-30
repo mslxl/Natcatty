@@ -15,6 +15,10 @@ type Window struct {
 	block  domainpreferences.Wallpaper
 	bitmap *ui.Bitmap
 	off    bool
+
+	// tile is the precomposed Tile pattern this window draws. It is
+	// independent of the still bitmap: the same decoded source composes it.
+	tile tileState
 }
 
 // Frame wraps a window's content builder. It makes this window the current
@@ -41,6 +45,11 @@ func (w *Window) begin(c *ui.Context) {
 	block := w.manager.src.Global()
 	w.block = block
 	w.off = true
+	// A finished tile build is adopted here, before the surfaces paint, so the
+	// async compose never touches the raster state and never draws in the
+	// frame that requested it.
+	w.adoptTile()
+	w.dropTileForOtherFile()
 	if block.File == "" || block.Opacity <= 0 || c.Preferences().HighContrast {
 		return
 	}
@@ -60,6 +69,18 @@ func (w *Window) begin(c *ui.Context) {
 	}
 	w.bitmap = bitmap
 	w.off = false
+}
+
+// draw paints one participating surface's Wallpaper into box, a surface box
+// in window coordinates; win is the window content rect the image is
+// anchored to. Scale and Plain sample the still at draw time; Tile draws the
+// precomposed pattern.
+func (w *Window) draw(p *ui.Painter, box, win ui.Rect, block domainpreferences.Wallpaper) {
+	if block.Fill == domainpreferences.WallpaperFillTile {
+		w.drawTile(p, box, win, block)
+		return
+	}
+	drawStill(p, box, win, w.bitmap, block)
 }
 
 // active reports whether this window paints a Wallpaper this frame.

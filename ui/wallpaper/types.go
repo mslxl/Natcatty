@@ -3,6 +3,8 @@ package wallpaper
 import (
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/mslxl/natcatty/domain/model"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 )
@@ -74,15 +76,26 @@ type ViewModel struct {
 	Block   domainpreferences.Wallpaper
 	State   State
 	Problem Problem
+
+	// Preview is the decoded still the thumbnail composes, or nil while it
+	// loads, when no media is set, and when the media is missing or failed.
+	Preview *ui.Bitmap
+	// PreviewTile composes the thumbnail's tile synchronously for a device
+	// pixel size and scale, cached with the media. It is nil when no still is
+	// available. Tile patterns are precomposed so the thumbnail costs one draw.
+	PreviewTile func(deviceW, deviceH int, scale float32) *ui.Bitmap
 }
 
 // Controller is the view-facing seam the shared Wallpaper controls use. The
 // app runtime implements it; view code never reads files, opens a picker, or
-// owns Wallpaper state. Later slices extend it with display edits and Host
-// overrides.
+// owns Wallpaper state. Later slices extend it with Host overrides.
 type Controller interface {
 	// View returns the effective block and its inline import/load state.
 	View(target Target) ViewModel
+	// Set applies edit to the target's display block and saves it. Every
+	// display edit is draw-time: it changes how the committed media is drawn,
+	// never which media is loaded.
+	Set(target Target, edit func(*domainpreferences.Wallpaper))
 	// Choose opens the native picker and starts an asynchronous import.
 	Choose(target Target)
 	// ClearImage removes the media from the target while keeping the display

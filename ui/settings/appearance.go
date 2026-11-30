@@ -22,7 +22,8 @@ import (
 // popup, and the 184-scheme terminal list is the only inner scroll viewport,
 // placed last so it cannot trap the wheel above the fields it follows.
 func appearanceArea(c *ui.Context, state *PreferencesState, themes *ThemesState,
-	wallpaperCtl wallpaper.Controller, m locales.Messages, t *ui.Theme) {
+	wallpaperCtl wallpaper.Controller, wallpaperAspect func() float64,
+	m locales.Messages, t *ui.Theme) {
 	sectionBody(c, t, func() {
 		if state == nil {
 			return
@@ -121,7 +122,7 @@ func appearanceArea(c *ui.Context, state *PreferencesState, themes *ThemesState,
 
 		motionSection(c, state, m, t, settings)
 
-		wallpaperSection(c, wallpaperCtl, m, t)
+		wallpaperSection(c, wallpaperCtl, wallpaperAspect, m, t)
 
 		groupReset(c, m, t, m.SettingsAppearanceTitle(), func() bool {
 			return state.ResetGroup(domain.GroupAppearance)

@@ -106,6 +106,134 @@ func TestCropRejectsDegenerateGeometry(t *testing.T) {
 	}
 }
 
+// TestCropNineAnchorsAtNaturalSize is the anchor table: a 40x20 image in a
+// 200x100 window lands at the nine expected origins and samples all of itself.
+func TestCropNineAnchorsAtNaturalSize(t *testing.T) {
+	win := ui.Rect{X: 0, Y: 0, W: 200, H: 100}
+	offsets := [9][2]float32{
+		{0, 0}, {80, 0}, {160, 0},
+		{0, 40}, {80, 40}, {160, 40},
+		{0, 80}, {80, 80}, {160, 80},
+	}
+	for anchor, offset := range offsets {
+		src, dst, opts, ok := crop(win, win, 40, 20,
+			domainpreferences.WallpaperFillPlain, anchor, false, false)
+		if !ok {
+			t.Fatalf("anchor %d reported no intersection", anchor)
+		}
+		assertRect(t, "src", src, ui.Rect{X: 0, Y: 0, W: 40, H: 20})
+		assertRect(t, "dst", dst, ui.Rect{X: offset[0], Y: offset[1], W: 40, H: 20})
+		if opts.FlipX || opts.FlipY {
+			t.Fatalf("anchor %d unexpected flips: %+v", anchor, opts)
+		}
+	}
+}
+
+// TestCropScaleCropsEachAxis proves Scale covers the window: the overflow is
+// split by the anchor and the source samples only the visible part.
+func TestCropScaleCropsEachAxis(t *testing.T) {
+	// Wider than the window: the left, center, and right anchors sample
+	// 0..200, 50..250, and 100..300 of a 300-wide source.
+	wide := ui.Rect{X: 0, Y: 0, W: 200, H: 100}
+	for anchor, sampleX := range map[int]float32{
+		domainpreferences.WallpaperAnchorLeft:   0,
+		domainpreferences.WallpaperAnchorCenter: 50,
+		domainpreferences.WallpaperAnchorRight:  100,
+	} {
+		src, dst, _, ok := crop(wide, wide, 300, 100,
+			domainpreferences.WallpaperFillScale, anchor, false, false)
+		if !ok {
+			t.Fatalf("anchor %d reported no intersection", anchor)
+		}
+		assertRect(t, "wide src", src, ui.Rect{X: sampleX, Y: 0, W: 200, H: 100})
+		assertRect(t, "wide dst", dst, ui.Rect{X: 0, Y: 0, W: 200, H: 100})
+	}
+
+	// Taller than the window: the top, center, and bottom anchors sample
+	// 0..200, 50..250, and 100..300 of a 300-high source.
+	tall := ui.Rect{X: 0, Y: 0, W: 100, H: 200}
+	for anchor, sampleY := range map[int]float32{
+		domainpreferences.WallpaperAnchorTop:    0,
+		domainpreferences.WallpaperAnchorCenter: 50,
+		domainpreferences.WallpaperAnchorBottom: 100,
+	} {
+		src, dst, _, ok := crop(tall, tall, 100, 300,
+			domainpreferences.WallpaperFillScale, anchor, false, false)
+		if !ok {
+			t.Fatalf("anchor %d reported no intersection", anchor)
+		}
+		assertRect(t, "tall src", src, ui.Rect{X: 0, Y: sampleY, W: 100, H: 200})
+		assertRect(t, "tall dst", dst, ui.Rect{X: 0, Y: 0, W: 100, H: 200})
+	}
+
+	// A square image covers a wider window with a vertical overflow, so a box
+	// at the top shows the top half at 2x.
+	win := ui.Rect{X: 0, Y: 0, W: 200, H: 100}
+	box := ui.Rect{X: 0, Y: 0, W: 50, H: 40}
+	src, dst, _, ok := crop(win, box, 100, 100,
+		domainpreferences.WallpaperFillScale, domainpreferences.WallpaperAnchorCenter, false, false)
+	if !ok {
+		t.Fatal("square cover reported no intersection")
+	}
+	assertRect(t, "cover src", src, ui.Rect{X: 0, Y: 25, W: 25, H: 20})
+	assertRect(t, "cover dst", dst, ui.Rect{X: 0, Y: 0, W: 50, H: 40})
+}
+
+// TestCropFlipTable covers no flip, each axis, and both at once.
+func TestCropFlipTable(t *testing.T) {
+	win := ui.Rect{X: 0, Y: 0, W: 200, H: 100}
+	box := ui.Rect{X: 10, Y: 10, W: 30, H: 20}
+	tests := []struct {
+		name         string
+		flipH, flipV bool
+		src          ui.Rect
+		optX, optY   bool
+	}{
+		{"none", false, false, ui.Rect{X: 10, Y: 10, W: 30, H: 20}, false, false},
+		{"horizontal", true, false, ui.Rect{X: 60, Y: 10, W: 30, H: 20}, true, false},
+		{"vertical", false, true, ui.Rect{X: 10, Y: 20, W: 30, H: 20}, false, true},
+		{"both", true, true, ui.Rect{X: 60, Y: 20, W: 30, H: 20}, true, true},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			src, dst, opts, ok := crop(win, box, 100, 50,
+				domainpreferences.WallpaperFillPlain, domainpreferences.WallpaperAnchorTopLeft,
+				test.flipH, test.flipV)
+			if !ok {
+				t.Fatal("flip crop reported no intersection")
+			}
+			assertRect(t, "src", src, test.src)
+			assertRect(t, "dst", dst, ui.Rect{X: 10, Y: 10, W: 30, H: 20})
+			if opts.FlipX != test.optX || opts.FlipY != test.optY {
+				t.Fatalf("options = %+v", opts)
+			}
+		})
+	}
+}
+
+// TestCropEmptyIntersections checks both a box beside and a box above the
+// image.
+func TestCropEmptyIntersections(t *testing.T) {
+	win := ui.Rect{X: 0, Y: 0, W: 200, H: 100}
+	tests := []struct {
+		name   string
+		box    ui.Rect
+		anchor int
+	}{
+		{"beside", ui.Rect{X: 0, Y: 0, W: 50, H: 40}, domainpreferences.WallpaperAnchorRight},
+		{"below", ui.Rect{X: 0, Y: 0, W: 50, H: 40}, domainpreferences.WallpaperAnchorBottom},
+		{"outside the window", ui.Rect{X: 300, Y: 0, W: 50, H: 40}, domainpreferences.WallpaperAnchorTopLeft},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			if _, _, _, ok := crop(win, test.box, 40, 20,
+				domainpreferences.WallpaperFillPlain, test.anchor, false, false); ok {
+				t.Fatal("an empty intersection reported a crop")
+			}
+		})
+	}
+}
+
 func assertRect(t *testing.T, name string, got, want ui.Rect) {
 	t.Helper()
 	const epsilon = 0.01

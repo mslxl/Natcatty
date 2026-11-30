@@ -29,8 +29,8 @@ func drawStill(p *ui.Painter, box, win ui.Rect, bitmap *ui.Bitmap, block domainp
 // the image fixed while content scrolls and moves over it.
 //
 // Scale covers the window and crops the overflow; Plain draws one source pixel
-// per DIP at the anchor. This slice renders Tile as Scale: the precomposed
-// tile is a later slice's draw path, and no control offers Tile yet.
+// per DIP at the anchor. Every other fill (Tile is drawn by its own
+// precomposed path) samples as Scale.
 func crop(win, box ui.Rect, imageW, imageH int, fill string, anchor int, flipH, flipV bool) (src, dst ui.Rect, opts ui.ImageOptions, ok bool) {
 	if imageW <= 0 || imageH <= 0 || win.W <= 0 || win.H <= 0 {
 		return src, dst, opts, false

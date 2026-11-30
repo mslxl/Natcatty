@@ -490,6 +490,159 @@ func TestWallpaperReplaceAndClearDeleteAtZero(t *testing.T) {
 	}
 }
 
+func TestWallpaperDisplayEditsSaveWithoutReimporting(t *testing.T) {
+	data := wallpaperPNG(t, 3, 2)
+	name := wallpaperStoredName(data, "png")
+	initial := domainpreferences.DefaultWallpaper()
+	initial.File = name
+	h := newWallpaperHarness(t, initial)
+	h.writeStored(name, data)
+	target := wallpaper.Target{}
+
+	h.rt.Set(target, func(block *domainpreferences.Wallpaper) {
+		block.Opacity = 0.4
+		block.Fill = domainpreferences.WallpaperFillPlain
+		block.Anchor = domainpreferences.WallpaperAnchorTopRight
+		block.FlipH = true
+		block.FlipV = true
+	})
+	want := initial
+	want.Opacity = 0.4
+	want.Fill = domainpreferences.WallpaperFillPlain
+	want.Anchor = domainpreferences.WallpaperAnchorTopRight
+	want.FlipH = true
+	want.FlipV = true
+	if got := h.prefs.Settings().Appearance.Wallpaper; got != want {
+		t.Fatalf("saved block = %+v, want %+v", got, want)
+	}
+	if got := h.rt.Global(); got != want {
+		t.Fatalf("committed block = %+v, want %+v", got, want)
+	}
+	if _, err := os.Stat(h.svc.Path(name)); err != nil {
+		t.Fatalf("a display edit removed the media: %v", err)
+	}
+	select {
+	case <-h.notify:
+	default:
+		t.Fatal("a display edit did not ask for a repaint")
+	}
+	view := h.rt.View(target)
+	if view.State != wallpaper.StateOK || view.Block != want {
+		t.Fatalf("view = %+v", view)
+	}
+
+	// The global slice ignores Host targets and nil edits; the override block
+	// arrives with ticket 17.
+	h.rt.Set(wallpaper.Target{Host: "host-1"}, func(block *domainpreferences.Wallpaper) {
+		block.Opacity = 1
+	})
+	h.rt.Set(target, nil)
+	if got := h.prefs.Settings().Appearance.Wallpaper; got != want {
+		t.Fatalf("an ignored edit changed the block: %+v", got)
+	}
+}
+
+func TestWallpaperDisplayEditSaveFailureIsInlineAndRecovers(t *testing.T) {
+	initial := domainpreferences.DefaultWallpaper()
+	h := newWallpaperHarness(t, initial)
+	target := wallpaper.Target{}
+
+	h.store.saveErr = errors.New("preferences write failed")
+	h.rt.Set(target, func(block *domainpreferences.Wallpaper) {
+		block.Opacity = 0.4
+	})
+	if view := h.rt.View(target); view.State != wallpaper.StateFailed || view.Problem != wallpaper.ProblemSave {
+		t.Fatalf("after a failed save: state = %v, problem = %q", view.State, view.Problem)
+	}
+	if got := h.prefs.Settings().Appearance.Wallpaper.Opacity; got != initial.Opacity {
+		t.Fatalf("a failed save changed opacity to %v", got)
+	}
+
+	// The next successful edit saves and clears the inline problem.
+	h.store.saveErr = nil
+	h.rt.Set(target, func(block *domainpreferences.Wallpaper) {
+		block.Opacity = 0.6
+	})
+	if view := h.rt.View(target); view.State != wallpaper.StateOK {
+		t.Fatalf("after a successful save: state = %v, problem = %q", view.State, view.Problem)
+	}
+	if got := h.prefs.Settings().Appearance.Wallpaper.Opacity; got != 0.6 {
+		t.Fatalf("saved opacity = %v", got)
+	}
+}
+
+func TestWallpaperDisplayEditKeepsAnImportInFlight(t *testing.T) {
+	h := newWallpaperHarness(t, domainpreferences.Wallpaper{})
+	data := wallpaperPNG(t, 3, 3)
+	name := wallpaperStoredName(data, "png")
+	started := make(chan struct{})
+	release := make(chan struct{})
+	h.rt.importMedia = func(path string) (appwallpaper.ImportResult, appwallpaper.Problem, error) {
+		close(started)
+		<-release
+		return h.svc.Import(path)
+	}
+	h.pick(writtenWallpaperSource(t, "chosen.png", data))
+	target := wallpaper.Target{}
+	h.rt.Choose(target)
+	<-started
+
+	h.rt.Set(target, func(block *domainpreferences.Wallpaper) {
+		block.Opacity = 0.4
+	})
+	if got := h.prefs.Settings().Appearance.Wallpaper.Opacity; got != 0.4 {
+		t.Fatalf("opacity during the import = %v", got)
+	}
+	if view := h.rt.View(target); view.State != wallpaper.StateImporting {
+		t.Fatalf("a display edit stopped the import: state = %v, problem = %q", view.State, view.Problem)
+	}
+
+	close(release)
+	h.waitApplied()
+	got := h.prefs.Settings().Appearance.Wallpaper
+	if got.File != name || got.Opacity != 0.4 {
+		t.Fatalf("after the import: %+v", got)
+	}
+	if view := h.rt.View(target); view.State != wallpaper.StateOK {
+		t.Fatalf("after the import: state = %v, problem = %q", view.State, view.Problem)
+	}
+}
+
+func TestWallpaperViewServesTheStillPreview(t *testing.T) {
+	data := wallpaperPNG(t, 2, 2)
+	name := wallpaperStoredName(data, "png")
+	initial := domainpreferences.DefaultWallpaper()
+	initial.File = name
+	h := newWallpaperHarness(t, initial)
+	h.writeStored(name, data)
+
+	// The thumbnail reads the same decoded still the windows draw; it loads
+	// off the UI thread, so refresh until it is adopted.
+	manager := wallpaper.NewManager(h.rt, wallpaper.Options{})
+	h.rt.setManager(manager)
+	target := wallpaper.Target{}
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		view := h.rt.View(target)
+		if view.State != wallpaper.StateOK {
+			t.Fatalf("state = %v, problem = %q", view.State, view.Problem)
+		}
+		if view.Preview != nil {
+			if view.PreviewTile == nil {
+				t.Fatal("a still has no tile preview")
+			}
+			if tile := view.PreviewTile(4, 4, 1); tile == nil {
+				t.Fatal("the thumbnail tile did not compose")
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the still preview never loaded")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestWallpaperStartupSweepsOnlyAfterALoadedPreferences(t *testing.T) {
 	userData := t.TempDir()
 	mediaDir := filepath.Join(userData, "wallpapers")

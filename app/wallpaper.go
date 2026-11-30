@@ -6,6 +6,7 @@ import (
 	"sync"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 
 	apppreferences "github.com/mslxl/natcatty/application/preferences"
 	appwallpaper "github.com/mslxl/natcatty/application/wallpaper"
@@ -20,8 +21,8 @@ import (
 // native picker or writes the Wallpaper preference.
 //
 // The global block is wired in this slice. An override map and its Host
-// lookups arrive with the override surface; until then every target reads and
-// edits the global block.
+// lookups arrive with the override surface; until then every target reads,
+// edits, and clears the global block, and a Host target is ignored.
 type wallpaperRuntime struct {
 	mu        sync.Mutex
 	svc       *appwallpaper.Service
@@ -234,7 +235,7 @@ func (r *wallpaperRuntime) View(target wallpaper.Target) wallpaper.ViewModel {
 		return view
 	}
 	if block.File != "" {
-		_, problem := r.describe(block.File)
+		info, problem := r.describe(block.File)
 		switch problem {
 		case appwallpaper.ProblemNone:
 		case appwallpaper.ProblemMissing:
@@ -244,6 +245,12 @@ func (r *wallpaperRuntime) View(target wallpaper.Target) wallpaper.ViewModel {
 			view.State = wallpaper.StateFailed
 			view.Problem = wallpaper.Problem(problem)
 			return view
+		}
+		if info.Kind == wallpaper.MediaStill {
+			view.Preview = r.preview(block.File)
+			view.PreviewTile = func(deviceW, deviceH int, scale float32) *ui.Bitmap {
+				return r.previewTile(block.File, deviceW, deviceH, scale, block.FlipH, block.FlipV)
+			}
 		}
 	}
 	if importing.problem != wallpaper.ProblemNone {
@@ -256,6 +263,56 @@ func (r *wallpaperRuntime) View(target wallpaper.Target) wallpaper.ViewModel {
 		view.Problem = problem
 	}
 	return view
+}
+
+// Set applies one display edit to the target's block and saves it. The edit
+// is draw-time: the media is unchanged, so no decode, upload, or tile build
+// happens; only a flip with Tile rebuilds the pattern, by design. A save
+// failure is reported inline and leaves the previous block in effect.
+func (r *wallpaperRuntime) Set(target wallpaper.Target, edit func(*domainpreferences.Wallpaper)) {
+	if target.Host != "" || edit == nil {
+		return
+	}
+	err := r.prefs.Update(func(settings *domainpreferences.Settings) {
+		edit(&settings.Appearance.Wallpaper)
+	})
+	r.mu.Lock()
+	switch state := r.imports[target]; {
+	case err != nil:
+		state.problem = wallpaper.ProblemSave
+		r.imports[target] = state
+	case !state.running:
+		// A past import or save problem clears on a successful edit, while an
+		// import in flight keeps its state and its sequence.
+		delete(r.imports, target)
+	}
+	r.mu.Unlock()
+	r.notifyInvalidate()
+}
+
+// preview returns the decoded still for the controls' thumbnail, or nil while
+// it loads. View runs on the UI thread, where the bitmap adoption happens.
+func (r *wallpaperRuntime) preview(name string) *ui.Bitmap {
+	r.mu.Lock()
+	manager := r.manager
+	r.mu.Unlock()
+	if manager == nil {
+		return nil
+	}
+	return manager.Preview(name)
+}
+
+// previewTile composes the thumbnail's tile synchronously, cached by device
+// size, scale, file, and flips.
+func (r *wallpaperRuntime) previewTile(name string, deviceW, deviceH int,
+	scale float32, flipH, flipV bool) *ui.Bitmap {
+	r.mu.Lock()
+	manager := r.manager
+	r.mu.Unlock()
+	if manager == nil {
+		return nil
+	}
+	return manager.PreviewTile(name, deviceW, deviceH, scale, flipH, flipV)
 }
 
 // Choose opens the native picker and imports the chosen file on a goroutine.

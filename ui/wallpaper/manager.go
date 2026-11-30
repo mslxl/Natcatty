@@ -41,6 +41,12 @@ type Manager struct {
 
 	mu        sync.Mutex
 	materials map[string]*material
+	// previewTile caches the controls' thumbnail tile; its key names the
+	// device size, scale, file, and flips, so only those change it.
+	previewTile    *ui.Bitmap
+	previewTileKey tileKey
+	uploads        int
+	tileBuilds     int
 
 	windowsMu sync.Mutex
 	windows   map[string]*Window
@@ -51,6 +57,7 @@ type material struct {
 	epoch   uint64
 	loading bool
 	decoded image.Image // decoded off the UI thread, awaiting adoption
+	source  image.Image // kept for tile composition, immutable
 	bitmap  *ui.Bitmap  // adopted on the UI thread
 	problem Problem     // a terminal failure for this epoch
 }
@@ -103,6 +110,63 @@ func (m *Manager) Problem(name string) Problem {
 	return entry.problem
 }
 
+// Preview returns the adopted still for name, or nil while it loads or after
+// it failed. The controls' thumbnail draws it. It runs on the UI thread, like
+// the frame that calls it, and starts the decode on first use.
+func (m *Manager) Preview(name string) *ui.Bitmap {
+	if name == "" {
+		return nil
+	}
+	bitmap, ok := m.bitmap(name)
+	if !ok {
+		return nil
+	}
+	return bitmap
+}
+
+// BitmapUploads reports how many bitmaps this manager has made for windows
+// and their thumbnails. Tests and the performance gate use it to prove that a
+// draw-time edit uploads nothing.
+func (m *Manager) BitmapUploads() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.uploads
+}
+
+// TileBuilds reports how many tile patterns this manager has composed,
+// including the controls' synchronous thumbnail tile. Tests use it to prove
+// the tile rebuilds only on a device-size, scale, file, or flip change.
+func (m *Manager) TileBuilds() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.tileBuilds
+}
+
+// noteTileBuild counts one started or synchronous tile build.
+func (m *Manager) noteTileBuild() {
+	m.mu.Lock()
+	m.tileBuilds++
+	m.mu.Unlock()
+}
+
+// noteUpload counts one bitmap made from decoded pixels.
+func (m *Manager) noteUpload() {
+	m.mu.Lock()
+	m.uploads++
+	m.mu.Unlock()
+}
+
+// tileSource returns the decoded pixels of a stored still for tiling, or nil
+// until the still has decoded.
+func (m *Manager) tileSource(name string) image.Image {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if entry := m.materials[name]; entry != nil {
+		return entry.source
+	}
+	return nil
+}
+
 // bitmap returns the adopted bitmap for name, or false while it loads or after
 // it failed. A decode is started once per name and epoch.
 func (m *Manager) bitmap(name string) (*ui.Bitmap, bool) {
@@ -134,6 +198,7 @@ func (m *Manager) bitmap(name string) (*ui.Bitmap, bool) {
 		bitmap := ui.NewBitmap(decoded)
 		m.mu.Lock()
 		entry.bitmap = bitmap
+		m.uploads++
 		m.mu.Unlock()
 		return bitmap, true
 	}
@@ -163,6 +228,9 @@ func (m *Manager) load(name string, epoch uint64, path string) {
 			entry.problem = problem
 		} else {
 			entry.decoded = decoded
+			// Tiles and the controls' thumbnail compose from the decoded
+			// pixels, so the material keeps them for as long as it is cached.
+			entry.source = decoded
 		}
 		logged = problem != ProblemNone
 	}
