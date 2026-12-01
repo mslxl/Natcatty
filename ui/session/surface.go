@@ -891,13 +891,15 @@ func (s *Surface) terminalViewInert(c *ui.Context) ui.Element {
 	cols, rows := s.terminal.Size()
 	size := appview.Size{Cols: cols, Rows: rows}
 	promptRow, promptRowKnown := s.flow.promptBoundary(size)
-	if s.options.RawTerminal != nil && s.options.RawTerminal() {
+	raw := s.options.RawTerminal != nil && s.options.RawTerminal()
+	if raw {
 		promptRow, promptRowKnown = 0, false
 	}
 	tail := appview.Tail{
 		PromptRow:          promptRow,
 		PromptRowKnown:     promptRowKnown,
 		PromptAfterCommand: s.flow.promptBoundaryAfterCommand(),
+		HideScrollback:     !raw && s.flow.store.Epoch() != 0,
 		PromptPending:      s.flow.promptBoundaryPending(),
 		ScreenCleared:      s.flow.screenCleared(),
 		Startup:            s.flow.startupBoundary(),
@@ -1478,13 +1480,15 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 		// in force is the one the shell is drawing with now.
 		s.flow.setPromptTheme(terminalTheme)
 		promptRow, promptRowKnown := s.flow.promptBoundary(appview.Size{Cols: cols, Rows: rows})
-		if s.options.RawTerminal != nil && s.options.RawTerminal() {
+		raw := s.options.RawTerminal != nil && s.options.RawTerminal()
+		if raw {
 			promptRow, promptRowKnown = 0, false
 		}
 		tail := appview.Tail{
 			PromptRow:          promptRow,
 			PromptRowKnown:     promptRowKnown,
 			PromptAfterCommand: s.flow.promptBoundaryAfterCommand(),
+			HideScrollback:     !raw && s.flow.store.Epoch() != 0,
 			PromptPending:      s.flow.promptBoundaryPending(),
 			ScreenCleared:      s.flow.screenCleared(),
 			Startup:            s.flow.startupBoundary(),

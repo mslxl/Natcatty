@@ -20,6 +20,15 @@ type Follow struct {
 	detached bool // the reader scrolled up: keep their place
 	seen     bool // the container has laid the content out once
 	maxY     float32
+	epoch    uint64
+}
+
+func (f *Follow) resetAfterClear(epoch uint64) bool {
+	if f == nil || f.epoch == epoch {
+		return false
+	}
+	*f = Follow{epoch: epoch}
+	return true
 }
 
 // Detach stops following, as a wheel towards the start does: the flow keeps the

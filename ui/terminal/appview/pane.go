@@ -187,6 +187,7 @@ type Cursor struct {
 const flowPadY = 10
 
 func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal.Terminal, size Size, images []lens.Image, scroll *ui.ScrollState, followState *Follow, ripple *effects.Ripple, bell Bell, tail Tail, cursor Cursor, theme *terminal.Theme, hooks Hooks, onCopy func(string)) ui.Element {
+	epoch := store.Epoch()
 	blocks := store.Snapshot()
 	if len(blocks) > 0 {
 		last := &blocks[len(blocks)-1]
@@ -211,6 +212,18 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	pictures := frame.AltScreen() && frame.sc != nil && hooks.Images
 	// The position is read when the scroll element is built, so the follow decision
 	// has to be made before it (MyGo applies a written Y at that frame's layout).
+	cleared := followState.resetAfterClear(epoch)
+	if cleared {
+		if scroll != nil {
+			scroll.Y = scroll.MaxY
+		}
+		if hooks.Selection != nil {
+			hooks.Selection.Clear()
+		}
+		if hooks.Hover != nil {
+			*hooks.Hover = Hover{}
+		}
+	}
 	followState.Update(scroll)
 	// A command no lens claims draws cells where the live grid's rows were. They take
 	// the grid's measured row height, the same cell every live row has.
@@ -234,6 +247,9 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 		s = s.TrackScroll(scroll)
 	}
 	output := ui.Local(s, "output-selection", func() outputselection.State { return outputselection.State{} })
+	if cleared {
+		output.Clear()
+	}
 	hooks.output = &outputselection.Frame{State: output, Color: SelectionColor(c, theme)}
 	s.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
@@ -431,9 +447,9 @@ func liveStart(frame Frame, tail Tail) int {
 	if frame.AltScreen() {
 		return 0
 	}
-	if tail.Running != "" && !tail.RunningHasView && tail.ScreenCleared && frame.sc != nil {
-		// A main-screen TUI owns the screen it just cleared, including rows
-		// above the old prompt.
+	mainScreenProgram := tail.Running != "" && !tail.RunningHasView && tail.ScreenCleared
+	awaitingPrompt := tail.HideScrollback && !tail.PromptRowKnown && !tail.RunningHasView
+	if frame.sc != nil && (mainScreenProgram || awaitingPrompt) {
 		if frame.sc.top < len(frame.Lines) {
 			return frame.sc.top
 		}
@@ -1237,6 +1253,9 @@ type Tail struct {
 	PromptRow          int
 	PromptRowKnown     bool
 	PromptAfterCommand bool
+	// HideScrollback keeps cleared Lens history out of the live area if a
+	// resize invalidates the prompt row while the emulator still has saved rows.
+	HideScrollback bool
 	// PromptPending is true between a command's OSC 133;D and the next
 	// OSC 133;B. The live replay still holds the finished command below the
 	// block it has just entered, so the live area is cropped at the cursor
