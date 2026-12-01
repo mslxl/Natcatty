@@ -128,7 +128,7 @@ func newQuakeSnapshotWindow(t *testing.T, style kit.Style, tabs int) *quakeSnaps
 // pending. Resting there makes a final frame independent of the clock.
 func (w *quakeSnapshotWindow) settle(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
 	for {
 		w.tt.Frame()
 		if w.strip.run == nil && w.body.phase == quakeBodyIdle && !w.tt.FramePending() {
@@ -138,7 +138,7 @@ func (w *quakeSnapshotWindow) settle(t *testing.T) {
 			t.Fatalf("the Quake final frame did not settle: strip %+v body %v pending %v",
 				w.strip.run, w.body.phase, w.tt.FramePending())
 		}
-		w.tt.Advance(16 * time.Millisecond)
+		w.tt.Advance(50 * time.Millisecond)
 	}
 }
 

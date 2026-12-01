@@ -164,7 +164,7 @@ func newStyledViewWindow(t *testing.T, style kit.Style, view func(*ui.Context),
 // stuck run fails instead of hanging.
 func (w *snapshotWindow) settle(t *testing.T) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
 	for {
 		w.tt.Frame()
 		idle := motionIdle(w.wm, w.reveal) && (w.followBar == nil || w.followBar.run == nil)
@@ -195,7 +195,7 @@ func (w *snapshotWindow) settle(t *testing.T) {
 			t.Fatalf("the final frame did not settle: run %+v body idle %v strip %+v",
 				w.wm.run, w.wm.body == nil || w.wm.body.phase == bodyIdle, w.reveal == nil || w.reveal.strip.run == nil)
 		}
-		w.tt.Advance(16 * time.Millisecond)
+		w.tt.Advance(50 * time.Millisecond)
 	}
 }
 

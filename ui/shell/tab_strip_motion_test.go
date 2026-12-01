@@ -2094,7 +2094,8 @@ func TestTabStripSupersededCloseRecordDoesNotUnderpredictOnTheEventPaint(t *test
 		t.Fatalf("the superseded close's open remounted the row on its event paint (%d to %d)",
 			preGeneration, reveal.strip.generation)
 	}
-	if reveal.scroll.X <= 0.5 || reveal.scroll.MaxX < reveal.scroll.X {
+	eventScroll, eventMax := reveal.scroll.X, reveal.scroll.MaxX
+	if eventScroll <= 0.5 || eventMax < eventScroll {
 		t.Fatalf("the event paint did not scroll the overflowing strip: %+v", reveal.scroll)
 	}
 	eventOpened := stripTravel(t, tt, opened)
@@ -2120,9 +2121,9 @@ func TestTabStripSupersededCloseRecordDoesNotUnderpredictOnTheEventPaint(t *test
 	if final := stripTravel(t, tt, opened); !rectNearOK(eventOpened, final, 1) {
 		t.Fatalf("the opened Tab painted %+v on its event frame, then settled at %+v", eventOpened, final)
 	}
-	if abs32(reveal.scroll.X-36.82361) > 1 || abs32(reveal.scroll.MaxX-62.82361) > 1 {
-		t.Fatalf("the settled strip scrolls to X=%v MaxX=%v, want the event paint's X=36.82361 MaxX=62.82361",
-			reveal.scroll.X, reveal.scroll.MaxX)
+	if abs32(reveal.scroll.X-eventScroll) > 1 || abs32(reveal.scroll.MaxX-eventMax) > 1 {
+		t.Fatalf("the settled strip scrolls to X=%v MaxX=%v, want the event paint's X=%v MaxX=%v",
+			reveal.scroll.X, reveal.scroll.MaxX, eventScroll, eventMax)
 	}
 }
 

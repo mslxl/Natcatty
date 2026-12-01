@@ -376,13 +376,17 @@ func (p *AuthPrompt) wait(ctx context.Context, view AuthPromptView, timeout time
 
 // CurrentFor returns the oldest request for one Tab.
 func (p *AuthPrompt) CurrentFor(owner string) (AuthPromptView, bool) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	request := p.matchLocked(owner)
+	request := p.currentFor(owner)
 	if request == nil {
 		return AuthPromptView{}, false
 	}
 	return request.view, true
+}
+
+func (p *AuthPrompt) currentFor(owner string) *authRequest {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.matchLocked(owner)
 }
 
 // Pending reports how many authentication prompts are waiting.
@@ -530,13 +534,16 @@ func (p *AuthPrompt) removeLocked(request *authRequest) {
 // closes the Tab and its in-flight connection; it is the prompt's Cancel
 // action, which leaves neither an open Tab nor a stale prompt.
 func (p *AuthPrompt) drawAuth(c *ui.Context, owner string, cancel func()) bool {
-	view, ok := p.CurrentFor(owner)
-	if !ok {
+	request := p.currentFor(owner)
+	if request == nil {
 		return false
 	}
+	view := request.view
 	t := c.Theme()
 
-	ui.Column(c).FillWidth().Padding(16).Gap(10).Background(t.Surface).Radius(12).Children(func() {
+	// A server can replace a round before the next frame. Its first field
+	// must mount afresh for AutoFocus to run.
+	ui.Column(c).Key(request.answer).FillWidth().Padding(16).Gap(10).Background(t.Surface).Radius(12).Children(func() {
 		switch view.Kind {
 		case AuthPromptPassphrase:
 			ui.Text(c, "Key passphrase required").FontWeight(600)

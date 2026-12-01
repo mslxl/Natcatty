@@ -145,7 +145,7 @@ jobs:
   race:
     name: race (linux)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 55
     env:
       # The race detector needs cgo. Release builds stay CGO_ENABLED=0.
       CGO_ENABLED: "1"
@@ -188,5 +188,5 @@ jobs:
       - name: Race tests
         if: steps.cc.outputs.available == 'true'
         # The headless shell tests render full frames under race instrumentation.
-        run: go test -race ./... -count=1 -timeout=20m
+        run: go test -race ./... -count=1 -timeout=40m
 

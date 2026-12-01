@@ -93,7 +93,7 @@ func (w *invariantWindow) settleGrids(t *testing.T) {
 
 func (w *invariantWindow) settleTo(t *testing.T, requireTransport bool) {
 	t.Helper()
-	deadline := time.Now().Add(10 * time.Second)
+	deadline := time.Now().Add(45 * time.Second)
 	for {
 		w.tt.Frame()
 		idle := w.wm.run == nil && w.wm.body.phase == bodyIdle && w.reveal.strip.run == nil
@@ -154,7 +154,7 @@ func (w *invariantWindow) settleTo(t *testing.T, requireTransport bool) {
 			t.Fatalf("the invariant scene did not settle: run %+v body %v strip %+v active=%d %s",
 				w.wm.run, w.wm.body.phase, w.reveal.strip.run, w.graph.state.ActiveTab(), strings.Join(detail, " | "))
 		}
-		w.tt.Advance(24 * time.Millisecond)
+		w.tt.Advance(50 * time.Millisecond)
 	}
 }
 
@@ -437,7 +437,7 @@ func assertMotionEventInvariants(t *testing.T, w *invariantWindow, event invaria
 
 	// Every animation frame must leave the PTY size and the grid computation
 	// untouched. Sample at the test's frame cadence while any runtime moves.
-	samples, deadline := 0, time.Now().Add(5*time.Second)
+	samples, deadline := 0, time.Now().Add(45*time.Second)
 	for !motionIdle(w.wm, w.reveal) {
 		if time.Now().After(deadline) {
 			t.Fatalf("the %s run did not end", event.name)

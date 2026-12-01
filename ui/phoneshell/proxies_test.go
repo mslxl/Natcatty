@@ -117,6 +117,7 @@ func TestHostEditorCreatesInlineProxyCommand(t *testing.T) {
 	fillManualHost(t, fixture, "inline new", "new.example.com", "deploy")
 
 	tt := fixture.tester
+	tt.SetSize(390, 1200)
 	click(t, tt, "Advanced options")
 	tt.Scroll(195, 400, 0, 900)
 	tt.Frame()
