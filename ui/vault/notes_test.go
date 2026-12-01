@@ -476,9 +476,12 @@ func TestVaultNoteEditorOpensAtTheSourceStart(t *testing.T) {
 				if caret.H <= 0 || caret.H > label.H*2 {
 					t.Fatalf("round %d: the caret bounds are not a visible line: %+v", round, caret)
 				}
-				if caret.Y < label.Y-1 || caret.Y > label.Y+label.H+1 {
-					t.Fatalf("round %d: the source opens scrolled away from its first line: "+
-						"caret %+v, Content label %+v", round, caret, label)
+				if caret.Y < 0 || caret.Y+caret.H > float32(size.height) {
+					t.Fatalf("round %d: the source opens with its caret outside the window: %+v", round, caret)
+				}
+				tt.Type("START: ")
+				if got := state.NoteForm().Content; got != "START: "+noteEditorFixture {
+					t.Fatalf("round %d: the source did not open at its first character", round)
 				}
 				if err := tt.Click(m.VaultHostCancel()); err != nil {
 					t.Fatalf("round %d: cancel the editor: %v", round, err)

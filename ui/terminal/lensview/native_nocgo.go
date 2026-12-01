@@ -1,11 +1,9 @@
-//go:build !cgo || !(darwin || linux || windows)
+//go:build !cgo || ios || android || !(darwin || linux || windows)
 
 package lensview
 
-// A build without cgo (or one for a platform the native decoders do not cover)
-// cannot call libjpeg or libwebp. PNG and BMP still stream — their decoders are
-// pure Go — while JPEG and WebP fall back to the full decoder once the file is
-// whole, showing their progress in between.
+// MyGo's mobile toolchains enable cgo for the app host but do not ship the
+// desktop libjpeg and libwebp libraries.
 
 import "image"
 

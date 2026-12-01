@@ -13,9 +13,8 @@ import (
 // refuse to load anything else; a build that reports a different manifest
 // is a mismatched artifact, not a runtime surprise.
 //
-// The fixture is host-independent for 64-bit targets: the tooling compares
-// only the ABI fields the bindings use, not abi.target/abi.os, which name
-// the machine that built the probe.
+// The probe compares the layouts the bindings use. The platform's maximum C
+// alignment can differ even when those individual layouts match.
 //
 //go:embed testdata/abi-befcdfd2.json
 var expectedABI []byte
@@ -35,7 +34,7 @@ func diffABI(wantBytes, gotBytes []byte) error {
 		return fmt.Errorf("library reported an empty ghostty_type_json manifest")
 	}
 
-	for _, path := range []string{"schema", "library_version", "abi.pointer_size", "abi.usize_size", "abi.max_alignment", "abi.endian"} {
+	for _, path := range []string{"schema", "library_version", "abi.pointer_size", "abi.usize_size", "abi.endian"} {
 		w, ok := lookup(want, path)
 		if !ok {
 			continue

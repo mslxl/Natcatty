@@ -10,6 +10,7 @@ import (
 
 type State struct {
 	scope uint64
+	root  ui.Handle
 }
 
 func (s *State) Clear() { s.scope = 0 }
@@ -45,7 +46,6 @@ func (f *Frame) Clear() {
 
 type Scope struct {
 	frame *Frame
-	root  ui.Element
 	id    uint64
 	parts map[uint64]ui.SelectedText
 	read  bool
@@ -55,13 +55,14 @@ func (f *Frame) Track(root ui.Element) *Scope {
 	if f == nil {
 		return nil
 	}
-	s := &Scope{frame: f, root: root, id: root.ID()}
+	s := &Scope{frame: f, id: root.ID()}
 	root.ObserveInput(func(ev ui.InputEvent) {
 		if ev.Kind == ui.InputPointerDown && (ev.Button == 0 || ev.Button == 1) {
 			f.State.scope = s.id
 		}
 	})
 	if f.State.scope == s.id {
+		root.Bind(&f.State.root)
 		f.scope, f.parts = s.id, root.SelectedTexts()
 	}
 	return s
@@ -79,7 +80,7 @@ func (s *Scope) Highlight(c *ui.Context, e ui.Element, spans []ui.Span, font ui.
 	id, direction := e.ID(), c.Direction()
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
 		if !s.read {
-			parts := s.root.SelectedTexts()
+			parts := c.Resolve(s.frame.State.root).SelectedTexts()
 			s.frame.parts = parts
 			s.parts = make(map[uint64]ui.SelectedText, len(parts))
 			for _, part := range parts {

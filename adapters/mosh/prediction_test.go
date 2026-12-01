@@ -345,13 +345,10 @@ func TestInProcessPredictionAdaptiveFollowsSendInterval(t *testing.T) {
 		return strings.HasPrefix(displayedRow(transport, 0), "abQ")
 	})
 
-	// The renderer fed the transport's measured localhost pacing (the 20ms
-	// clamp) to the engine when it rendered the probe state, so the adaptive
-	// SRTT trigger is off. Z is therefore stored but not drawn.
+	// Even loopback RTT includes scheduler stalls under the race detector.
+	// Inject both pacing hints here to exercise the renderer's adaptive decision.
 	concrete := inProcessOf(t, transport)
-	if got := concrete.client.SendInterval(); got > 20 {
-		t.Fatalf("measured localhost send interval = %d ms, want the 20ms clamp", got)
-	}
+	concrete.renderer.predictionNetworkHints(concrete.client.SentStateAcked(), 20)
 	if _, err := transport.Write([]byte("Z")); err != nil {
 		t.Fatalf("Write Z: %v", err)
 	}
@@ -360,12 +357,7 @@ func TestInProcessPredictionAdaptiveFollowsSendInterval(t *testing.T) {
 		t.Fatalf("adaptive mode predicted on a fast link: row %q", got)
 	}
 
-	// A slow link is exactly stock's trigger. The transport normally supplies
-	// this hint; injecting it directly isolates the adaptive decision from the
-	// localhost RTT while still exercising the real renderer and transport.
-	concrete.renderer.mu.Lock()
-	concrete.renderer.overlays.Predictions().SetSendInterval(250)
-	concrete.renderer.mu.Unlock()
+	concrete.renderer.predictionNetworkHints(concrete.client.SentStateAcked(), 250)
 	if _, err := transport.Write([]byte("X")); err != nil {
 		t.Fatalf("Write X: %v", err)
 	}

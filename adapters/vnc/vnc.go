@@ -531,14 +531,12 @@ func (t *transport) finish(err error) {
 	t.emitter.Close()
 }
 
-// pollUpdate asks for the next incremental update and clears the coalescing
-// flag. At most one request is outstanding; the next delivered update asks
-// again.
+// pollUpdate keeps at most one incremental update request queued.
 func (t *transport) pollUpdate() {
 	t.writeAsync(func() error {
-		err := t.client.RequestFullUpdate(true)
+		// The reader may process the server's reply before the write returns.
 		t.requestPending.Store(false)
-		return err
+		return t.client.RequestFullUpdate(true)
 	})
 }
 

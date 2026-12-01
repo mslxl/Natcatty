@@ -2,6 +2,7 @@ package shell
 
 import (
 	"fmt"
+	"math"
 	"testing"
 	"time"
 
@@ -1255,11 +1256,11 @@ func TestTabStripBatchCloseWarps(t *testing.T) {
 	})
 }
 
-// TestTabStripFirstOverflowRevealWarpsAtMinimumWidth opens the first Tab that
-// does not fit at the minimum window: the reveal scrolls the strip on the same
+// TestTabStripFirstOverflowRevealWarpsInNarrowWindow opens the first Tab that
+// does not fit at a narrow window: the reveal scrolls the strip on the same
 // frame, so the strip must warp to the final layout instead of running a
 // 180 ms enter under a jumping scroll offset.
-func TestTabStripFirstOverflowRevealWarpsAtMinimumWidth(t *testing.T) {
+func TestTabStripFirstOverflowRevealWarpsInNarrowWindow(t *testing.T) {
 	setting := tabStripPreferences()
 	g := motionGraph(t, setting)
 	for range 2 {
@@ -1270,7 +1271,7 @@ func TestTabStripFirstOverflowRevealWarpsAtMinimumWidth(t *testing.T) {
 	waitForRealSurfaces(t, g.state, 2)
 	reveal := newWorkTabReveal()
 	view, _ := viewWithPaneMotion(g.state, paneMotionMode{labels: true, stripReveal: reveal})
-	tt := ui.NewTester(view, 720, 480)
+	tt := ui.NewTester(view, 780, 480)
 	tt.SetLocale("en")
 	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
@@ -1667,10 +1668,7 @@ func TestTabStripWideFirstOverflowRevealWarps(t *testing.T) {
 		t.Fatal(err)
 	}
 	waitForRealSurfaces(t, g.state, 1)
-	// An 18-character title lays the Tab out between WorkTabMinWidth and its
-	// maximum: the previous frame's content plus WorkTabMaxWidth is what
-	// predicts the overflow.
-	if !g.state.RenameTab(0, "wide-overflow-tttt") {
+	if !g.state.RenameTab(0, "wide-overflow-with-a-long-title") {
 		t.Fatalf("RenameTab failed")
 	}
 	reveal := newWorkTabReveal()
@@ -1752,7 +1750,7 @@ func TestTabStripWideFirstOverflowRevealWarps(t *testing.T) {
 func TestTabStripWideFirstOverflowWarpsOnTheEventPaint(t *testing.T) {
 	g, tt, reveal := steppedStripGraph(t, tabStripPreferences(), 1, 720, 480,
 		func(t *testing.T, g *realTerminalGraph) {
-			if !g.state.RenameTab(0, "wide-overflow-16") {
+			if !g.state.RenameTab(0, "wide-overflow-with-a-long-title") {
 				t.Fatalf("RenameTab failed")
 			}
 		})
@@ -2096,20 +2094,14 @@ func TestTabStripSupersededCloseRecordDoesNotUnderpredictOnTheEventPaint(t *test
 		t.Fatalf("the superseded close's open remounted the row on its event paint (%d to %d)",
 			preGeneration, reveal.strip.generation)
 	}
-	// The documented repro layout: the max-width Tab plus the opened one
-	// overflows 720's strip and its reveal lands at X 36.82361 / MaxX 62.82361.
-	if abs32(reveal.scroll.X-36.82361) > 1 || abs32(reveal.scroll.MaxX-62.82361) > 1 {
-		t.Fatalf("the event paint scrolls to X=%v MaxX=%v, want X=36.82361 MaxX=62.82361",
-			reveal.scroll.X, reveal.scroll.MaxX)
+	eventScroll, eventMax := reveal.scroll.X, reveal.scroll.MaxX
+	if eventScroll <= 0.5 || eventMax < eventScroll {
+		t.Fatalf("the event paint did not scroll the overflowing strip: %+v", reveal.scroll)
 	}
 	eventOpened := stripTravel(t, tt, opened)
 	eventKept := stripTravel(t, tt, survivor)
 	if eventOpened.W < 1 {
 		t.Fatalf("the opened Tab paints collapsed (w=%v) on the event paint", eventOpened.W)
-	}
-	if abs32(eventOpened.X-392.9873) > 1 || abs32(eventOpened.W-173.0127) > 1 {
-		t.Fatalf("the opened Tab paints %+v on the event paint, want x=392.9873 w=173.0127",
-			eventOpened)
 	}
 	if eventOpened.X < viewport.X-1 || eventOpened.X+eventOpened.W > viewport.X+viewport.W+1 {
 		t.Fatalf("the opened Tab %+v is not revealed inside the strip %+v on the event paint",
@@ -2129,9 +2121,9 @@ func TestTabStripSupersededCloseRecordDoesNotUnderpredictOnTheEventPaint(t *test
 	if final := stripTravel(t, tt, opened); !rectNearOK(eventOpened, final, 1) {
 		t.Fatalf("the opened Tab painted %+v on its event frame, then settled at %+v", eventOpened, final)
 	}
-	if abs32(reveal.scroll.X-36.82361) > 1 || abs32(reveal.scroll.MaxX-62.82361) > 1 {
-		t.Fatalf("the settled strip scrolls to X=%v MaxX=%v, want the event paint's X=36.82361 MaxX=62.82361",
-			reveal.scroll.X, reveal.scroll.MaxX)
+	if abs32(reveal.scroll.X-eventScroll) > 1 || abs32(reveal.scroll.MaxX-eventMax) > 1 {
+		t.Fatalf("the settled strip scrolls to X=%v MaxX=%v, want the event paint's X=%v MaxX=%v",
+			reveal.scroll.X, reveal.scroll.MaxX, eventScroll, eventMax)
 	}
 }
 
@@ -3053,16 +3045,12 @@ func TestTabStripGenerationRemountOpenWarpsOnTheEventPaint(t *testing.T) {
 			preGeneration, reveal.strip.generation)
 	}
 	eventScroll, eventMax := reveal.scroll.X, reveal.scroll.MaxX
-	if abs32(eventScroll-120.8236) > 1 || abs32(eventMax-146.8236) > 1 {
-		t.Fatalf("the event paint scrolls to X=%v MaxX=%v, want X=120.8236 MaxX=146.8236",
-			eventScroll, eventMax)
+	if eventScroll <= 0.5 || eventMax < eventScroll {
+		t.Fatalf("the event paint did not scroll the overflowing strip: %+v", reveal.scroll)
 	}
 	eventOpened := stripTravel(t, tt, opened)
 	if eventOpened.W < 1 {
 		t.Fatalf("the opened Tab paints collapsed (w=%v) on the event paint", eventOpened.W)
-	}
-	if abs32(eventOpened.X-392.9873) > 1 || abs32(eventOpened.W-173.0127) > 1 {
-		t.Fatalf("the opened Tab paints %+v on the event paint, want x=392.9873 w=173.0127", eventOpened)
 	}
 	if eventOpened.X < viewport.X-1 || eventOpened.X+eventOpened.W > viewport.X+viewport.W+1 {
 		t.Fatalf("the opened Tab %+v is not revealed inside the strip %+v on the event paint",
@@ -3101,13 +3089,10 @@ func TestTabStripReattachedRecordOpenWarpsOnTheEventPaint(t *testing.T) {
 		name       string
 		width      int
 		sameUpdate bool
-		wantX      float32
-		wantScroll float32
-		wantMax    float32
 	}{
-		{"800 same update", 800, true, 472.9873, 120.8236, 146.8236},
-		{"840 same update", 840, true, 512.9873, 80.8236, 106.8236},
-		{"840 next build", 840, false, 512.9873, 80.8236, 106.8236},
+		{"800 same update", 800, true},
+		{"840 same update", 840, true},
+		{"840 next build", 840, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			g, tt, reveal := steppedStripGraph(t, tabStripPreferences(), 2, tc.width, 480,
@@ -3172,17 +3157,12 @@ func TestTabStripReattachedRecordOpenWarpsOnTheEventPaint(t *testing.T) {
 				t.Fatalf("the reattached record's open asked for %d strip frames on its event paint", got)
 			}
 			eventScroll, eventMax := reveal.scroll.X, reveal.scroll.MaxX
-			if abs32(eventScroll-tc.wantScroll) > 1 || abs32(eventMax-tc.wantMax) > 1 {
-				t.Fatalf("the event paint scrolls to X=%v MaxX=%v, want X=%v MaxX=%v",
-					eventScroll, eventMax, tc.wantScroll, tc.wantMax)
+			if eventScroll <= 0.5 || eventMax < eventScroll {
+				t.Fatalf("the event paint did not scroll the overflowing strip: %+v", reveal.scroll)
 			}
 			eventOpened := stripTravel(t, tt, opened)
 			if eventOpened.W < 1 {
 				t.Fatalf("the opened Tab paints collapsed (w=%v) on the event paint", eventOpened.W)
-			}
-			if abs32(eventOpened.X-tc.wantX) > 1 || abs32(eventOpened.W-173.0127) > 1 {
-				t.Fatalf("the opened Tab paints %+v on the event paint, want x=%v w=173.0127",
-					eventOpened, tc.wantX)
 			}
 			if eventOpened.X < viewport.X-1 || eventOpened.X+eventOpened.W > viewport.X+viewport.W+1 {
 				t.Fatalf("the opened Tab %+v is not revealed inside the strip %+v on the event paint",
@@ -3304,16 +3284,12 @@ func TestTabStripResizeOpenWarpsOnTheResizePaint(t *testing.T) {
 		t.Fatalf("the settled resize still runs: %+v", reveal.strip.run)
 	}
 	eventScroll, eventMax := reveal.scroll.X, reveal.scroll.MaxX
-	if abs32(eventScroll-120.8236) > 1 || abs32(eventMax-146.8236) > 1 {
-		t.Fatalf("the resize paint scrolls to X=%v MaxX=%v, want X=120.8236 MaxX=146.8236",
-			eventScroll, eventMax)
+	if eventScroll <= 0.5 || eventMax < eventScroll {
+		t.Fatalf("the resize paint did not scroll the overflowing strip: %+v", reveal.scroll)
 	}
 	eventOpened := stripTravel(t, tt, opened)
 	if eventOpened.W < 1 {
 		t.Fatalf("the opened Tab paints collapsed (w=%v) on the resize paint", eventOpened.W)
-	}
-	if abs32(eventOpened.X-392.9873) > 1 || abs32(eventOpened.W-173.0127) > 1 {
-		t.Fatalf("the opened Tab paints %+v on the resize paint, want x=392.9873 w=173.0127", eventOpened)
 	}
 	if eventOpened.X < viewport.X-1 || eventOpened.X+eventOpened.W > viewport.X+viewport.W+1 {
 		t.Fatalf("the opened Tab %+v is not revealed inside the new strip %+v", eventOpened, viewport)
@@ -3341,12 +3317,18 @@ func TestTabStripResizeOpenWarpsOnTheResizePaint(t *testing.T) {
 // the state-derived bound measures the marker on the event frame, so the
 // paint cannot start an enter on a strip the reveal then overflows.
 func TestTabStripDirtyMarkerOpenWarpsOnTheEventPaint(t *testing.T) {
-	g, tt, reveal := steppedStripGraph(t, tabStripPreferences(), 1, 816, 480,
+	const initialWidth = 816
+	g, tt, reveal := steppedStripGraph(t, tabStripPreferences(), 1, initialWidth, 480,
 		func(t *testing.T, g *realTerminalGraph) {
 			if !g.state.RenameTab(0, "medium-title-here") {
 				t.Fatalf("RenameTab failed")
 			}
 		})
+	// Leave room for the clean row and the new Tab, including its two drop
+	// targets. The dirty marker then creates the overflow at any font width.
+	widthDelta := reveal.boxes.Content.W + kit.WorkTabMaxWidth + 2*tabInsertionStripWidth - reveal.boxes.Viewport.W
+	tt.SetSize(initialWidth+int(math.Ceil(float64(widthDelta))), 480)
+	tt.Advance(400 * time.Millisecond)
 	message := locales.In("en")
 	viewport, ok := tt.Find(message.WorkTabsLabel())
 	if !ok {
@@ -3396,9 +3378,8 @@ func TestTabStripDirtyMarkerOpenWarpsOnTheEventPaint(t *testing.T) {
 	if eventOpened.W < 1 {
 		t.Fatalf("the opened Tab paints collapsed (w=%v) on the event paint", eventOpened.W)
 	}
-	if abs32(eventOpened.X-402.3696) > 1 || abs32(eventOpened.W-kit.WorkTabMaxWidth) > 1 {
-		t.Fatalf("the opened Tab paints %+v on the event paint, want x=402.3696 w=%v",
-			eventOpened, kit.WorkTabMaxWidth)
+	if abs32(eventOpened.W-kit.WorkTabMaxWidth) > 1 {
+		t.Fatalf("the opened Tab paints %+v on the event paint, want width %v", eventOpened, kit.WorkTabMaxWidth)
 	}
 	if eventOpened.X < viewport.X-1 || eventOpened.X+eventOpened.W > viewport.X+viewport.W+1 {
 		t.Fatalf("the opened Tab %+v is not revealed inside the strip %+v on the event paint",

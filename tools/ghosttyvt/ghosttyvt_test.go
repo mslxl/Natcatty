@@ -177,14 +177,15 @@ func TestDiffABIAcceptsThePinnedManifest(t *testing.T) {
 		t.Fatalf("identical manifests rejected: %v", err)
 	}
 
-	// The host target name is not part of the binding contract: Linux and
-	// macOS builds report different OS/target values for the same ABI.
+	// The Linux probe reports a different target and maximum C alignment
+	// from the macOS fixture, while the layouts the bindings use still match.
 	var altered map[string]any
 	if err := json.Unmarshal(want, &altered); err != nil {
 		t.Fatal(err)
 	}
 	altered["abi"].(map[string]any)["os"] = "linux"
 	altered["abi"].(map[string]any)["target"] = "x86_64"
+	altered["abi"].(map[string]any)["max_alignment"] = 16
 	altered["commit"] = "ignored"
 	altered["dirty"] = true
 	data, _ := json.Marshal(altered)

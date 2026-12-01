@@ -551,6 +551,8 @@ func TestQueueRetryReclaimsItsDestinationOrReportsTheNewOwner(t *testing.T) {
 	}
 	waitQueueTask(t, queue, first, domainsftp.TaskFailed)
 
+	// The new owner must reach the blocked source read to keep the reservation.
+	dest.failCreate = false
 	holding := newFakeFS("holding")
 	holding.addFile("/", "denied.txt", "y", 0o644)
 	holding.block = make(chan struct{})

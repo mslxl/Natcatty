@@ -289,6 +289,7 @@ func TestVaultSyncPageConfirmsPlainHTTP(t *testing.T) {
 	service := &fakeVaultSync{insecureFirst: true}
 	shell := New(WithSettings(newFakeSettings()), WithVaultSync(service))
 	tt := openSectionPage(t, shell, Settings, "Vault sync")
+	tt.SetSize(390, 1150)
 	if err := tt.Click("Endpoint"); err != nil {
 		t.Fatalf("focus Endpoint: %v", err)
 	}
@@ -342,6 +343,7 @@ func TestVaultSyncPageRunsAndDisconnects(t *testing.T) {
 	}}
 	shell := New(WithSettings(newFakeSettings()), WithVaultSync(service))
 	tt := openSectionPage(t, shell, Settings, "Vault sync")
+	tt.SetSize(390, 1150)
 
 	if !tt.HasText("The last sync finished.") {
 		t.Fatalf("page does not show the synced state; texts: %v", tt.Texts())
