@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 	"github.com/mslxl/natcatty/ui/locales"
+	"github.com/mslxl/natcatty/ui/terminal/cursoranim"
 	"github.com/mslxl/natcatty/ui/terminal/internal/vt"
 )
 
@@ -219,6 +220,24 @@ type view struct {
 	focused    bool
 	blinkStart time.Time
 	caretCell  [2]int // the cursor's cell, for input methods
+
+	// anim is the cursor animation, made on the first draw and dropped when
+	// the terminal is replaced or closed. animOptions is the options it
+	// runs with, animEnabled whether the user turned animation on,
+	// reduceMotion the window's preference and animSnap a snap the next
+	// draw owes. animSnapshot is the last frame's geometry, terminal, mode,
+	// focus and blink inputs, from which a change asks for that snap.
+	anim         *cursoranim.State
+	animOptions  cursoranim.Options
+	animEnabled  bool
+	animSnap     bool
+	animSnapshot cursorSnapshot
+	reduceMotion bool
+	// animVisible is the last frame's Input.Visible and animVisibleSet that
+	// there was one: a cursor a program hid or scrolled away comes back in
+	// place, not from the snapped-to origin of its hidden frames.
+	animVisible    bool
+	animVisibleSet bool
 	// selecting tells that the primary button selects; reporting that a
 	// press went to the program, which gets the release too.
 	selecting, reporting bool
@@ -282,6 +301,94 @@ type view struct {
 	searched SearchStatus
 	matches  []matchSpan
 	matchBuf []vt.Selection
+}
+
+// cursorSnapshot is what the view saw when it last updated the cursor
+// animation: the terminal, its screen and focus, the grid's geometry, and
+// the cursor cell and shape the blink timer follows. A change to any of
+// them, but the cursor's, snaps the animation; a change to the cursor's
+// resets the blink.
+type cursorSnapshot struct {
+	started bool
+
+	term         *vt.Terminal
+	alt          bool
+	focused      bool
+	reduceMotion bool
+	enabled      bool
+
+	geoSet             bool
+	cellW, cellH       int
+	scale              float32
+	ox, oy, cols, rows int
+
+	blinkSet   bool
+	blinkX     int
+	blinkY     int
+	blinkStyle vt.CursorStyle
+	blinkWide  bool
+}
+
+// snapshotBuild records what this build saw and flags the snap the next draw
+// owes when the terminal, its screen or focus, the window's motion preference
+// or the animation's being on changed. It also resets the blink when the
+// cursor moved to another cell or changed shape since the last build.
+func (v *view) snapshotBuild(c *ui.Context, term *vt.Terminal, alt, focused bool, anim CursorAnimation) {
+	s := &v.animSnapshot
+	opts := CursorAnimationOptions(anim)
+	reduceMotion := c.Preferences().ReduceMotion
+	if !s.started {
+		s.started = true
+		v.animSnap = true
+	} else {
+		if s.term != term {
+			// The terminal was replaced: no animation crosses the change.
+			v.anim = nil
+			v.blinkStart = c.Now()
+			v.animSnap = true
+		}
+		if s.term != term || s.alt != alt || s.focused != focused ||
+			s.reduceMotion != reduceMotion || s.enabled != anim.Enabled {
+			v.animSnap = true
+		}
+	}
+	if !SameCursorAnimationOptions(v.animOptions, opts) {
+		v.animOptions = opts
+		if v.anim != nil {
+			v.anim.SetOptions(opts)
+		}
+	}
+	v.animEnabled = anim.Enabled
+	v.reduceMotion = reduceMotion
+	s.term, s.alt, s.focused, s.reduceMotion, s.enabled = term, alt, focused, reduceMotion, anim.Enabled
+	v.snapshotBlink(c.Now())
+}
+
+// snapshotGeometry records the grid's geometry, which only a paint knows, and
+// flags a snap when a resize, a font or DPI change, or a new padding moved it.
+func (v *view) snapshotGeometry() {
+	s := &v.animSnapshot
+	if s.geoSet && (s.cellW != v.cellW || s.cellH != v.cellH || s.scale != v.scale ||
+		s.ox != v.ox || s.oy != v.oy || s.cols != v.cols || s.rows != v.rows) {
+		v.animSnap = true
+	}
+	s.geoSet = true
+	s.cellW, s.cellH, s.scale = v.cellW, v.cellH, v.scale
+	s.ox, s.oy, s.cols, s.rows = v.ox, v.oy, v.cols, v.rows
+}
+
+// snapshotBlink restarts the blink when the cursor is in another cell or
+// changed shape since the last snapshot, so a moved cursor shows and blinks
+// from there.
+func (v *view) snapshotBlink(now time.Time) {
+	s := &v.animSnapshot
+	cu := v.cursor
+	if s.blinkSet && s.blinkX == cu.X && s.blinkY == cu.Y && s.blinkStyle == cu.Style && s.blinkWide == cu.WideTail {
+		return
+	}
+	s.blinkSet = true
+	s.blinkX, s.blinkY, s.blinkStyle, s.blinkWide = cu.X, cu.Y, cu.Style, cu.WideTail
+	v.blinkStart = now
 }
 
 // touchSelectDelay is how long a finger stays still before it begins a
@@ -386,6 +493,8 @@ func (v *view) build(c *ui.Context, e ui.Element) {
 	reads := t.clipReads
 	t.clipReads = nil
 	term := t.term
+	cursorAnim := t.opts.CursorAnimation
+	alt := term != nil && term.AltScreen()
 	searching := term != nil && t.find.drive(term)
 	searched := t.find.status
 	// A synchronized update that does not end shows a second after it
@@ -425,6 +534,10 @@ func (v *view) build(c *ui.Context, e ui.Element) {
 			v.preedit, v.pending = "", nil
 		}
 	}
+	// What the animation must see this frame: the screen, focus and settings
+	// that changed ask for a snap, and the cursor's cell or shape restarts
+	// the blink.
+	v.snapshotBuild(c, term, alt, focused, cursorAnim)
 	// The cursor blinks, every 600 ms, while the terminal has the focus.
 	if v.focused && v.cursor.Blinking && v.cursor.Visible {
 		since := c.Now().Sub(v.blinkStart)
@@ -790,6 +903,7 @@ func (v *view) release() {
 		v.gesture.Free(nil)
 		v.gesture = nil
 	}
+	v.anim = nil
 }
 
 // caret returns where input methods compose: the cursor's cell.

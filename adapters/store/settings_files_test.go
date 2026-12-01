@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -172,7 +173,7 @@ func TestPreferencesStoreOverlaysMotionOnDefaults(t *testing.T) {
 	defaults := domainpreferences.Defaults().Appearance.Motion
 	// An older version-1 document has no motion object at all.
 	settings := loadDocument(`{"version":1,"appearance":{"terminalFontSize":15}}`)
-	if settings.Appearance.Motion != defaults {
+	if !reflect.DeepEqual(settings.Appearance.Motion, defaults) {
 		t.Fatalf("an old document loaded motion %+v, want the defaults %+v",
 			settings.Appearance.Motion, defaults)
 	}
@@ -183,7 +184,7 @@ func TestPreferencesStoreOverlaysMotionOnDefaults(t *testing.T) {
 	want.Enabled = false
 	want.TabSwitch = false
 	want.Speed = domainpreferences.MotionFast
-	if settings.Appearance.Motion != want {
+	if !reflect.DeepEqual(settings.Appearance.Motion, want) {
 		t.Fatalf("a partial motion object = %+v, want %+v", settings.Appearance.Motion, want)
 	}
 
@@ -192,8 +193,46 @@ func TestPreferencesStoreOverlaysMotionOnDefaults(t *testing.T) {
 	settings = loadDocument(`{"version":1,"appearance":{"motion":{"paneClose":false,"openStyle":"bounce","speed":"instant"}}}`)
 	want = defaults
 	want.PaneClose = false
-	if settings.Appearance.Motion != want {
+	if !reflect.DeepEqual(settings.Appearance.Motion, want) {
 		t.Fatalf("an unknown style = %+v, want %+v", settings.Appearance.Motion, want)
+	}
+}
+
+// TestPreferencesStoreDefaultsTerminalCursorWithoutMigration proves an old
+// document, written before the cursor animation block existed, loads its
+// defaults, and a partial block overrides only the keys it names.
+func TestPreferencesStoreDefaultsTerminalCursorWithoutMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "preferences.json")
+	store := OpenPreferences(path)
+	loadDocument := func(document string) domainpreferences.Settings {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(document), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		settings, err := store.Load(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return settings
+	}
+
+	settings := loadDocument(`{"version":2,"appearance":{"terminalFontSize":22}}`)
+	got := settings.Appearance.Motion.TerminalCursor
+	want := domainpreferences.TerminalCursorMotion{Enabled: true, Length: 0.15, TrailSize: 1.0}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("an old document loaded the cursor animation %+v, want %+v", got, want)
+	}
+
+	settings = loadDocument(`{"version":2,"appearance":{"motion":{"terminalCursor":{"enabled":false,"vfxModes":["ripple","bogus","ripple"]}}}}`)
+	got = settings.Appearance.Motion.TerminalCursor
+	want = domainpreferences.TerminalCursorMotion{
+		Enabled:   false,
+		Length:    0.15,
+		TrailSize: 1.0,
+		VfxModes:  []string{domainpreferences.CursorVfxRipple},
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("a partial cursor animation = %+v, want %+v", got, want)
 	}
 }
 

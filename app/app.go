@@ -1359,7 +1359,16 @@ func run(options runOptions) error {
 					}, invalidate, onClose)
 				}))
 		}
-		return sessionui.New(s, options...)
+		surface, err := sessionui.New(s, options...)
+		if err != nil {
+			return nil, err
+		}
+		// New starts from terminal.DefaultCursorAnimation, so the saved setting
+		// has to reach the Surface before its first frame; a later change still
+		// arrives through the shell and Quake state setters.
+		surface.SetTerminalCursorAnimation(cursorAnimationFrom(
+			preferenceService.Settings().Appearance.Motion.TerminalCursor))
+		return surface, nil
 	}
 	// newSurface chooses the surface a Session's kind owns. A VNC Session
 	// renders pixels in the viewer; every byte-stream kind keeps the terminal
@@ -1883,6 +1892,8 @@ func run(options runOptions) error {
 				float32(current.Appearance.TerminalFontSize))
 			shellState.SetTerminalCursor(current.Appearance.TerminalCursorStyle,
 				!current.Appearance.TerminalCursorSteady)
+			shellState.SetTerminalCursorAnimation(cursorAnimationFrom(
+				current.Appearance.Motion.TerminalCursor))
 		}
 		// Quake terminals are open Session surfaces too: a live font, cursor,
 		// or scheme change must reach them without reopening the Panel.
@@ -1891,6 +1902,8 @@ func run(options runOptions) error {
 				float32(current.Appearance.TerminalFontSize))
 			quakeState.SetTerminalCursor(current.Appearance.TerminalCursorStyle,
 				!current.Appearance.TerminalCursorSteady)
+			quakeState.SetTerminalCursorAnimation(cursorAnimationFrom(
+				current.Appearance.Motion.TerminalCursor))
 		}
 		if shellState != nil || quakeState != nil {
 			// currentTerminalTheme reads Theme.IsDark, which panics before
@@ -2128,6 +2141,20 @@ func run(options runOptions) error {
 	}
 
 	return mygo.App.Run()
+}
+
+// cursorAnimationFrom converts the shared terminal cursor motion setting into
+// the terminal's animation options. The global Motion switch governs panes and
+// tabs, not the cursor, so it is not consulted here. Desktop terminals cap each
+// trail mode at 64 particles; the phone builds its own setting at 24.
+func cursorAnimationFrom(motion domainpreferences.TerminalCursorMotion) terminal.CursorAnimation {
+	return terminal.CursorAnimation{
+		Enabled:       motion.Enabled,
+		Length:        time.Duration(motion.Length * float64(time.Second)),
+		TrailSize:     float32(motion.TrailSize),
+		VfxModes:      append([]string(nil), motion.VfxModes...),
+		ParticleLimit: 64,
+	}
 }
 
 // newRegistry wires every command the shell exposes. Menu items and any later

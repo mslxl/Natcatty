@@ -392,6 +392,14 @@ type Surface struct {
 	flowCursor  terminal.CursorStyle
 	flowBlink   bool
 	flowBells   int64
+	// Cursor animation state, owned here because the Pane is rebuilt every
+	// frame. Its options outlive the state so a setting change can rebuild it;
+	// the alt-screen and pictures flags are what the Pane reports through its
+	// OwnView hook.
+	flowAnim              appview.CursorAnim
+	flowCursorAnimSetting terminal.CursorAnimation
+	flowAnimAlt           bool
+	flowAnimPictures      bool
 	// focused is whether the Pane holding this Surface held the keyboard on
 	// the last frame. focusPending asks the next terminalView for a one-shot
 	// Focus when the Pane gained focus while its terminal was already shown.
@@ -504,6 +512,12 @@ func New(session *appsession.Session, optionList ...Option) (*Surface, error) {
 		terminalKey: "session-terminal-" + string(session.ID()),
 	}
 	surface.flowCursor, surface.flowBlink = surface.terminalCursor()
+	// Cursor animation starts from the desktop defaults; the composition root
+	// applies the saved preference later through SetTerminalCursorAnimation.
+	surface.flowCursorAnimSetting = terminal.DefaultCursorAnimation()
+	surface.flowAnim.SetOptions(
+		terminal.CursorAnimationOptions(surface.flowCursorAnimSetting),
+		surface.flowCursorAnimSetting.Enabled)
 	surface.flow = newTerminalFlow(session, options.Redraw)
 	// The rows this app draws itself (the live grid, a block's prompt and plain
 	// cells, a lens view) are terminal text, so they use the terminal's own
@@ -569,13 +583,17 @@ func (s *Surface) attach(conn io.ReadWriteCloser) error {
 		// selection, the cursor, program-set backgrounds, and images still
 		// cover it. A terminal with no Wallpaper draws the same pixels as
 		// before: the Pane's base is the theme background the view used.
-		Transparent:      true,
-		Scrollback:       terminalScrollback,
-		Font:             s.terminalFont(),
-		Theme:            s.terminalTheme(),
-		Keybinds:         s.terminalKeybinds(),
-		Cursor:           cursor,
-		NoBlink:          !blink,
+		Transparent: true,
+		Scrollback:  terminalScrollback,
+		Font:        s.terminalFont(),
+		Theme:       s.terminalTheme(),
+		Keybinds:    s.terminalKeybinds(),
+		Cursor:      cursor,
+		NoBlink:     !blink,
+		// The native view (used while a full-screen program placed pictures)
+		// animates the cursor with the same settings the Pane's flow uses; a
+		// reattached terminal reuses the setting last applied to this Surface.
+		CursorAnimation:  s.flowCursorAnimSetting,
 		ResizeByConn:     remoteScreen,
 		NoClipboardWrite: false,
 		ClipboardRead:    terminal.ClipboardAsk,
@@ -808,6 +826,35 @@ func terminalCursorStyle(style domainpreferences.CursorStyle, blink bool) (termi
 	}
 }
 
+// SetTerminalCursorAnimation applies the cursor animation preference to a live
+// terminal and to this Surface's flow. The Pane's animation state takes the new
+// options on its next build; a disabled animation snaps every frame, and
+// turning it back on snaps once so the cursor does not fly in from where it
+// stopped.
+func (s *Surface) SetTerminalCursorAnimation(a terminal.CursorAnimation) {
+	s.flowCursorAnimSetting = a
+	s.flowAnim.SetOptions(terminal.CursorAnimationOptions(a), a.Enabled)
+	if s.terminal != nil {
+		s.terminal.SetCursorAnimation(a)
+	}
+	// The observer draws the same native view while it is open, so it takes the
+	// setting too; a closed observer reads it again when it next opens.
+	if s.observer != nil {
+		s.observer.SetCursorAnimation(a)
+	}
+}
+
+// hideFlowAnim drops the flow's cursor animation while another view replaces
+// the grid: the native observer, the browser panel, or hibernation. The state
+// snapshots once with no visible cursor, so no move resumes in the background
+// and no particle reappears when the grid returns; the flags the Pane reports
+// through OwnView reset with it so the return snaps again.
+func (s *Surface) hideFlowAnim(c *ui.Context) {
+	s.flowAnim.Hide(c)
+	s.flowAnimAlt = false
+	s.flowAnimPictures = false
+}
+
 // SetTerminalTheme recolors a live terminal and its observer without
 // recreating the Session.
 func (s *Surface) SetTerminalTheme(preset domaintheme.TerminalTheme) {
@@ -986,6 +1033,9 @@ func (s *Surface) view(c *ui.Context, focused, explicitFocus bool) ui.Element {
 	// sit under trusted chrome, and the terminal keeps running behind it. The
 	// Session menu's Close control is the browser panel's own close button.
 	if s.browser != nil {
+		// The browser panel replaces the flow: stop the cursor animation rather
+		// than let a move or its particles resume when the grid returns.
+		s.hideFlowAnim(c)
 		return s.browser.View(c)
 	}
 	m := locales.In(c.Locale())
@@ -1017,8 +1067,14 @@ func (s *Surface) view(c *ui.Context, focused, explicitFocus bool) ui.Element {
 		renderChrome(c, model, m, t, actions)
 		switch {
 		case s.observing && s.observer != nil:
+			// The observer's native view replaces the flow; its own terminal
+			// carries the animation, and the flow's must not stay mid-move.
+			s.hideFlowAnim(c)
 			s.observerView(c, m, t)
 		case model.Hibernated || s.terminal == nil:
+			// No live grid draws the cursor: snap and drop the flow's animation
+			// now so a resumed terminal starts from its own position.
+			s.hideFlowAnim(c)
 			s.hibernatedView(c, m, t)
 		default:
 			// Terminal's finished command rows and inline images come first in the
@@ -1453,6 +1509,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 		}
 		cols, rows := s.terminal.Size()
 		s.flow.setSize(cols, rows)
+		s.flowAnim.Prepare(c, s.terminal, cols, rows, s.terminalLiveFocused)
 		blocks := s.flow.store.Snapshot()
 		lastID, lastExited := -1, false
 		if len(blocks) > 0 {
@@ -1544,7 +1601,13 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 			&s.flowRipple,
 			bell,
 			tail,
-			appview.Cursor{Style: s.flowCursor, Color: cursorColor, Blink: s.flowBlink},
+			appview.Cursor{
+				Style:      s.flowCursor,
+				Color:      cursorColor,
+				Blink:      s.flowBlink,
+				BlinkStart: &s.flowAnim.BlinkStart,
+				Focused:    s.terminalLiveFocused,
+			},
 			terminalTheme,
 			appview.Hooks{
 				Key:       s.terminalKey + "-" + strconv.FormatUint(s.focusEpoch, 10),
@@ -1566,9 +1629,13 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 				// cannot read a sibling's viewport.
 				Viewport:   s.noteViewport,
 				LiveAnchor: &s.liveAnchor,
-				Focus:      focus,
-				Refocus:    flowRefocus,
-				KeepFocus:  s.focused,
+				// The Pane advances this Surface's one cursor animation and
+				// reads the one-shot snap it prepared for this frame.
+				CursorAnim:     s.flowAnim.State,
+				CursorAnimSnap: &s.flowAnim.Snap,
+				Focus:          focus,
+				Refocus:        flowRefocus,
+				KeepFocus:      s.focused,
 				// A press on a finished command's row or Lens body must not
 				// leave the keyboard there. The block still selects text and
 				// its Native/Raw switch still works; the Session asks for the
@@ -1612,6 +1679,18 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 					buildTerminalMenu(m, model, locales.In(c.Locale()), acts, actions, copyDir)
 				},
 				OwnView: func(pictures, alt bool) {
+					// The alternate screen and the program's own view are seen
+					// here, inside the Pane build, so this is where their
+					// changes join the frame's snap. Entering the own view snaps
+					// the flow's animation with no visible cursor, dropping its
+					// VFX; leaving it snaps again so the grid does not fly in.
+					if pictures != s.flowAnimPictures || alt != s.flowAnimAlt {
+						s.flowAnim.Snap = true
+					}
+					if pictures && !s.flowAnimPictures {
+						s.flowAnim.Hide(c)
+					}
+					s.flowAnimPictures, s.flowAnimAlt = pictures, alt
 					if pictures != s.terminalOwnView && s.focused {
 						// The pane changed which element takes the keyboard:
 						// a full-screen program that placed pictures is drawn
@@ -1686,6 +1765,8 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 			// window's clipboard at any time.
 			func(text string) { c.Services().WriteClipboard(text) },
 		).Grow(1)
+		// The Pane consumed this frame's snap: the next snap is a fresh change.
+		s.flowAnim.Snap = false
 		if focusRequested && s.focusRetryFrames > 0 {
 			// Keep retrying only during the bounded activation window. This
 			// handles a native window-focus race without reclaiming focus on
@@ -1989,6 +2070,7 @@ func (s *Surface) OpenObserver() error {
 		Keybinds:         s.terminalKeybinds(),
 		Cursor:           cursor,
 		NoBlink:          !blink,
+		CursorAnimation:  s.flowCursorAnimSetting,
 		NoClipboardWrite: true,
 		ClipboardRead:    terminal.ClipboardDeny,
 	})
@@ -2239,6 +2321,9 @@ func (s *Surface) Close() {
 		}
 		s.gate.Cancel()
 		s.drops.Dismiss()
+		// The Surface is going away: release the flow's cursor animation with
+		// it, as the terminal and the flow themselves are released below.
+		s.flowAnim.Drop()
 		if s.terminal != nil {
 			if s.session != nil {
 				s.session.SetSubmittedInputReader(nil)

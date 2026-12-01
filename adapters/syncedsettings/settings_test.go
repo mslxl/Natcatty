@@ -3,6 +3,7 @@ package syncedsettings_test
 import (
 	"context"
 	"encoding/json"
+	"reflect"
 	"testing"
 	"time"
 
@@ -202,7 +203,7 @@ func TestSnapshotAndApplyPreserveDeviceLocalSettings(t *testing.T) {
 	if portable.Appearance.TerminalFontSize != 18 {
 		t.Fatalf("snapshot font size = %v", portable.Appearance.TerminalFontSize)
 	}
-	if portable.Appearance.Motion != (domainpreferences.Motion{}) {
+	if !reflect.DeepEqual(portable.Appearance.Motion, domainpreferences.Motion{}) {
 		t.Fatalf("snapshot leaked device-local motion: %+v", portable.Appearance.Motion)
 	}
 	if portable.SFTPEditor.DefaultOpener.Kind != "" ||
@@ -269,7 +270,7 @@ func TestSnapshotAndApplyPreserveDeviceLocalSettings(t *testing.T) {
 	if preferences.Appearance.TerminalFontSize != 22 {
 		t.Fatalf("font size = %v, want the synced value", preferences.Appearance.TerminalFontSize)
 	}
-	if preferences.Appearance.Motion != localMotion {
+	if !reflect.DeepEqual(preferences.Appearance.Motion, localMotion) {
 		t.Fatalf("motion = %+v, want the device-local value %+v",
 			preferences.Appearance.Motion, localMotion)
 	}

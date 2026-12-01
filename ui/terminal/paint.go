@@ -10,6 +10,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/mslxl/natcatty/ui/terminal/cursoranim"
 	"github.com/mslxl/natcatty/ui/terminal/internal/vt"
 )
 
@@ -127,6 +128,7 @@ const asciiPrintable = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUV
 func (v *view) paint(p *ui.Painter, r ui.Rect) {
 	t := v.t
 	v.layout(r, p.Scale())
+	v.snapshotGeometry()
 	bg := v.theme.Background
 	t.mu.Lock()
 	if t.term == nil {
@@ -714,8 +716,22 @@ func (v *view) draw(p *ui.Painter, r ui.Rect) {
 		}
 	}
 	v.drawImages(p, belowText, ox, oy)
-	cur, curColor, curText, block := v.cursorRect(ox, oy, cw, ch)
-	if block {
+	// The cursor's destination this frame, in DIP, and its animation. The
+	// blink and an input method's composition decide whether it shows, not
+	// where it is going.
+	now := p.Now()
+	cur, curColor, curText, curStyle, blockShape, cursorVisible := v.cursorTargetRect(ox, oy, cw, ch)
+	out := v.updateCursorAnimation(p, now, r.H, cur, curColor, cursorVisible, cw, ch)
+	v.snapshotBlink(now)
+	if out.Moved || out.ShapeChanged {
+		v.blinkStart = now
+	}
+	showCursor := v.cursorShows(now, cursorVisible)
+	moving := out.Moving
+	// A block at rest paints its background before the text; while it moves,
+	// the text keeps its own colors and the animated shape is drawn over it.
+	blockFill := showCursor && !moving && blockShape && v.focused
+	if blockFill {
 		p.Fill(cur, curColor, 0)
 	}
 	var spans []matchSpan
@@ -765,14 +781,14 @@ func (v *view) draw(p *ui.Painter, r ui.Rect) {
 			v.drawDeco(p, deco{a, b, vt.UnderlineSingle, v.linkColor(&v.lines[r], a, b)}, ox, oy+float32(r)*ch, cw, ch, base)
 		}
 	}
-	if cur.W > 0 && !block {
-		if v.focused || v.cursor.Style != vt.CursorBlock {
+	if showCursor && !moving && cur.W > 0 && !blockFill {
+		if v.focused || curStyle != vt.CursorBlock {
 			p.Fill(cur, curColor, 0)
 		} else {
 			p.Stroke(cur, curColor, 0, 1/s)
 		}
 	}
-	if block && v.cursor.Y < len(v.lines) {
+	if blockFill && v.cursor.Y < len(v.lines) {
 		// The text under a block cursor, in the cursor's text color.
 		line := &v.lines[v.cursor.Y]
 		ry := oy + float32(v.cursor.Y)*ch
@@ -789,6 +805,18 @@ func (v *view) draw(p *ui.Painter, r ui.Rect) {
 					drawBox(p, b.r, ui.Rect{X: ox + float32(b.x)*cw, Y: ry, W: cw, H: ch}, curText)
 				}
 			}
+		})
+	}
+	if showCursor {
+		// The moving cursor and the effects stay within the grid, never in the
+		// padding. At rest the cursor above is already drawn; the effects still
+		// outlive the move.
+		content := ui.Rect{X: ox, Y: oy, W: float32(v.cols) * cw, H: float32(v.rows) * ch}
+		p.Clip(content, 0, func() {
+			if moving {
+				v.drawAnimatedCursor(p, out.Quad, curColor, curStyle, s)
+			}
+			v.drawCursorEffects(p, out.Effects)
 		})
 	}
 	if v.preedit != "" && v.focused {
@@ -898,17 +926,18 @@ func (v *view) linkColor(line *rowCache, a, b int) ui.Color {
 	return color(v.colors.Foreground)
 }
 
-// cursorRect returns the cursor's rectangle and colors, and whether it is
-// a filled block, whose text shows in the cursor's text color. A cursor
-// that does not show has an empty rectangle.
-func (v *view) cursorRect(ox, oy, cw, ch float32) (r ui.Rect, c, text ui.Color, block bool) {
+// cursorTargetRect returns the rectangle the cursor is heading to, in DIP,
+// with its colors and shape, and whether it is a filled block. It leaves out
+// the blink and an input method's composition, which only decide whether the
+// cursor shows, and it reports no target when the cursor is out of view or a
+// program hides it. The geometry is the same whether or not the terminal has
+// the focus: an unfocused block is the same cell, drawn hollow.
+func (v *view) cursorTargetRect(ox, oy, cw, ch float32) (r ui.Rect, c, text ui.Color, style vt.CursorStyle, block, ok bool) {
 	cu := v.cursor
-	if !cu.InView || !cu.Visible || v.preedit != "" {
+	if !cu.InView || !cu.Visible {
 		return
 	}
-	if v.focused && cu.Blinking && time.Since(v.blinkStart)%(2*blinkPeriod) >= blinkPeriod {
-		return
-	}
+	ok = true
 	c = color(v.colors.Foreground)
 	if v.colors.HasCursor {
 		c = color(v.colors.Cursor)
@@ -929,22 +958,141 @@ func (v *view) cursorRect(ox, oy, cw, ch float32) (r ui.Rect, c, text ui.Color, 
 	}
 	r = ui.Rect{X: ox + float32(x)*cw, Y: oy + float32(cu.Y)*ch, W: w, H: ch}
 	px := 1 / v.scale
-	style := cu.Style
-	if !v.focused && style == vt.CursorBlock {
-		style = vt.CursorBlockHollow
-	}
+	style = cu.Style
 	switch style {
 	case vt.CursorBar:
 		r.W = max(float32(math.Round(float64(1.5*v.scale))), 1) * px
 	case vt.CursorUnderline:
 		h := max(float32(math.Round(float64(1.5*v.scale))), 1) * px
 		r.Y, r.H = r.Y+r.H-h, h
-	case vt.CursorBlockHollow:
-		return r, c, text, false // stroked
-	default:
-		block = true
 	}
-	return r, c, text, block
+	block = style == vt.CursorBlock
+	return
+}
+
+// cursorShows reports whether the cursor and its effects draw this frame:
+// the cursor is in view and a program shows it, it is not hidden by the blink
+// while the terminal has the focus, and an input method is not composing over
+// it.
+func (v *view) cursorShows(now time.Time, visible bool) bool {
+	if !visible || v.preedit != "" {
+		return false
+	}
+	if v.focused && v.cursor.Blinking {
+		since := now.Sub(v.blinkStart)
+		if since%(2*blinkPeriod) >= blinkPeriod {
+			return false
+		}
+	}
+	return true
+}
+
+// updateCursorAnimation advances the cursor animation by this frame and asks
+// for another frame while it moves. A disabled animation snaps every frame.
+func (v *view) updateCursorAnimation(p *ui.Painter, now time.Time, viewportH float32, target ui.Rect, color ui.Color, visible bool, cw, ch float32) cursoranim.Output {
+	if v.anim == nil {
+		v.anim = new(cursoranim.State)
+		v.anim.SetOptions(v.animOptions)
+		v.animSnap = true
+	}
+	// A cursor a program hid, or that scrolled out of view, snapped to the
+	// origin while it was gone; a program showing or scrolling it back gets a
+	// one-shot snap so it lands where it belongs instead of gliding in from
+	// the corner. The hidden frames themselves stay snapped and frame-free.
+	if v.animVisibleSet && !v.animVisible && visible {
+		v.animSnap = true
+	}
+	v.animVisible, v.animVisibleSet = visible, true
+	snap := v.animSnap || !v.animEnabled
+	v.animSnap = false
+	// A program's DECSCUSR change of style is a shape change the core cannot
+	// always see from the rectangle alone, as an underline moves the top too.
+	s := &v.animSnapshot
+	shapeChanged := s.blinkSet && s.blinkStyle != v.cursor.Style
+	out := v.anim.Update(cursoranim.Input{
+		Now:            now,
+		Target:         cursoranim.Rect{X: target.X, Y: target.Y, W: target.W, H: target.H},
+		CellWidth:      cw,
+		CellHeight:     ch,
+		ViewportHeight: viewportH,
+		CursorColor:    cursorAnimRGBA(color),
+		Visible:        visible,
+		Focused:        v.focused,
+		ReduceMotion:   v.reduceMotion,
+		Snap:           snap,
+		ShapeChanged:   shapeChanged,
+	})
+	if out.Active {
+		animationFrame(p)
+	}
+	return out
+}
+
+// cursorAnimRGBA converts a UI color to the animation core's DIP color.
+func cursorAnimRGBA(c ui.Color) cursoranim.RGBA {
+	return cursoranim.RGBA{
+		R: float32(c.R) / 255,
+		G: float32(c.G) / 255,
+		B: float32(c.B) / 255,
+		A: 1,
+	}
+}
+
+// drawAnimatedCursor fills the cursor's four animated corners, or strokes
+// them for a hollow block.
+func (v *view) drawAnimatedCursor(p *ui.Painter, q [4]cursoranim.Point, c ui.Color, style vt.CursorStyle, s float32) {
+	var path ui.Path
+	path.MoveTo(q[0].X, q[0].Y)
+	path.LineTo(q[1].X, q[1].Y)
+	path.LineTo(q[2].X, q[2].Y)
+	path.LineTo(q[3].X, q[3].Y)
+	path.Close()
+	if style == vt.CursorBlockHollow || (style == vt.CursorBlock && !v.focused) {
+		p.StrokePath(&path, 1/s, c)
+		return
+	}
+	p.FillPath(&path, c)
+}
+
+// drawCursorEffects draws the VFX primitives in the order the core gave
+// them, so a later mode paints over an earlier one.
+func (v *view) drawCursorEffects(p *ui.Painter, effects []cursoranim.Effect) {
+	for _, e := range effects {
+		c := cursorEffectColor(e.Color, e.Alpha)
+		size := e.Size
+		r := ui.Rect{X: e.Center.X - size/2, Y: e.Center.Y - size/2, W: size, H: size}
+		switch e.Kind {
+		case cursoranim.EffectFillCircle:
+			p.Fill(r, c, size/2)
+		case cursoranim.EffectStrokeCircle:
+			p.Stroke(r, c, size/2, e.Thickness)
+		case cursoranim.EffectFillSquare:
+			v.withEffectRotation(p, e, func() { p.Fill(r, c, 0) })
+		case cursoranim.EffectStrokeSquare:
+			v.withEffectRotation(p, e, func() { p.Stroke(r, c, 0, e.Thickness) })
+		}
+	}
+}
+
+// withEffectRotation draws fn turned by the effect's rotation, in radians,
+// around its center.
+func (v *view) withEffectRotation(p *ui.Painter, e cursoranim.Effect, fn func()) {
+	if e.Rotation == 0 {
+		fn()
+		return
+	}
+	p.Transform(ui.Rotation(e.Rotation*180/math.Pi), e.Center.X, e.Center.Y, fn)
+}
+
+// cursorEffectColor converts an effect's DIP color and alpha to a UI color,
+// the alpha applied last.
+func cursorEffectColor(c cursoranim.RGBA, alpha float32) ui.Color {
+	return ui.Color{R: channelByte(c.R), G: channelByte(c.G), B: channelByte(c.B), A: 255}.Alpha(alpha)
+}
+
+// channelByte turns a 0..1 color channel into a byte.
+func channelByte(v float32) uint8 {
+	return uint8(math.Round(float64(min(max(v, 0), 1)) * 255))
 }
 
 // wideAt reports whether the cell at column x of row y holds a wide

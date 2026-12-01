@@ -5,6 +5,7 @@
 package appview
 
 import (
+	"math"
 	"strings"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"github.com/mslxl/natcatty/application/lens/lens"
 	"github.com/mslxl/natcatty/application/lens/model"
 	"github.com/mslxl/natcatty/ui/terminal/blockview"
+	"github.com/mslxl/natcatty/ui/terminal/cursoranim"
 	"github.com/mslxl/natcatty/ui/terminal/effects"
 	"github.com/mslxl/natcatty/ui/terminal/lensview"
 	"github.com/mslxl/natcatty/ui/terminal/outputselection"
@@ -132,6 +134,17 @@ type Hooks struct {
 	// the rows, so it is the one component that knows where they are. Nil
 	// records nothing.
 	LiveAnchor *LiveAnchor
+	// CursorAnim is the persistent cursor animation state the Pane advances
+	// each frame. The caller owns it because the Pane is rebuilt every frame;
+	// nil keeps the static cursor path (the replay reverses the cell and the
+	// static box paints it), which is what an inert copy and a Pane without a
+	// terminal use.
+	CursorAnim *cursoranim.State
+	// CursorAnimSnap is the caller-owned one-shot snap request. The caller sets
+	// it (through this pointer) for a frame that must snap — a resize, a font
+	// change, alt-screen or focus changes and so on — and clears it after the
+	// Pane has been built. Nil never snaps beyond the animation's own rules.
+	CursorAnimSnap *bool
 }
 
 // LiveAnchor is where the live grid's box and cursor row are in the window,
@@ -176,6 +189,20 @@ type Cursor struct {
 	Style terminal.CursorStyle
 	Color ui.Color
 	Blink bool
+	// Wide reports that the cursor cell starts a wide character, so a block
+	// cursor covers two cells. The Pane fills it from the replay grid; a caller
+	// need not set it.
+	Wide bool
+	// BlinkStart anchors the blink phase. The caller owns it because the Pane
+	// is rebuilt every frame; Live writes the current frame's time through the
+	// pointer when the cursor moved or changed shape, so the blink restarts
+	// from the new cell. A nil pointer (or a zero value) keeps the cursor
+	// steady.
+	BlinkStart *time.Time
+	// Focused reports whether the live input holds the keyboard. An unfocused
+	// cursor snaps instead of animating; the moving layer strokes a block
+	// hollow if it ever does move.
+	Focused bool
 }
 
 // Pane draws one flow: each finished command's prompt line and block (or, for a
@@ -203,11 +230,12 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// that view paints the program's background itself. The flow's padding ring
 	// would leave a strip of the pane's colour around it, so the program gets
 	// the whole pane instead.
-	showCursor := cursor.Blink == false || time.Now().UnixMilli()/500%2 == 0
-	frame := ScreenFrameWithCursorTheme(term, size, showCursor, cursor, theme)
-	if !frame.CursorVisible() {
-		showCursor = false
-	}
+	// The replay is parsed without the cursor painted: whether the destination
+	// cell is reversed depends on the animation (a moving cursor must not leave
+	// a reversed ghost there), and the animation needs the cursor's cell and
+	// shape first. Live decides the inversion after it advances the animation.
+	showCursor := cursorBlinkLit(c, cursor)
+	frame := ScreenFrameWithCursorTheme(term, size, false, cursor, theme)
 	pictures := frame.AltScreen() && frame.sc != nil && hooks.Images
 	// The position is read when the scroll element is built, so the follow decision
 	// has to be made before it (MyGo applies a written Y at that frame's layout).
@@ -605,6 +633,21 @@ func CursorReplayRow(snapshot []byte, size Size) (row int, alt, ok bool) {
 // test can stand in for the desktop.
 var ReduceMotion = func(c *ui.Context) bool { return c.Preferences().ReduceMotion }
 
+// blinkPeriod is one blink half: a terminal cursor is on for this long and then
+// off for the same, as a terminal's own 500 ms blink.
+const blinkPeriod = 500 * time.Millisecond
+
+// cursorBlinkLit reports whether the blink's on phase is showing this frame. A
+// cursor with blinking off, or with no start time (nil or zero), is steady: it
+// never blinks out. The time comes from c.Now(), never the wall clock, so a
+// headless test drives a deterministic phase.
+func cursorBlinkLit(c *ui.Context, cursor Cursor) bool {
+	if !cursor.Blink || cursor.BlinkStart == nil || cursor.BlinkStart.IsZero() {
+		return true
+	}
+	return c.Now().Sub(*cursor.BlinkStart)/blinkPeriod%2 == 0
+}
+
 // paneWave builds the distortion a running ripple draws with. The wave covers the
 // flow's whole scroll rather than the live grid, so the origin is given in the
 // pane's coordinates. A variable, like ReduceMotion, so a test can stand in for
@@ -777,15 +820,22 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	} else if last := lastContentRow(lines, cursorRow); last >= 0 && last+1 < len(lines) {
 		lines = lines[:last+1]
 	}
+	// Advance the cursor animation before the rows are rendered. A moving cursor
+	// must not reverse its destination cell (the replay would paint a reversed
+	// ghost there while the four corners travel), and the static box must stay
+	// off until it settles. The time is the frame's own, never the wall clock,
+	// so headless tests drive a deterministic phase.
+	now := c.Now()
+	// Terminal turns both the ripple and its animation off when the desktop asks for
+	// less motion, and leaves the ring standing while the bell is on.
+	reduced := ReduceMotion(c)
+	cursor, paintCursor, animDraw, animOut := advanceCursorAnim(c, &frame, from, len(lines),
+		showCursor, cursor, term, viewportHeight, size, theme, now, reduced, hooks)
 	lines = frame.gridLines(c, from, len(lines), hooks.Selection, theme)
 	_, bg := TermColors(c, theme)
 
 	// A bell ripples out from the cursor, as Terminal's does: the program rang it, so
 	// the wave starts where the cursor is and runs for its second.
-	now := c.Now()
-	// Terminal turns both the ripple and its animation off when the desktop asks for
-	// less motion, and leaves the ring standing while the bell is on.
-	reduced := ReduceMotion(c)
 	if bell.Fired && ripple != nil {
 		col, row := bell.Col, bell.Row-from
 		if col < 0 || row < 0 {
@@ -1079,10 +1129,7 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			// icon) no longer lays out taller than the others: the glyph is
 			// centered in its cell, so the rows below, the pointer mapping and
 			// the cursor stay on the grid.
-			cursorShown := showCursor && frame.CursorCol >= 0 && cursorRow >= 0 && cursorRow < len(lines)
-			if cursorShown {
-				cursor.Style = frame.CursorStyle(cursor.Style)
-			}
+			cursorShown := paintCursor
 			for i, spans := range lines {
 				if i != cursorRow {
 					gridRow(c, spans, rowSize)
@@ -1136,6 +1183,16 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 					Width(at.W).Height(2).
 					Background(underline).PassThrough()
 			}
+			// While the cursor moves, or while its VFX live, a grid-level layer
+			// draws the four corners and the effects above the rows. It is
+			// absolute and pass-through so it takes no pointer and does not
+			// affect scrolling. At rest the replay's own reversal and the static
+			// box above are what show; this layer then draws only effects.
+			if hooks.CursorAnim != nil && animDraw && (animOut.Moving || len(animOut.Effects) > 0) {
+				drawCursorAnimation(c, animOut, animOut.Moving,
+					float32(size.Cols)*cellWidth, float32(len(lines))*cellHeight,
+					cursor.Style, cursor.Focused, cursorAnimDrawColor(c, cursor, theme))
+			}
 		})
 	})
 	// A file dropped on the pane ripples where the pointer was, as Terminal's drop
@@ -1185,10 +1242,7 @@ func renderCursor(c *ui.Context, cursor Cursor, left float32, theme *terminal.Th
 	if cellWidth <= 0 || cellHeight <= 0 {
 		return
 	}
-	color := cursor.Color
-	if color == (ui.Color{}) {
-		color, _ = TermColors(c, theme)
-	}
+	color := cursorAnimDrawColor(c, cursor, theme)
 	top := float32(0)
 	width, height := cellWidth, cellHeight
 	switch cursor.Style {
@@ -1197,9 +1251,194 @@ func renderCursor(c *ui.Context, cursor Cursor, left float32, theme *terminal.Th
 	case terminal.CursorUnderline:
 		top += cellHeight - 2
 		height = 2
+	default:
+		if cursor.Wide {
+			// A wide character's block covers both of its cells.
+			width = cellWidth * 2
+		}
 	}
 	ui.Box(c).Absolute().Left(left).Top(top).Width(width).Height(height).
 		Background(color).PassThrough()
+}
+
+// advanceCursorAnim advances the cursor animation for this frame. It reads the
+// cursor's cell and shape from the replay, feeds the destination rectangle to
+// the shared core, restarts the blink when the cursor moved or changed shape,
+// and tells Live whether the replay should reverse the cell (at rest) and
+// whether anything of the cursor may draw at all (the blink may be off).
+func advanceCursorAnim(c *ui.Context, frame *Frame, from, rows int, blinkLit bool, cursor Cursor, term *terminal.Terminal, viewportHeight float32, size Size, theme *terminal.Theme, now time.Time, reduced bool, hooks Hooks) (Cursor, bool, bool, cursoranim.Output) {
+	cursor.Wide = frame.CursorWide()
+	cursor.Style = frame.CursorStyle(cursor.Style)
+	liveRow := frame.CursorRow - from
+	// A hidden window has no pixels to animate for: the core snaps (dropping
+	// VFX) and the cursor appears in place when the window returns, rather than
+	// having run its move unseen.
+	inView := term != nil && !c.WindowHidden() && frame.CursorVisible() &&
+		frame.CursorCol >= 0 && frame.CursorCol < size.Cols &&
+		liveRow >= 0 && liveRow < rows
+	// While an input method is composing, the candidate window is what the
+	// reader follows: neither the cursor nor its VFX draw, as the terminal's
+	// own view hides them, but the animation still advances so the cursor is
+	// where it belongs when the composition commits.
+	composing := false
+	if hooks.TextInput != nil {
+		_, composing = hooks.TextInput.MarkedRange()
+	}
+	draw := inView && blinkLit && !composing
+	paint := draw
+	var out cursoranim.Output
+	if hooks.CursorAnim != nil && term != nil {
+		snap := false
+		if hooks.CursorAnimSnap != nil {
+			snap = *hooks.CursorAnimSnap
+		}
+		out = hooks.CursorAnim.Update(cursoranim.Input{
+			Now:            now,
+			Target:         cursorTargetRect(frame.CursorCol, liveRow, cursor.Style, cursor.Wide),
+			CellWidth:      cellWidth,
+			CellHeight:     cellHeight,
+			ViewportHeight: viewportHeight,
+			CursorColor:    cursorAnimRGBA(cursorAnimDrawColor(c, cursor, theme)),
+			Visible:        inView,
+			Focused:        cursor.Focused,
+			ReduceMotion:   reduced,
+			Snap:           snap,
+		})
+		if (out.Moved || out.ShapeChanged) && cursor.BlinkStart != nil {
+			*cursor.BlinkStart = now
+		}
+		// While the corners travel the static box and the replay's reversal stay
+		// off; the four-corner layer below draws the moving cursor instead.
+		paint = draw && !out.Moving
+	}
+	frame.setShowCursor(paint)
+	return cursor, paint, draw, out
+}
+
+// cursorTargetRect is the cursor's destination rectangle in grid DIP: a block
+// is a whole cell (two for a wide character), a bar is 2 DIP wide and an
+// underline is 2 DIP tall at the cell's bottom.
+func cursorTargetRect(col, row int, style terminal.CursorStyle, wide bool) cursoranim.Rect {
+	x, y := float32(col)*cellWidth, float32(row)*cellHeight
+	w, h := cellWidth, cellHeight
+	switch style {
+	case terminal.CursorBar:
+		w = 2
+	case terminal.CursorUnderline:
+		y += cellHeight - 2
+		h = 2
+	default:
+		if wide {
+			w = cellWidth * 2
+		}
+	}
+	return cursoranim.Rect{X: x, Y: y, W: w, H: h}
+}
+
+// drawCursorAnimation appends the grid-level layer that draws the moving
+// cursor's four corners and the VFX above the rows. It is absolute at the grid
+// origin and pass-through, so it neither takes the pointer nor scrolls. The
+// layer clips to the grid before drawing; effects follow the quad in the core's
+// order, later modes on top.
+func drawCursorAnimation(c *ui.Context, out cursoranim.Output, moving bool, width, height float32, style terminal.CursorStyle, focused bool, color ui.Color) {
+	if width <= 0 || height <= 0 {
+		return
+	}
+	ui.Box(c).Absolute().Left(0).Top(0).Width(width).Height(height).PassThrough().
+		Draw(func(p *ui.Painter, r ui.Rect) {
+			// The core's coordinates are DIPs from the grid's corner; the
+			// painter draws in window coordinates, so the box's own origin is
+			// added. Clipping to r keeps the moving rectangle and its VFX in
+			// the grid, however far a spring overshoots.
+			p.Clip(r, 0, func() {
+				if moving {
+					drawCursorQuad(p, out.Quad, style, focused, color, r.X, r.Y)
+				}
+				drawCursorEffects(p, out.Effects, r.X, r.Y)
+			})
+		})
+}
+
+// drawCursorQuad fills the cursor's four animated corners, or strokes them for
+// an unfocused block. ox/oy move the core's grid coordinates into the painter's
+// window coordinates.
+func drawCursorQuad(p *ui.Painter, q [4]cursoranim.Point, style terminal.CursorStyle, focused bool, color ui.Color, ox, oy float32) {
+	var path ui.Path
+	path.MoveTo(q[0].X+ox, q[0].Y+oy)
+	path.LineTo(q[1].X+ox, q[1].Y+oy)
+	path.LineTo(q[2].X+ox, q[2].Y+oy)
+	path.LineTo(q[3].X+ox, q[3].Y+oy)
+	path.Close()
+	if style == terminal.CursorBlock && !focused {
+		p.StrokePath(&path, 1/p.Scale(), color)
+		return
+	}
+	p.FillPath(&path, color)
+}
+
+// drawCursorEffects draws the VFX primitives in the core's order. ox/oy move
+// the core's grid coordinates into the painter's window coordinates.
+func drawCursorEffects(p *ui.Painter, effects []cursoranim.Effect, ox, oy float32) {
+	for _, e := range effects {
+		color := cursorEffectColor(e.Color, e.Alpha)
+		size := e.Size
+		r := ui.Rect{
+			X: e.Center.X + ox - size/2,
+			Y: e.Center.Y + oy - size/2,
+			W: size, H: size,
+		}
+		switch e.Kind {
+		case cursoranim.EffectFillCircle:
+			p.Fill(r, color, size/2)
+		case cursoranim.EffectStrokeCircle:
+			p.Stroke(r, color, size/2, e.Thickness)
+		case cursoranim.EffectFillSquare:
+			cursorEffectRotation(p, e, ox, oy, func() { p.Fill(r, color, 0) })
+		case cursoranim.EffectStrokeSquare:
+			cursorEffectRotation(p, e, ox, oy, func() { p.Stroke(r, color, 0, e.Thickness) })
+		}
+	}
+}
+
+// cursorEffectRotation draws fn turned by the effect's rotation, in radians,
+// around its centre.
+func cursorEffectRotation(p *ui.Painter, e cursoranim.Effect, ox, oy float32, fn func()) {
+	if e.Rotation == 0 {
+		fn()
+		return
+	}
+	p.Transform(ui.Rotation(e.Rotation*180/math.Pi), e.Center.X+ox, e.Center.Y+oy, fn)
+}
+
+// cursorAnimDrawColor resolves the cursor's colour, falling back to the
+// terminal's foreground when the preference names none.
+func cursorAnimDrawColor(c *ui.Context, cursor Cursor, theme *terminal.Theme) ui.Color {
+	if cursor.Color != (ui.Color{}) {
+		return cursor.Color
+	}
+	fg, _ := TermColors(c, theme)
+	return fg
+}
+
+// cursorAnimRGBA converts a UI colour to the animation core's DIP colour.
+func cursorAnimRGBA(c ui.Color) cursoranim.RGBA {
+	return cursoranim.RGBA{
+		R: float32(c.R) / 255,
+		G: float32(c.G) / 255,
+		B: float32(c.B) / 255,
+		A: 1,
+	}
+}
+
+// cursorEffectColor converts an effect's DIP colour and alpha to a UI colour,
+// the alpha applied last.
+func cursorEffectColor(c cursoranim.RGBA, alpha float32) ui.Color {
+	return ui.Color{R: cursorAnimChannel(c.R), G: cursorAnimChannel(c.G), B: cursorAnimChannel(c.B), A: 255}.Alpha(alpha)
+}
+
+// cursorAnimChannel turns a 0..1 colour channel into a byte.
+func cursorAnimChannel(v float32) uint8 {
+	return uint8(math.Round(float64(min(max(v, 0), 1)) * 255))
 }
 
 // lastContentRow is the last row that has text, or the cursor's row when it is
@@ -1383,6 +1622,32 @@ func (f Frame) AltScreen() bool {
 // a block left at the last position looks like a cursor the program removed.
 func (f Frame) CursorVisible() bool {
 	return f.sc != nil && f.sc.cursorOn
+}
+
+// CursorWide reports whether the cursor cell starts a wide character: the next
+// cell is that rune's continuation, so a block cursor spans two cells. A
+// replay with no screen reports false.
+func (f Frame) CursorWide() bool {
+	if f.sc == nil {
+		return false
+	}
+	r, c := f.sc.r, f.sc.c
+	if r < 0 || r >= len(f.sc.grid) || c < 0 || c+1 >= f.sc.cols {
+		return false
+	}
+	return f.sc.grid[r][c+1].cont
+}
+
+// setShowCursor decides whether the replay reverses the cursor cell and
+// re-renders the frame's rows. The Pane parses the screen without the cursor,
+// advances the animation, and only then settles this: while the cursor moves,
+// the destination cell must stay un-reversed so no ghost is left there.
+func (f *Frame) setShowCursor(show bool) {
+	if f.sc == nil || f.sc.showCursor == show {
+		return
+	}
+	f.sc.showCursor = show
+	f.Lines, f.CursorRow, f.CursorCol = f.sc.Lines()
 }
 
 // CursorStyle is the shape the program asked for with DECSCUSR, or fallback

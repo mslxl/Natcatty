@@ -15852,6 +15852,124 @@ func (msgs Messages) SettingsTerminalCursorBlink() string {
 	return Catalog.Format(msgs.locale, "settingsTerminalCursorBlink", nil)
 }
 
+// SettingsTerminalCursorAnimation says "Animate the cursor"
+// in the language the app shows.
+func SettingsTerminalCursorAnimation() string {
+	return In(i18n.Locale()).SettingsTerminalCursorAnimation()
+}
+
+// SettingsTerminalCursorAnimation says "Animate the cursor"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorAnimation() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorAnimation", nil)
+}
+
+// SettingsTerminalCursorAnimationLength says "Cursor animation length"
+// in the language the app shows.
+func SettingsTerminalCursorAnimationLength() string {
+	return In(i18n.Locale()).SettingsTerminalCursorAnimationLength()
+}
+
+// SettingsTerminalCursorAnimationLength says "Cursor animation length"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorAnimationLength() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorAnimationLength", nil)
+}
+
+// SettingsTerminalCursorTrailSize says "Cursor trail size"
+// in the language the app shows.
+func SettingsTerminalCursorTrailSize() string {
+	return In(i18n.Locale()).SettingsTerminalCursorTrailSize()
+}
+
+// SettingsTerminalCursorTrailSize says "Cursor trail size"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorTrailSize() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorTrailSize", nil)
+}
+
+// SettingsTerminalCursorVfx says "Cursor effects"
+// in the language the app shows.
+func SettingsTerminalCursorVfx() string { return In(i18n.Locale()).SettingsTerminalCursorVfx() }
+
+// SettingsTerminalCursorVfx says "Cursor effects"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorVfx() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorVfx", nil)
+}
+
+// SettingsTerminalCursorVfxRailgun says "Railgun"
+// in the language the app shows.
+func SettingsTerminalCursorVfxRailgun() string {
+	return In(i18n.Locale()).SettingsTerminalCursorVfxRailgun()
+}
+
+// SettingsTerminalCursorVfxRailgun says "Railgun"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorVfxRailgun() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorVfxRailgun", nil)
+}
+
+// SettingsTerminalCursorVfxTorpedo says "Torpedo"
+// in the language the app shows.
+func SettingsTerminalCursorVfxTorpedo() string {
+	return In(i18n.Locale()).SettingsTerminalCursorVfxTorpedo()
+}
+
+// SettingsTerminalCursorVfxTorpedo says "Torpedo"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorVfxTorpedo() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorVfxTorpedo", nil)
+}
+
+// SettingsTerminalCursorVfxPixiedust says "Pixiedust"
+// in the language the app shows.
+func SettingsTerminalCursorVfxPixiedust() string {
+	return In(i18n.Locale()).SettingsTerminalCursorVfxPixiedust()
+}
+
+// SettingsTerminalCursorVfxPixiedust says "Pixiedust"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorVfxPixiedust() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorVfxPixiedust", nil)
+}
+
+// SettingsTerminalCursorVfxSonicboom says "Sonicboom"
+// in the language the app shows.
+func SettingsTerminalCursorVfxSonicboom() string {
+	return In(i18n.Locale()).SettingsTerminalCursorVfxSonicboom()
+}
+
+// SettingsTerminalCursorVfxSonicboom says "Sonicboom"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorVfxSonicboom() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorVfxSonicboom", nil)
+}
+
+// SettingsTerminalCursorVfxRipple says "Ripple"
+// in the language the app shows.
+func SettingsTerminalCursorVfxRipple() string {
+	return In(i18n.Locale()).SettingsTerminalCursorVfxRipple()
+}
+
+// SettingsTerminalCursorVfxRipple says "Ripple"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorVfxRipple() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorVfxRipple", nil)
+}
+
+// SettingsTerminalCursorVfxWireframe says "Wireframe"
+// in the language the app shows.
+func SettingsTerminalCursorVfxWireframe() string {
+	return In(i18n.Locale()).SettingsTerminalCursorVfxWireframe()
+}
+
+// SettingsTerminalCursorVfxWireframe says "Wireframe"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalCursorVfxWireframe() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalCursorVfxWireframe", nil)
+}
+
 // SettingsMotionTitle says "Motion"
 // in the language the app shows.
 func SettingsMotionTitle() string { return In(i18n.Locale()).SettingsMotionTitle() }

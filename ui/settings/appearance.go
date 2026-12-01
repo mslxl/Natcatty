@@ -120,6 +120,63 @@ func appearanceArea(c *ui.Context, state *PreferencesState, themes *ThemesState,
 			}
 		})
 
+		cursorMotion := settings.Appearance.Motion.TerminalCursor
+		animated := cursorMotion.Enabled
+		fieldRow(c, state, m, t, domain.FieldTerminalCursorAnimation, m.SettingsTerminalCursorAnimation(), func() {
+			if ui.Checkbox(c, &animated, "").Changed() {
+				state.Update(func(s *domain.Settings) {
+					s.Appearance.Motion.TerminalCursor.Enabled = animated
+				})
+				c.Invalidate()
+			}
+		})
+
+		// The slider works in milliseconds; the stored value is a snapped
+		// fraction of a second, the precision Normalize also enforces.
+		lengthMillis := math.Round(cursorMotion.Length * 1000)
+		fieldRow(c, state, m, t, domain.FieldTerminalCursorAnimationLength,
+			m.SettingsTerminalCursorAnimationLength(), func() {
+				if ui.Slider(c, &lengthMillis, 16, 1000).Width(220).Changed() {
+					millis := math.Round(lengthMillis/10) * 10
+					state.Update(func(s *domain.Settings) {
+						s.Appearance.Motion.TerminalCursor.Length = millis / 1000
+					})
+					c.Invalidate()
+				}
+				ui.Text(c, strconv.Itoa(int(math.Round(lengthMillis)))+" ms").
+					Width(56).TextColor(t.TextMuted)
+			})
+
+		trailPercent := math.Round(cursorMotion.TrailSize * 100)
+		fieldRow(c, state, m, t, domain.FieldTerminalCursorTrailSize,
+			m.SettingsTerminalCursorTrailSize(), func() {
+				if ui.Slider(c, &trailPercent, 0, 100).Width(220).Changed() {
+					state.Update(func(s *domain.Settings) {
+						s.Appearance.Motion.TerminalCursor.TrailSize = math.Round(trailPercent) / 100
+					})
+					c.Invalidate()
+				}
+				ui.Text(c, strconv.Itoa(int(math.Round(trailPercent)))+" %").
+					Width(48).TextColor(t.TextMuted)
+			})
+
+		// Every effect shares one field, so the row has one reset for the set.
+		fieldRow(c, state, m, t, domain.FieldTerminalCursorVfx, m.SettingsTerminalCursorVfx(), func() {
+			ui.Row(c).Wrap().Gap(12).Children(func() {
+				for _, mode := range domain.CursorVfxModes() {
+					mode := mode
+					enabled := slices.Contains(cursorMotion.VfxModes, mode)
+					if ui.Checkbox(c, &enabled, cursorVfxLabel(m, mode)).Changed() {
+						state.Update(func(s *domain.Settings) {
+							s.Appearance.Motion.TerminalCursor.VfxModes =
+								domain.WithCursorVfx(s.Appearance.Motion.TerminalCursor.VfxModes, mode, enabled)
+						})
+						c.Invalidate()
+					}
+				}
+			})
+		})
+
 		motionSection(c, state, m, t, settings)
 
 		wallpaperSection(c, wallpaperCtl, wallpaperAspect, m, t)
@@ -129,6 +186,27 @@ func appearanceArea(c *ui.Context, state *PreferencesState, themes *ThemesState,
 		}, true)
 		saveProblem(c, state, m, t)
 	})
+}
+
+// cursorVfxLabel names a cursor effect. The effect identifiers are proper
+// names, so every catalog spells them the same way.
+func cursorVfxLabel(m locales.Messages, mode string) string {
+	switch mode {
+	case domain.CursorVfxRailgun:
+		return m.SettingsTerminalCursorVfxRailgun()
+	case domain.CursorVfxTorpedo:
+		return m.SettingsTerminalCursorVfxTorpedo()
+	case domain.CursorVfxPixiedust:
+		return m.SettingsTerminalCursorVfxPixiedust()
+	case domain.CursorVfxSonicboom:
+		return m.SettingsTerminalCursorVfxSonicboom()
+	case domain.CursorVfxRipple:
+		return m.SettingsTerminalCursorVfxRipple()
+	case domain.CursorVfxWireframe:
+		return m.SettingsTerminalCursorVfxWireframe()
+	default:
+		return mode
+	}
 }
 
 // presetPicker is one built-in window-theme catalog. The trigger previews the

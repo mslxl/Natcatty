@@ -229,8 +229,8 @@ func TestEveryFieldBelongsToAGroup(t *testing.T) {
 			t.Errorf("field %q has unknown group %q", field, group)
 		}
 	}
-	if len(seen) != 65 {
-		t.Errorf("fields = %d, want 65", len(seen))
+	if len(seen) != 69 {
+		t.Errorf("fields = %d, want 69", len(seen))
 	}
 }
 
@@ -419,7 +419,7 @@ func TestPortableStripsDeviceLocalPreferences(t *testing.T) {
 	if portable.Appearance.TerminalFontSize != 18 {
 		t.Fatalf("portable TerminalFontSize = %v", portable.Appearance.TerminalFontSize)
 	}
-	if portable.Appearance.Motion != (Motion{}) {
+	if !sameMotion(portable.Appearance.Motion, Motion{}) {
 		t.Fatalf("portable Motion = %+v, want it stripped", portable.Appearance.Motion)
 	}
 	if portable.SFTPEditor.DefaultOpener.Kind != "" || len(portable.SFTPEditor.FileAssociations) != 0 {
@@ -442,7 +442,7 @@ func TestPortableStripsDeviceLocalPreferences(t *testing.T) {
 	if merged.Appearance.TerminalFontSize != 18 {
 		t.Fatalf("merged TerminalFontSize = %v", merged.Appearance.TerminalFontSize)
 	}
-	if merged.Appearance.Motion != current.Appearance.Motion {
+	if !sameMotion(merged.Appearance.Motion, current.Appearance.Motion) {
 		t.Fatalf("merged Motion = %+v, want the local value %+v",
 			merged.Appearance.Motion, current.Appearance.Motion)
 	}

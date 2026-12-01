@@ -20,6 +20,7 @@ import (
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/motion"
+	"github.com/mslxl/natcatty/ui/terminal"
 )
 
 // ErrNoSessions reports a Quake workspace without a Session opener or surface
@@ -51,6 +52,12 @@ type TerminalFontSetter interface {
 // cursor shape and blink preference without being recreated.
 type TerminalCursorSetter interface {
 	SetTerminalCursor(style domainpreferences.CursorStyle, blink bool)
+}
+
+// TerminalCursorAnimationSetter is implemented by a Surface whose terminal
+// takes a new cursor animation setting without being recreated.
+type TerminalCursorAnimationSetter interface {
+	SetTerminalCursorAnimation(a terminal.CursorAnimation)
 }
 
 // TerminalThemeSetter is implemented by a Surface whose terminal recolors
@@ -815,6 +822,16 @@ func (s *State) SetTerminalCursor(style domainpreferences.CursorStyle, blink boo
 	s.eachSurface(func(surface Surface) {
 		if setter, ok := surface.(TerminalCursorSetter); ok {
 			setter.SetTerminalCursor(style, blink)
+		}
+	})
+}
+
+// SetTerminalCursorAnimation applies a live cursor animation change to every
+// open Quake terminal.
+func (s *State) SetTerminalCursorAnimation(a terminal.CursorAnimation) {
+	s.eachSurface(func(surface Surface) {
+		if setter, ok := surface.(TerminalCursorAnimationSetter); ok {
+			setter.SetTerminalCursorAnimation(a)
 		}
 	})
 }

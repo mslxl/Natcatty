@@ -123,6 +123,12 @@ type Options struct {
 	// NoBlink keeps it from blinking unless a program asks it to.
 	Cursor  CursorStyle
 	NoBlink bool
+	// CursorAnimation animates the cursor's movement, as Neovide does. Its
+	// zero value disables animation, so terminals nobody sees, as a
+	// mirror's or a diagnostic one, draw a still cursor; an app gives the
+	// terminals it shows DefaultCursorAnimation or the user's settings.
+	// SetCursorAnimation changes it.
+	CursorAnimation CursorAnimation
 	// Scrollback is about how many bytes of output the terminal keeps above
 	// the screen: 10 MB when zero, none when negative.
 	Scrollback int
@@ -353,6 +359,37 @@ const (
 	CursorBar
 	CursorUnderline
 )
+
+// CursorAnimation configures the view's cursor animation: how the cursor
+// glides from cell to cell and which effects trail it or burst where it
+// lands. Its zero value disables animation.
+type CursorAnimation struct {
+	// Enabled turns movement animation and VFX on.
+	Enabled bool
+	// Length is how long a full move takes; zero means 150 ms.
+	Length time.Duration
+	// TrailSize is 0..1: how much the cursor stretches along its path, 1
+	// the most (leading corners arrive first), 0 never.
+	TrailSize float32
+	// VfxModes names the effects to draw, in drawing order: railgun,
+	// torpedo, pixiedust, sonicboom, ripple and wireframe. Empty means
+	// none; unknown names are ignored.
+	VfxModes []string
+	// ParticleLimit caps live particles per trail mode; zero means 64.
+	// Phones pass 24.
+	ParticleLimit int
+}
+
+// DefaultCursorAnimation returns the desktop defaults: animation on, 150 ms
+// moves, maximum trail, no VFX and a 64-particle limit.
+func DefaultCursorAnimation() CursorAnimation {
+	return CursorAnimation{
+		Enabled:       true,
+		Length:        150 * time.Millisecond,
+		TrailSize:     1.0,
+		ParticleLimit: 64,
+	}
+}
 
 // cursorSequence is the DECSCUSR sequence for a cursor shape and blink
 // preference. Odd shapes blink and even ones are steady, as xterm's.
@@ -860,6 +897,25 @@ func (t *Terminal) SetCursor(style CursorStyle, blink bool) {
 	t.opts.Cursor, t.opts.NoBlink = style, !blink
 	t.mu.Unlock()
 	t.Feed([]byte(cursorSequence(style, blink)))
+}
+
+// CursorAnimation returns the cursor animation the terminal draws with, as
+// Options.CursorAnimation set it, or SetCursorAnimation last changed it.
+func (t *Terminal) CursorAnimation() CursorAnimation {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.opts.CursorAnimation
+}
+
+// SetCursorAnimation changes the cursor animation of a live terminal, as
+// Options.CursorAnimation does at creation, as when the user changes a
+// setting. It leaves the cursor's shape and blink preference alone and
+// sends the program nothing.
+func (t *Terminal) SetCursorAnimation(a CursorAnimation) {
+	t.mu.Lock()
+	t.opts.CursorAnimation = a
+	t.mu.Unlock()
+	t.redraw()
 }
 
 // zoom changes the font's size as z asks, a DIP a step, from 1 DIP, as

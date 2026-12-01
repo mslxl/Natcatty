@@ -2,9 +2,14 @@ package preferences
 
 import (
 	"encoding/json"
+	"reflect"
 	"slices"
 	"testing"
 )
+
+// sameMotion compares motion blocks structurally: the cursor effect list
+// makes Motion non-comparable with ==.
+func sameMotion(a, b Motion) bool { return reflect.DeepEqual(a, b) }
 
 // nonDefaultMotion is a valid motion block whose every field differs from
 // Defaults, so a reset that touches the wrong field is visible.
@@ -22,6 +27,12 @@ func nonDefaultMotion() Motion {
 		CloseStyle:  MotionSlide,
 		SwitchStyle: MotionSwitchSlideFadeVert,
 		Speed:       MotionFast,
+		TerminalCursor: TerminalCursorMotion{
+			Enabled:   false,
+			Length:    0.35,
+			TrailSize: 0.4,
+			VfxModes:  []string{CursorVfxRipple},
+		},
 	}
 }
 
@@ -40,8 +51,13 @@ func TestDefaultMotionIsOnWithPopinAndStandardSpeed(t *testing.T) {
 		CloseStyle:  MotionPopin,
 		SwitchStyle: MotionSwitchSlide,
 		Speed:       MotionStandard,
+		TerminalCursor: TerminalCursorMotion{
+			Enabled:   true,
+			Length:    0.15,
+			TrailSize: 1.0,
+		},
 	}
-	if motion != want {
+	if !sameMotion(motion, want) {
 		t.Fatalf("motion defaults = %+v, want %+v", motion, want)
 	}
 }
@@ -58,7 +74,7 @@ func TestMotionRoundTripsThroughJSON(t *testing.T) {
 	if err := json.Unmarshal(data, &loaded); err != nil {
 		t.Fatal(err)
 	}
-	if got := Normalize(loaded).Appearance.Motion; got != settings.Appearance.Motion {
+	if got := Normalize(loaded).Appearance.Motion; !sameMotion(got, settings.Appearance.Motion) {
 		t.Fatalf("round-trip Motion = %+v, want %+v", got, settings.Appearance.Motion)
 	}
 }
@@ -110,6 +126,12 @@ func TestMotionNormalizedRepairsOnlyStylesAndSpeed(t *testing.T) {
 		CloseStyle:  "",
 		SwitchStyle: "spin",
 		Speed:       "instant",
+		TerminalCursor: TerminalCursorMotion{
+			Enabled:   false,
+			Length:    0.35,
+			TrailSize: 0.4,
+			VfxModes:  []string{CursorVfxRipple},
+		},
 	}
 	got := broken.Normalized(defaults)
 	want := broken
@@ -117,12 +139,12 @@ func TestMotionNormalizedRepairsOnlyStylesAndSpeed(t *testing.T) {
 	want.CloseStyle = defaults.CloseStyle
 	want.SwitchStyle = defaults.SwitchStyle
 	want.Speed = defaults.Speed
-	if got != want {
+	if !sameMotion(got, want) {
 		t.Fatalf("Normalized = %+v, want %+v", got, want)
 	}
 
 	valid := nonDefaultMotion()
-	if got := valid.Normalized(defaults); got != valid {
+	if got := valid.Normalized(defaults); !sameMotion(got, valid) {
 		t.Fatalf("Normalized changed valid choices: %+v, want %+v", got, valid)
 	}
 }
@@ -143,6 +165,8 @@ func TestNormalizeDoesNotTurnZeroValueBooleansOn(t *testing.T) {
 
 func TestMotionIsRegisteredInEveryAppearancePoint(t *testing.T) {
 	fields := []Field{
+		FieldTerminalCursorAnimation, FieldTerminalCursorAnimationLength,
+		FieldTerminalCursorTrailSize, FieldTerminalCursorVfx,
 		FieldMotionEnabled,
 		FieldMotionPaneOpen, FieldMotionPaneClose, FieldMotionPaneReorder,
 		FieldMotionTabOpen, FieldMotionTabClose, FieldMotionTabSwitch, FieldMotionTabReorder,
@@ -224,7 +248,7 @@ func TestResetFieldResetsOneMotionFieldAtATime(t *testing.T) {
 			}
 			// Every other motion field still differs from its default, so the
 			// reset cannot have restored the whole block.
-			if got.Appearance.Motion == defaults {
+			if sameMotion(got.Appearance.Motion, defaults) {
 				t.Fatalf("ResetField(%q) reset the whole motion block", field)
 			}
 		})
@@ -242,7 +266,7 @@ func TestResetFieldMotionEnabledKeepsTheChildren(t *testing.T) {
 	}
 	want := settings.Appearance.Motion
 	want.Enabled = true
-	if got.Appearance.Motion != want {
+	if !sameMotion(got.Appearance.Motion, want) {
 		t.Fatalf("motion = %+v, want %+v", got.Appearance.Motion, want)
 	}
 }
@@ -254,7 +278,7 @@ func TestResetGroupAppearanceRestoresTheWholeMotionBlock(t *testing.T) {
 	settings.Layout.ShowSFTPTab = false
 
 	got := ResetGroup(settings, GroupAppearance)
-	if got.Appearance.Motion != Defaults().Appearance.Motion {
+	if !sameMotion(got.Appearance.Motion, Defaults().Appearance.Motion) {
 		t.Fatalf("motion = %+v, want the defaults", got.Appearance.Motion)
 	}
 	if got.Appearance.TerminalFontSize != Defaults().Appearance.TerminalFontSize {
@@ -273,7 +297,7 @@ func TestMotionIsDeviceLocal(t *testing.T) {
 	local.Appearance.TerminalFontSize = 18
 
 	portable := Portable(local)
-	if portable.Appearance.Motion != (Motion{}) {
+	if !sameMotion(portable.Appearance.Motion, Motion{}) {
 		t.Fatalf("Portable kept motion: %+v", portable.Appearance.Motion)
 	}
 	if portable.Appearance.TerminalFontSize != 18 {
@@ -288,11 +312,96 @@ func TestMotionIsDeviceLocal(t *testing.T) {
 	}
 	remote.Appearance.TerminalFontSize = 22
 	merged := MergePortable(local, remote)
-	if merged.Appearance.Motion != local.Appearance.Motion {
+	if !sameMotion(merged.Appearance.Motion, local.Appearance.Motion) {
 		t.Fatalf("MergePortable motion = %+v, want the local value %+v",
 			merged.Appearance.Motion, local.Appearance.Motion)
 	}
 	if merged.Appearance.TerminalFontSize != 22 {
 		t.Fatalf("MergePortable font size = %v, want the remote value", merged.Appearance.TerminalFontSize)
+	}
+}
+
+func TestValidCursorVfxModeRecognizesTheSixEffects(t *testing.T) {
+	for _, mode := range []string{
+		CursorVfxRailgun, CursorVfxTorpedo, CursorVfxPixiedust,
+		CursorVfxSonicboom, CursorVfxRipple, CursorVfxWireframe,
+	} {
+		if !ValidCursorVfxMode(mode) {
+			t.Errorf("ValidCursorVfxMode(%q) = false", mode)
+		}
+	}
+	if ValidCursorVfxMode("sparkle") || ValidCursorVfxMode("") {
+		t.Error("an unknown cursor effect is valid")
+	}
+}
+
+// TestTerminalCursorNormalizedClampsAndFilters pins the stored precision:
+// duration snaps to 10ms inside 16ms..1s, trail to two decimals inside 0..1,
+// and the effect list drops unknown and repeated modes while keeping order.
+func TestTerminalCursorNormalizedClampsAndFilters(t *testing.T) {
+	lengths := []struct {
+		in, want float64
+	}{
+		{0, 0.02}, // clamped to 16ms, then rounded to 10ms
+		{2, MaxCursorAnimationLength},
+		{0.154, 0.15},
+		{0.155, 0.16},
+		{0.15, 0.15},
+	}
+	for _, c := range lengths {
+		got := TerminalCursorMotion{Length: c.in}.Normalized().Length
+		if got != c.want {
+			t.Errorf("Length %v normalized to %v, want %v", c.in, got, c.want)
+		}
+	}
+
+	trails := []struct{ in, want float64 }{
+		{-1, 0}, {2, 1}, {0.456, 0.46}, {0.4, 0.4}, {0, 0},
+	}
+	for _, c := range trails {
+		got := TerminalCursorMotion{TrailSize: c.in}.Normalized().TrailSize
+		if got != c.want {
+			t.Errorf("TrailSize %v normalized to %v, want %v", c.in, got, c.want)
+		}
+	}
+
+	cursor := TerminalCursorMotion{VfxModes: []string{
+		CursorVfxRipple, "sparkle", CursorVfxRailgun, CursorVfxRipple, CursorVfxWireframe,
+	}}.Normalized()
+	if want := []string{CursorVfxRipple, CursorVfxRailgun, CursorVfxWireframe}; !slices.Equal(cursor.VfxModes, want) {
+		t.Fatalf("VfxModes = %v, want %v", cursor.VfxModes, want)
+	}
+	if got := (TerminalCursorMotion{VfxModes: []string{"sparkle"}}).Normalized().VfxModes; got != nil {
+		t.Fatalf("an all-unknown list normalized to %v, want nil", got)
+	}
+}
+
+// TestResetFieldResetsOneTerminalCursorFieldAtATime proves the four cursor
+// fields each have their own reset and leave their siblings alone.
+func TestResetFieldResetsOneTerminalCursorFieldAtATime(t *testing.T) {
+	defaults := Defaults().Appearance.Motion.TerminalCursor
+	settings := Defaults()
+	settings.Appearance.Motion.TerminalCursor = nonDefaultMotion().TerminalCursor
+
+	cases := []struct {
+		field Field
+		want  TerminalCursorMotion
+	}{
+		{FieldTerminalCursorAnimation,
+			TerminalCursorMotion{Enabled: defaults.Enabled, Length: 0.35, TrailSize: 0.4, VfxModes: []string{CursorVfxRipple}}},
+		{FieldTerminalCursorAnimationLength,
+			TerminalCursorMotion{Enabled: false, Length: defaults.Length, TrailSize: 0.4, VfxModes: []string{CursorVfxRipple}}},
+		{FieldTerminalCursorTrailSize,
+			TerminalCursorMotion{Enabled: false, Length: 0.35, TrailSize: defaults.TrailSize, VfxModes: []string{CursorVfxRipple}}},
+		{FieldTerminalCursorVfx,
+			TerminalCursorMotion{Enabled: false, Length: 0.35, TrailSize: 0.4}},
+	}
+	for _, c := range cases {
+		t.Run(string(c.field), func(t *testing.T) {
+			got := ResetField(settings, c.field).Appearance.Motion.TerminalCursor
+			if !reflect.DeepEqual(got, c.want) {
+				t.Fatalf("ResetField(%q) = %+v, want %+v", c.field, got, c.want)
+			}
+		})
 	}
 }
