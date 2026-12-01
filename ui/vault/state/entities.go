@@ -162,6 +162,28 @@ type ProxyForm struct {
 // Groups returns the listed Host Groups in repository order.
 func (s *State) Groups() []domainvault.Group { return s.groupItems }
 
+// GroupPaths returns the Host Group paths the Vault knows: the saved Host
+// Groups plus paths Hosts reference without a saved record.
+func (s *State) GroupPaths() []string {
+	seen := make(map[string]bool)
+	paths := make([]string, 0, len(s.groupItems))
+	add := func(path string) {
+		path = domainvault.NormalizeGroup(path)
+		if path == "" || seen[path] {
+			return
+		}
+		seen[path] = true
+		paths = append(paths, path)
+	}
+	for _, group := range s.groupItems {
+		add(group.Path)
+	}
+	for _, host := range s.items {
+		add(host.Group)
+	}
+	return paths
+}
+
 // GroupCount returns the number of listed Host Groups.
 func (s *State) GroupCount() int { return len(s.groupItems) }
 
