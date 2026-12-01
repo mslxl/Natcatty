@@ -5,6 +5,7 @@
 - Reuse existing repository logic first; do not introduce unnecessary or premature abstractions.
 - Keep code readable; do not sacrifice clarity for overly compressed or "clever" shortcuts.
 - Avoid unnecessary layers of indirection.
+- Get explicit user approval before adding or changing a patch to an upstream dependency, including patches carried in vendored source or a submodule. Prefer fixes in Natcatty through the dependency's public APIs.
 
 ## Cross-platform parity
 
