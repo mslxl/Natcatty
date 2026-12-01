@@ -1639,7 +1639,7 @@ func editor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme,
 				ui.Checkbox(c, &form.VNCWebSocketSecure, m.VaultHostVNCWebSocketSecure())
 			}
 			kit.FormRow(c, m.VaultHostGroup(), func() {
-				ui.TextInput(c, &form.Group).Placeholder("prod/web")
+				kit.ComboBoxField(c.Key("host-group"), &form.Group, "prod/web", s.GroupPaths())
 			}).Description(m.VaultHostGroupHint())
 			kit.FormRow(c, m.VaultHostTags(), func() {
 				ui.TextInput(c, &form.Tags).Placeholder("prod, web")
