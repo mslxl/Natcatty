@@ -68,6 +68,8 @@ func (s *phoneWallpaperSource) Path(string) string {
 
 func (s *phoneWallpaperSource) Epoch() uint64 { return 0 }
 
+func (s *phoneWallpaperSource) VideoAllowed() bool { return false }
+
 func (s *phoneWallpaperSource) setBlock(block domainpreferences.Wallpaper) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -360,6 +362,14 @@ func TestPhoneWallpaperSectionShowsTheInlineStates(t *testing.T) {
 				Problem: wallpaper.ProblemUnsupported,
 			},
 			message: m.SettingsWallpaperUnsupported(),
+		},
+		{
+			name: "video on phone",
+			view: wallpaper.ViewModel{
+				Block: domainpreferences.Wallpaper{File: "clip.mp4"}, State: wallpaper.StateFailed,
+				Problem: wallpaper.ProblemVideoOnPhone,
+			},
+			message: m.SettingsWallpaperVideoOnPhone(),
 		},
 	}
 	for _, c := range cases {

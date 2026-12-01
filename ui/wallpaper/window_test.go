@@ -57,6 +57,8 @@ func (s *surfaceTestSource) Epoch() uint64 {
 	return s.epoch
 }
 
+func (s *surfaceTestSource) VideoAllowed() bool { return true }
+
 func (s *surfaceTestSource) set(block domainpreferences.Wallpaper) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -439,6 +441,8 @@ func (s *hostWindowSource) Path(name string) string {
 }
 
 func (s *hostWindowSource) Epoch() uint64 { return 0 }
+
+func (s *hostWindowSource) VideoAllowed() bool { return true }
 
 func (s *hostWindowSource) add(name, path string, width, height int) {
 	s.mu.Lock()

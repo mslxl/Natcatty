@@ -71,6 +71,8 @@ func (s *wallpaperTestSource) Epoch() uint64 {
 	return s.epoch
 }
 
+func (s *wallpaperTestSource) VideoAllowed() bool { return true }
+
 // show installs a block naming the fixture image.
 func (s *wallpaperTestSource) show(block domainpreferences.Wallpaper) {
 	s.mu.Lock()

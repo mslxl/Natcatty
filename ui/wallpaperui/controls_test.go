@@ -275,6 +275,9 @@ func TestProblemMessagesNameEachFailure(t *testing.T) {
 		{wallpaper.ProblemTooManyPixels, tooLarge},
 		{wallpaper.ProblemDimension, tooLarge},
 		{wallpaper.ProblemAnimationBudget, m.SettingsWallpaperAnimationBudget()},
+		{wallpaper.ProblemVideoBudget, m.SettingsWallpaperVideoBudget()},
+		{wallpaper.ProblemVideoUnsupported, m.SettingsWallpaperVideoUnsupported()},
+		{wallpaper.ProblemVideoOnPhone, m.SettingsWallpaperVideoOnPhone()},
 		{wallpaper.ProblemUnsupported, m.SettingsWallpaperUnsupported()},
 		{wallpaper.ProblemCorrupt, m.SettingsWallpaperCorrupt()},
 		{wallpaper.ProblemRead, m.SettingsWallpaperRead()},
@@ -340,6 +343,36 @@ func TestAnimatedRefusesTileAndShowsThePosterBadge(t *testing.T) {
 	want := color.RGBA{R: 220, A: 255}
 	if got := tester.Image().RGBAAt(int(preview.Bounds.X+preview.Bounds.W/2), int(preview.Bounds.Y+preview.Bounds.H/2)); got != want {
 		t.Fatalf("the animated thumbnail center = %v, want the poster's %v", got, want)
+	}
+}
+
+// TestVideoRefusesTileAndShowsTheBadge covers a video's thumbnail and fill
+// rules: there is no preview frame, so the thumbnail is the base plus a Video
+// badge, and Tile is disabled.
+func TestVideoRefusesTileAndShowsTheBadge(t *testing.T) {
+	view := readyWallpaperView()
+	view.Block.File = "wallpaper.mp4"
+	view.Block.Fill = domainpreferences.WallpaperFillTile
+	view.Kind = wallpaper.MediaVideo
+	ctl := &fakeWallpaperController{view: view}
+	tester := newControlsHarness(t, ctl, Options{Aspect: func() float64 { return 1.5 }})
+	m := locales.In("en")
+
+	tile, ok := tester.AccessByRole(ui.RoleRadio, m.SettingsWallpaperFillTile())
+	if !ok || !tile.Disabled {
+		t.Fatalf("the video Tile radio = %+v, %v, want disabled", tile, ok)
+	}
+	if _, ok := tester.Find(m.SettingsWallpaperVideo()); !ok {
+		t.Error("the thumbnail has no Video badge")
+	}
+	if _, ok := tester.Find(m.SettingsWallpaperAnimated()); ok {
+		t.Error("a video thumbnail shows the animated badge")
+	}
+	if _, ok := tester.Find(m.SettingsWallpaperTileVideo()); !ok {
+		t.Error("the disabled Tile has no video reason")
+	}
+	if _, ok := tester.Find(m.SettingsWallpaperTileAnimated()); ok {
+		t.Error("a video uses the animated Tile reason")
 	}
 }
 

@@ -50,6 +50,10 @@ const (
 	// ProblemSave is a UI-only addition: a display edit parsed but the
 	// preferences document could not be written.
 	ProblemSave Problem = "save"
+	// ProblemVideoOnPhone is a UI-only addition: a phone import was rejected
+	// because phones never render video. It keeps that reason distinct from
+	// the desktop render failure's.
+	ProblemVideoOnPhone Problem = "video-on-phone"
 )
 
 // Target selects the Wallpaper block a control edits. Host == "" means the

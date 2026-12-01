@@ -98,12 +98,32 @@ const (
 	MaxPhoneAnimatedWebPPixels    int64 = 12 << 20
 )
 
+// Video limits. Video is desktop-only: phones reject an import with
+// ProblemVideoUnsupported before copying it. The duration cap uses the movie
+// header; the fps cap uses the video track's sample table.
+const (
+	// MaxVideoFileBytes is the largest accepted source video.
+	MaxVideoFileBytes int64 = 128 << 20
+	// MaxVideoWidth and MaxVideoHeight bound the video track's picture.
+	MaxVideoWidth  = 1920
+	MaxVideoHeight = 1080
+	// MaxVideoFPS is the largest average frame rate accepted.
+	MaxVideoFPS float64 = 30
+	// MaxVideoDuration is the longest accepted movie.
+	MaxVideoDuration = 60 * time.Second
+)
+
 // Limits selects the platform's import caps. Still media uses the same caps
-// on desktop and phone; Phone selects the smaller animated caps. Video limits
-// arrive with ticket 21.
+// on desktop and phone; Phone selects the smaller animated caps and refuses
+// video, which phones never render.
 type Limits struct {
 	Phone bool
 }
+
+// VideoAllowed reports whether video Wallpapers may be imported and rendered.
+// Phones never play video: they reject the import before copying and render a
+// block naming one as base-only.
+func (s *Service) VideoAllowed() bool { return !s.limits.Phone }
 
 // caps returns the file-size, side, and decoded-pixel caps for a sniffed
 // media format. The animated caps are selected by media kind: GIF/APNG and
@@ -111,6 +131,8 @@ type Limits struct {
 // still WebP, uses the shared static caps.
 func (l Limits) caps(format mediaFormat) (fileBytes int64, side int, pixels int64) {
 	switch {
+	case format.kind == MediaVideo:
+		return MaxVideoFileBytes, MaxVideoWidth, 0
 	case format.kind != MediaAnimated:
 		return MaxStaticFileBytes, MaxStaticSide, MaxStaticPixels
 	case format.ext == "webp" && l.Phone:
@@ -208,6 +230,11 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 	if problem != ProblemNone {
 		return ImportResult{}, problem, nil
 	}
+	if format.kind == MediaVideo && !s.VideoAllowed() {
+		// Video is rejected before any copy, so a phone never stores bytes it
+		// cannot render.
+		return ImportResult{}, ProblemVideoUnsupported, nil
+	}
 	fileBytes, side, pixels := s.limits.caps(format)
 	if problem := checkHeaderLimits(format, side, pixels); problem != ProblemNone {
 		return ImportResult{}, problem, nil
@@ -296,6 +323,9 @@ func (s *Service) Import(path string) (ImportResult, Problem, error) {
 // Animated media is walked for its frame count and delays; a still is checked
 // from its header. Nothing is decoded.
 func (s *Service) describeFormat(path string, format mediaFormat) (MediaInfo, Problem) {
+	if format.kind == MediaVideo {
+		return s.describeVideo(path)
+	}
 	_, side, pixels := s.limits.caps(format)
 	if problem := checkHeaderLimits(format, side, pixels); problem != ProblemNone {
 		return MediaInfo{}, problem
@@ -312,6 +342,27 @@ func (s *Service) describeFormat(path string, format mediaFormat) (MediaInfo, Pr
 		return MediaInfo{}, problem
 	}
 	return animatedInfo(format.width, format.height, frames, duration), ProblemNone
+}
+
+// describeVideo probes a stored video. Phones never describe one as playable,
+// and the desktop probe enforces the video fps, size, and duration caps.
+func (s *Service) describeVideo(path string) (MediaInfo, Problem) {
+	if !s.VideoAllowed() {
+		return MediaInfo{}, ProblemVideoUnsupported
+	}
+	probe, problem := scanMP4(path)
+	if problem != ProblemNone {
+		return MediaInfo{}, problem
+	}
+	return MediaInfo{
+		Kind:     MediaVideo,
+		Width:    probe.width,
+		Height:   probe.height,
+		Frames:   probe.frames,
+		Duration: probe.duration,
+		FPS:      probe.fps,
+		Pixels:   int64(probe.width) * int64(probe.height),
+	}, ProblemNone
 }
 
 // Describe reads a stored file's header and returns its media info. Names are
@@ -509,6 +560,11 @@ func checkStaticLimits(width, height int) Problem {
 // is walked, so their pixel budgets are checked after the copy; an APNG's acTL
 // count is checked now.
 func checkHeaderLimits(format mediaFormat, side int, pixels int64) Problem {
+	if format.kind == MediaVideo {
+		// The sample table carries the video's shape; the probe checks it
+		// after the copy.
+		return ProblemNone
+	}
 	if format.kind != MediaAnimated {
 		return checkStaticLimits(format.width, format.height)
 	}

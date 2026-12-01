@@ -58,6 +58,8 @@ func (s *managerTestSource) Path(string) string { return s.path }
 
 func (s *managerTestSource) Epoch() uint64 { return s.epoch }
 
+func (s *managerTestSource) VideoAllowed() bool { return true }
+
 // A decode failure is a terminal result for the media epoch: repeated frames
 // log once and stay base-only, and the file is decoded again only after the
 // epoch changes.

@@ -111,6 +111,27 @@ func TestPhonePickerOffersWallpaperExtensions(t *testing.T) {
 	if len(desktop) != 2 || !slices.Contains(desktop[1].Extensions, "*") {
 		t.Fatalf("the desktop picker filters = %+v, want All files kept", desktop)
 	}
+	for _, ext := range []string{"mp4", "mov"} {
+		if !slices.Contains(desktop[0].Extensions, ext) {
+			t.Fatalf("the desktop picker does not offer %q: %v", ext, desktop[0].Extensions)
+		}
+	}
+}
+
+// TestPhoneVideoProblemNamesThePhone separates the two inline failures behind
+// application-level video-unsupported: a phone import is refused before the
+// copy, while a desktop whose system has no player fails at render. The phone
+// controls say video is not supported there; the desktop names its media
+// framework.
+func TestPhoneVideoProblemNamesThePhone(t *testing.T) {
+	phone := &wallpaperRuntime{svc: appwallpaper.NewService(t.TempDir(), appwallpaper.Limits{Phone: true})}
+	if got := phone.uiProblem(appwallpaper.ProblemVideoUnsupported); got != wallpaper.ProblemVideoOnPhone {
+		t.Fatalf("phone uiProblem(video unsupported) = %q, want %q", got, wallpaper.ProblemVideoOnPhone)
+	}
+	desktop := &wallpaperRuntime{svc: appwallpaper.NewService(t.TempDir(), appwallpaper.Limits{})}
+	if got := desktop.uiProblem(appwallpaper.ProblemVideoUnsupported); got != wallpaper.ProblemVideoUnsupported {
+		t.Fatalf("desktop uiProblem(video unsupported) = %q, want %q", got, wallpaper.ProblemVideoUnsupported)
+	}
 }
 
 // TestPhoneWallpaperImportsAnimatedWebP runs an encoded animated WebP through
@@ -153,7 +174,7 @@ func TestPhoneWallpaperServiceEnforcesStaticLimitsAndRejectsVideo(t *testing.T) 
 		{"file size", large, appwallpaper.ProblemTooLarge},
 		{"side", writtenWallpaperSource(t, "wide.png", wallpaperPNGHeader(8193, 2)), appwallpaper.ProblemDimension},
 		{"pixels", writtenWallpaperSource(t, "dense.png", wallpaperPNGHeader(8000, 5000)), appwallpaper.ProblemTooManyPixels},
-		{"video", writtenWallpaperSource(t, "clip.mp4", mp4), appwallpaper.ProblemUnsupported},
+		{"video", writtenWallpaperSource(t, "clip.mp4", mp4), appwallpaper.ProblemVideoUnsupported},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {

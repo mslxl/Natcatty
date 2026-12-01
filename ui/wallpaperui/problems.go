@@ -16,6 +16,12 @@ func ProblemMessage(m locales.Messages, problem wallpaper.Problem) string {
 		return m.SettingsWallpaperTooManyPixels()
 	case wallpaper.ProblemAnimationBudget:
 		return m.SettingsWallpaperAnimationBudget()
+	case wallpaper.ProblemVideoBudget:
+		return m.SettingsWallpaperVideoBudget()
+	case wallpaper.ProblemVideoUnsupported:
+		return m.SettingsWallpaperVideoUnsupported()
+	case wallpaper.ProblemVideoOnPhone:
+		return m.SettingsWallpaperVideoOnPhone()
 	case wallpaper.ProblemUnsupported:
 		return m.SettingsWallpaperUnsupported()
 	case wallpaper.ProblemCorrupt:

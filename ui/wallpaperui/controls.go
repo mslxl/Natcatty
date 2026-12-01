@@ -144,6 +144,12 @@ func thumbnail(c *ui.Context, ctl wallpaper.Controller, opts Options, view wallp
 			ui.Row(c.Key("wallpaper-animated-pill")).Absolute().Top(6).Left(6).Children(func() {
 				kit.Pill(c, m.SettingsWallpaperAnimated())
 			})
+		case view.Kind == wallpaper.MediaVideo:
+			// MyGo exposes no video frame to copy, so the thumbnail is a
+			// badge over the theme base.
+			ui.Row(c.Key("wallpaper-video-pill")).Absolute().Top(6).Left(6).Children(func() {
+				kit.Pill(c, m.SettingsWallpaperVideo())
+			})
 		}
 	})
 	preview.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -248,7 +254,11 @@ func fillRow(c *ui.Context, ctl wallpaper.Controller, target wallpaper.Target,
 			})
 		}).Label(m.SettingsWallpaperFill())
 		if view.Kind != wallpaper.MediaStill {
-			ui.Text(c, m.SettingsWallpaperTileAnimated()).
+			reason := m.SettingsWallpaperTileAnimated()
+			if view.Kind == wallpaper.MediaVideo {
+				reason = m.SettingsWallpaperTileVideo()
+			}
+			ui.Text(c, reason).
 				FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
 		}
 		if changed {

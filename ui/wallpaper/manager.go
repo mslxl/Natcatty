@@ -30,6 +30,10 @@ type Source interface {
 	Info(name string) (MediaInfo, bool)
 	Path(name string) string
 	Epoch() uint64
+	// VideoAllowed reports whether this build renders video Wallpapers.
+	// Phones return false, so a block naming one stays base-only and no
+	// player is opened.
+	VideoAllowed() bool
 }
 
 // Options configure a Manager.
@@ -41,6 +45,10 @@ type Options struct {
 	// polled at most every 30 s from an animated window's frame, on the UI
 	// thread. Nil means the system never reports low power.
 	LowPower func() bool
+	// OpenVideo opens a stored video file. Nil uses the system's media
+	// framework; tests inject a decoder-backed ui.VideoPlayer and can hold
+	// its Ready state.
+	OpenVideo func(path string) (VideoPlayer, error)
 }
 
 // Manager owns the shared decoded media per stored file and the per-window
@@ -90,6 +98,9 @@ type material struct {
 
 // NewManager returns a Manager reading src.
 func NewManager(src Source, opts Options) *Manager {
+	if opts.OpenVideo == nil {
+		opts.OpenVideo = openSystemVideo
+	}
 	return &Manager{
 		src:       src,
 		opts:      opts,
@@ -114,12 +125,34 @@ func (m *Manager) Window(id string, opts WindowOptions) *Window {
 	return window
 }
 
-// CloseWindow forgets a window's render state. The shared bitmaps stay cached
-// because another window may show the same file.
+// CloseWindow forgets a window's render state and closes its video player.
+// The shared bitmaps stay cached because another window may show the same
+// file.
 func (m *Manager) CloseWindow(id string) {
 	m.windowsMu.Lock()
+	if window, ok := m.windows[id]; ok {
+		window.stopMedia()
+	}
 	delete(m.windows, id)
 	m.windowsMu.Unlock()
+}
+
+// noteProblem records a terminal media failure the window observed, such as a
+// video the system cannot play, so the controls can show its message. It is
+// logged once per change and cleared by the next media epoch.
+func (m *Manager) noteProblem(name string, problem Problem) {
+	if name == "" || problem == ProblemNone {
+		return
+	}
+	epoch := m.src.Epoch()
+	m.mu.Lock()
+	entry := m.materialLocked(name, epoch)
+	changed := entry.problem != problem
+	entry.problem = problem
+	m.mu.Unlock()
+	if changed {
+		log.Printf("natcatty: wallpaper %s unavailable: %s", name, problem)
+	}
 }
 
 // Problem reports the terminal load failure of a stored file for the current
@@ -148,8 +181,16 @@ func (m *Manager) Preview(name string) *ui.Bitmap {
 		return nil
 	}
 	info, ok := m.src.Info(name)
-	if ok && info.Kind == MediaAnimated {
+	if !ok {
+		return nil
+	}
+	switch info.Kind {
+	case MediaAnimated:
 		return m.poster(name)
+	case MediaVideo:
+		// MyGo exposes no video frame to copy; the controls draw a Video
+		// badge instead.
+		return nil
 	}
 	bitmap, ok := m.bitmap(name)
 	if !ok {

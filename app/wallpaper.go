@@ -217,6 +217,10 @@ func (r *wallpaperRuntime) Epoch() uint64 {
 // Path returns a stored file's path, or "" for a non-canonical name.
 func (r *wallpaperRuntime) Path(name string) string { return r.svc.Path(name) }
 
+// VideoAllowed reports whether this build renders video Wallpapers. The
+// rendering manager asks before opening a player, so a phone never does.
+func (r *wallpaperRuntime) VideoAllowed() bool { return r.svc.VideoAllowed() }
+
 // Info describes a stored file, caching the header result for the media
 // epoch. A missing or failed description reports false, so the window renders
 // its plain base. A stored file that disappears (or is restored on disk) is
@@ -562,6 +566,10 @@ func (r *wallpaperRuntime) cancelImport(target wallpaper.Target) {
 // picker because phones never play it.
 var wallpaperImageExtensions = []string{"png", "jpg", "jpeg", "webp", "gif", "apng"}
 
+// wallpaperVideoExtensions is the desktop picker's video filter. Phones never
+// offer it.
+var wallpaperVideoExtensions = []string{"mp4", "mov"}
+
 // wallpaperStagingPrefix names the durable copy of a phone picker's temporary
 // file. It carries the media service's ".tmp-" prefix, so the startup sweep
 // deletes a leftover after a crash.
@@ -588,9 +596,10 @@ func (r *wallpaperRuntime) pickPhonePath() (string, wallpaper.Problem) {
 	return r.stagePhonePick(path)
 }
 
-// openImagePicker opens the image picker. allFiles adds the desktop's
-// All-files filter, which lets a media file be chosen and rejected with its
-// reason; the phone leaves it out so video is never offered.
+// openImagePicker opens the image picker. allFiles means the desktop: its
+// filter also offers MP4 and MOV, and its All-files filter lets any file be
+// chosen and rejected with its reason. The phone leaves both out, so video is
+// never offered there.
 func (r *wallpaperRuntime) openImagePicker(allFiles bool) (string, wallpaper.Problem) {
 	m := locales.In("en")
 	if tag := mygo.App.Locale(); tag != "" {
@@ -613,8 +622,12 @@ func (r *wallpaperRuntime) openImagePicker(allFiles bool) (string, wallpaper.Pro
 // filter lists concrete extensions, so a picker that drops MIME types still
 // offers the image formats; the optional All-files filter is the desktop's.
 func wallpaperPickerFilters(m locales.Messages, allFiles bool) []mygo.FileFilter {
+	extensions := wallpaperImageExtensions
+	if allFiles {
+		extensions = append(append([]string{}, wallpaperImageExtensions...), wallpaperVideoExtensions...)
+	}
 	filters := []mygo.FileFilter{
-		{Name: m.SettingsWallpaperTitle(), Extensions: wallpaperImageExtensions},
+		{Name: m.SettingsWallpaperTitle(), Extensions: extensions},
 	}
 	if allFiles {
 		filters = append(filters, mygo.FileFilter{
@@ -709,7 +722,7 @@ func (r *wallpaperRuntime) applyImport(target wallpaper.Target, seq uint64,
 		return
 	}
 	if problem != appwallpaper.ProblemNone {
-		r.setImport(target, seq, wallpaperImport{problem: wallpaper.Problem(problem), seq: seq})
+		r.setImport(target, seq, wallpaperImport{problem: r.uiProblem(problem), seq: seq})
 		r.notifyInvalidate()
 		return
 	}
@@ -760,6 +773,16 @@ func (r *wallpaperRuntime) applyOverrideImport(target wallpaper.Target, seq uint
 	r.removeStored(remove)
 	r.setImport(target, seq, wallpaperImport{seq: seq})
 	r.notifyInvalidate()
+}
+
+// uiProblem converts an application-level failure to the UI's reason. A
+// phone rejects a video import with the same application problem a desktop
+// reports when its system cannot play one; the two get distinct messages.
+func (r *wallpaperRuntime) uiProblem(problem appwallpaper.Problem) wallpaper.Problem {
+	if problem == appwallpaper.ProblemVideoUnsupported && !r.svc.VideoAllowed() {
+		return wallpaper.ProblemVideoOnPhone
+	}
+	return wallpaper.Problem(problem)
 }
 
 // importCurrent reports whether the target's state still belongs to seq's

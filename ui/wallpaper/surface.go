@@ -27,14 +27,37 @@ func Surface(c *ui.Context, base ui.Color) (ui.Color, func(*ui.Painter, ui.Rect)
 // mute scope, so the copy paints the stationary crop while everything built
 // inside the copy returns its plain base.
 func Mask(c *ui.Context, base ui.Color) (ui.Color, func(*ui.Painter, ui.Rect)) {
-	return surface(c, base)
+	return mask(c, base)
 }
 
-// surface is the shared still draw path.
+// surface is the shared draw path. Video mode has no per-surface draw: the
+// one window-root video element shows through every participating surface, so
+// a surface returns Transparent. Mask paints the theme background instead, to
+// hide the video under a moving copy.
 func surface(c *ui.Context, base ui.Color) (ui.Color, func(*ui.Painter, ui.Rect)) {
 	window := current
 	if window == nil || !window.active() {
 		return base, nil
+	}
+	if window.mode == modeVideo {
+		return ui.Transparent, nil
+	}
+	win := c.Root().LayoutBounds()
+	block := window.block
+	return base, func(p *ui.Painter, box ui.Rect) {
+		window.draw(p, box, win, block)
+	}
+}
+
+// mask is Mask's draw path: in video mode it paints the window theme
+// background, the same base the transparent surfaces reveal.
+func mask(c *ui.Context, base ui.Color) (ui.Color, func(*ui.Painter, ui.Rect)) {
+	window := current
+	if window == nil || !window.active() {
+		return base, nil
+	}
+	if window.mode == modeVideo {
+		return c.Theme().Background, nil
 	}
 	win := c.Root().LayoutBounds()
 	block := window.block

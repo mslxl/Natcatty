@@ -30552,6 +30552,58 @@ func (msgs Messages) SettingsWallpaperTileAnimated() string {
 	return Catalog.Format(msgs.locale, "settingsWallpaperTileAnimated", nil)
 }
 
+// SettingsWallpaperTileVideo says "Video wallpapers cannot tile."
+// in the language the app shows.
+func SettingsWallpaperTileVideo() string { return In(i18n.Locale()).SettingsWallpaperTileVideo() }
+
+// SettingsWallpaperTileVideo says "Video wallpapers cannot tile."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperTileVideo() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperTileVideo", nil)
+}
+
+// SettingsWallpaperVideo says "Video"
+// in the language the app shows.
+func SettingsWallpaperVideo() string { return In(i18n.Locale()).SettingsWallpaperVideo() }
+
+// SettingsWallpaperVideo says "Video"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperVideo() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperVideo", nil)
+}
+
+// SettingsWallpaperVideoUnsupported says "Video wallpapers are not available on this system."
+// in the language the app shows.
+func SettingsWallpaperVideoUnsupported() string {
+	return In(i18n.Locale()).SettingsWallpaperVideoUnsupported()
+}
+
+// SettingsWallpaperVideoUnsupported says "Video wallpapers are not available on this system."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperVideoUnsupported() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperVideoUnsupported", nil)
+}
+
+// SettingsWallpaperVideoOnPhone says "Video wallpapers are not available on phones."
+// in the language the app shows.
+func SettingsWallpaperVideoOnPhone() string { return In(i18n.Locale()).SettingsWallpaperVideoOnPhone() }
+
+// SettingsWallpaperVideoOnPhone says "Video wallpapers are not available on phones."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperVideoOnPhone() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperVideoOnPhone", nil)
+}
+
+// SettingsWallpaperVideoBudget says "The video is too long or too large."
+// in the language the app shows.
+func SettingsWallpaperVideoBudget() string { return In(i18n.Locale()).SettingsWallpaperVideoBudget() }
+
+// SettingsWallpaperVideoBudget says "The video is too long or too large."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperVideoBudget() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperVideoBudget", nil)
+}
+
 // SettingsWallpaperAnchor says "Anchor"
 // in the language the app shows.
 func SettingsWallpaperAnchor() string { return In(i18n.Locale()).SettingsWallpaperAnchor() }
