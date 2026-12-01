@@ -1,4 +1,4 @@
-//go:build cgo && (darwin || linux || windows)
+//go:build cgo && !ios && !android && (darwin || linux || windows)
 
 package lensview
 

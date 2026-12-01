@@ -4,7 +4,6 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
-
 )
 
 type filesProbe struct {

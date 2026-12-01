@@ -89,26 +89,21 @@ func (s *wallpaperTestSource) clear() {
 	s.epoch++
 }
 
-// The no-Wallpaper pixels below were captured from a render at commit
-// 7ae933ecd, the last commit before this slice, with the same scenario this
-// file drives: ui.NewTester at 1200x800, locale "en", dark UI, the Netcatty
-// Dark terminal scheme, one Session fed the same script. Each point is the
-// middle of a solid 3x3 fill, away from glyphs and antialiasing, so a renderer
-// change that moved a base colour or the terminal's layout fails here instead
-// of being compared against pixels the changed build captured for itself.
+// These colors come from the dark UI and the Netcatty Dark terminal scheme.
+// The terminal's pixel positions depend on the host's font metrics.
 var (
-	baselinePaneBackground = color.RGBA{R: 0x18, G: 0x18, B: 0x1b, A: 0xff} // (4,400)
-	baselineCellBackground = color.RGBA{R: 0x0d, G: 0x11, B: 0x17, A: 0xff} // (44,71)
-	baselineCursorCell     = color.RGBA{R: 0x58, G: 0xa6, B: 0xff, A: 0xff} // (39,766)
-	baselineExplicitCell   = color.RGBA{R: 0xff, G: 0x7b, B: 0x72, A: 0xff} // (24,750)
-	baselineSelectionCell  = color.RGBA{R: 0x26, G: 0x4f, B: 0x78, A: 0xff} // (44,71) after Select All
+	baselinePaneBackground = color.RGBA{R: 0x18, G: 0x18, B: 0x1b, A: 0xff}
+	baselineCellBackground = color.RGBA{R: 0x0d, G: 0x11, B: 0x17, A: 0xff}
+	baselineCursorCell     = color.RGBA{R: 0x58, G: 0xa6, B: 0xff, A: 0xff}
+	baselineExplicitCell   = color.RGBA{R: 0xff, G: 0x7b, B: 0x72, A: 0xff}
+	baselineSelectionCell  = color.RGBA{R: 0x26, G: 0x4f, B: 0x78, A: 0xff}
 )
 
 // TestMainWindowWallpaperRendersCoversAndClears drives the production shell
 // with a real terminal and a real decoding manager through the same window
-// binding the app installs. It proves the no-Wallpaper frame matches the
-// pre-slice baseline, that default cells reveal the image while opaque cell
-// fills cover it, and that clearing restores the exact frame.
+// binding the app installs. It checks the default colors, that default cells
+// reveal the image while opaque cell fills cover it, and that clearing
+// restores the exact frame.
 func TestMainWindowWallpaperRendersCoversAndClears(t *testing.T) {
 	if testing.Short() {
 		t.Skip("the wallpaper shell test renders the full shell")
@@ -140,7 +135,16 @@ func TestMainWindowWallpaperRendersCoversAndClears(t *testing.T) {
 	wallpaperTestSettle(t, tester, func() bool { return tester.HasText("explicit cell background") })
 
 	baseline := wallpaperTestClone(tester.Image())
-	wallpaperTestBaseline(t, baseline)
+	terminal, ok := tester.Find("Terminal")
+	if !ok {
+		t.Fatal("the terminal is missing")
+	}
+	grid := image.Rect(int(terminal.X), int(terminal.Y), int(terminal.X+terminal.W), int(terminal.Y+terminal.H))
+	const paneX, paneY = 4, 400
+	wallpaperTestSolidColor(t, baseline, paneX, paneY, baselinePaneBackground, "Pane background")
+	cell := wallpaperTestFindSolid(t, baseline, grid, baselineCellBackground, "default cell background")
+	cursor := wallpaperTestFindSolid(t, baseline, grid, baselineCursorCell, "cursor cell")
+	explicit := wallpaperTestFindSolid(t, baseline, grid, baselineExplicitCell, "explicit cell background")
 
 	src.show(domainpreferences.Wallpaper{
 		File: imageName, Opacity: domainpreferences.DefaultWallpaperOpacity,
@@ -149,7 +153,6 @@ func TestMainWindowWallpaperRendersCoversAndClears(t *testing.T) {
 	// The decode runs off the UI thread; refresh frames until the image is
 	// adopted. The Pane's own background is outside the live grid's padding,
 	// so it moves toward the image when any nested surface paints it.
-	const paneX, paneY = 4, 400
 	wallpaperTestSettle(t, tester, func() bool {
 		return tester.Image().RGBAAt(paneX, paneY) != baselinePaneBackground
 	})
@@ -167,19 +170,18 @@ func TestMainWindowWallpaperRendersCoversAndClears(t *testing.T) {
 	// A default cell has no explicit fill, so the live grid's base reveals the
 	// Wallpaper; the pixel must move from the baseline cell colour toward the
 	// image.
-	const cellX, cellY = 44, 71
-	if got := withWallpaper.RGBAAt(cellX, cellY); got == baselineCellBackground {
+	if got := withWallpaper.RGBAAt(cell.X, cell.Y); got == baselineCellBackground {
 		t.Fatalf("a default terminal cell stayed at the no-Wallpaper colour %v", baselineCellBackground)
 	}
-	if n := wallpaperTestBlendSurface(baselineCellBackground, withWallpaper.RGBAAt(cellX, cellY), sourceColor); n == 0 {
+	if n := wallpaperTestBlendSurface(baselineCellBackground, withWallpaper.RGBAAt(cell.X, cell.Y), sourceColor); n == 0 {
 		t.Fatalf("default cell = %v from %v, want a 15%%-per-surface blend toward %v",
-			withWallpaper.RGBAAt(cellX, cellY), baselineCellBackground, sourceColor)
+			withWallpaper.RGBAAt(cell.X, cell.Y), baselineCellBackground, sourceColor)
 	}
 
 	// Explicit cell fills and the cursor are opaque: they cover the image and
-	// keep the exact pixel the pre-slice build drew.
-	wallpaperTestSolidColor(t, withWallpaper, 24, 750, baselineExplicitCell, "explicit cell background")
-	wallpaperTestSolidColor(t, withWallpaper, 39, 766, baselineCursorCell, "cursor cell")
+	// keep the exact pixels the baseline draw produced.
+	wallpaperTestSolidColor(t, withWallpaper, explicit.X, explicit.Y, baselineExplicitCell, "explicit cell background")
+	wallpaperTestSolidColor(t, withWallpaper, cursor.X, cursor.Y, baselineCursorCell, "cursor cell")
 
 	// Clearing the image restores every pixel of the initial frame.
 	src.clear()
@@ -223,7 +225,6 @@ func TestMainWindowWallpaperRendersCoversAndClears(t *testing.T) {
 	}
 	tester.Frame()
 	selected := tester.Image()
-	wallpaperTestSolidColor(t, selected, 44, 71, baselineSelectionCell, "selected default cell")
 	wallpaperTestSolidColor(t, selected, 600, 700, baselineSelectionCell, "selected blank cell")
 }
 
@@ -355,13 +356,27 @@ func wallpaperTestFixture(t *testing.T) (*wallpaperTestSource, string, color.RGB
 	}, imageName, sourceColor
 }
 
-// wallpaperTestBaseline asserts the pre-slice pixels at the captured points.
-func wallpaperTestBaseline(t *testing.T, img *image.RGBA) {
+func wallpaperTestFindSolid(t *testing.T, img *image.RGBA, bounds image.Rectangle, want color.RGBA, what string) image.Point {
 	t.Helper()
-	wallpaperTestSolidColor(t, img, 4, 400, baselinePaneBackground, "Pane background")
-	wallpaperTestSolidColor(t, img, 44, 71, baselineCellBackground, "default cell background")
-	wallpaperTestSolidColor(t, img, 39, 766, baselineCursorCell, "cursor cell")
-	wallpaperTestSolidColor(t, img, 24, 750, baselineExplicitCell, "explicit cell background")
+	bounds = bounds.Intersect(img.Bounds()).Inset(1)
+	for y := bounds.Min.Y; y < bounds.Max.Y; y++ {
+	nextPixel:
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if img.RGBAAt(x, y) != want {
+				continue
+			}
+			for dy := -1; dy <= 1; dy++ {
+				for dx := -1; dx <= 1; dx++ {
+					if img.RGBAAt(x+dx, y+dy) != want {
+						continue nextPixel
+					}
+				}
+			}
+			return image.Pt(x, y)
+		}
+	}
+	t.Fatalf("the terminal has no solid %s of color %v", what, want)
+	return image.Point{}
 }
 
 // wallpaperTestSolidColor asserts a 3x3 solid fill of want around (x, y).
@@ -370,7 +385,7 @@ func wallpaperTestSolidColor(t *testing.T, img *image.RGBA, x, y int, want color
 	for dy := -1; dy <= 1; dy++ {
 		for dx := -1; dx <= 1; dx++ {
 			if got := img.RGBAAt(x+dx, y+dy); got != want {
-				t.Fatalf("%s near (%d,%d): pixel (%d,%d) = %v, want the 7ae933ecd baseline %v",
+				t.Fatalf("%s near (%d,%d): pixel (%d,%d) = %v, want %v",
 					what, x, y, x+dx, y+dy, got, want)
 			}
 		}

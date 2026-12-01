@@ -71,7 +71,8 @@ func TestManagerRetriesADecodeFailureOnlyAfterTheEpochChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	src := &managerTestSource{name: name, path: path, epoch: 1}
-	manager := NewManager(src, Options{})
+	finished := make(chan struct{}, 1)
+	manager := NewManager(src, Options{Notify: func() { finished <- struct{}{} }})
 
 	var logs managerLogBuffer
 	previous := log.Writer()
@@ -82,6 +83,11 @@ func TestManagerRetriesADecodeFailureOnlyAfterTheEpochChanges(t *testing.T) {
 		t.Fatal("a corrupt file produced a bitmap")
 	}
 	waitForManagerProblem(t, manager, name, ProblemCorrupt)
+	select {
+	case <-finished:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the failed decode did not notify its observers")
+	}
 
 	// Every later frame in the same epoch replays the failure without touching
 	// the file again.

@@ -493,6 +493,7 @@ func TestSidePanelInterruptionContinuesFromThePaintedSize(t *testing.T) {
 	if got := panelRevealSize(closing, state.DockLeft); abs(got-closeRun.from) > 1 {
 		t.Fatalf("the interrupted close draws %v DIPs, want its start %v", got, closeRun.from)
 	}
+	pumpUntil(t, tt, "the interrupted close grid", func() bool { return gridsSettled(surface) })
 	if got := len(surface.ResizeLog()); got != 1 {
 		t.Fatalf("the close delivered %d resizes, want 1", got)
 	}
@@ -516,6 +517,7 @@ func TestSidePanelInterruptionContinuesFromThePaintedSize(t *testing.T) {
 	if _, found := tt.Find("side-panel"); !found {
 		t.Fatal("the reopened panel is not in the layout")
 	}
+	pumpUntil(t, tt, "the reversed open grid", func() bool { return gridsSettled(surface) })
 	if got := len(surface.ResizeLog()); got != 1 {
 		t.Fatalf("the reopen delivered %d resizes, want 1", got)
 	}

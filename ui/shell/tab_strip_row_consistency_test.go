@@ -325,11 +325,17 @@ func TestTabStripSubHalfOriginCloseWarps(t *testing.T) {
 	}
 	reveal := newWorkTabReveal()
 	reveal.labels = true
-	// At 636 DIPs this row's content is 636.419: a genuine 0.419-DIP
-	// overflow, below the 0.5-DIP clamp guard. The fraction comes from the
-	// title's measured width and is deterministic for the test font.
-	tt := ui.NewTester(steppingStripView(stripOnlyView(g.state, reveal)), 636, 480)
+	// Calibrate the viewport against the measured row so the same fractional
+	// overflow occurs on text backends that round glyph widths differently.
+	var inset float32
+	strip := stripOnlyView(g.state, reveal)
+	tt := ui.NewTester(steppingStripView(func(c *ui.Context) {
+		ui.Row(c).FillWidth().Padding(0, inset, 0, 0).Children(func() { strip(c) })
+	}), 800, 480)
 	tt.SetLocale("en")
+	tt.Advance(400 * time.Millisecond)
+	inset = reveal.boxes.Viewport.W - reveal.boxes.Content.W + tabStripClampGuard/2
+	tt.Frame()
 	tt.Advance(400 * time.Millisecond)
 	if reveal.scroll.MaxX <= 0 || reveal.scroll.MaxX >= tabStripClampGuard {
 		t.Fatalf("the row overflows by %v, want a positive overflow below the %v clamp guard; adjust the window width",

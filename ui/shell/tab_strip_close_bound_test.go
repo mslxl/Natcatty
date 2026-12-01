@@ -505,6 +505,12 @@ func TestTabStripCloseClampWarpsWhenTheRowLosesAnotherTab(t *testing.T) {
 // gap would animate at an offset the new layout clamps by roughly 30 DIPs.
 func TestTabStripCloseClampWarpsAfterAStyleChange(t *testing.T) {
 	w := newCloseClampWindow(t, kit.MacOS, 4)
+	for index := range w.ids {
+		if !w.graph.state.RenameTab(index, maxWidthTabTitle) {
+			t.Fatalf("RenameTab(%d) failed", index)
+		}
+	}
+	w.tester.Advance(400 * time.Millisecond)
 	closing := w.ids[1]
 	bound := rowBound(t, w.reveal, closing)
 	// The close frame is Classic: its gap is 0.

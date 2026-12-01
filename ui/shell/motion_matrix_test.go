@@ -188,6 +188,9 @@ func TestCrossTabPaneDragPlaysOnlyTheTargetOpen(t *testing.T) {
 	if _, ok := tt.Find("pane-close-ghost:" + string(moved)); ok {
 		t.Fatalf("the cross-Tab open drew a source-position ghost")
 	}
+	pumpUntil(t, tt, "the moved Panes' final grids", func() bool {
+		return gridsSettled(movedSurface, targetSurface)
+	})
 	if got := len(movedSurface.ResizeLog()); got != 1 {
 		t.Fatalf("the moved Pane delivered %d resizes at the change, want 1: %+v",
 			got, movedSurface.ResizeLog())

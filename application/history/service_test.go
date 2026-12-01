@@ -1780,13 +1780,13 @@ func TestCleanCorruptedRowsRemovesCaptureArtifactsOnce(t *testing.T) {
 // artifacts.
 func TestCorruptedKeepsOrdinaryShellText(t *testing.T) {
 	corrupted := []string{
-		"git st\x07ash",     // a bell byte from the echo
-		"ls\x1b[A",          // a raw escape byte
-		"echo\x7f",          // a delete byte
-		"^C^Cc^C",           // interrupt echo
-		"^C^Cz",             // echo with a trailing typed letter
-		"^C",                // a lone interrupt echo
-		"^[^C",              // escape-key echo
+		"git st\x07ash", // a bell byte from the echo
+		"ls\x1b[A",      // a raw escape byte
+		"echo\x7f",      // a delete byte
+		"^C^Cc^C",       // interrupt echo
+		"^C^Cz",         // echo with a trailing typed letter
+		"^C",            // a lone interrupt echo
+		"^[^C",          // escape-key echo
 	}
 	for _, command := range corrupted {
 		if !domainhistory.Corrupted(command) {
@@ -1795,9 +1795,9 @@ func TestCorruptedKeepsOrdinaryShellText(t *testing.T) {
 	}
 	ordinary := []string{
 		"ls", "g", "t", "5", ";s", "la", "ip", "rg", // short real commands and fragment lookalikes
-		"grep '^C' log",      // a regex anchor inside quotes
-		"sed 's/^A/b/' file", // a substitution pattern
-		"echo ^C",            // caret notation not at the start is too weak alone
+		"grep '^C' log",        // a regex anchor inside quotes
+		"sed 's/^A/b/' file",   // a substitution pattern
+		"echo ^C",              // caret notation not at the start is too weak alone
 		"git commit -m '^WIP'", // a message that starts with a caret inside the line
 		"cd ~/repos",
 		"echo hello",
