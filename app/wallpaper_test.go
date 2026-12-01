@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/gen2brain/webp"
 
 	apppreferences "github.com/mslxl/natcatty/application/preferences"
@@ -77,12 +78,7 @@ func newWallpaperHarness(t *testing.T, initial domainpreferences.Wallpaper) *wal
 		notify:   make(chan struct{}, 32),
 		applied:  make(chan struct{}, 32),
 	}
-	prefs := apppreferences.NewService(store,
-		apppreferences.WithChangeHook(func(current domainpreferences.Settings) {
-			if h.rt != nil {
-				h.rt.SyncGlobal(current.Appearance.Wallpaper)
-			}
-		}))
+	prefs := apppreferences.NewService(store)
 	if err := prefs.Load(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -99,6 +95,10 @@ func newWallpaperHarness(t *testing.T, initial domainpreferences.Wallpaper) *wal
 			default:
 			}
 		})
+	// The composition root installs its one hook with SetChangeHook after the
+	// runtime exists, so the harness does the same instead of a constructor
+	// hook the real app would replace.
+	prefs.SetChangeHook(desktopPreferenceHook(h.rt, nil))
 	return h
 }
 
@@ -244,6 +244,100 @@ func captureWallpaperLogs(t *testing.T) *bytes.Buffer {
 	log.SetOutput(&buffer)
 	t.Cleanup(func() { log.SetOutput(previous) })
 	return &buffer
+}
+
+// TestDesktopPreferenceHookPublishesWallpaperChanges guards the desktop
+// wiring that once left open windows on the old media until a restart: the
+// composition root installs its full preferences hook with SetChangeHook,
+// which replaces the service's constructor hook, so the Wallpaper block must
+// be published from desktopPreferenceHook.
+func TestDesktopPreferenceHookPublishesWallpaperChanges(t *testing.T) {
+	h := newWallpaperHarness(t, domainpreferences.Wallpaper{})
+	first := wallpaperPNG(t, 2, 2)
+	firstName := wallpaperStoredName(first, "png")
+	h.writeStored(firstName, first)
+	second := wallpaperPNG(t, 3, 2)
+	secondName := wallpaperStoredName(second, "png")
+	h.writeStored(secondName, second)
+
+	next := 0
+	hook := desktopPreferenceHook(h.rt, func(domainpreferences.Settings) { next++ })
+	settings := h.prefs.Settings()
+	settings.Appearance.Wallpaper.File = firstName
+	hook(settings)
+	if next != 1 {
+		t.Fatalf("the desktop hook ran its next step %d times, want 1", next)
+	}
+	if got := h.rt.Global().File; got != firstName {
+		t.Fatalf("the runtime drew %q, want the chosen %q", got, firstName)
+	}
+
+	// A replacement or a clear reaches the runtime the same way, bumping the
+	// epoch so windows describe and load the new media.
+	before := h.rt.Epoch()
+	h.saveGlobal(func(block *domainpreferences.Wallpaper) { block.File = secondName })
+	if got := h.rt.Global().File; got != secondName {
+		t.Fatalf("the runtime drew %q, want the replaced %q", got, secondName)
+	}
+	if h.rt.Epoch() == before {
+		t.Fatal("replacing the media did not bump the media epoch")
+	}
+	h.saveGlobal(func(block *domainpreferences.Wallpaper) { block.File = "" })
+	if got := h.rt.Global().File; got != "" {
+		t.Fatalf("the runtime still draws %q after a clear", got)
+	}
+}
+
+// TestWallpaperChangeReachesAnOpenWindow renders one participating surface
+// over a live window and drives the preferences path the Settings controls
+// use. A choice must repaint the open window on the new media and a clear must
+// restore the plain base, both without a restart.
+func TestWallpaperChangeReachesAnOpenWindow(t *testing.T) {
+	h := newWallpaperHarness(t, domainpreferences.Wallpaper{})
+	manager := wallpaper.NewManager(h.rt, wallpaper.Options{})
+	window := manager.Window("main", wallpaper.WindowOptions{})
+	tester := ui.NewTester(window.Frame(func(c *ui.Context) {
+		background, draw := wallpaper.Surface(c, c.Theme().Background)
+		box := ui.Column(c).Fill().Background(background)
+		if draw != nil {
+			box.Draw(draw)
+		}
+	}), 200, 200)
+	tester.SetDark(true)
+	tester.Frame()
+	tester.Frame()
+	base := tester.Image().RGBAAt(100, 100)
+
+	source := color.RGBA{R: 12, G: 140, B: 220, A: 255}
+	image := wallpaperPNG(t, 4, 4)
+	name := wallpaperStoredName(image, "png")
+	h.writeStored(name, image)
+	h.saveGlobal(func(block *domainpreferences.Wallpaper) {
+		block.File = name
+		block.Opacity = 1
+		block.Fill = domainpreferences.WallpaperFillPlain
+		block.Anchor = domainpreferences.WallpaperAnchorCenter
+	})
+	settle := func(want func(color.RGBA) bool) color.RGBA {
+		t.Helper()
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			tester.Frame()
+			if got := tester.Image().RGBAAt(100, 100); want(got) {
+				return got
+			}
+			time.Sleep(time.Millisecond)
+		}
+		return tester.Image().RGBAAt(100, 100)
+	}
+	if got := settle(func(got color.RGBA) bool { return got != base }); got != source {
+		t.Fatalf("the chosen Wallpaper painted %v, want %v", got, source)
+	}
+
+	h.saveGlobal(func(block *domainpreferences.Wallpaper) { block.File = "" })
+	if got := settle(func(got color.RGBA) bool { return got == base }); got != base {
+		t.Fatalf("clearing left the window at %v, want the plain base %v", got, base)
+	}
 }
 
 func TestWallpaperChooseStoresAndDeduplicates(t *testing.T) {

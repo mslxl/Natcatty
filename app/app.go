@@ -310,18 +310,11 @@ func run(options runOptions) error {
 
 	// Non-AI preferences and the keyboard-binding document live beside the
 	// terminal settings. Both load before the shell exists, so a new Session
-	// reads the current font and key bindings.
+	// reads the current font and key bindings. The service's change hook is
+	// installed with SetChangeHook once the runtime it publishes to exists;
+	// that call replaces any hook given here, so it must not be relied on.
 	preferenceService = apppreferences.NewService(
-		store.OpenPreferences(filepath.Join(userData, "preferences.json")),
-		apppreferences.WithChangeHook(func(current domainpreferences.Settings) {
-			// The Wallpaper runtime acquires the new media reference and
-			// releases the old one before any window paints the change.
-			if wallpaperRT != nil {
-				wallpaperRT.SyncGlobal(current.Appearance.Wallpaper)
-			}
-			invalidate()
-			notifySyncLocalChange()
-		}))
+		store.OpenPreferences(filepath.Join(userData, "preferences.json")))
 	loadErr := preferenceService.Load(context.Background())
 	// Wallpaper media lives beside the preferences. The runtime holds the
 	// loaded global reference, serves the rendering core, and sweeps crash
@@ -1922,7 +1915,7 @@ func run(options runOptions) error {
 		}
 		invalidate()
 	}
-	preferenceService.SetChangeHook(applyPreferences)
+	preferenceService.SetChangeHook(desktopPreferenceHook(wallpaperRT, applyPreferences))
 	applyPreferences(preferenceService.Settings())
 	// System mode follows the desktop: a live appearance change invalidates
 	// every window, whose root resolves IsDark again, and a terminal that

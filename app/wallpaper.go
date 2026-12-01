@@ -97,6 +97,24 @@ func newWallpaperRuntime(svc *appwallpaper.Service, prefs *apppreferences.Servic
 	return r
 }
 
+// desktopPreferenceHook composes the desktop's live response to a preferences
+// change. The desktop installs its full preferences hook with
+// SetChangeHook, which replaces whatever the service was built with, so the
+// Wallpaper block must be published here: the rendering runtime serves every
+// open window from its own snapshot, and a change it never sees leaves those
+// windows drawing the old media until the next launch.
+func desktopPreferenceHook(runtime *wallpaperRuntime,
+	next func(domainpreferences.Settings)) func(domainpreferences.Settings) {
+	return func(current domainpreferences.Settings) {
+		if runtime != nil {
+			runtime.SyncGlobal(current.Appearance.Wallpaper)
+		}
+		if next != nil {
+			next(current)
+		}
+	}
+}
+
 // startWallpaper is the desktop Wallpaper startup hook: it builds the media
 // service and rendering manager, acquires the loaded global reference, and
 // sweeps crash leftovers. loadErr is the preferences load result; when it is
@@ -606,6 +624,9 @@ func (r *wallpaperRuntime) openImagePicker(allFiles bool) (string, wallpaper.Pro
 		m = locales.In(tag)
 	}
 	paths, err := mygo.Dialog.Open(mygo.OpenDialogOptions{
+		// Attach the picker to the window that asked for it (a sheet on
+		// macOS), so it cannot open behind the Settings window.
+		Parent:  mygo.FocusedWindow(),
 		Title:   m.SettingsWallpaperChoose(),
 		Filters: wallpaperPickerFilters(m, allFiles),
 	})
