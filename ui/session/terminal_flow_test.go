@@ -92,6 +92,31 @@ func waitForFinishedTerminalBlock(t *testing.T, surface *Surface, want int) {
 	t.Fatalf("timed out waiting for block %d to finish; got %+v", want, surface.flow.store.Snapshot())
 }
 
+func newSelectionSurface(t *testing.T) (*Surface, *scriptedTransport, *ui.Tester) {
+	t.Helper()
+	surface, transport := newScriptedSurface(t)
+	tester := ui.NewTester(func(c *ui.Context) { surfaceFrame(c, surface, true) }, 900, 600)
+	tester.SetLocale("en")
+	for i := 0; i < 4; i++ {
+		tester.Frame()
+	}
+	return surface, transport, tester
+}
+
+// No lens claims echo, so the fixture exercises the terminal's plain output.
+func emitEchoBlock(t *testing.T, surface *Surface, transport *scriptedTransport, tester *ui.Tester) {
+	t.Helper()
+	transport.emit("\x1b]133;A\x07\x1b]133;B\x07✦ work ❯ ")
+	transport.emit("echo 123\r\n")
+	transport.emit("\x1b]1337;NetcattyExec;zsh;L3RtcC93b3Jr;ZWNobyAxMjM=\x07\x1b]133;C\x07")
+	transport.emit("123\r\n")
+	transport.emit("\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07✦ work ❯ ")
+	waitForFinishedTerminalBlock(t, surface, 1)
+	for i := 0; i < 8; i++ {
+		tester.Frame()
+	}
+}
+
 func TestTerminalFlowTracksPromptRowsWithoutPromptText(t *testing.T) {
 	flow := &terminalFlow{}
 	term, err := terminal.New(terminal.Options{Conn: newTerminalFlowTransport(), Scrollback: -1})

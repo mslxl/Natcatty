@@ -16,6 +16,7 @@ import (
 	"github.com/mslxl/natcatty/ui/terminal/blockview"
 	"github.com/mslxl/natcatty/ui/terminal/effects"
 	"github.com/mslxl/natcatty/ui/terminal/lensview"
+	"github.com/mslxl/natcatty/ui/terminal/outputselection"
 )
 
 // Size is the live grid: the terminal is resized to it, and its snapshot is replayed
@@ -94,6 +95,7 @@ type Hooks struct {
 	// the Pane is rebuilt every frame. It is nil when the caller offers no
 	// selection.
 	Selection *Selection
+	output    *outputselection.Frame
 	// OpenLink is asked to open the link a Command+click names in the live
 	// screen: an OSC 8 hyperlink, a URL printed as text, or a printed file
 	// path. It returns whether it took the link. A URL it declines opens in
@@ -230,6 +232,13 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	if scroll != nil {
 		s = s.TrackScroll(scroll)
 	}
+	output := ui.Local(s, "output-selection", func() outputselection.State { return outputselection.State{} })
+	hooks.output = &outputselection.Frame{State: output, Color: SelectionColor(c, theme)}
+	s.ObserveInput(func(ev ui.InputEvent) {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+			output.Clear()
+		}
+	})
 	// The flow's scroll is the innermost input handler for the finished
 	// command rows (the live box below has its own handler), so a press on a
 	// block reaches this before the widget asks about its click. Report it
@@ -266,7 +275,7 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	var textMenu func(*ui.Menu)
 	if hooks.Menu != nil {
 		textMenu = func(m *ui.Menu) { hooks.Menu(m, MenuActions{}) }
-		acts := liveMenuActions(c, frame, hooks.Selection)
+		acts := liveMenuActions(c, frame, hooks)
 		s = s.ContextMenu(func(m *ui.Menu) { hooks.Menu(m, acts) })
 	}
 	// The viewport is the scroll's content box: its padding is the flow's
@@ -365,7 +374,7 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 					}
 					body := ui.Column(c).Padding(bodyPad, 0, 0, livePad).FillWidth()
 					body.Children(func() {
-						blockview.RenderCommand(c, store, engine, &blocks[i], viewport, onCopy, textMenu)
+						blockview.RenderCommandWithSelection(c, store, engine, &blocks[i], viewport, onCopy, textMenu, hooks.output)
 					})
 				})
 			}
@@ -452,7 +461,7 @@ func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, h
 	ui.Column(c.Key("terminal-startup")).FillWidth().Gap(0).Padding(livePad, livePad, 0, livePad).Background(bg).Children(func() {
 		grid := ui.Column(c).FillWidth().Gap(0).KeepFocus()
 		if hooks.Menu != nil {
-			acts := liveMenuActions(c, frame, hooks.Selection)
+			acts := liveMenuActions(c, frame, hooks)
 			grid.ContextMenu(func(m *ui.Menu) { hooks.Menu(m, acts) })
 		}
 		grid.HandleInput(func(ev ui.InputEvent) bool {
@@ -618,8 +627,9 @@ func paneWaveOrigin(live, pane ui.Rect, origin ui.Point) ui.Point {
 // so Copy and Select All mean the same thing wherever a right-click lands
 // inside the terminal. Copy and SelectAll are nil when there is nothing to act
 // on, which shows the application's items disabled.
-func liveMenuActions(c *ui.Context, frame Frame, sel *Selection) MenuActions {
+func liveMenuActions(c *ui.Context, frame Frame, hooks Hooks) MenuActions {
 	acts := MenuActions{Live: true}
+	sel := hooks.Selection
 	if sel == nil {
 		return acts
 	}
@@ -636,6 +646,7 @@ func liveMenuActions(c *ui.Context, frame Frame, sel *Selection) MenuActions {
 	}
 	if frame.sc != nil {
 		acts.SelectAll = func() {
+			hooks.output.Clear()
 			sel.SelectAll(frame.sc)
 			c.Invalidate()
 		}
@@ -915,7 +926,7 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			// The live grid is where most right-clicks land, and it is the one
 			// surface whose Copy and Select All act on the Pane's own cell
 			// selection rather than MyGo's paragraph selection.
-			acts := liveMenuActions(c, frame, hooks.Selection)
+			acts := liveMenuActions(c, frame, hooks)
 			box = box.ContextMenu(func(m *ui.Menu) { hooks.Menu(m, acts) })
 		}
 		logicalFocus := box.FocusWithin()
@@ -949,6 +960,18 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			}
 			if hooks.Input != nil && hooks.Input(ev) {
 				return true
+			}
+			if CopyKey(ev) {
+				text := hooks.output.Text()
+				if text == "" && hooks.Selection != nil {
+					text = frame.SelectionText(*hooks.Selection)
+				}
+				if text != "" {
+					c.Services().WriteClipboard(text)
+					return true
+				}
+				// The terminal's copy chord must never send Ctrl+C to the shell.
+				return false
 			}
 			// A pointer event names one cell, whatever the handler below does
 			// with it; resolving it once keeps the five paths agreeing.
@@ -1017,26 +1040,10 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 				switch ev.Kind {
 				case ui.InputKeyDown, ui.InputCommand:
 					if SelectAllKey(ev) {
+						hooks.output.Clear()
 						sel.SelectAll(frame.sc)
 						c.Invalidate()
 						return true
-					}
-					if CopyKey(ev) {
-						if text := frame.SelectionText(*sel); text != "" {
-							// An input handler runs outside the frame, where
-							// Context.WriteClipboard does nothing; Services
-							// reaches the window's clipboard at any time.
-							c.Services().WriteClipboard(text)
-							c.Invalidate()
-							return true
-						}
-						// Nothing is selected on the live screen, but a
-						// finished block's paragraph may still show the text
-						// the user dragged; MyGo's Copy acts on it. Leave the
-						// chord unclaimed: the encoder below would otherwise
-						// turn Control+Shift+C into Control+C and interrupt
-						// the program.
-						return false
 					}
 				}
 			}

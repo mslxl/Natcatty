@@ -69,7 +69,7 @@
             done
           '';
 
-          vendorHash = "sha256-MeeEImEnkj1jhivx+wpPj1OsqmcRXvYM1RTZNpmiIko=";
+          vendorHash = "sha256-2AARHwtIgqRhVsqLBDoU4WKyWDPi/VNzkG8YF9xeUwI=";
           subPackages = [ "." ];
           env.CGO_ENABLED = "0";
           ldflags = [

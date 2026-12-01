@@ -23,6 +23,7 @@ import (
 	"github.com/mslxl/natcatty/application/lens/lens"
 	"github.com/mslxl/natcatty/application/lens/model"
 	"github.com/mslxl/natcatty/ui/terminal/lensview"
+	"github.com/mslxl/natcatty/ui/terminal/outputselection"
 	"github.com/mslxl/natcatty/ui/terminal/surface"
 )
 
@@ -63,12 +64,16 @@ func Render(c *ui.Context, store *model.Store, engine *lens.Engine, viewport ui.
 // without a native view — no lens claimed it, or the lens claimed it but built
 // no view (files.ls on a plain `ls`) — is left as terminal output.
 func RenderCommand(c *ui.Context, store *model.Store, engine *lens.Engine, b *model.Block, viewport ui.Rect, onCopy func(string), menu func(*ui.Menu)) {
+	RenderCommandWithSelection(c, store, engine, b, viewport, onCopy, menu, nil)
+}
+
+func RenderCommandWithSelection(c *ui.Context, store *model.Store, engine *lens.Engine, b *model.Block, viewport ui.Rect, onCopy func(string), menu func(*ui.Menu), selection *outputselection.Frame) {
 	if _, hasNative := b.Native.(lens.Node); b.LensID == "" || !hasNative {
-		renderCell(c, store, b, menu)
+		renderCell(c, store, b, menu, selection)
 		renderImages(c, b)
 		return
 	}
-	renderBlock(c, store, engine, b, viewport, onCopy, menu)
+	renderBlock(c, store, engine, b, viewport, onCopy, menu, selection)
 }
 
 // RenderBlock draws one block's card, without the prompt rows above it: the
@@ -76,10 +81,10 @@ func RenderCommand(c *ui.Context, store *model.Store, engine *lens.Engine, b *mo
 // block on its own gets only the block; the Pane draws the shell's own prompt
 // rows above it.
 func RenderBlock(c *ui.Context, store *model.Store, engine *lens.Engine, b *model.Block, onCopy func(string), menu func(*ui.Menu)) {
-	renderBlock(c, store, engine, b, ui.Rect{}, onCopy, menu)
+	renderBlock(c, store, engine, b, ui.Rect{}, onCopy, menu, nil)
 }
 
-func renderBlock(c *ui.Context, store *model.Store, engine *lens.Engine, b *model.Block, viewport ui.Rect, onCopy func(string), menu func(*ui.Menu)) {
+func renderBlock(c *ui.Context, store *model.Store, engine *lens.Engine, b *model.Block, viewport ui.Rect, onCopy func(string), menu func(*ui.Menu), selection *outputselection.Frame) {
 	t := c.Theme()
 	// Native holds a lens.Node for blocks a lens claimed.
 	native, hasNative := b.Native.(lens.Node)
@@ -138,7 +143,7 @@ func renderBlock(c *ui.Context, store *model.Store, engine *lens.Engine, b *mode
 		// positioned, so it never takes room in the flow and a block never moves
 		// under the pointer.
 		renderActions(c, store, b, card, viewport, hasNative, onCopy, hovered)
-		renderBody(c, store, b, native, hasNative, engine, menu)
+		renderBody(c, store, b, native, hasNative, engine, menu, selection)
 		renderImages(c, b)
 		if !rawView {
 			renderFoot(c, b)
@@ -448,10 +453,10 @@ func renderSegmented(c *ui.Context, store *model.Store, b *model.Block, hasNativ
 	})
 }
 
-func renderBody(c *ui.Context, store *model.Store, b *model.Block, native lens.Node, hasNative bool, engine *lens.Engine, menu func(*ui.Menu)) {
+func renderBody(c *ui.Context, store *model.Store, b *model.Block, native lens.Node, hasNative bool, engine *lens.Engine, menu func(*ui.Menu), selection *outputselection.Frame) {
 	if store.EffectiveView(b) == model.ViewNative && hasNative && native != nil {
 		if progress, ok := native.(lens.ProgressLog); ok {
-			renderRaw(c, store, b, menu)
+			renderRaw(c, store, b, menu, selection)
 			lensview.RenderInto(c, lens.Progress{
 				Known: true,
 				Value: float64(progress.Percent) / 100,
@@ -477,16 +482,16 @@ func renderBody(c *ui.Context, store *model.Store, b *model.Block, native lens.N
 			// rebuilds its tree every frame, so a bare bool would be forgotten. A
 			// click a row reports goes back to the lens, which decides what it
 			// selects and rebuilds its view.
-			lensview.RenderIntoMenu(c, native, lensScope(store, b), func(ev lens.Event) {
+			lensview.RenderIntoWithSelection(c, native, lensScope(store, b), func(ev lens.Event) {
 				if engine != nil {
 					engine.Event(b.ID, ev)
 				}
 				c.Invalidate()
-			}, menu)
+			}, menu, selection)
 		})
 		return
 	}
-	renderRaw(c, store, b, menu)
+	renderRaw(c, store, b, menu, selection)
 }
 
 // leadingBlankRows is how many empty output rows the stream begins with. The stream
@@ -531,7 +536,7 @@ func cutBreak(s string) (string, bool) {
 	return s, false
 }
 
-func renderRaw(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui.Menu)) {
+func renderRaw(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui.Menu), selection *outputselection.Frame) {
 	t := c.Theme()
 	lines := rawLines(store, b)
 	if lines == nil {
@@ -542,22 +547,24 @@ func renderRaw(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui.
 	}
 	// The raw text is flow text, as tall as its lines: raw output is never
 	// truncated (only native lens blocks may fold/truncate their own views).
-	col := selectableText(ui.Column(c).Selectable().FillWidth(), menu)
-	col.Children(func() { rawTexts(c, lines) })
+	col := selectableText(ui.Column(c.Key("raw:"+rawKey(store, b))).Selectable().FillWidth(), menu)
+	scope := selection.Track(col)
+	col.Children(func() { outputRows(c, lines, scope, false) })
 }
 
 // renderCell is a command no lens claimed: Terminal leaves it as terminal cells, so
 // the flow draws the shared prompt row and the raw output without block chrome
 // (no rail, hover bar, Native/Raw switch, copy button or foot).
-func renderCell(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui.Menu)) {
+func renderCell(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui.Menu), selection *outputselection.Frame) {
 	lines := rawLines(store, b)
 	if lines == nil {
 		return
 	}
 	// Cells are flow text too, whatever their count: a long output grows the
 	// flow without truncation, and the flow's scroll reaches its end.
-	col := selectableText(ui.Column(c).Selectable(), menu)
-	col.Children(func() { cellTexts(c, lines) })
+	col := selectableText(ui.Column(c.Key("cell:"+rawKey(store, b))).Selectable(), menu)
+	scope := selection.Track(col)
+	col.Children(func() { outputRows(c, lines, scope, true) })
 }
 
 // renderImages draws the inline pictures a command printed, in the block they
@@ -612,13 +619,11 @@ func terminalTextFont(c *ui.Context) (family string, size float32) {
 	return family, size
 }
 
-// cellTexts draws a plain command's output as the terminal cells it was: the
-// terminal's configured font on the grid's own row pitch. The rows were grid
-// rows one frame earlier, so a shorter line would make a multi-line output
-// drift up and take the prompt below it along, exactly as a block that moves
-// when it ends.
-func cellTexts(c *ui.Context, lines []string) {
+// outputRows uses the grid's row pitch so a command ending does not move the
+// output or the prompt below it.
+func outputRows(c *ui.Context, lines []string, scope *outputselection.Scope, plain bool) {
 	family, size := terminalTextFont(c)
+	font := ui.Font{Family: family, Size: size}
 	for _, line := range lines {
 		txt := " "
 		if line != "" {
@@ -628,9 +633,11 @@ func cellTexts(c *ui.Context, lines []string) {
 		if CellRowHeight > 0 {
 			e = e.FixedLineHeight(CellRowHeight)
 		}
-		if line == "" {
+		singleLine := plain && line == ""
+		if singleLine {
 			e.SingleLine()
 		}
+		scope.Highlight(c, e, []ui.Span{{Text: txt}}, font, singleLine, CellRowHeight)
 	}
 }
 
@@ -676,24 +683,6 @@ func rawLines(store *model.Store, b *model.Block) []string {
 		return nil
 	}
 	return strings.Split(raw, "\n")
-}
-
-// rawTexts draws a block's raw output as the terminal text it is: the
-// configured terminal font, on the grid's own row pitch so the rows keep the
-// positions they had in the live screen. It used to draw a point smaller than
-// the theme, which made the same output change size when a block ended.
-func rawTexts(c *ui.Context, lines []string) {
-	family, size := terminalTextFont(c)
-	for _, line := range lines {
-		txt := line
-		if txt == "" {
-			txt = " "
-		}
-		e := ui.Text(c, txt).Font(family).FontSize(size)
-		if CellRowHeight > 0 {
-			e = e.FixedLineHeight(CellRowHeight)
-		}
-	}
 }
 
 func itoa(n int) string {
