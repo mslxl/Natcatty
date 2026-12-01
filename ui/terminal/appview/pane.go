@@ -55,13 +55,9 @@ type Hooks struct {
 	// switch) must not own the keyboard: Terminal's flow is still the shell's
 	// input surface, so the Session requests the terminal's focus again.
 	Click func()
-	// Secondary is called when the secondary button goes down on a finished
-	// command's row or block. Opening the text menu focuses the read-only
-	// paragraph the click landed on, which would take typing away from the
-	// shell; the Session requests the terminal's focus again. Unlike Click it
-	// does not clear the live selection: a right-click is often how the user
-	// reaches Copy.
-	Secondary func()
+	// RestoreFocus returns typing to the shell without clearing the terminal
+	// selection, which Copy may still need.
+	RestoreFocus func()
 	// Menu adds the application's items to every context menu the Pane opens:
 	// the live screen, blank space, finished blocks, raw cells and Lens
 	// bodies. acts holds the live screen's selection commands for the frame
@@ -242,7 +238,7 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// secondary button reports too: opening the text menu focuses the
 	// read-only paragraph under the pointer, and the shell must get the
 	// keyboard back as well.
-	if hooks.Click != nil || hooks.Secondary != nil {
+	if hooks.Click != nil || hooks.RestoreFocus != nil {
 		s.HandleInput(func(ev ui.InputEvent) bool {
 			if ev.Kind == ui.InputPointerDown {
 				switch ev.Button {
@@ -251,8 +247,8 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 						hooks.Click()
 					}
 				case 1:
-					if hooks.Secondary != nil {
-						hooks.Secondary()
+					if hooks.RestoreFocus != nil {
+						hooks.RestoreFocus()
 					}
 				}
 			}
@@ -315,11 +311,26 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			// case: tailFrom crops it to the cursor row without a boundary, so
 			// its block can be drawn while the boundary is missing too.
 			renderHistory := tail.PromptRowKnown || (tail.Running != "" && tail.RunningHasView)
+			startupEnd := 0
+			if tail.Startup.sum != 0 {
+				hasCommandBlocks := renderHistory && len(blocks) > 0 &&
+					(len(blocks) > 1 || blocks[0].Exited || blocks[0].Native != nil)
+				if !hasCommandBlocks && !tail.ScreenCleared {
+					// Until a block replaces rows, startup output and the
+					// prompt are contiguous in the live grid.
+					tail.PromptRowKnown = false
+				} else {
+					startupEnd = tail.Startup.end(frame, liveStart(frame, tail))
+				}
+			}
 			// The captured prompt rows were drawn on the terminal's background, so
 			// they are given it back here: without it terminal-coloured text can sit
 			// on a page background of the opposite lightness, the way a program's
 			// output never does (the live grid always carries the terminal fill).
 			termFG, termBG := TermColors(c, theme)
+			if startupEnd > 0 {
+				renderStartup(c, frame, startupEnd, theme, hooks)
+			}
 			for i := range blocks {
 				// A command that is still running lives in the terminal: its output is
 				// the live screen below, so a cell for it would show the same bytes
@@ -405,11 +416,74 @@ func reportViewport(hooks Hooks, w, h float32) {
 	}
 }
 
+// liveStart names the first live row in this frame's capped replay.
+func liveStart(frame Frame, tail Tail) int {
+	if frame.AltScreen() {
+		return 0
+	}
+	if tail.Running != "" && !tail.RunningHasView && tail.ScreenCleared && frame.sc != nil {
+		// A main-screen TUI owns the screen it just cleared, including rows
+		// above the old prompt.
+		if frame.sc.top < len(frame.Lines) {
+			return frame.sc.top
+		}
+		return 0
+	}
+	if tail.PromptRowKnown && frame.sc != nil {
+		tail.PromptRow -= frame.sc.dropped
+	}
+	if tail.PromptPending && tail.Running == "" && tail.PromptRowKnown {
+		// The finished command is already in its block while the shell
+		// draws the next prompt at the cursor.
+		tail.PromptRow = max(tail.PromptRow, frame.CursorRow)
+	}
+	return tailFrom(frame.Lines, frame.CursorRow, tail)
+}
+
 // Live draws the terminal's screen as rows of the flow and takes the keyboard for
 // it: typing is translated into bytes the program reads.
 // livePad is the pane's padding around its rows: the terminal's background reaches
 // it, so the ripple's coordinates include it too.
 const livePad = 6
+
+func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, hooks Hooks) {
+	_, bg := TermColors(c, theme)
+	rows := frame.gridLines(c, 0, end, hooks.Selection, theme)
+	ui.Column(c.Key("terminal-startup")).FillWidth().Gap(0).Padding(livePad, livePad, 0, livePad).Background(bg).Children(func() {
+		grid := ui.Column(c).FillWidth().Gap(0).KeepFocus()
+		if hooks.Menu != nil {
+			acts := liveMenuActions(c, frame, hooks.Selection)
+			grid.ContextMenu(func(m *ui.Menu) { hooks.Menu(m, acts) })
+		}
+		grid.HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerDown && (ev.Button == 0 || ev.Button == 1) && hooks.RestoreFocus != nil {
+				hooks.RestoreFocus()
+			}
+			col, row, ok := pointerCell(rows, ev.X, ev.Y, frame.sc.cols)
+			row = min(row, end-1)
+			if ok && ev.Kind == ui.InputPointerDown && ev.Button == 0 && ev.Mods&ui.Cmd != 0 {
+				if link, path, _, _ := frame.linkInRow(rows[row], row, col, hooks.OpenLink != nil); link != "" {
+					if open := hooks.OpenLink; open == nil || !open(link, path) {
+						if !path {
+							c.OpenURL(link)
+						}
+					}
+					return true
+				}
+			}
+			if sel := hooks.Selection; sel != nil && sel.pointer(frame.sc, ev, row, col, ok) {
+				c.Invalidate()
+				return true
+			}
+			return false
+		})
+		grid.Children(func() {
+			for _, row := range rows {
+				gridRow(c, row, cellFontSize)
+			}
+		})
+	})
+}
 
 // renderCommandPrompt draws the rows a finished command's prompt and echoed
 // input occupied in the live grid, above its block. They are the captured
@@ -654,51 +728,9 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 		// wave stay off it, as they did when the cell grid was the only surface.
 		return PaneWave{}
 	}
-	// PromptRow is an absolute row of this replay: the boundary mirror keeps
-	// the same scrollback, so its recorded row indexes the same line, and the
-	// frame's dropped count is how far the replay cap moved the window above
-	// it. Subtracting it keeps the crop on the prompt while output scrolls the
-	// window down without a new OSC 133;B (typing a wrapped command after a
-	// long scrollback). Deriving the row from the cursor instead moved the live
-	// area onto the prompt's last line whenever the prompt had more than one,
-	// which hid the rest of the prompt and drew the cursor above the line being
-	// typed.
-	if tail.PromptRowKnown && frame.sc != nil {
-		tail.PromptRow -= frame.sc.dropped
-	}
-	// Between OSC 133;D and the next prompt the finished command is in its
-	// block and still in the replay below it. Cropping at the cursor keeps
-	// only the line the prompt is about to be drawn on, so the command's
-	// rows do not flash twice and then vanish at the next OSC 133;B.
-	if tail.PromptPending && tail.Running == "" && tail.PromptRowKnown &&
-		frame.CursorRow > tail.PromptRow {
-		tail.PromptRow = frame.CursorRow
-	}
-	from := tailFrom(frame.Lines, frame.CursorRow, tail)
+	from := liveStart(frame, tail)
 	if frame.AltScreen() {
-		// A full-screen program (vim, less, nano, emacs, a pager) owns the
-		// alternate screen, whose snapshot carries that screen alone, with no
-		// scrollback. The shell integration's prompt row and a running
-		// command's echo name rows of the main screen that are not in this
-		// replay: cropping to them cut the program's screen off above the
-		// cursor, so the rows below it were all that was drawn and typing on
-		// them ran out of the window with nothing to scroll back to. The
-		// program draws the whole screen itself, so the live area is the
-		// whole replay.
-		from = 0
 		bell.Col, bell.Row = -1, -1
-	} else if tail.Running != "" && !tail.RunningHasView && tail.ScreenCleared && frame.sc != nil {
-		// A full-screen program that stays on the main screen (procps top)
-		// clears and repaints it in place. The shell's prompt row then names a
-		// line the program has overwritten, and cropping there left only the
-		// rows below it: the top of the program's screen — its summary and
-		// column headers — vanished, and the pane looked blank above the few
-		// surviving rows. The program owns the screen from its first row, so
-		// the live area starts there; the rows above it in the replay are the
-		// scrollback from before the clear.
-		if from = frame.sc.top; from >= len(frame.Lines) {
-			from = 0
-		}
 	}
 	lines, cursorRow := frame.Lines[from:], frame.CursorRow-from
 	// A mirror/visible desync (a clear-screen, a replay) can put the cursor
@@ -720,17 +752,8 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	} else if last := lastContentRow(lines, cursorRow); last >= 0 && last+1 < len(lines) {
 		lines = lines[:last+1]
 	}
-	// The selection is the Pane's own (see Selection): the live rows carry it
-	// as a background, the way Terminal fills its selection behind the text.
-	if sel := hooks.Selection; sel != nil && !sel.Empty() && frame.sc != nil {
-		lines = frame.SelectedLines(from, len(lines), *sel, SelectionColor(c, theme))
-	}
-	// Rows below `from` are the ones the blocks above already show; the live area
-	// draws only the tail, so a finished command does not appear twice.
-	// The live screen has the selected Natcatty terminal scheme's colours. Its
-	// background is the same background the native terminal used to paint.
-	fg, bg := TermColors(c, theme)
-	applyDefaults(lines, fg)
+	lines = frame.gridLines(c, from, len(lines), hooks.Selection, theme)
+	_, bg := TermColors(c, theme)
 
 	// A bell ripples out from the cursor, as Terminal's does: the program rang it, so
 	// the wave starts where the cursor is and runs for its second.
@@ -809,35 +832,10 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	// printed file path. It returns the cells the link spans, x0 up to x1, so
 	// the pane can underline exactly those and the caller can preview them.
 	linkUnder := func(row, col int) (link string, path bool, x0, x1 int) {
-		global := row + from
-		if uri, ok := frame.LinkAt(global, col); ok && uri != "" {
-			x0, x1 = col, col+1
-			for x0 > 0 {
-				if prev, ok := frame.LinkAt(global, x0-1); !ok || prev != uri {
-					break
-				}
-				x0--
-			}
-			for x1 < size.Cols {
-				if next, ok := frame.LinkAt(global, x1); !ok || next != uri {
-					break
-				}
-				x1++
-			}
-			return uri, false, x0, x1
-		}
 		if row < 0 || row >= len(lines) {
 			return "", false, 0, 0
 		}
-		if uri, x0, x1, ok := urlAtRow(lines[row], col); ok {
-			return uri, false, x0, x1
-		}
-		if hooks.OpenLink != nil {
-			if p, x0, x1, ok := pathAtRow(lines[row], col); ok {
-				return p, true, x0, x1
-			}
-		}
-		return "", false, 0, 0
+		return frame.linkInRow(lines[row], from+row, col, hooks.OpenLink != nil)
 	}
 	// setHover recomputes the link Command is held over from a point in the
 	// grid's own coordinates, records it for the caller and the underline, and
@@ -1011,42 +1009,12 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			// a program that asked for the mouse keeps the pointer, and the
 			// modifier that extends a selection is offered when none exists.
 			if sel := hooks.Selection; sel != nil {
+				canSelect := ev.Kind != ui.InputPointerDown || ev.Mods&ui.Shift != 0 || !frame.Mouse.Enabled()
+				if sel.pointer(frame.sc, ev, from+row, col, cellOK && canSelect) {
+					c.Invalidate()
+					return true
+				}
 				switch ev.Kind {
-				case ui.InputPointerDown:
-					// Shift is the Pane's selection gesture even while a
-					// program asks for the mouse: the report above skipped it.
-					// Without the modifier, a program that reports the mouse
-					// keeps the pointer, as in Terminal and Ghostty.
-					if ev.Button == 0 && (ev.Mods&ui.Shift != 0 || !frame.Mouse.Enabled()) && cellOK {
-						switch {
-						case ev.Clicks >= 3:
-							sel.SelectLine(frame.sc, from+row)
-						case ev.Clicks == 2:
-							sel.SelectWord(frame.sc, from+row, col)
-						case ev.Mods&ui.Shift != 0 && !sel.Empty():
-							sel.Drag(from+row, col)
-						default:
-							sel.Start(from+row, col)
-						}
-						c.Invalidate()
-						return true
-					}
-				case ui.InputPointerMove:
-					if sel.Dragging() {
-						if cellOK {
-							if from+row != sel.Caret().Row || col != sel.Caret().Col {
-								sel.Drag(from+row, col)
-								c.Invalidate()
-							}
-						}
-						return true
-					}
-				case ui.InputPointerUp:
-					if sel.Dragging() {
-						sel.Release()
-						c.Invalidate()
-						return true
-					}
 				case ui.InputKeyDown, ui.InputCommand:
 					if SelectAllKey(ev) {
 						sel.SelectAll(frame.sc)
@@ -1263,6 +1231,8 @@ type Tail struct {
 	// lens that has not built anything (or a command no lens claimed) shows.
 	RunningHasView bool
 	progressLog    bool
+	// Startup locates pre-prompt rows in the main-screen replay.
+	Startup StartupBoundary
 }
 
 // tailFrom is the first screen row the live area shows: the prompt line when idle,
@@ -1405,6 +1375,34 @@ func (f Frame) LinkAt(row, col int) (string, bool) {
 		return "", false
 	}
 	return f.sc.LinkAt(row, col)
+}
+
+func (f Frame) linkInRow(line []ui.Span, row, col int, paths bool) (string, bool, int, int) {
+	if uri, ok := f.LinkAt(row, col); ok && uri != "" {
+		from, to := col, col+1
+		for from > 0 {
+			if prev, _ := f.LinkAt(row, from-1); prev != uri {
+				break
+			}
+			from--
+		}
+		for to < f.sc.cols {
+			if next, _ := f.LinkAt(row, to); next != uri {
+				break
+			}
+			to++
+		}
+		return uri, false, from, to
+	}
+	if uri, from, to, ok := urlAtRow(line, col); ok {
+		return uri, false, from, to
+	}
+	if paths {
+		if path, from, to, ok := pathAtRow(line, col); ok {
+			return path, true, from, to
+		}
+	}
+	return "", false, 0, 0
 }
 
 // Screen is ScreenFrame without the modes, for callers that only draw.

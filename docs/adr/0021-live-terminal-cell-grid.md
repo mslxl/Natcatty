@@ -63,3 +63,18 @@ a row in one `Draw` keeps the live screen a normal child of the Lens flow (one
   reporting, drop and cursor, wide-rune cluster mapping, and that glyphs painted
   through `Draw` land inside the row's box (the `Draw` rect is in canvas
   coordinates, not element-local ones).
+
+## Startup output and terminal interaction
+
+The terminal replay owns startup output such as the SSH MOTD. When the first
+shell prompt appears, keep the preceding rows visible in the same terminal
+grid. As Lens blocks enter the flow, each block replaces only the replay rows
+it represents. Draw startup rows above the blocks from the same replay, using
+their terminal cell coordinates for selection and copying.
+
+Shared terminal interactions must behave consistently throughout the Pane,
+including startup output, prompts, live output, Raw and Lens blocks, and the
+space around them. Use the same selection gestures, copy shortcuts, terminal
+context-menu actions, scrolling, and keyboard focus behavior wherever those
+interactions apply. Copy uses the active selection, and selecting output keeps
+the shell ready for typing.

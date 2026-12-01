@@ -60,6 +60,8 @@ type terminalFlow struct {
 	promptAfterCommand bool
 	promptSize         appview.Size
 	commandSincePrompt bool
+	sawFirstPrompt     bool
+	startup            appview.StartupBoundary
 	// promptPending is set between a command's OSC 133;D and the next
 	// OSC 133;B: the shell has not drawn its next prompt yet, and the live
 	// replay still holds the finished command below the block it just
@@ -337,6 +339,17 @@ func (s *terminalFlow) promptBoundary(size appview.Size) (int, bool) {
 	return s.promptRow, true
 }
 
+// startupBoundary belongs to the original flow. A buffer clear advances the
+// store epoch, even when it came from a shell command instead of the UI.
+func (s *terminalFlow) startupBoundary() appview.StartupBoundary {
+	s.bellMu.Lock()
+	defer s.bellMu.Unlock()
+	if s.store.Epoch() != 0 {
+		return appview.StartupBoundary{}
+	}
+	return s.startup
+}
+
 // screenCleared reports whether the running command cleared the main screen.
 // The Pane then draws the screen from its first row, not from the shell's
 // prompt row, which a main-screen TUI (procps top) has overwritten.
@@ -462,9 +475,9 @@ func (s *terminalFlow) promptRowsFor(id int) [][]ui.Span {
 }
 
 // bindBellTracker attaches the exact-BEL cursor mirror to the visible terminal.
-// The visible terminal may already have replayed a Session snapshot, so seed
-// the mirror from that snapshot before applying any output chunks that arrived
-// while the Surface was being attached.
+// On initial attach, the queued stream includes output the visible terminal
+// may have already consumed. Seeding from the visible screen as well would
+// replay that output twice.
 //
 // The mirror keeps the same scrollback as the visible terminal. Its rows then
 // count from the same first line as the replay the Pane draws, so a row
@@ -486,11 +499,13 @@ func (s *terminalFlow) bindBellTracker(term *terminal.Terminal) {
 		return
 	}
 	tracker.Resize(cols, rows)
-	tracker.Feed(term.Snapshot())
 
 	s.bellMu.Lock()
 	old := s.bellTerm
 	oldConn := s.bellConn
+	if len(s.bellBacklog) == 0 {
+		tracker.Feed(term.Snapshot())
+	}
 	s.bellTerm, s.bellConn = tracker, conn
 	s.bellSize = appview.Size{Cols: cols, Rows: rows}
 	s.promptSize = s.bellSize
@@ -501,7 +516,9 @@ func (s *terminalFlow) bindBellTracker(term *terminal.Terminal) {
 	// A queued bell's cell counts rows of the replay being replaced; drawing it
 	// on the new one would ripple at an unrelated row (a clear rebinds here).
 	s.bellQueue = nil
-	backlog := s.bellBacklog
+	for _, data := range s.bellBacklog {
+		s.feedBellLocked(data)
+	}
 	s.bellBacklog = nil
 	s.bellMu.Unlock()
 	if old != nil {
@@ -509,9 +526,6 @@ func (s *terminalFlow) bindBellTracker(term *terminal.Terminal) {
 	}
 	if oldConn != nil {
 		_ = oldConn.Close()
-	}
-	for _, data := range backlog {
-		s.feedBell(data)
 	}
 	// The backlog's C marks were queued while the mirror was missing; its
 	// replay just produced their captures.
@@ -531,6 +545,10 @@ func (s *terminalFlow) feedBell(data []byte) {
 		s.bellBacklog = append(s.bellBacklog, append([]byte(nil), data...))
 		return
 	}
+	s.feedBellLocked(data)
+}
+
+func (s *terminalFlow) feedBellLocked(data []byte) {
 	s.boundary.feed(data, func(chunk []byte, marker string) {
 		s.feedBellChunk(chunk)
 		if marker != "" {
@@ -606,11 +624,18 @@ func (s *terminalFlow) recordOSC133(marker string) {
 		// are both on the mirror, so capture them for the block.
 		s.notePromptCapture()
 	case "B":
-		row, _, ok := appview.CursorReplayRow(s.bellTerm.Snapshot(), s.bellSize)
+		snapshot := s.bellTerm.Snapshot()
+		row, alt, ok := appview.CursorReplayRow(snapshot, s.bellSize)
 		if !ok {
 			return
 		}
 		afterCommand := s.commandSincePrompt
+		if !s.sawFirstPrompt && !alt {
+			s.sawFirstPrompt = true
+			if row > 0 && !afterCommand && s.store != nil && s.store.Epoch() == 0 {
+				s.startup = appview.StartupBeforePrompt(snapshot, s.bellSize, row)
+			}
+		}
 		if afterCommand || !s.promptRowKnown || row < s.promptRow {
 			s.promptRow = row
 		}
