@@ -900,6 +900,7 @@ func (s *Surface) terminalViewInert(c *ui.Context) ui.Element {
 		PromptAfterCommand: s.flow.promptBoundaryAfterCommand(),
 		PromptPending:      s.flow.promptBoundaryPending(),
 		ScreenCleared:      s.flow.screenCleared(),
+		Startup:            s.flow.startupBoundary(),
 	}
 	for _, block := range s.flow.store.Snapshot() {
 		if block.Exited {
@@ -1486,6 +1487,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 			PromptAfterCommand: s.flow.promptBoundaryAfterCommand(),
 			PromptPending:      s.flow.promptBoundaryPending(),
 			ScreenCleared:      s.flow.screenCleared(),
+			Startup:            s.flow.startupBoundary(),
 		}
 		for _, block := range blocks {
 			if block.Exited {
@@ -1591,11 +1593,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 				Focused: func(focused bool) {
 					s.terminalLiveFocused = focused
 				},
-				Secondary: func() {
-					// Right-clicking a block's text opens a text menu, which
-					// focuses the read-only paragraph under the pointer. The
-					// shell keeps the keyboard, as it does after a primary
-					// press; the selection is left alone.
+				RestoreFocus: func() {
 					if s.focused {
 						s.focusPending = true
 						s.redraw()

@@ -1,6 +1,7 @@
 package appview
 
 import (
+	"hash/maphash"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -560,6 +561,63 @@ func (s *screen) parseColonColor(token string) (ui.Color, bool) {
 		return ui.RGBA(uint8(r), uint8(g), uint8(b), 1), true
 	}
 	return ui.Color{}, false
+}
+
+// StartupBoundary identifies the original replay prefix by its content. A
+// physical row count would include the wrong rows after reflow or eviction.
+type StartupBoundary struct {
+	seed   maphash.Seed
+	sum    uint64
+	blanks int
+}
+
+// StartupBeforePrompt records the boundary without retaining a copy of the
+// cells. Wrapping and terminal padding can change while the content is kept.
+func StartupBeforePrompt(data []byte, size Size, promptRow int) StartupBoundary {
+	sc := parseScreen(data, size.Cols, size.Rows, false)
+	if sc.dropped != 0 || promptRow <= 0 || promptRow > len(sc.grid) {
+		return StartupBoundary{}
+	}
+	b := StartupBoundary{seed: maphash.MakeSeed()}
+	var h maphash.Hash
+	h.SetSeed(b.seed)
+	for i := 0; i < promptRow; i++ {
+		if hashStartupRow(&h, sc.rowSpans(i, 0, -1, ui.Color{})) {
+			b.sum, b.blanks = h.Sum64(), 0
+		} else {
+			b.blanks++
+		}
+	}
+	return b
+}
+
+func (b StartupBoundary) end(frame Frame, before int) int {
+	if b.sum == 0 || frame.sc == nil || frame.sc.alt || frame.sc.dropped != 0 {
+		return 0
+	}
+	var h maphash.Hash
+	h.SetSeed(b.seed)
+	for row, spans := range frame.Lines[:before] {
+		if hashStartupRow(&h, spans) && h.Sum64() == b.sum {
+			end := row + 1
+			for end < before && end < row+1+b.blanks && rowBlank(frame.Lines[end]) {
+				end++
+			}
+			return end
+		}
+	}
+	return 0
+}
+
+func hashStartupRow(h *maphash.Hash, row []ui.Span) bool {
+	wrote := false
+	for _, span := range row {
+		for _, word := range strings.Fields(span.Text) {
+			h.WriteString(word)
+			wrote = true
+		}
+	}
+	return wrote
 }
 
 // PromptRows is what the shell actually drew for a command's prompt and its

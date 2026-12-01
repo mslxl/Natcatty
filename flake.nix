@@ -69,7 +69,7 @@
             done
           '';
 
-          vendorHash = "sha256-MeeEImEnkj1jhivx+wpPj1OsqmcRXvYM1RTZNpmiIko=";
+          vendorHash = "sha256-PwID9+7n6fvFRxkGt+/+3w1DUhWbbK0YumgSqxS5YmM=";
           subPackages = [ "." ];
           env.CGO_ENABLED = "0";
           # The Wallpaper decoder ships as the pure-Go gen2brain/webp one;

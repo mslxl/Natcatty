@@ -67,6 +67,7 @@ import (
 
 	"github.com/mslxl/natcatty/application/lens/lens"
 	"github.com/mslxl/natcatty/application/lens/lens/parse"
+	"github.com/mslxl/natcatty/ui/terminal/outputselection"
 	"github.com/mslxl/natcatty/ui/terminal/surface"
 	"github.com/mslxl/natcatty/ui/terminal/theme"
 )
@@ -106,7 +107,11 @@ func RenderInto(c *ui.Context, n lens.Node, scope string, sink Sink) {
 // still act on the body's text selection; the application's terminal items
 // follow. Nil keeps MyGo's default text menu.
 func RenderIntoMenu(c *ui.Context, n lens.Node, scope string, sink Sink, menu func(*ui.Menu)) {
-	renderSelectable(c, n, &renderState{scope: scope, sink: sink}, menu)
+	RenderIntoWithSelection(c, n, scope, sink, menu, nil)
+}
+
+func RenderIntoWithSelection(c *ui.Context, n lens.Node, scope string, sink Sink, menu func(*ui.Menu), selection *outputselection.Frame) {
+	renderSelectable(c, n, &renderState{scope: scope, sink: sink, selection: selection}, menu)
 }
 
 // renderSelectable wraps the tree in the Selectable container that gives the
@@ -122,6 +127,9 @@ func renderSelectable(c *ui.Context, n lens.Node, rs *renderState, menu func(*ui
 	if family == "" {
 		family = "monospace" // the terminal plugin's default when unset
 	}
+	if rs.selection != nil {
+		c.Key(rs.scope)
+	}
 	col := ui.Column(c).Selectable().Font(family)
 	if size > 0 {
 		col = col.FontSize(size)
@@ -133,6 +141,11 @@ func renderSelectable(c *ui.Context, n lens.Node, rs *renderState, menu func(*ui
 			menu(m)
 		})
 	}
+	rs.output = rs.selection.Track(col)
+	rs.font = ui.Font{Family: family, Size: size}
+	if rs.font.Size <= 0 {
+		rs.font.Size = c.Theme().FontSize
+	}
 	col.Children(func() {
 		renderWith(c, n, rs)
 	})
@@ -143,9 +156,12 @@ func renderSelectable(c *ui.Context, n lens.Node, rs *renderState, menu func(*ui
 // duplicates) rather than the walk position, so inserting a sibling above a node
 // no longer moves that node's state to a different key.
 type renderState struct {
-	scope string
-	sink  Sink
-	seen  map[string]int
+	scope     string
+	sink      Sink
+	seen      map[string]int
+	selection *outputselection.Frame
+	output    *outputselection.Scope
+	font      ui.Font
 }
 
 func (rs *renderState) key(kind, content string) string {
@@ -295,7 +311,7 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 	}
 	switch n := n.(type) {
 	case lens.Text:
-		text(c, n.Spans)
+		rs.outputText(c, n.Spans, false)
 	case lens.Column:
 		col := ui.Column(c)
 		if n.Gap > 0 {
@@ -363,7 +379,7 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 		// (ADR-0022).
 		opts := &markdown.Options{Theme: md, WrapCode: true}
 		opts.Block = markdownBlock
-		markdown.View(c, n.Text, opts)
+		rs.selection.Track(markdown.View(c, n.Text, opts))
 	case lens.Meter:
 		renderMeter(c, n)
 	case lens.Progress:
@@ -391,6 +407,18 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 
 // ---------------------------------------------------------------------------
 // Text and spans
+
+func (rs *renderState) outputText(c *ui.Context, spans []lens.Span, singleLine bool) ui.Element {
+	e := text(c, spans)
+	if rs.output.Active() {
+		runs := make([]ui.Span, 0, len(spans))
+		for _, s := range spans {
+			runs = append(runs, span(c, s))
+		}
+		rs.output.Highlight(c, e, runs, rs.font, singleLine, 0)
+	}
+	return e
+}
 
 // text renders spans as plain text, rich text, or links.
 func text(c *ui.Context, spans []lens.Span) ui.Element {
@@ -1107,8 +1135,11 @@ func renderTable(c *ui.Context, n lens.Table, rs *renderState) {
 		col := n.Cols[i]
 		box := columnBox(w).Role(ui.RoleColumnHeader).Label(col.Head)
 		box.Children(func() {
-			ui.Text(c, col.Head).FontSize(s.SmallSize).FontWeight(500).
+			e := ui.Text(c, col.Head).FontSize(s.SmallSize).FontWeight(500).
 				TextColor(s.T3).SingleLine()
+			font := rs.font
+			font.Size, font.Weight = s.SmallSize, 500
+			rs.output.Highlight(c, e, []ui.Span{{Text: col.Head}}, font, true, 0)
 			// The grip resizes the column; the header still shows its title.
 			headerEdge(c, cols[i].key, w, cols[i].Min, inset)
 		})
@@ -1593,7 +1624,7 @@ func renderCellNode(c *ui.Context, cell lens.Cell, col lens.Col, limit int, tabl
 				if limit > 0 {
 					sp = truncateSpans(sp, limit, col.Truncate)
 				}
-				text(c, sp).SingleLine().Ellipsis("…")
+				rs.outputText(c, sp, true).SingleLine().Ellipsis("…")
 			}
 		})
 	case cell.Badge != nil:
@@ -1615,16 +1646,16 @@ func renderCellNode(c *ui.Context, cell lens.Cell, col lens.Col, limit int, tabl
 		case lens.AlignEnd:
 			ui.Row(c).Grow(1).Children(func() {
 				ui.Spacer(c)
-				text(c, spans).SingleLine().Ellipsis("…")
+				rs.outputText(c, spans, true).SingleLine().Ellipsis("…")
 			})
 		case lens.AlignCenter:
 			ui.Row(c).Grow(1).Children(func() {
 				ui.Spacer(c)
-				text(c, spans).SingleLine().Ellipsis("…")
+				rs.outputText(c, spans, true).SingleLine().Ellipsis("…")
 				ui.Spacer(c)
 			})
 		default:
-			text(c, spans).SingleLine().Ellipsis("…").FillWidth()
+			rs.outputText(c, spans, true).SingleLine().Ellipsis("…").FillWidth()
 		}
 	}
 }

@@ -122,7 +122,7 @@ func (e *Engine) Begin(cmd model.Cmd) {
 		}
 	}
 	if l == nil {
-		e.cur = nil
+		e.cur = &run{id: id, cmd: match}
 		return
 	}
 	st, err := l.Open(match, e.cx)
@@ -208,6 +208,44 @@ func (e *Engine) Line(l model.Line) {
 	}
 }
 
+func (e *Engine) FixedLine(text string) {
+	r := e.cur
+	if r == nil || r.clear || r.lens != nil {
+		return
+	}
+	// APT's fixed-row label can be localized; the bracketed percentage
+	// remains before the bar. Ordinary output lines never reach this hook.
+	heading, label, ok := strings.Cut(text, "[")
+	if !ok {
+		return
+	}
+	if strings.TrimSpace(heading) != "Progress:" && r.cmd.Program != "apt" && r.cmd.Program != "apt-get" {
+		return
+	}
+	value, _, ok := strings.Cut(label, "]")
+	if !ok {
+		return
+	}
+	value, ok = strings.CutSuffix(strings.TrimSpace(value), "%")
+	if !ok {
+		return
+	}
+	percent, err := strconv.Atoi(strings.TrimSpace(value))
+	if err != nil || percent < 0 || percent > 100 {
+		return
+	}
+	e.recordProgressLog(r, percent)
+}
+
+func (e *Engine) recordProgressLog(r *run, percent int) {
+	view := ProgressLog{Percent: percent}
+	if r.native == view {
+		return
+	}
+	r.native = view
+	e.recordView(r.id, "terminal.progress", nil, view, nil)
+}
+
 // recordView stores a lens view on its block, marking the blocks whose view is
 // a picture: the store cannot see the view tree (this package owns those types,
 // and importing them from there would be a cycle), so the fact travels with the
@@ -266,6 +304,12 @@ func (e *Engine) End(status int) {
 	e.cur = nil
 	if r.clear {
 		e.store.Clear() // `clear` empties the screen and the blocks
+		return
+	}
+	if r.lens == nil {
+		if _, ok := r.native.(ProgressLog); ok && status == 0 {
+			e.recordProgressLog(r, 100)
+		}
 		return
 	}
 	if err := r.lens.Finish(r.state, status); err != nil {

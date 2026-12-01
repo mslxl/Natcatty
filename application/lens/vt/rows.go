@@ -20,10 +20,17 @@ type rows struct {
 	cells         [][]rune // the glyphs of each row
 	soft          []bool   // the row was soft-wrapped: its line continues on the next one
 	style         [][]byte // the escapes seen on each row, so a line keeps the program's colours
+	emitted       []bool   // rows already handed to the transcript before scrolling
 	curR          int
 	curC          int
 	pending       strings.Builder // a soft-wrapped line waiting for its last row
 	pendingStyled strings.Builder // its escapes, in the order they arrived
+
+	savedR, savedC       int
+	savedCursor          bool
+	cursorExcursion      bool
+	scrollTop, scrollEnd int // half-open row range; zero end uses the screen's bottom
+	drawingFixedRow      bool
 }
 
 // scratchRows is the height of the capture screen: Terminal's scratch screen is 8 rows,
@@ -52,12 +59,15 @@ func (r *rows) clear() {
 	r.cells = make([][]rune, r.rows)
 	r.soft = make([]bool, r.rows)
 	r.style = make([][]byte, r.rows)
+	r.emitted = make([]bool, r.rows)
 	r.curR, r.curC = 0, 0
+	r.savedR, r.savedC = 0, 0
 	r.pending.Reset()
+	r.pendingStyled.Reset()
 }
 
-// setCols rebuilds the screen at a new width, keeping nothing: a resize mid-command
-// changes what the rows are, and a fresh screen cannot mis-join them.
+// setCols drops rows laid out at the old width. A fixed-row redraw can span
+// the resize, so its cursor restore still ends the redraw.
 func (r *rows) setCols(cols int) {
 	if cols < 1 {
 		cols = 1
@@ -100,6 +110,7 @@ func (r *rows) put(ch rune, w int) {
 		row[r.curC+i] = 0 // the wide glyph's padding cell
 	}
 	r.cells[r.curR] = row
+	r.emitted[r.curR] = false
 	r.curC += w
 }
 
@@ -126,6 +137,39 @@ func (r *rows) moveTo(row, col int) {
 		col = r.cols - 1
 	}
 	r.curR, r.curC = row, col
+}
+
+func (r *rows) saveCursor() {
+	r.savedR, r.savedC = r.curR, r.curC
+	r.savedCursor, r.cursorExcursion = true, true
+}
+
+func (r *rows) restoreCursor() {
+	if r.savedCursor {
+		r.curR, r.curC = r.savedR, r.savedC
+	}
+	r.cursorExcursion, r.drawingFixedRow = false, false
+}
+
+func (r *rows) setScrollRegion(top, end int) {
+	if end != 0 && end <= top+1 {
+		return
+	}
+	r.scrollTop, r.scrollEnd = top, end
+	r.curR, r.curC = 0, 0
+	r.drawingFixedRow = false
+}
+
+func (r *rows) position(row, col int, out *[]Line) {
+	row = max(row, 0)
+	// A saved-cursor visit outside the scroll margins redraws fixed screen
+	// content, such as apt's progress bar. The live terminal still gets it.
+	fixed := r.cursorExcursion && (row < r.scrollTop || r.scrollEnd > 0 && row >= r.scrollEnd)
+	if !fixed && !r.drawingFixedRow && row > r.curR {
+		r.advanceTo(row, out)
+	}
+	r.moveTo(row, col)
+	r.drawingFixedRow = fixed
 }
 
 // eraseLine blanks the row from the cursor (CSI K), as a progress redraw does.
@@ -175,19 +219,9 @@ func (r *rows) advanceTo(row int, out *[]Line) {
 		row = r.rows - 1
 	}
 	for r.curR < row && r.curR < r.rows {
-		text, soft := r.rowLine(r.curR)
-		r.pending.WriteString(text)
-		r.pendingStyled.WriteString(r.styleFor(r.curR))
-		if !soft {
-			if out != nil {
-				*out = append(*out, Line{Text: r.pending.String(), Styled: r.pendingStyled.String()})
-			}
-			r.pending.Reset()
-			r.pendingStyled.Reset()
+		if !r.emitted[r.curR] {
+			r.emitRow(out)
 		}
-		r.cells[r.curR] = nil
-		r.soft[r.curR] = false
-		r.style[r.curR] = nil
 		r.curR++
 	}
 	r.curC = 0
@@ -198,22 +232,25 @@ func (r *rows) advanceTo(row int, out *[]Line) {
 // scratch screen to fill; a row the console wrapped keeps its pending text for the
 // row that follows.
 func (r *rows) newline(out *[]Line) {
-	if r.curR >= 0 && r.curR < r.rows {
-		text, soft := r.rowLine(r.curR)
-		r.pending.WriteString(text)
-		r.pendingStyled.WriteString(r.styleFor(r.curR))
-		if !soft {
-			*out = append(*out, Line{Text: r.pending.String(), Styled: r.pendingStyled.String()})
-			r.pending.Reset()
-			r.pendingStyled.Reset()
-		}
-		r.cells[r.curR] = nil
-		r.soft[r.curR] = false
-		r.style[r.curR] = nil
-	}
+	r.emitRow(out)
 	r.curC = 0
 	r.curR++
 	r.scrollIfNeeded(out)
+}
+
+func (r *rows) emitRow(out *[]Line) {
+	text, soft := r.rowLine(r.curR)
+	r.pending.WriteString(text)
+	r.pendingStyled.WriteString(r.styleFor(r.curR))
+	if !soft {
+		*out = append(*out, Line{Text: r.pending.String(), Styled: r.pendingStyled.String()})
+		r.pending.Reset()
+		r.pendingStyled.Reset()
+	}
+	r.cells[r.curR] = nil
+	r.soft[r.curR] = false
+	r.style[r.curR] = nil
+	r.emitted[r.curR] = true
 }
 
 // scrollIfNeeded scrolls the screen up while the cursor is below it, emitting the
@@ -227,11 +264,19 @@ func (r *rows) scrollIfNeeded(out *[]Line) {
 
 func (r *rows) scrollOne(out *[]Line) {
 	line, soft := r.rowLine(0)
+	styled := r.styleFor(0)
+	written := len(r.cells[0]) > 0 || styled != "" || soft
 	r.cells = append(r.cells[1:], nil)
 	r.soft = append(r.soft[1:], false)
 	r.style = append(r.style[1:], nil)
+	r.emitted = append(r.emitted[1:], false)
+	// A real blank line was already emitted on LF. An empty slot at the
+	// top of the scratch screen must not turn into another blank line.
+	if !written {
+		return
+	}
 	r.pending.WriteString(line)
-	r.pendingStyled.WriteString(r.styleFor(0))
+	r.pendingStyled.WriteString(styled)
 	if soft {
 		return // the logical line goes on in the row that followed
 	}
@@ -257,9 +302,9 @@ func (r *rows) rowLine(i int) (text string, soft bool) {
 	return strings.TrimRight(b.String(), " "), r.soft[i]
 }
 
-// take returns the lines emitted so far, including a soft-wrapped line that is
-// waiting for a row that scrolls off.
+// flush emits the remaining rows and resets the scratch screen.
 func (r *rows) flush(out *[]Line) {
+	r.savedCursor, r.cursorExcursion, r.drawingFixedRow = false, false, false
 	// Trailing blank rows are the empty rest of the screen and are not output; a
 	// blank row before the content is a blank line of the command's output.
 	last := -1
@@ -278,6 +323,9 @@ func (r *rows) flush(out *[]Line) {
 	r.pending.Reset()
 	r.pendingStyled.Reset()
 	for i := 0; i <= last; i++ {
+		if r.emitted[i] {
+			continue
+		}
 		text, soft := r.rowLine(i)
 		b.WriteString(text)
 		sb.WriteString(r.styleFor(i))

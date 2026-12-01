@@ -58,6 +58,39 @@ func (s *Selection) Drag(row, col int) { s.caret = Cell{Row: row, Col: col} }
 // so the user can let go and then copy it.
 func (s *Selection) Release() { s.dragging = false }
 
+func (s *Selection) pointer(sc *screen, ev ui.InputEvent, row, col int, cellOK bool) bool {
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if ev.Button != 0 || !cellOK {
+			return false
+		}
+		switch {
+		case ev.Clicks >= 3:
+			s.SelectLine(sc, row)
+		case ev.Clicks == 2:
+			s.SelectWord(sc, row, col)
+		case ev.Mods&ui.Shift != 0 && !s.Empty():
+			s.Drag(row, col)
+		default:
+			s.Start(row, col)
+		}
+		return true
+	case ui.InputPointerMove:
+		if s.dragging {
+			if cellOK {
+				s.Drag(row, col)
+			}
+			return true
+		}
+	case ui.InputPointerUp:
+		if s.dragging {
+			s.Release()
+			return true
+		}
+	}
+	return false
+}
+
 // Dragging reports whether the pointer is still choosing the free end.
 func (s *Selection) Dragging() bool { return s.dragging }
 
@@ -219,6 +252,16 @@ func (f Frame) SelectionText(sel Selection) string {
 		return ""
 	}
 	return f.sc.selectionText(sel)
+}
+
+func (f Frame) gridLines(c *ui.Context, from, count int, sel *Selection, theme *terminal.Theme) [][]ui.Span {
+	lines := f.Lines[from : from+count]
+	if sel != nil && !sel.Empty() && f.sc != nil {
+		lines = f.SelectedLines(from, count, *sel, SelectionColor(c, theme))
+	}
+	fg, _ := TermColors(c, theme)
+	applyDefaults(lines, fg)
+	return lines
 }
 
 // selectionText is SelectionText against this screen.

@@ -104,6 +104,7 @@ type Tap struct {
 	// drained into the store after each step.
 	rowsModel *rows
 	rowsOut   []Line
+	fixedLine []byte
 	csi       []byte
 	cwd       string
 
@@ -257,22 +258,35 @@ func (t *Tap) applyCSI(final byte) {
 	}
 	switch final {
 	case 'H', 'f':
-		row := arg(0, 1) - 1
-		if row > r.curR {
-			// Jumping down: the rows in between are finished and go out first.
-			r.advanceTo(row, &t.rowsOut)
-			t.drain()
-		}
-		r.moveTo(row, arg(1, 1)-1)
+		t.flushFixedLine()
+		r.position(arg(0, 1)-1, arg(1, 1)-1, &t.rowsOut)
+		t.drain()
 	case 'A':
-		r.moveTo(r.curR-arg(0, 1), r.curC)
+		t.flushFixedLine()
+		r.position(r.curR-arg(0, 1), r.curC, &t.rowsOut)
 	case 'B':
-		row := r.curR + arg(0, 1)
-		if row > r.curR {
-			r.advanceTo(row, &t.rowsOut)
-			t.drain()
+		t.flushFixedLine()
+		r.position(r.curR+arg(0, 1), r.curC, &t.rowsOut)
+		t.drain()
+	case 'r':
+		for _, c := range t.csi {
+			if c != ';' && (c < '0' || c > '9') {
+				return
+			}
 		}
-		r.moveTo(row, r.curC)
+		if len(parts) <= 2 {
+			t.flushFixedLine()
+			r.setScrollRegion(arg(0, 1)-1, arg(1, 0))
+		}
+	case 's':
+		if len(t.csi) == 0 {
+			r.saveCursor()
+		}
+	case 'u':
+		if len(t.csi) == 0 {
+			t.flushFixedLine()
+			r.restoreCursor()
+		}
 	case 'C':
 		r.moveTo(r.curR, r.curC+arg(0, 1))
 	case 'D':
@@ -280,7 +294,9 @@ func (t *Tap) applyCSI(final byte) {
 	case 'G':
 		r.moveTo(r.curR, arg(0, 1)-1)
 	case 'K':
-		r.eraseLine()
+		if !r.drawingFixedRow {
+			r.eraseLine()
+		}
 	case 'J':
 		v := arg(0, 1)
 		if v == 2 {
@@ -293,9 +309,11 @@ func (t *Tap) applyCSI(final byte) {
 			t.tookOver.Store(true)
 		}
 	case 'm':
-		r.style[r.curR] = append(r.style[r.curR], 0x1b, '[')
-		r.style[r.curR] = append(r.style[r.curR], t.csi...)
-		r.style[r.curR] = append(r.style[r.curR], 'm')
+		if !r.drawingFixedRow {
+			r.styleBytes([]byte{0x1b, '['})
+			r.styleBytes(t.csi)
+			r.styleBytes([]byte{'m'})
+		}
 	}
 }
 
@@ -398,9 +416,17 @@ func (t *Tap) FeedFilter(b []byte) []byte {
 				// Between the marks the screen shows the prompt and the typed line;
 				// none of that is the command's output.
 			case t.alt:
-				// A full-screen program's alternate screen; the terminal
-				// restores the main screen when it quits, so there is
-				// nothing to add to the command's output.
+				// Alternate-screen painting belongs to the live terminal.
+			case t.screen().drawingFixedRow:
+				switch {
+				case c == '\r':
+					t.fixedLine = t.fixedLine[:0]
+				case c == '\n':
+					t.flushFixedLine()
+				case c >= 0x20 && c != 0x7f && len(t.fixedLine) < 80:
+					// The percentage is in the label; the bar can span the terminal.
+					t.fixedLine = append(t.fixedLine, c)
+				}
 			case c == '\n':
 				t.screen().newline(&t.rowsOut)
 				t.drain()
@@ -425,6 +451,16 @@ func (t *Tap) FeedFilter(b []byte) []byte {
 			}
 		case stEsc:
 			switch c {
+			case '7', '8':
+				if t.inCommand && !t.alt {
+					if c == '7' {
+						t.screen().saveCursor()
+					} else {
+						t.flushFixedLine()
+						t.screen().restoreCursor()
+					}
+				}
+				t.state = stGround
 			case '[':
 				t.state = stCSI
 			case ']':
@@ -551,8 +587,16 @@ func (t *Tap) endString() {
 }
 
 func (t *Tap) flushLine() {
+	t.flushFixedLine()
 	t.screen().flush(&t.rowsOut)
 	t.drain()
+}
+
+func (t *Tap) flushFixedLine() {
+	if len(t.fixedLine) > 0 {
+		t.store.FixedLine(string(t.fixedLine))
+		t.fixedLine = t.fixedLine[:0]
+	}
 }
 
 // dispatchOSC handles one complete OSC payload (without ESC ] and terminator).
@@ -630,6 +674,7 @@ func (t *Tap) dispatchOSC() {
 			// A fresh scratch screen; the prompt and the echoed command are not output.
 			t.rowsModel = newRowsH(t.screen().cols, captureRows)
 			t.rowsOut = t.rowsOut[:0]
+			t.fixedLine = t.fixedLine[:0]
 			t.line = t.line[:0]
 			t.ansi = t.ansi[:0]
 			t.col = 0
