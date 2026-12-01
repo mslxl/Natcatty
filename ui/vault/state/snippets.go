@@ -177,25 +177,7 @@ func (s *State) SnippetsInPackage(packagePath string) []domainvault.Snippet {
 
 // SnippetTargetGroupPaths returns the group paths a Snippet editor can target:
 // saved Host Groups plus paths Hosts reference without a saved record.
-func (s *State) SnippetTargetGroupPaths() []string {
-	seen := make(map[string]bool)
-	paths := make([]string, 0, len(s.groupItems))
-	add := func(path string) {
-		path = domainvault.NormalizeGroup(path)
-		if path == "" || seen[path] {
-			return
-		}
-		seen[path] = true
-		paths = append(paths, path)
-	}
-	for _, group := range s.groupItems {
-		add(group.Path)
-	}
-	for _, host := range s.items {
-		add(host.Group)
-	}
-	return paths
-}
+func (s *State) SnippetTargetGroupPaths() []string { return s.GroupPaths() }
 
 // EditingSnippet reports whether the Snippet editor is open.
 func (s *State) EditingSnippet() bool { return s.editingSnippet }

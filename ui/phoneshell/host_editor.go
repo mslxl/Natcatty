@@ -476,7 +476,7 @@ func (e *hostEditor) drawJumpChain(c *ui.Context) {
 func (e *hostEditor) drawAdvanced(c *ui.Context) {
 	form := e.state.Form()
 	kit.FormRow(c, "Group", func() {
-		ui.TextInput(c, &form.Group).Placeholder("prod/web").FillWidth()
+		kit.ComboBoxField(c.Key("host-group"), &form.Group, "prod/web", e.state.GroupPaths())
 	}).Description("A slash-separated Host Group path.")
 	kit.FormRow(c, "Tags", func() {
 		ui.TextInput(c, &form.Tags).Placeholder("prod, web").FillWidth()
