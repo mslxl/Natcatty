@@ -750,7 +750,7 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			hooks.Drop(dropped)
 		}
 		outer.Children(func() {
-			view := terminal.View(c, term).Height(viewportHeight)
+			view := terminal.ViewOnGrid(c, term).Height(viewportHeight)
 			// The same focus policy as the cell grid below: take the one
 			// frame a caller asks for, and keep the keyboard while it is
 			// already here. The view is a different element from the grid's

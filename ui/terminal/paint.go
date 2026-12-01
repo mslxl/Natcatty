@@ -90,8 +90,8 @@ type boxCell struct {
 	c ui.Color
 }
 
-// layout sizes the grid for a box of the element at a scale.
-func (v *view) layout(r ui.Rect, scale float32) {
+// layout measures the font and returns the area inside the padding in pixels.
+func (v *view) layout(r ui.Rect, scale float32) (width, height int) {
 	t := v.t
 	t.mu.Lock()
 	f := t.font()
@@ -108,25 +108,24 @@ func (v *view) layout(r ui.Rect, scale float32) {
 			adv = max(adv, g.Advance)
 		}
 		v.fitW = max(int(math.Ceil(float64(adv*scale-0.05))), 1)
-		v.cellW = max(int(math.Ceil(float64(adv*fk.cellWidth*scale-0.05))), 1)
-		v.cellH = max(int(math.Ceil(float64((m.Ascent+m.Descent+m.LineGap)*fk.lineHeight*scale-0.05))), 1)
-		v.baseline = int(math.Round(float64((float32(v.cellH)-(m.Ascent+m.Descent)*scale)/2 + m.Ascent*scale)))
+		v.fontCellW = max(int(math.Ceil(float64(adv*fk.cellWidth*scale-0.05))), 1)
+		v.fontCellH = max(int(math.Ceil(float64((m.Ascent+m.Descent+m.LineGap)*fk.lineHeight*scale-0.05))), 1)
+		v.fontBaseline = int(math.Round(float64((float32(v.fontCellH)-(m.Ascent+m.Descent)*scale)/2 + m.Ascent*scale)))
 		v.shaped.clear()
 		v.lines = v.lines[:0]
 	}
 	v.size = [2]float32{r.W, r.H}
 	px, py := t.opts.padding()
 	v.ox, v.oy = int(math.Round(float64(px*scale))), int(math.Round(float64(py*scale)))
-	w, h := int(math.Round(float64(r.W*scale)))-2*v.ox, int(math.Round(float64(r.H*scale)))-2*v.oy
-	v.cols, v.rows = max(w/v.cellW, 1), max(h/v.cellH, 1)
+	return int(math.Round(float64(r.W*scale))) - 2*v.ox, int(math.Round(float64(r.H*scale))) - 2*v.oy
 }
 
 const asciiPrintable = " !\"#$%&'()*+,-./0123456789:;<=>?@ABCDEFGHIJKLMNOPQRSTUVWXYZ[\\]^_`abcdefghijklmnopqrstuvwxyz{|}~"
 
 // paint updates the rows that changed and draws the terminal.
-func (v *view) paint(p *ui.Painter, r ui.Rect) {
+func (v *view) paint(p *ui.Painter, r ui.Rect, useCurrentGrid bool) {
 	t := v.t
-	v.layout(r, p.Scale())
+	width, height := v.layout(r, p.Scale())
 	bg := v.theme.Background
 	t.mu.Lock()
 	if t.term == nil {
@@ -136,6 +135,17 @@ func (v *view) paint(p *ui.Painter, r ui.Rect) {
 		}
 		return
 	}
+	v.cellW, v.cellH = v.fontCellW, v.fontCellH
+	if useCurrentGrid && (!t.opts.ResizeByConn || !sizedConn(t.src)) {
+		v.cols, v.rows = t.size.cols, t.size.rows
+		// Rounding the font metrics to device pixels can make the pane's
+		// grid overflow the view. Fit the cells while keeping the PTY size.
+		v.cellW = min(v.cellW, max(width/v.cols, 1))
+		v.cellH = min(v.cellH, max(height/v.rows, 1))
+	} else {
+		v.cols, v.rows = max(width/v.cellW, 1), max(height/v.cellH, 1)
+	}
+	v.baseline = v.fontBaseline - (v.fontCellH-v.cellH)/2
 	t.viewResize(gridSize{v.cols, v.rows, v.cellW, v.cellH})
 	if v.ticking && v.gesture != nil {
 		v.autoscroll()
