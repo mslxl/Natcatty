@@ -139,8 +139,8 @@ func TestControlsNameTheirAccessibleSettings(t *testing.T) {
 	if !ok {
 		t.Fatalf("the thumbnail is not described as %q", description)
 	}
-	if math.Abs(float64(preview.Bounds.W)-180) > 1 || math.Abs(float64(preview.Bounds.H)-120) > 1 {
-		t.Fatalf("thumbnail = %v, want the 1.5 aspect at 120 high", preview.Bounds)
+	if math.Abs(float64(preview.Bounds.W)-240) > 1 || math.Abs(float64(preview.Bounds.H)-160) > 1 {
+		t.Fatalf("thumbnail = %v, want the 1.5 aspect at 160 high", preview.Bounds)
 	}
 }
 
@@ -527,7 +527,8 @@ func TestThumbnailPlaceholdersAndActions(t *testing.T) {
 		t.Error("the importing state does not say so")
 	}
 
-	// A set image can be cleared.
+	// A set image can be cleared, and its preview also reopens the picker, so
+	// replacing an image never depends on finding the button.
 	ctl = &fakeWallpaperController{view: readyWallpaperView()}
 	tester = newControlsHarness(t, ctl, Options{})
 	if err := tester.Click(m.SettingsWallpaperClear()); err != nil {
@@ -535,6 +536,38 @@ func TestThumbnailPlaceholdersAndActions(t *testing.T) {
 	}
 	if ctl.cleared != 1 {
 		t.Fatalf("Clear made %d calls", ctl.cleared)
+	}
+	setDescription := m.SettingsWallpaperPreview(
+		m.SettingsWallpaperFillScale(), m.SettingsWallpaperAnchorCenter(),
+		m.SettingsWallpaperOpacityValue("15"))
+	set, ok := tester.AccessByRole(ui.RoleButton, setDescription)
+	if !ok {
+		t.Fatalf("the set thumbnail is not described as %q", setDescription)
+	}
+	tester.ClickAt(set.Bounds.X+set.Bounds.W/2, set.Bounds.Y+set.Bounds.H/2)
+	if ctl.chosen != 1 {
+		t.Fatalf("clicking the set thumbnail made %d picker calls", ctl.chosen)
+	}
+
+	// Importing: the set thumbnail does not start a second import.
+	ctl = &fakeWallpaperController{view: readyWallpaperView()}
+	ctl.view.State = wallpaper.StateImporting
+	tester = newControlsHarness(t, ctl, Options{})
+	if set, ok := tester.AccessByRole(ui.RoleButton, setDescription); ok {
+		tester.ClickAt(set.Bounds.X+set.Bounds.W/2, set.Bounds.Y+set.Bounds.H/2)
+	} else {
+		t.Fatalf("the importing thumbnail is not described as %q", setDescription)
+	}
+	if ctl.chosen != 0 {
+		t.Fatalf("the importing set thumbnail made %d picker calls", ctl.chosen)
+	}
+
+	// A set image whose still is still decoding says so instead of showing an
+	// empty well.
+	ctl = &fakeWallpaperController{view: readyWallpaperView()}
+	tester = newControlsHarness(t, ctl, Options{})
+	if !tester.HasText(m.SettingsWallpaperLoading()) {
+		t.Error("the decoding state does not say it is loading")
 	}
 
 	// Missing and failed media show their placeholders instead of a preview.

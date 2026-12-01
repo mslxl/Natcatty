@@ -30346,6 +30346,16 @@ func (msgs Messages) SettingsWallpaperHighContrast() string {
 	return Catalog.Format(msgs.locale, "settingsWallpaperHighContrast", nil)
 }
 
+// SettingsWallpaperImage says "Image"
+// in the language the app shows.
+func SettingsWallpaperImage() string { return In(i18n.Locale()).SettingsWallpaperImage() }
+
+// SettingsWallpaperImage says "Image"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperImage() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperImage", nil)
+}
+
 // SettingsWallpaperChoose says "Choose Image…"
 // in the language the app shows.
 func SettingsWallpaperChoose() string { return In(i18n.Locale()).SettingsWallpaperChoose() }
@@ -30374,6 +30384,16 @@ func SettingsWallpaperImporting() string { return In(i18n.Locale()).SettingsWall
 // in the language of msgs.
 func (msgs Messages) SettingsWallpaperImporting() string {
 	return Catalog.Format(msgs.locale, "settingsWallpaperImporting", nil)
+}
+
+// SettingsWallpaperLoading says "Loading image…"
+// in the language the app shows.
+func SettingsWallpaperLoading() string { return In(i18n.Locale()).SettingsWallpaperLoading() }
+
+// SettingsWallpaperLoading says "Loading image…"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperLoading() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperLoading", nil)
 }
 
 // SettingsWallpaperMissing says "Image missing"
@@ -30710,6 +30730,16 @@ func SettingsWallpaperAnchorBottomRight() string {
 // in the language of msgs.
 func (msgs Messages) SettingsWallpaperAnchorBottomRight() string {
 	return Catalog.Format(msgs.locale, "settingsWallpaperAnchorBottomRight", nil)
+}
+
+// SettingsWallpaperFlip says "Flip"
+// in the language the app shows.
+func SettingsWallpaperFlip() string { return In(i18n.Locale()).SettingsWallpaperFlip() }
+
+// SettingsWallpaperFlip says "Flip"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperFlip() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperFlip", nil)
 }
 
 // SettingsWallpaperFlipHorizontal says "Flip horizontal"
