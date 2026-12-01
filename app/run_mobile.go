@@ -35,11 +35,13 @@ import (
 	apppreferences "github.com/mslxl/natcatty/application/preferences"
 	appterminalsettings "github.com/mslxl/natcatty/application/terminalsettings"
 	appbackup "github.com/mslxl/natcatty/application/vaultbackup"
+	appwallpaper "github.com/mslxl/natcatty/application/wallpaper"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	domainterminal "github.com/mslxl/natcatty/domain/terminal"
 	platformsecrets "github.com/mslxl/natcatty/platform/secrets"
 	"github.com/mslxl/natcatty/ui/phoneshell"
 	"github.com/mslxl/natcatty/ui/terminal"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // Run starts the phone app and blocks until it quits.
@@ -174,6 +176,11 @@ func newPhoneShell(ctx context.Context) (*phoneshell.Shell, *store.Store, *phone
 	// through the shown UI, so the nil checks cover construction only.
 	var shell *phoneshell.Shell
 	var sessionRuntime *phoneSessionRuntime
+	// The Wallpaper runtime is built after the preferences load, because its
+	// startup sweep must not run against the defaults a failed load returns.
+	// The change hook reads it from here once it exists.
+	var wallpaperRT *wallpaperRuntime
+	var wallpaperManager *wallpaper.Manager
 
 	preferences := apppreferences.NewService(
 		store.OpenPreferences(filepath.Join(userData, "preferences.json")),
@@ -183,6 +190,14 @@ func newPhoneShell(ctx context.Context) (*phoneshell.Shell, *store.Store, *phone
 			// covers a preference document applied from outside the page.
 			if shell != nil {
 				shell.RefreshTerminalAppearance()
+			}
+			// The Wallpaper runtime acquires the new media reference and
+			// releases the old one before any section repaints the change.
+			if wallpaperRT != nil {
+				wallpaperRT.SyncGlobal(settings.Appearance.Wallpaper)
+				if shell != nil {
+					shell.Invalidate()
+				}
 			}
 			// The Transport page writes the same document. The Session runtime
 			// applies the Mosh local-echo choice to Sessions that are already
@@ -199,6 +214,24 @@ func newPhoneShell(ctx context.Context) (*phoneshell.Shell, *store.Store, *phone
 	if err := preferences.Load(ctx); err != nil {
 		return nil, nil, nil, nil, nil, err
 	}
+	// The Wallpaper runtime loads only after the preferences: its startup
+	// sweep treats every loaded reference as live, so running it against the
+	// defaults a failed load returns would delete the user's media. Phone
+	// limits apply to the animated slice; stills share the desktop caps.
+	wallpaperRT, wallpaperManager = startWallpaperWithLimits(nil, userData, preferences,
+		appwallpaper.Limits{Phone: true}, mygo.RunOnMain, func() {
+			if shell != nil {
+				shell.Invalidate()
+			}
+		})
+	// Animated Wallpapers hold while the system sleeps or locks and resume on
+	// wake or unlock; the shell's background flag pauses them as well.
+	watchWallpaperPower(wallpaperManager)
+	// A phone picker hands over a temporary copy, so the chosen file is
+	// copied durably before the import goroutine starts; the staged copy is
+	// removed once the import lands.
+	wallpaperRT.pick = wallpaperRT.pickPhonePath
+	wallpaperRT.importMedia = wallpaperRT.importStagedPhone
 	terminalSettings := appterminalsettings.NewService(
 		store.OpenTerminalSettings(filepath.Join(userData, "terminal-settings.json")),
 		appterminalsettings.WithChangeHook(func(current domainterminal.Settings) {
@@ -364,6 +397,12 @@ func newPhoneShell(ctx context.Context) (*phoneshell.Shell, *store.Store, *phone
 		phoneshell.WithHostCreator(vault),
 		phoneshell.WithPrompts(prompts),
 		phoneshell.WithSettings(phoneshell.NewSettingsService(preferences, terminalSettings)),
+		// Every section except Settings binds the shared Wallpaper window,
+		// and the Session screen paints the terminal base behind its
+		// transparent terminal. The controller is the same app runtime the
+		// desktop Settings page and override popover edit, so the phone
+		// writes the one global block and the shared Host override map.
+		phoneshell.WithWallpaper(wallpaperManager, wallpaperRT),
 		// The Shortcuts page edits the shared catalog and override document;
 		// new terminals capture the active table from the same service.
 		phoneshell.WithShortcuts(keybindings),

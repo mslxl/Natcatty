@@ -10,6 +10,7 @@ import (
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/motion"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // The Quake Panel owns its own flat Tab workspace, so it also owns its own
@@ -268,7 +269,14 @@ func (b *quakeBodyMotion) view(c *ui.Context, s *State) {
 					ExitDuration: b.exitDuration,
 					Exit:         &exit,
 				})
-			child.Children(func() { b.draw(c, s, b.out) })
+			childBG, childDraw := wallpaper.Mask(c, c.Theme().Background)
+			child.Background(childBG)
+			if childDraw != nil {
+				child.Draw(childDraw)
+			}
+			child.Children(func() {
+				wallpaper.Muted(func() { b.draw(c, s, b.out) })
+			})
 		})
 		b.outBuilt = true
 	case quakeBodyIn:
@@ -282,34 +290,54 @@ func (b *quakeBodyMotion) view(c *ui.Context, s *State) {
 		}
 		root.ChildExit(b.exit)
 		root.Children(func() {
-			b.buildCurrent(c, s, transition)
+			// An entering body is a moving copy; a replacement shown at once
+			// after the last Tab closed is the final body already.
+			b.buildCurrent(c, s, transition, b.enterSet)
 		})
 		b.shown = activeNumber(s)
 		b.outBuilt = false
 	default:
 		root.Children(func() {
-			b.buildCurrent(c, s, ui.ElementTransition{Duration: -1})
+			b.buildCurrent(c, s, ui.ElementTransition{Duration: -1}, false)
 		})
 		b.shown = activeNumber(s)
 		b.outBuilt = false
 	}
 }
 
-// buildCurrent draws the active Quake Tab inside the body container.
-func (b *quakeBodyMotion) buildCurrent(c *ui.Context, s *State, transition ui.ElementTransition) {
+// buildCurrent draws the active Quake Tab inside the body container. copy
+// marks the body as moving: it paints the stationary Wallpaper crop and builds
+// its content muted.
+func (b *quakeBodyMotion) buildCurrent(c *ui.Context, s *State, transition ui.ElementTransition, copy bool) {
 	number := activeNumber(s)
 	child := ui.Column(c).Key(quakeBodyKey(number)).Absolute().Fill().Transition(transition)
+	if copy {
+		bg, draw := wallpaper.Mask(c, c.Theme().Background)
+		child.Background(bg)
+		if draw != nil {
+			child.Draw(draw)
+		}
+	}
+	run := func(fn func()) {
+		if copy {
+			wallpaper.Muted(fn)
+			return
+		}
+		fn()
+	}
 	if number == 0 {
 		child.Children(func() {
-			if s.Problem() != nil {
-				ui.Column(c).Fill().Justify(ui.Center).Children(func() {
-					ui.Text(c, locales.In(c.Locale()).PaneOpenFailed()).TextColor(c.Theme().Danger)
-				})
-			}
+			run(func() {
+				if s.Problem() != nil {
+					ui.Column(c).Fill().Justify(ui.Center).Children(func() {
+						ui.Text(c, locales.In(c.Locale()).PaneOpenFailed()).TextColor(c.Theme().Danger)
+					})
+				}
+			})
 		})
 		return
 	}
-	child.Children(func() { b.draw(c, s, number) })
+	child.Children(func() { run(func() { b.draw(c, s, number) }) })
 }
 
 // draw draws one Quake Tab's terminal by number. A Tab whose Surface no longer
@@ -339,7 +367,11 @@ func (b *quakeBodyMotion) draw(c *ui.Context, s *State, number int) {
 			return
 		}
 	}
-	ui.Column(c).Fill().Background(c.Theme().Background)
+	bg, draw := wallpaper.Mask(c, c.Theme().Background)
+	blank := ui.Column(c).Fill().Background(bg)
+	if draw != nil {
+		blank.Draw(draw)
+	}
 }
 
 // quakeBodyKey is one Tab body's stable child key.

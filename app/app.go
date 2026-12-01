@@ -104,6 +104,7 @@ import (
 	vaultsection "github.com/mslxl/natcatty/ui/vault/section"
 	vaultstate "github.com/mslxl/natcatty/ui/vault/state"
 	vncui "github.com/mslxl/natcatty/ui/vnc"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // Run starts Natcatty and blocks until the application quits.
@@ -159,6 +160,8 @@ func run(options runOptions) error {
 	var desktopService *appdesktop.Service
 	var terminalService *appterminalsettings.Service
 	var preferenceService *apppreferences.Service
+	var wallpaperRT *wallpaperRuntime
+	var wallpaperManager *wallpaper.Manager
 	var themeService *appthemes.Service
 	var themesState *settings.ThemesState
 	var licensesState *settings.LicensesState
@@ -307,16 +310,25 @@ func run(options runOptions) error {
 
 	// Non-AI preferences and the keyboard-binding document live beside the
 	// terminal settings. Both load before the shell exists, so a new Session
-	// reads the current font and key bindings.
+	// reads the current font and key bindings. The service's change hook is
+	// installed with SetChangeHook once the runtime it publishes to exists;
+	// that call replaces any hook given here, so it must not be relied on.
 	preferenceService = apppreferences.NewService(
-		store.OpenPreferences(filepath.Join(userData, "preferences.json")),
-		apppreferences.WithChangeHook(func(domainpreferences.Settings) {
-			invalidate()
-			notifySyncLocalChange()
-		}))
-	if err := preferenceService.Load(context.Background()); err != nil {
-		return err
+		store.OpenPreferences(filepath.Join(userData, "preferences.json")))
+	loadErr := preferenceService.Load(context.Background())
+	// Wallpaper media lives beside the preferences. The runtime holds the
+	// loaded global reference, serves the rendering core, and sweeps crash
+	// leftovers; the manager is the per-window render state the main window
+	// binds below. A failed load returns before anything uses the defaults.
+	wallpaperRT, wallpaperManager = startWallpaper(loadErr, userData, preferenceService,
+		mygo.RunOnMain, invalidate)
+	if loadErr != nil {
+		return loadErr
 	}
+	// Animated Wallpapers hold while the system sleeps or locks and resume on
+	// wake or unlock, like the window hiding and focusing rules.
+	watchWallpaperPower(wallpaperManager)
+
 	preferencesState = settings.NewPreferencesState(preferenceService,
 		settings.WithPreferencesRedrawRequest(invalidate),
 		settings.WithLocaleRequest(func(tag string) { mygo.App.SetLocale(tag) }),
@@ -897,6 +909,13 @@ func run(options runOptions) error {
 
 	vaultState = vaultstate.NewState(
 		vaultService,
+		// Removing a Host also removes its memory-only Wallpaper override and
+		// releases the media it referenced.
+		vaultstate.WithHostDeleted(func(id model.HostID) {
+			if wallpaperRT != nil {
+				wallpaperRT.RemoveHost(id)
+			}
+		}),
 		vaultstate.WithSecrets(vaultService),
 		vaultstate.WithKeys(vaultService),
 		vaultstate.WithIdentities(vaultService),
@@ -1254,6 +1273,9 @@ func run(options runOptions) error {
 				_ = adapterslaunch.New().OpenSystem(context.Background(), path)
 			}),
 			sessionui.WithRedraw(invalidate),
+			// The Session menu's Host Wallpaper item edits the memory-only
+			// override; the controller resolves the Session's own Host.
+			sessionui.WithWallpaper(wallpaperRT),
 			sessionui.WithPastePolicy(terminalService.PasteConfirmation),
 			sessionui.WithDropAction(func() domainterminal.DropAction {
 				return terminalService.Settings().DropAction
@@ -1603,7 +1625,7 @@ func run(options runOptions) error {
 	// The write executor is attached after the shell exists because host_open
 	// can open a new Tab; the closure resolves the shell lazily so MCP calls
 	// arriving at any point after startup still work.
-	mcpHandler.attachWrites(newMCPWriteExecutor(
+	mcpWrites := newMCPWriteExecutor(
 		mcpPolicy, sessions, vaultService, forwardingManager, transferService,
 		func(ctx context.Context, host domainvault.Host) (model.SessionID, error) {
 			if shellState == nil {
@@ -1611,7 +1633,13 @@ func run(options runOptions) error {
 			}
 			return shellState.OpenHostForMCP(ctx, host)
 		},
-	))
+	)
+	// An MCP Host delete bypasses the Vault surface, so it releases the
+	// Host's Wallpaper override here too.
+	if wallpaperRT != nil {
+		mcpWrites.SetHostDeleted(wallpaperRT.RemoveHost)
+	}
+	mcpHandler.attachWrites(mcpWrites)
 	registry = newRegistry(shellState, mygo.App.Quit, gate.Lock, vaultState, func() {
 		if windows != nil {
 			windows.FocusMain()
@@ -1645,15 +1673,40 @@ func run(options runOptions) error {
 				MCP:          mcpSettingsState,
 				Atuin:        atuinState,
 				Licenses:     licensesState,
+				Wallpaper:    wallpaperRT,
+				// The Wallpaper thumbnail takes the main window's shape. The
+				// manager resolves lazily because the window is created by the
+				// manager this closure is built for.
+				WallpaperAspect: func() float64 {
+					if windows == nil {
+						return 0
+					}
+					main := windows.Main()
+					if main == nil {
+						return 0
+					}
+					bounds := main.Bounds()
+					if bounds.Width <= 0 || bounds.Height <= 0 {
+						return 0
+					}
+					return float64(bounds.Width) / float64(bounds.Height)
+				},
 			})
 		},
 		func() string { return mygo.App.Locale() },
 	)
+	// The main, detached, and Dropdown windows bind the Wallpaper to their own
+	// render state as they are created; Settings stays opaque.
+	windows.SetWallpaperManager(wallpaperManager)
 	// A VNC pane that grabbed the keyboard makes its own window stand down its
 	// accelerators, so chords reach the guest. The shell reads the focused
 	// pane's Surface; terminal panes report false, and a detached window reads
 	// its own Tab rather than the main window's.
 	windows.SetKeyboardGrabProvider(shellState.KeyboardGrab, shellState.DetachedKeyboardGrab)
+	// Closing the main window releases its Wallpaper render state. The
+	// content-addressed media stays cached for the Settings preview and a
+	// later window showing the same file.
+	windows.SetMainClosedHandler(func() { wallpaperManager.CloseWindow("main") })
 	// The Dropdown Panel's Quake workspace is separate from the main shell's
 	// Workspace: its Tabs never enter the main Tab strip, and the Panel is
 	// created lazily on the first hotkey press. Its state is memory-only.
@@ -1688,6 +1741,16 @@ func run(options runOptions) error {
 			}
 		}),
 	)
+	// The Dropdown Panel draws the Wallpaper of its active Quake Tab's Host.
+	// The Quake state exists only now, so the provider is installed here,
+	// before the Panel's first show; it is read every frame.
+	windows.SetWallpaperDropdownHost(func() (model.HostID, bool) {
+		tab, ok := quakeState.Active()
+		if !ok || tab.HostID == "" {
+			return "", false
+		}
+		return tab.HostID, true
+	})
 	wireDropdownQuake(windows, quakeState, shellState,
 		func() appdesktop.HotkeyMode {
 			return desktopService.Settings().HotkeyMode
@@ -1852,7 +1915,7 @@ func run(options runOptions) error {
 		}
 		invalidate()
 	}
-	preferenceService.SetChangeHook(applyPreferences)
+	preferenceService.SetChangeHook(desktopPreferenceHook(wallpaperRT, applyPreferences))
 	applyPreferences(preferenceService.Settings())
 	// System mode follows the desktop: a live appearance change invalidates
 	// every window, whose root resolves IsDark again, and a terminal that

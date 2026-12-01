@@ -16,6 +16,7 @@ import (
 	appsession "github.com/mslxl/natcatty/application/session"
 	domainapplock "github.com/mslxl/natcatty/domain/applock"
 	"github.com/mslxl/natcatty/domain/model"
+	domainvault "github.com/mslxl/natcatty/domain/vault"
 	uiapplock "github.com/mslxl/natcatty/ui/applock"
 	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/settings"
@@ -497,6 +498,77 @@ func TestMainWindowContentComesFromTheInjectedProvider(t *testing.T) {
 // TestEveryWindowIsGatedAndLockUnlockPropagates proves that the main, Settings,
 // and detached windows all go through the one App Lock gate, and that a lock
 // or unlock reaches every window.
+func TestWallpaperHostBindsEachWindowKind(t *testing.T) {
+	graph := newWindowGraph(t, nil)
+	main := graph.manager.wallpaperHost("main")
+	if main == nil {
+		t.Fatal("the main window has no Host binding")
+	}
+	if host, ok := main(); ok || host != "" {
+		t.Fatalf("an empty main window reported Host %q, %v", host, ok)
+	}
+
+	if err := graph.state.OpenHost(domainvault.Host{
+		ID: "host-1", Label: "web", Hostname: "example.com", Port: 22,
+		Username: "root", Protocol: domainvault.ProtocolSSH,
+	}); err != nil {
+		t.Fatalf("OpenHost: %v", err)
+	}
+	waitFor(t, "the SSH Session surface", func() bool {
+		graph.state.Flush()
+		pane, ok := graph.state.FocusedPaneID(0)
+		if !ok {
+			return false
+		}
+		info, ok := graph.state.PaneInfoAt(0, pane)
+		return ok && info.Surface != nil
+	})
+	if host, ok := main(); !ok || host != "host-1" {
+		t.Fatalf("the main window reported Host %q, %v; want host-1", host, ok)
+	}
+
+	// Each detached window follows its own Tab's focused Host.
+	if !graph.state.DetachTab(0) {
+		t.Fatal("DetachTab returned false")
+	}
+	ids := graph.state.DetachedTabIDs()
+	if len(ids) != 1 {
+		t.Fatalf("detached = %v, want one Tab", ids)
+	}
+	detached := graph.manager.wallpaperHost("detached:" + string(ids[0]))
+	if detached == nil {
+		t.Fatal("a detached window has no Host binding")
+	}
+	if host, ok := detached(); !ok || host != "host-1" {
+		t.Fatalf("the detached window reported Host %q, %v; want host-1", host, ok)
+	}
+	if missing := graph.manager.wallpaperHost("detached:tab-missing"); missing == nil {
+		t.Fatal("a missing detached Tab has no Host binding")
+	} else if host, ok := missing(); ok || host != "" {
+		t.Fatalf("a missing detached Tab reported Host %q, %v", host, ok)
+	}
+
+	// The Dropdown Panel follows the provider the composition root installs.
+	graph.manager.SetWallpaperDropdownHost(func() (model.HostID, bool) {
+		return "dropdown-host", true
+	})
+	dropdown := graph.manager.wallpaperHost("dropdown")
+	if dropdown == nil {
+		t.Fatal("the Dropdown Panel has no Host binding")
+	}
+	if host, ok := dropdown(); !ok || host != "dropdown-host" {
+		t.Fatalf("the Dropdown Panel reported Host %q, %v; want dropdown-host", host, ok)
+	}
+
+	// Settings never renders a Wallpaper, and an unknown kind binds none.
+	if graph.manager.wallpaperHost("settings") != nil {
+		t.Fatal("Settings acquired a Wallpaper Host binding")
+	}
+	if graph.manager.wallpaperHost("window-1") != nil {
+		t.Fatal("an unknown window kind acquired a Wallpaper Host binding")
+	}
+}
+
 func TestEveryWindowIsGatedAndLockUnlockPropagates(t *testing.T) {
 	var graph *windowGraph
 	gate := lockedGate(t, func() {

@@ -137,6 +137,7 @@ const (
 	History           = "history"
 	House             = "house"
 	IDCard            = "id-card"
+	Image             = "image"
 	Import            = "import"
 	Info              = "info"
 	KeyRound          = "key-round"

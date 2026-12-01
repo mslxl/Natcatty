@@ -57,8 +57,8 @@ fi
 cd "$repo_root"
 export GOFLAGS=${GOFLAGS:--buildvcs=false}
 if command -v go >/dev/null 2>&1; then
-  exec go test -tags conformance ./conformance/atuin -v -count=1 "$@"
+  exec go test -tags conformance,nodynamic ./conformance/atuin -v -count=1 "$@"
 fi
 command -v nix >/dev/null 2>&1 ||
   fail "neither go nor nix is on PATH; install Go or enter the repository dev shell"
-exec nix develop --command env GOFLAGS="$GOFLAGS" go test -tags conformance ./conformance/atuin -v -count=1 "$@"
+exec nix develop --command env GOFLAGS="$GOFLAGS" go test -tags conformance,nodynamic ./conformance/atuin -v -count=1 "$@"

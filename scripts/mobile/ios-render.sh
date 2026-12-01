@@ -87,8 +87,9 @@ echo "ios-render.sh: simulator $device"
 
 echo "ios-render.sh: building the natcatty_smoke app for the simulator"
 # mygo reads extra build tags from GOFLAGS; app/run_mobile.go opens the
-# diagnostic only in a natcatty_smoke build.
-GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=natcatty_smoke" \
+# diagnostic only in a natcatty_smoke build. The Wallpaper decoder ships as the
+# pure-Go gen2brain/webp one, so this explicit tag list carries nodynamic.
+GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=natcatty_smoke,nodynamic" \
   go tool mygo build -platform ios/simulator -o "$work/dist"
 
 app=$(find "$work/dist/ios-simulator" -maxdepth 1 -name '*.app' -print -quit)

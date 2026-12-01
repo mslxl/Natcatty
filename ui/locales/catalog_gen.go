@@ -30315,3 +30315,513 @@ func TerminalSelectAll() string { return In(i18n.Locale()).TerminalSelectAll() }
 func (msgs Messages) TerminalSelectAll() string {
 	return Catalog.Format(msgs.locale, "terminalSelectAll", nil)
 }
+
+// SettingsWallpaperTitle says "Wallpaper"
+// in the language the app shows.
+func SettingsWallpaperTitle() string { return In(i18n.Locale()).SettingsWallpaperTitle() }
+
+// SettingsWallpaperTitle says "Wallpaper"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperTitle() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperTitle", nil)
+}
+
+// SettingsWallpaperDescription says "Show an image behind the terminal and the workspace."
+// in the language the app shows.
+func SettingsWallpaperDescription() string { return In(i18n.Locale()).SettingsWallpaperDescription() }
+
+// SettingsWallpaperDescription says "Show an image behind the terminal and the workspace."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperDescription() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperDescription", nil)
+}
+
+// SettingsWallpaperHighContrast says "High Contrast is on, so the wallpaper is turned off until High Contrast is turned off."
+// in the language the app shows.
+func SettingsWallpaperHighContrast() string { return In(i18n.Locale()).SettingsWallpaperHighContrast() }
+
+// SettingsWallpaperHighContrast says "High Contrast is on, so the wallpaper is turned off until High Contrast is turned off."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperHighContrast() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperHighContrast", nil)
+}
+
+// SettingsWallpaperImage says "Image"
+// in the language the app shows.
+func SettingsWallpaperImage() string { return In(i18n.Locale()).SettingsWallpaperImage() }
+
+// SettingsWallpaperImage says "Image"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperImage() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperImage", nil)
+}
+
+// SettingsWallpaperChoose says "Choose Image…"
+// in the language the app shows.
+func SettingsWallpaperChoose() string { return In(i18n.Locale()).SettingsWallpaperChoose() }
+
+// SettingsWallpaperChoose says "Choose Image…"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperChoose() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperChoose", nil)
+}
+
+// SettingsWallpaperClear says "Clear"
+// in the language the app shows.
+func SettingsWallpaperClear() string { return In(i18n.Locale()).SettingsWallpaperClear() }
+
+// SettingsWallpaperClear says "Clear"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperClear() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperClear", nil)
+}
+
+// SettingsWallpaperImporting says "Importing…"
+// in the language the app shows.
+func SettingsWallpaperImporting() string { return In(i18n.Locale()).SettingsWallpaperImporting() }
+
+// SettingsWallpaperImporting says "Importing…"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperImporting() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperImporting", nil)
+}
+
+// SettingsWallpaperLoading says "Loading image…"
+// in the language the app shows.
+func SettingsWallpaperLoading() string { return In(i18n.Locale()).SettingsWallpaperLoading() }
+
+// SettingsWallpaperLoading says "Loading image…"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperLoading() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperLoading", nil)
+}
+
+// SettingsWallpaperMissing says "Image missing"
+// in the language the app shows.
+func SettingsWallpaperMissing() string { return In(i18n.Locale()).SettingsWallpaperMissing() }
+
+// SettingsWallpaperMissing says "Image missing"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperMissing() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperMissing", nil)
+}
+
+// SettingsWallpaperFailed says "The image could not be loaded."
+// in the language the app shows.
+func SettingsWallpaperFailed() string { return In(i18n.Locale()).SettingsWallpaperFailed() }
+
+// SettingsWallpaperFailed says "The image could not be loaded."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperFailed() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperFailed", nil)
+}
+
+// SettingsWallpaperTooLarge says "The file is too large."
+// in the language the app shows.
+func SettingsWallpaperTooLarge() string { return In(i18n.Locale()).SettingsWallpaperTooLarge() }
+
+// SettingsWallpaperTooLarge says "The file is too large."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperTooLarge() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperTooLarge", nil)
+}
+
+// SettingsWallpaperTooManyPixels says "The image is too large."
+// in the language the app shows.
+func SettingsWallpaperTooManyPixels() string {
+	return In(i18n.Locale()).SettingsWallpaperTooManyPixels()
+}
+
+// SettingsWallpaperTooManyPixels says "The image is too large."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperTooManyPixels() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperTooManyPixels", nil)
+}
+
+// SettingsWallpaperAnimationBudget says "The animation is too large."
+// in the language the app shows.
+func SettingsWallpaperAnimationBudget() string {
+	return In(i18n.Locale()).SettingsWallpaperAnimationBudget()
+}
+
+// SettingsWallpaperAnimationBudget says "The animation is too large."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnimationBudget() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnimationBudget", nil)
+}
+
+// SettingsWallpaperUnsupported says "This file type is not supported."
+// in the language the app shows.
+func SettingsWallpaperUnsupported() string { return In(i18n.Locale()).SettingsWallpaperUnsupported() }
+
+// SettingsWallpaperUnsupported says "This file type is not supported."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperUnsupported() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperUnsupported", nil)
+}
+
+// SettingsWallpaperCorrupt says "The file is damaged."
+// in the language the app shows.
+func SettingsWallpaperCorrupt() string { return In(i18n.Locale()).SettingsWallpaperCorrupt() }
+
+// SettingsWallpaperCorrupt says "The file is damaged."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperCorrupt() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperCorrupt", nil)
+}
+
+// SettingsWallpaperRead says "The file could not be read."
+// in the language the app shows.
+func SettingsWallpaperRead() string { return In(i18n.Locale()).SettingsWallpaperRead() }
+
+// SettingsWallpaperRead says "The file could not be read."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperRead() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperRead", nil)
+}
+
+// SettingsWallpaperSave says "Could not save the wallpaper setting."
+// in the language the app shows.
+func SettingsWallpaperSave() string { return In(i18n.Locale()).SettingsWallpaperSave() }
+
+// SettingsWallpaperSave says "Could not save the wallpaper setting."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperSave() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperSave", nil)
+}
+
+// SettingsWallpaperOpacity says "Opacity"
+// in the language the app shows.
+func SettingsWallpaperOpacity() string { return In(i18n.Locale()).SettingsWallpaperOpacity() }
+
+// SettingsWallpaperOpacity says "Opacity"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperOpacity() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperOpacity", nil)
+}
+
+// SettingsWallpaperOpacityValue says "{value}%"
+// in the language the app shows.
+func SettingsWallpaperOpacityValue(value string) string {
+	return In(i18n.Locale()).SettingsWallpaperOpacityValue(value)
+}
+
+// SettingsWallpaperOpacityValue says "{value}%"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperOpacityValue(value string) string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperOpacityValue", map[string]any{"value": value})
+}
+
+// SettingsWallpaperFill says "Fill"
+// in the language the app shows.
+func SettingsWallpaperFill() string { return In(i18n.Locale()).SettingsWallpaperFill() }
+
+// SettingsWallpaperFill says "Fill"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperFill() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperFill", nil)
+}
+
+// SettingsWallpaperFillScale says "Scale"
+// in the language the app shows.
+func SettingsWallpaperFillScale() string { return In(i18n.Locale()).SettingsWallpaperFillScale() }
+
+// SettingsWallpaperFillScale says "Scale"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperFillScale() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperFillScale", nil)
+}
+
+// SettingsWallpaperFillPlain says "Plain"
+// in the language the app shows.
+func SettingsWallpaperFillPlain() string { return In(i18n.Locale()).SettingsWallpaperFillPlain() }
+
+// SettingsWallpaperFillPlain says "Plain"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperFillPlain() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperFillPlain", nil)
+}
+
+// SettingsWallpaperFillTile says "Tile"
+// in the language the app shows.
+func SettingsWallpaperFillTile() string { return In(i18n.Locale()).SettingsWallpaperFillTile() }
+
+// SettingsWallpaperFillTile says "Tile"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperFillTile() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperFillTile", nil)
+}
+
+// SettingsWallpaperAnimated says "Animated"
+// in the language the app shows.
+func SettingsWallpaperAnimated() string { return In(i18n.Locale()).SettingsWallpaperAnimated() }
+
+// SettingsWallpaperAnimated says "Animated"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnimated() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnimated", nil)
+}
+
+// SettingsWallpaperTileAnimated says "Animated wallpapers cannot tile."
+// in the language the app shows.
+func SettingsWallpaperTileAnimated() string { return In(i18n.Locale()).SettingsWallpaperTileAnimated() }
+
+// SettingsWallpaperTileAnimated says "Animated wallpapers cannot tile."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperTileAnimated() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperTileAnimated", nil)
+}
+
+// SettingsWallpaperTileVideo says "Video wallpapers cannot tile."
+// in the language the app shows.
+func SettingsWallpaperTileVideo() string { return In(i18n.Locale()).SettingsWallpaperTileVideo() }
+
+// SettingsWallpaperTileVideo says "Video wallpapers cannot tile."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperTileVideo() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperTileVideo", nil)
+}
+
+// SettingsWallpaperVideo says "Video"
+// in the language the app shows.
+func SettingsWallpaperVideo() string { return In(i18n.Locale()).SettingsWallpaperVideo() }
+
+// SettingsWallpaperVideo says "Video"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperVideo() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperVideo", nil)
+}
+
+// SettingsWallpaperVideoUnsupported says "Video wallpapers are not available on this system."
+// in the language the app shows.
+func SettingsWallpaperVideoUnsupported() string {
+	return In(i18n.Locale()).SettingsWallpaperVideoUnsupported()
+}
+
+// SettingsWallpaperVideoUnsupported says "Video wallpapers are not available on this system."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperVideoUnsupported() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperVideoUnsupported", nil)
+}
+
+// SettingsWallpaperVideoOnPhone says "Video wallpapers are not available on phones."
+// in the language the app shows.
+func SettingsWallpaperVideoOnPhone() string { return In(i18n.Locale()).SettingsWallpaperVideoOnPhone() }
+
+// SettingsWallpaperVideoOnPhone says "Video wallpapers are not available on phones."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperVideoOnPhone() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperVideoOnPhone", nil)
+}
+
+// SettingsWallpaperVideoBudget says "The video is too long or too large."
+// in the language the app shows.
+func SettingsWallpaperVideoBudget() string { return In(i18n.Locale()).SettingsWallpaperVideoBudget() }
+
+// SettingsWallpaperVideoBudget says "The video is too long or too large."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperVideoBudget() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperVideoBudget", nil)
+}
+
+// SettingsWallpaperAnchor says "Anchor"
+// in the language the app shows.
+func SettingsWallpaperAnchor() string { return In(i18n.Locale()).SettingsWallpaperAnchor() }
+
+// SettingsWallpaperAnchor says "Anchor"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnchor() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnchor", nil)
+}
+
+// SettingsWallpaperAnchorTopLeft says "Top left"
+// in the language the app shows.
+func SettingsWallpaperAnchorTopLeft() string {
+	return In(i18n.Locale()).SettingsWallpaperAnchorTopLeft()
+}
+
+// SettingsWallpaperAnchorTopLeft says "Top left"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnchorTopLeft() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnchorTopLeft", nil)
+}
+
+// SettingsWallpaperAnchorTop says "Top"
+// in the language the app shows.
+func SettingsWallpaperAnchorTop() string { return In(i18n.Locale()).SettingsWallpaperAnchorTop() }
+
+// SettingsWallpaperAnchorTop says "Top"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnchorTop() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnchorTop", nil)
+}
+
+// SettingsWallpaperAnchorTopRight says "Top right"
+// in the language the app shows.
+func SettingsWallpaperAnchorTopRight() string {
+	return In(i18n.Locale()).SettingsWallpaperAnchorTopRight()
+}
+
+// SettingsWallpaperAnchorTopRight says "Top right"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnchorTopRight() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnchorTopRight", nil)
+}
+
+// SettingsWallpaperAnchorLeft says "Left"
+// in the language the app shows.
+func SettingsWallpaperAnchorLeft() string { return In(i18n.Locale()).SettingsWallpaperAnchorLeft() }
+
+// SettingsWallpaperAnchorLeft says "Left"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnchorLeft() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnchorLeft", nil)
+}
+
+// SettingsWallpaperAnchorCenter says "Center"
+// in the language the app shows.
+func SettingsWallpaperAnchorCenter() string { return In(i18n.Locale()).SettingsWallpaperAnchorCenter() }
+
+// SettingsWallpaperAnchorCenter says "Center"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnchorCenter() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnchorCenter", nil)
+}
+
+// SettingsWallpaperAnchorRight says "Right"
+// in the language the app shows.
+func SettingsWallpaperAnchorRight() string { return In(i18n.Locale()).SettingsWallpaperAnchorRight() }
+
+// SettingsWallpaperAnchorRight says "Right"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnchorRight() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnchorRight", nil)
+}
+
+// SettingsWallpaperAnchorBottomLeft says "Bottom left"
+// in the language the app shows.
+func SettingsWallpaperAnchorBottomLeft() string {
+	return In(i18n.Locale()).SettingsWallpaperAnchorBottomLeft()
+}
+
+// SettingsWallpaperAnchorBottomLeft says "Bottom left"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnchorBottomLeft() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnchorBottomLeft", nil)
+}
+
+// SettingsWallpaperAnchorBottom says "Bottom"
+// in the language the app shows.
+func SettingsWallpaperAnchorBottom() string { return In(i18n.Locale()).SettingsWallpaperAnchorBottom() }
+
+// SettingsWallpaperAnchorBottom says "Bottom"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnchorBottom() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnchorBottom", nil)
+}
+
+// SettingsWallpaperAnchorBottomRight says "Bottom right"
+// in the language the app shows.
+func SettingsWallpaperAnchorBottomRight() string {
+	return In(i18n.Locale()).SettingsWallpaperAnchorBottomRight()
+}
+
+// SettingsWallpaperAnchorBottomRight says "Bottom right"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperAnchorBottomRight() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperAnchorBottomRight", nil)
+}
+
+// SettingsWallpaperFlip says "Flip"
+// in the language the app shows.
+func SettingsWallpaperFlip() string { return In(i18n.Locale()).SettingsWallpaperFlip() }
+
+// SettingsWallpaperFlip says "Flip"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperFlip() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperFlip", nil)
+}
+
+// SettingsWallpaperFlipHorizontal says "Flip horizontal"
+// in the language the app shows.
+func SettingsWallpaperFlipHorizontal() string {
+	return In(i18n.Locale()).SettingsWallpaperFlipHorizontal()
+}
+
+// SettingsWallpaperFlipHorizontal says "Flip horizontal"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperFlipHorizontal() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperFlipHorizontal", nil)
+}
+
+// SettingsWallpaperFlipVertical says "Flip vertical"
+// in the language the app shows.
+func SettingsWallpaperFlipVertical() string { return In(i18n.Locale()).SettingsWallpaperFlipVertical() }
+
+// SettingsWallpaperFlipVertical says "Flip vertical"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperFlipVertical() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperFlipVertical", nil)
+}
+
+// SettingsWallpaperNoImage says "No image"
+// in the language the app shows.
+func SettingsWallpaperNoImage() string { return In(i18n.Locale()).SettingsWallpaperNoImage() }
+
+// SettingsWallpaperNoImage says "No image"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperNoImage() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperNoImage", nil)
+}
+
+// SettingsWallpaperPreview says "Wallpaper preview, {fill}, {anchor}, {opacity}"
+// in the language the app shows.
+func SettingsWallpaperPreview(fill string, anchor string, opacity string) string {
+	return In(i18n.Locale()).SettingsWallpaperPreview(fill, anchor, opacity)
+}
+
+// SettingsWallpaperPreview says "Wallpaper preview, {fill}, {anchor}, {opacity}"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperPreview(fill string, anchor string, opacity string) string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperPreview", map[string]any{"fill": fill, "anchor": anchor, "opacity": opacity})
+}
+
+// SettingsWallpaperUsingGlobal says "Using global default"
+// in the language the app shows.
+func SettingsWallpaperUsingGlobal() string { return In(i18n.Locale()).SettingsWallpaperUsingGlobal() }
+
+// SettingsWallpaperUsingGlobal says "Using global default"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperUsingGlobal() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperUsingGlobal", nil)
+}
+
+// SettingsWallpaperUseGlobal says "Use Global Default"
+// in the language the app shows.
+func SettingsWallpaperUseGlobal() string { return In(i18n.Locale()).SettingsWallpaperUseGlobal() }
+
+// SettingsWallpaperUseGlobal says "Use Global Default"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperUseGlobal() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperUseGlobal", nil)
+}
+
+// SettingsWallpaperThisHost says "Wallpaper (this Host)"
+// in the language the app shows.
+func SettingsWallpaperThisHost() string { return In(i18n.Locale()).SettingsWallpaperThisHost() }
+
+// SettingsWallpaperThisHost says "Wallpaper (this Host)"
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperThisHost() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperThisHost", nil)
+}
+
+// SettingsWallpaperLocalSession says "Local sessions use the app-wide wallpaper."
+// in the language the app shows.
+func SettingsWallpaperLocalSession() string { return In(i18n.Locale()).SettingsWallpaperLocalSession() }
+
+// SettingsWallpaperLocalSession says "Local sessions use the app-wide wallpaper."
+// in the language of msgs.
+func (msgs Messages) SettingsWallpaperLocalSession() string {
+	return Catalog.Format(msgs.locale, "settingsWallpaperLocalSession", nil)
+}

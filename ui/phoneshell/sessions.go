@@ -22,6 +22,7 @@ import (
 	domainworkspace "github.com/mslxl/natcatty/domain/workspace"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // SessionHandle is one open Session the phone keeps. It owns the transport and
@@ -224,6 +225,10 @@ type phonePane struct {
 	// appearanceProblem is the notice shown when the last quick appearance
 	// write failed. A successful write clears it.
 	appearanceProblem string
+	// wallpaperOpen shows the Host override sheet the quick bar's Wallpaper
+	// button opens. It lives on the Pane, so a focus switch closes the sheet
+	// with the controls that belong to the other Host.
+	wallpaperOpen bool
 }
 
 // phoneTab is one Workspace Tab: the shared recursive split tree, its ordered
@@ -465,6 +470,9 @@ type sessionTabs struct {
 	// settings reads the terminal policy the phone's paste path enforces.
 	// Nil means no paste guard, which is the original's default.
 	settings SettingsService
+	// wallpaper edits the focused Pane's Host override from the quick bar's
+	// sheet. Nil hides the Wallpaper button.
+	wallpaper wallpaper.Controller
 	// shortcuts is the shared keyboard-binding document the external-keyboard
 	// dispatcher is built from. Nil leaves application bindings uninstalled;
 	// the terminal's own key table still applies.
@@ -609,6 +617,8 @@ type tabView struct {
 	// appearance bar state, for the same reason.
 	appearanceOpen    bool
 	appearanceProblem string
+	// wallpaperOpen is the focused Pane's Host override sheet state.
+	wallpaperOpen bool
 	// panes lists every Pane of the Tab, in order, and focus names the one the
 	// viewport shows.
 	panes []paneView
@@ -1475,6 +1485,7 @@ func (t *sessionTabs) viewOfTabLocked(tab *phoneTab) tabView {
 	view.tools = &focused.tools
 	view.appearanceOpen = focused.appearanceOpen
 	view.appearanceProblem = focused.appearanceProblem
+	view.wallpaperOpen = focused.wallpaperOpen
 	view.focus = string(focused.id)
 	return view
 }
@@ -2433,6 +2444,10 @@ func (t *sessionTabs) drawSession(c *ui.Context, id string, retry, back, addPane
 			if view.appearanceOpen {
 				t.drawQuickAppearance(c, view)
 			}
+			// The Wallpaper sheet floats over the terminal; it is opened from
+			// the quick bar's Wallpaper button and edits the focused Pane's
+			// Host override.
+			t.drawWallpaperSheet(c, view)
 			// The global Lens terminal mode decides the screen's own mode on
 			// every frame, so a Settings or desktop change applies without
 			// recreating the Session.

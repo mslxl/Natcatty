@@ -72,6 +72,9 @@
           vendorHash = "sha256-MeeEImEnkj1jhivx+wpPj1OsqmcRXvYM1RTZNpmiIko=";
           subPackages = [ "." ];
           env.CGO_ENABLED = "0";
+          # The Wallpaper decoder ships as the pure-Go gen2brain/webp one;
+          # without the tag the library would dlopen a system libwebp.
+          tags = [ "nodynamic" ];
           ldflags = [
             "-s"
             "-w"
@@ -170,6 +173,12 @@
                 pkgs.libwebp
               ];
             };
+            shellHook = ''
+              # The Wallpaper decoder must be the pure-Go gen2brain/webp one;
+              # without this tag the library dlopens a system libwebp at run
+              # time instead of using its transpiled decoder.
+              export GOFLAGS="''${GOFLAGS:+$GOFLAGS }-tags=nodynamic"
+            '';
           };
 
           # iOS needs no packaged SDK: Xcode is the toolchain, and nix only
@@ -190,6 +199,8 @@
               # override both after the setup hook has run.
               unset SDKROOT
               export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+              # The Wallpaper decoder must be the pure-Go gen2brain/webp one.
+              export GOFLAGS="''${GOFLAGS:+$GOFLAGS }-tags=nodynamic"
               echo "iOS dev shell — Xcode: $(xcodebuild -version 2>/dev/null | head -1)"
               echo "boot a simulator: scripts/dev/ios-boot.sh   stop: scripts/dev/ios-stop.sh"
             '';
@@ -223,6 +234,8 @@
               export ANDROID_AVD_HOME="$PWD/.dev/avd"
               export ANDROID_USER_HOME="$PWD/.dev/android-home"
               mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME"
+              # The Wallpaper decoder must be the pure-Go gen2brain/webp one.
+              export GOFLAGS="''${GOFLAGS:+$GOFLAGS }-tags=nodynamic"
               echo "Android dev shell — $(adb version | head -1)"
               echo "boot an emulator: scripts/dev/android-boot.sh   stop: scripts/dev/android-stop.sh"
             '';

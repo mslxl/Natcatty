@@ -60,6 +60,9 @@ func (e *mcpWriteExecutor) executeHosts(ctx context.Context, tool string,
 		if err := e.vault.Delete(ctx, model.HostID(hostID)); err != nil {
 			return nil, e.vaultToolError(tool, err)
 		}
+		if e.hostDeleted != nil {
+			e.hostDeleted(model.HostID(hostID))
+		}
 		return map[string]any{"ok": true, "hostId": hostID, "deleted": true}, nil
 	case "vault_hosts_import":
 		return e.importHosts(ctx, tool, arguments)
@@ -739,6 +742,9 @@ func (e *mcpWriteExecutor) executeGroups(ctx context.Context, tool string,
 				}
 				if err := e.vault.Delete(ctx, host.ID); err != nil {
 					return nil, e.vaultToolError(tool, err)
+				}
+				if e.hostDeleted != nil {
+					e.hostDeleted(host.ID)
 				}
 				deletedHosts++
 			}

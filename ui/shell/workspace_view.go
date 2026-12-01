@@ -17,6 +17,7 @@ import (
 	sessionui "github.com/mslxl/natcatty/ui/session"
 	"github.com/mslxl/natcatty/ui/shell/state"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // tabRef binds the split renderer to either a main-window Tab, a detached
@@ -786,8 +787,13 @@ func paneView(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme, re
 			if ref.managesPanes {
 				paneDropZone(c, s, t, tabID, paneID, domainworkspace.SideLeft, false)
 			}
+			bg, draw := wallpaper.Surface(c, t.Background)
 			pane := ui.Column(c).Grow(1).FillHeight().MinWidth(0).
-				Background(t.Background).Clip()
+				Background(bg)
+			if draw != nil {
+				pane.Draw(draw)
+			}
+			pane.Clip()
 			// The host-list chord lives on the Pane's focus subtree, not at
 			// window scope, so the compose bar's text field and the Vault's
 			// search field keep it for typing. A scoped handler also wins over

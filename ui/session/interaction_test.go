@@ -69,6 +69,7 @@ func TestSessionMenuListsTheProductionItemsInOrder(t *testing.T) {
 		m.SessionMenuEncoding(), m.SessionMenuLogging(), "-",
 		m.SessionMenuHibernate(), m.SessionMenuObserveSnapshot(), "-",
 		m.SessionMenuRename(), "-",
+		m.SettingsWallpaperThisHost(), m.SettingsWallpaperLocalSession(), "-",
 		m.SessionMenuDetach(), "-",
 		m.SessionMenuCloseTerminal(),
 	}

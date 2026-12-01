@@ -75,6 +75,7 @@ each module's own `LICENSE` file.
 | `github.com/dustin/go-humanize` | v1.0.1 | MIT | Copyright (c) 2005-2008 Dustin Sallings |
 | `github.com/ebitengine/purego` | v0.11.1 | Apache-2.0 | Copyright The Ebitengine Authors (SPDX-FileCopyrightText in the source files) |
 | `github.com/egoist/mygo` | pinned in `go.mod` | MIT | Copyright (c) 2026 MyGo contributors |
+| `github.com/gen2brain/webp` | v0.6.4 | MIT | Copyright (c) 2024 gen2brain |
 | `github.com/glebarez/go-sqlite` | v1.23.0 | BSD-3-Clause | Copyright (c) 2017 The Sqlite Authors. All rights reserved. |
 | `github.com/glebarez/sqlite` | v1.11.0 | MIT | Copyright (c) 2013-NOW Jinzhu |
 | `github.com/go-text/typesetting` | v0.3.5 | BSD-3-Clause (dual-licensed Unlicense OR BSD-3-Clause; this distribution relies on BSD-3-Clause) | Copyright 2021 The go-text authors |
@@ -99,6 +100,12 @@ each module's own `LICENSE` file.
 | `modernc.org/mathutil` | v1.7.1 | BSD-3-Clause | Copyright (c) 2014 The mathutil Authors. All rights reserved.; bundled mersenne code Copyright (c) 2014 The mersenne Authors. All rights reserved. |
 | `modernc.org/memory` | v1.11.0 | BSD-3-Clause | Copyright (c) 2017 The Memory Authors. All rights reserved.; portions Copyright (c) 2009 The Go Authors. All rights reserved.; mmap-go portion Copyright (c) 2011, Evan Shaw <edsrzf@gmail.com> |
 | `modernc.org/sqlite` | v1.55.0 | BSD-3-Clause | Copyright (c) 2017 The Sqlite Authors. All rights reserved. |
+
+`github.com/gen2brain/webp` embeds libwebp 1.6.0 compiled to WebAssembly and
+transpiled to Go; libwebp is BSD-3-Clause, Copyright (c) 2010 Google Inc.
+(see [BSD 3-Clause license](#bsd-3-clause-license)). Every Natcatty build
+selects the module's pure-Go decoder with `-tags nodynamic` instead of loading
+a system libwebp. The decoder adds about 2.5 MB to a stripped binary.
 
 `github.com/google/go-cmp` is an indirect requirement because the protobuf
 module's tests import it; no Natcatty package imports it and it is not linked

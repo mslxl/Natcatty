@@ -157,7 +157,9 @@ english_keyboard='"en_US@sw=QWERTY;hw=Automatic"'
 pinyin_keyboard='"zh_Hans-Pinyin@sw=Pinyin-Simplified;hw=Automatic"'
 
 echo "ios-keyboard-test.sh: building the natcatty_smoke app"
-GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=natcatty_smoke" \
+# The explicit tag list carries nodynamic because this app ships the pure-Go
+# gen2brain/webp decoder.
+GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=natcatty_smoke,nodynamic" \
   go tool mygo build -platform ios/simulator -o "$work/dist"
 app=$(find "$work/dist/ios-simulator" -maxdepth 1 -name '*.app' -print -quit)
 if [ -z "$app" ] || [ ! -d "$app" ]; then

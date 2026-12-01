@@ -11,6 +11,9 @@ import (
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
+	"github.com/mslxl/natcatty/ui/locales"
+	"github.com/mslxl/natcatty/ui/wallpaper"
+	"github.com/mslxl/natcatty/ui/wallpaperui"
 )
 
 // SettingsService is the settings seam the phone pages edit. The shared
@@ -54,6 +57,9 @@ type settingsPages struct {
 	// app-wide default. Nil means none are selectable, which is also the
 	// state before the Vault has loaded.
 	proxyProfiles func() []domainvault.ProxyProfile
+	// wallpaper edits the app-wide Wallpaper block from the Appearance page.
+	// Nil hides the section.
+	wallpaper wallpaper.Controller
 }
 
 func newSettingsPages() *settingsPages { return &settingsPages{} }
@@ -160,6 +166,29 @@ func (p *settingsPages) appearance(c *ui.Context) {
 			})
 		}),
 	})
+	p.wallpaperSection(c)
+}
+
+// wallpaperSection is the same Wallpaper controls the desktop Settings uses,
+// stacked on the phone page. It edits the app-wide block; the page itself
+// stays opaque, so the composite thumbnail is its only preview. High Contrast
+// keeps the values visible but disables the edits, exactly as on desktop.
+func (p *settingsPages) wallpaperSection(c *ui.Context) {
+	if p.wallpaper == nil {
+		return
+	}
+	m := locales.In(c.Locale())
+	t := c.Theme()
+	ui.Text(c, m.SettingsWallpaperTitle()).FontSize(13).FontWeight(600).TextColor(t.Text)
+	ui.Text(c, m.SettingsWallpaperDescription()).FontSize(12).TextColor(t.TextMuted)
+	highContrast := c.Preferences().HighContrast
+	if highContrast {
+		ui.Text(c, m.SettingsWallpaperHighContrast()).FontSize(12).TextColor(t.TextMuted)
+	}
+	controls := ui.Column(c).Children(func() {
+		wallpaperui.Controls(c, p.wallpaper, wallpaperui.Options{})
+	})
+	controls.Disabled(highContrast)
 }
 
 func (p *settingsPages) terminal(c *ui.Context) {

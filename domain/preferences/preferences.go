@@ -6,6 +6,7 @@ package preferences
 import (
 	"math"
 	"net"
+	"regexp"
 	"runtime"
 	"strings"
 
@@ -446,6 +447,100 @@ func (motion Motion) Normalized(defaults Motion) Motion {
 	return motion
 }
 
+// Wallpaper Fill names the media's fit in the window.
+const (
+	// WallpaperFillScale covers the window and crops the overflow.
+	WallpaperFillScale = "scale"
+	// WallpaperFillPlain draws the image at its natural size.
+	WallpaperFillPlain = "plain"
+	// WallpaperFillTile repeats the image from the window's origin.
+	WallpaperFillTile = "tile"
+
+	// DefaultWallpaperOpacity is IntelliJ's default, 15%.
+	DefaultWallpaperOpacity = 0.15
+)
+
+// Wallpaper anchors, row-major from the top-left.
+const (
+	WallpaperAnchorTopLeft     = 0
+	WallpaperAnchorTop         = 1
+	WallpaperAnchorTopRight    = 2
+	WallpaperAnchorLeft        = 3
+	WallpaperAnchorCenter      = 4
+	WallpaperAnchorRight       = 5
+	WallpaperAnchorBottomLeft  = 6
+	WallpaperAnchorBottom      = 7
+	WallpaperAnchorBottomRight = 8
+)
+
+// wallpaperFilePattern is the canonical stored name: a lowercase SHA-256 hex
+// digest and the canonical extension of the sniffed format. It validates the
+// name's syntax only, never a file's existence: Normalize also runs after a
+// sync merge, where a disk check would erase a valid local setting.
+var wallpaperFilePattern = regexp.MustCompile(`^[a-f0-9]{64}\.(png|jpg|webp|gif|apng|mp4|mov)$`)
+
+// ValidWallpaperFile reports whether name has the canonical content-addressed
+// shape the media service writes and the Wallpaper block stores.
+func ValidWallpaperFile(name string) bool {
+	return wallpaperFilePattern.MatchString(name)
+}
+
+// Wallpaper is the app-wide Wallpaper display block. It is device-local:
+// Portable zeroes it and MergePortable restores the local one, because the
+// imported file lives on this device.
+type Wallpaper struct {
+	// File is the imported media's canonical name, <sha256>.<ext>, or "".
+	File string `json:"file,omitempty"`
+	// Opacity is 0..1; the default 0.15 is IntelliJ's.
+	Opacity float64 `json:"opacity"`
+	// Fill is WallpaperFillScale, WallpaperFillPlain, or WallpaperFillTile.
+	Fill string `json:"fill"`
+	// Anchor is 0..8, row-major from the top-left; 4 is Center.
+	Anchor int  `json:"anchor"`
+	FlipH  bool `json:"flipH,omitempty"`
+	FlipV  bool `json:"flipV,omitempty"`
+}
+
+// DefaultWallpaper returns the display block of a fresh profile: no file,
+// 15% opacity, Scale, Center, no flips.
+func DefaultWallpaper() Wallpaper {
+	return Wallpaper{
+		Opacity: DefaultWallpaperOpacity,
+		Fill:    WallpaperFillScale,
+		Anchor:  WallpaperAnchorCenter,
+	}
+}
+
+// normalized returns a usable block. Opacity 0 is a real choice; only NaN and
+// out-of-range values are repaired. An unknown Fill becomes Scale and an
+// anchor outside 0..8 becomes Center. File is validated by syntax alone.
+func (wallpaper Wallpaper) normalized() Wallpaper {
+	wallpaper.Opacity = normalizeWallpaperOpacity(wallpaper.Opacity)
+	switch wallpaper.Fill {
+	case WallpaperFillScale, WallpaperFillPlain, WallpaperFillTile:
+	default:
+		wallpaper.Fill = WallpaperFillScale
+	}
+	if wallpaper.Anchor < WallpaperAnchorTopLeft || wallpaper.Anchor > WallpaperAnchorBottomRight {
+		wallpaper.Anchor = WallpaperAnchorCenter
+	}
+	wallpaper.File = strings.TrimSpace(wallpaper.File)
+	if wallpaper.File != "" && !ValidWallpaperFile(wallpaper.File) {
+		wallpaper.File = ""
+	}
+	return wallpaper
+}
+
+// normalizeWallpaperOpacity clamps the Wallpaper's own opacity. It is separate
+// from clampOpacity because 0 is a valid Wallpaper opacity: the window-opacity
+// helper treats 0 as "unset" and would replace it with the fallback.
+func normalizeWallpaperOpacity(value float64) float64 {
+	if math.IsNaN(value) {
+		return DefaultWallpaperOpacity
+	}
+	return math.Max(0, math.Min(1, value))
+}
+
 // Appearance group.
 type Appearance struct {
 	ThemeMode     ThemeMode  `json:"themeMode"`
@@ -488,6 +583,9 @@ type Appearance struct {
 	// Motion is device-local: animation depends on the device's speed and
 	// accessibility settings, so it is stripped from the synced document.
 	Motion Motion `json:"motion"`
+	// Wallpaper is device-local: its media lives on this device, so it is
+	// stripped from the synced document.
+	Wallpaper Wallpaper `json:"wallpaper"`
 }
 
 // Layout group.
@@ -719,6 +817,8 @@ func Portable(settings Settings) PortableSettings {
 	appearance.LocalShell = LocalShell{}
 	// Animation depends on this device's speed and accessibility settings.
 	appearance.Motion = Motion{}
+	// The imported media is a local file, not a synced one.
+	appearance.Wallpaper = Wallpaper{}
 	editor := settings.SFTPEditor
 	editor.DefaultOpener = Opener{}
 	editor.FileAssociations = nil
@@ -749,6 +849,7 @@ func MergePortable(current Settings, portable PortableSettings) Settings {
 	next.Appearance.InterfaceStyle = current.Appearance.InterfaceStyle
 	next.Appearance.LocalShell = current.Appearance.LocalShell
 	next.Appearance.Motion = current.Appearance.Motion
+	next.Appearance.Wallpaper = current.Appearance.Wallpaper
 	next.Layout = portable.Layout
 	next.Layout.HostViewMode = current.Layout.HostViewMode
 	next.Layout.HostSortMode = current.Layout.HostSortMode
@@ -812,6 +913,7 @@ func Defaults() Settings {
 				SwitchStyle: MotionSwitchSlide,
 				Speed:       MotionStandard,
 			},
+			Wallpaper: DefaultWallpaper(),
 		},
 		Layout: Layout{
 			ShowHostTreeSidebar:          true,
@@ -911,6 +1013,7 @@ func Normalize(settings Settings) Settings {
 	}
 	settings.Appearance.LocalShell = settings.Appearance.LocalShell.Normalized()
 	settings.Appearance.Motion = settings.Appearance.Motion.Normalized(defaults.Appearance.Motion)
+	settings.Appearance.Wallpaper = settings.Appearance.Wallpaper.normalized()
 
 	if !settings.Layout.HostViewMode.Valid() {
 		settings.Layout.HostViewMode = defaults.Layout.HostViewMode

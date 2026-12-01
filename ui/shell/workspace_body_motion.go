@@ -13,6 +13,7 @@ import (
 	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/motion"
 	"github.com/mslxl/natcatty/ui/shell/state"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // The work body is the surface below the Tab bar. A Tab event animates it as
@@ -553,7 +554,7 @@ func (b *workspaceBodyMotion) view(c *ui.Context, s *state.State, m locales.Mess
 				ExitEase:     ui.EaseOut,
 				ExitDuration: b.exitDuration,
 				Exit:         &ui.Motion{},
-			}, rootBounds, false)
+			}, rootBounds, false, true)
 		})
 		b.outBuilt = true
 	case bodyIn:
@@ -571,7 +572,9 @@ func (b *workspaceBodyMotion) view(c *ui.Context, s *state.State, m locales.Mess
 		transition.AfterExits = b.afterExits
 		root.ChildExit(b.exit)
 		root.Children(func() {
-			b.build(c, s, m, t, owner, focusEpoch, wm, spec, transition, rootBounds, true)
+			// An entering body with an Enters transition is a moving copy; a
+			// replacement shown at once is the final body already.
+			b.build(c, s, m, t, owner, focusEpoch, wm, spec, transition, rootBounds, true, b.enterSet)
 		})
 		b.shown = spec
 		b.outBuilt = false
@@ -601,7 +604,7 @@ func (b *workspaceBodyMotion) view(c *ui.Context, s *state.State, m locales.Mess
 				// is unlabeled and opaque, so only the final body shows.
 				ui.Column(c).Key(warpKey).Absolute().Fill().
 					Transition(ui.ElementTransition{Duration: -1}).
-					Children(func() { ui.Column(c).Fill().Background(t.Background) })
+					Children(func() { maskedBody(c) })
 			}
 			if warpFrom != "" && warpFrom != finalKey && warpFrom != warpKey {
 				old := ui.Column(c).Key(warpFrom).Absolute().Fill().
@@ -614,7 +617,7 @@ func (b *workspaceBodyMotion) view(c *ui.Context, s *state.State, m locales.Mess
 				ui.Column(c).Key(warpOut).Absolute().Fill().
 					Transition(ui.ElementTransition{Duration: -1})
 			}
-			b.build(c, s, m, t, owner, focusEpoch, wm, spec, ui.ElementTransition{Duration: -1}, rootBounds, true)
+			b.build(c, s, m, t, owner, focusEpoch, wm, spec, ui.ElementTransition{Duration: -1}, rootBounds, true, false)
 		})
 		b.shown = spec
 		b.outBuilt = false
@@ -628,7 +631,7 @@ func (b *workspaceBodyMotion) view(c *ui.Context, s *state.State, m locales.Mess
 // layout while MyGo moves the body.
 func (b *workspaceBodyMotion) build(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme,
 	owner state.RenderOwner, focusEpoch uint64, wm *workspacePaneMotion,
-	spec bodySpec, transition ui.ElementTransition, rootBounds ui.Rect, live bool) {
+	spec bodySpec, transition ui.ElementTransition, rootBounds ui.Rect, live, copy bool) {
 	key := b.elementKey(spec)
 	child := ui.Column(c).Key(key).Absolute().Fill().Transition(transition)
 	if live {
@@ -639,12 +642,36 @@ func (b *workspaceBodyMotion) build(c *ui.Context, s *state.State, m locales.Mes
 			}
 		}
 	}
+	if copy {
+		// The moving body paints the stationary crop; everything built inside
+		// it returns its plain base instead of a wallpaper that would move.
+		bg, draw := wallpaper.Mask(c, t.Background)
+		child.Background(bg)
+		if draw != nil {
+			child.Draw(draw)
+		}
+	}
 	if b.mode.labels {
 		child.Label(spec.key())
 	}
 	child.Children(func() {
+		if copy {
+			wallpaper.Muted(func() { b.draw(c, s, m, t, owner, focusEpoch, wm, spec) })
+			return
+		}
 		b.draw(c, s, m, t, owner, focusEpoch, wm, spec)
 	})
+}
+
+// maskedBody is a motion copy's direct fill: the stationary Wallpaper crop
+// over the body base. Outside a muted copy Mask is the ordinary Surface.
+func maskedBody(c *ui.Context) ui.Element {
+	bg, draw := wallpaper.Mask(c, c.Theme().Background)
+	body := ui.Column(c).Fill().Background(bg)
+	if draw != nil {
+		body.Draw(draw)
+	}
+	return body
 }
 
 // draw draws one body's content. The current body is the shell's live
@@ -658,13 +685,13 @@ func (b *workspaceBodyMotion) draw(c *ui.Context, s *state.State, m locales.Mess
 		case spec.ghost != nil:
 			b.drawTab(c, s, m, t, ghostTabRef(spec.ghost))
 		case spec.blank:
-			ui.Column(c).Fill().Background(t.Background)
+			maskedBody(c)
 		case spec.inert:
 			if index, ok := s.TabIndexByID(spec.tabID); ok {
 				b.drawTab(c, s, m, t, inertTabRef(s, index))
 				return
 			}
-			ui.Column(c).Fill().Background(t.Background)
+			maskedBody(c)
 		default:
 			activeTab(c, s, m, t, owner, focusEpoch, wm)
 		}
@@ -673,7 +700,7 @@ func (b *workspaceBodyMotion) draw(c *ui.Context, s *state.State, m locales.Mess
 	case bodySurfaceHome:
 		homeBody(c, s, m, t)
 	default:
-		ui.Column(c).Fill().Background(t.Background)
+		maskedBody(c)
 	}
 }
 
@@ -684,7 +711,7 @@ func (b *workspaceBodyMotion) drawTab(c *ui.Context, s *state.State, m locales.M
 	t *ui.Theme, ref tabRef) {
 	root, focus, ok := ref.tree()
 	if !ok || root == nil {
-		ui.Column(c).Fill().Background(t.Background)
+		maskedBody(c)
 		return
 	}
 	ref.split = !root.IsPane()

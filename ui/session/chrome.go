@@ -61,6 +61,11 @@ type chromeModel struct {
 	// CanReconnect reports whether the Session has a reconnect policy and is
 	// still able to use it.
 	CanReconnect bool
+	// CanWallpaper reports that the Session has a Vault Host, so its Wallpaper
+	// override applies. WallpaperOverride reports that the Host has one; the
+	// Session menu item checks and the trigger's dot shows it.
+	CanWallpaper      bool
+	WallpaperOverride bool
 
 	// Input is the line being typed. Suggestions are the autocomplete rows for
 	// it, with SuggestionIndex marking the row the arrows have selected.
@@ -119,6 +124,7 @@ type chromeActions struct {
 	DismissScreen    func()
 	SplitRight       func()
 	SplitDown        func()
+	Wallpaper        func()
 	Detach           func()
 	ClosePane        func()
 	Hibernate        func()
@@ -184,7 +190,11 @@ func screenBanner(c *ui.Context, model chromeModel, m locales.Messages, t *ui.Th
 // Pane, so nothing here repeats the title, the running command, or the
 // counters. Each control is a fixed-size icon, so a narrow split Pane keeps
 // them all inside its header.
-func toolbar(c *ui.Context, model chromeModel, m locales.Messages, t *ui.Theme, actions chromeActions) {
+//
+// It returns the Session menu's trigger, which is also the anchor of the Host
+// Wallpaper popover. The override dot is painted on that same button so the
+// marker sits on the control the user opens.
+func toolbar(c *ui.Context, model chromeModel, m locales.Messages, t *ui.Theme, actions chromeActions) ui.Element {
 	if actions.ToggleFiles != nil {
 		icon := model.FilesIcon
 		if icon == "" {
@@ -206,9 +216,16 @@ func toolbar(c *ui.Context, model chromeModel, m locales.Messages, t *ui.Theme, 
 	if menuLabel == "" {
 		menuLabel = m.SessionMenuLabel()
 	}
-	kit.IconButtonWith(c, icons.EllipsisVertical, menuLabel, kit.IconOptions{Role: kit.IconPane}).Menu(func(menu *ui.Menu) {
+	trigger := kit.IconButtonWith(c, icons.EllipsisVertical, menuLabel, kit.IconOptions{Role: kit.IconPane}).Menu(func(menu *ui.Menu) {
 		sessionMenu(menu, model, m, actions)
 	})
+	if model.WallpaperOverride {
+		accent := t.Accent
+		trigger.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			p.Fill(ui.Rect{X: r.X + r.W - 5, Y: r.Y + 1, W: 4, H: 4}, accent, 2)
+		})
+	}
+	return trigger
 }
 
 // autocompleteLayers floats the suggestion popup and the ghost hint over the

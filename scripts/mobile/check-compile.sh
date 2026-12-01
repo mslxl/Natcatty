@@ -23,6 +23,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
+# Every phone build uses the pure-Go gen2brain/webp decoder; without the tag
+# the library would dlopen a system libwebp at run time.
+export GOFLAGS="${GOFLAGS:+$GOFLAGS }-tags=nodynamic"
+
 roots=(./app ./ui/phoneshell ./ui/session ./ui/terminal/...)
 
 # MyGo is vendored (see go.mod's replace) so the phone host can carry a patch

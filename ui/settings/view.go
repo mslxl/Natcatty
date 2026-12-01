@@ -16,6 +16,7 @@ import (
 	uilayout "github.com/mslxl/natcatty/ui/layout"
 	"github.com/mslxl/natcatty/ui/locales"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // Config is everything the Settings window can show. A nil state leaves its
@@ -39,6 +40,12 @@ type Config struct {
 	// Licenses is the About and Licenses area: the GPLv3 Appropriate Legal
 	// Notices surface.
 	Licenses *LicensesState
+	// Wallpaper edits the app-wide Wallpaper block from Appearance. Nil draws
+	// no Wallpaper section, as the App Lock-only constructor needs.
+	Wallpaper wallpaper.Controller
+	// WallpaperAspect reports the main window's width/height so the Wallpaper
+	// thumbnail is shaped like the window it previews. Nil uses 16:9.
+	WallpaperAspect func() float64
 }
 
 // viewState owns the Settings window's scroll positions for as long as the
@@ -376,7 +383,7 @@ func sidebar(c *ui.Context, config Config, search *SearchState, panes *viewState
 func areaContent(c *ui.Context, config Config, area Area, m locales.Messages, t *ui.Theme) {
 	switch area {
 	case AreaAppearance:
-		appearanceArea(c, config.Preferences, config.Themes, m, t)
+		appearanceArea(c, config.Preferences, config.Themes, config.Wallpaper, config.WallpaperAspect, m, t)
 	case AreaTerminal:
 		if config.Terminal != nil {
 			terminalSection(c, config.Terminal, config.Preferences, m, t)

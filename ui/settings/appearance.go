@@ -14,6 +14,7 @@ import (
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // appearanceArea is the appearance form: window themes, accent, icon, opacity,
@@ -21,6 +22,7 @@ import (
 // popup, and the 184-scheme terminal list is the only inner scroll viewport,
 // placed last so it cannot trap the wheel above the fields it follows.
 func appearanceArea(c *ui.Context, state *PreferencesState, themes *ThemesState,
+	wallpaperCtl wallpaper.Controller, wallpaperAspect func() float64,
 	m locales.Messages, t *ui.Theme) {
 	sectionBody(c, t, func() {
 		if state == nil {
@@ -119,6 +121,8 @@ func appearanceArea(c *ui.Context, state *PreferencesState, themes *ThemesState,
 		})
 
 		motionSection(c, state, m, t, settings)
+
+		wallpaperSection(c, wallpaperCtl, wallpaperAspect, m, t)
 
 		groupReset(c, m, t, m.SettingsAppearanceTitle(), func() bool {
 			return state.ResetGroup(domain.GroupAppearance)

@@ -4,6 +4,7 @@ package app
 
 import (
 	"math"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo"
@@ -18,6 +19,7 @@ import (
 	"github.com/mslxl/natcatty/ui/shell"
 	"github.com/mslxl/natcatty/ui/shell/state"
 	"github.com/mslxl/natcatty/ui/titlebar"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // windowBounds is a window's screen rectangle in DIPs.
@@ -272,6 +274,14 @@ type windowManager struct {
 	mainContent     func() func(*ui.Context)
 	settingsContent func() func(*ui.Context)
 	locale          func() string
+	// wallpaper binds each participating native window's content to its own
+	// render state, so every window paints the same image anchored to its own
+	// bounds. Settings is excluded and stays opaque.
+	wallpaper *wallpaper.Manager
+	// wallpaperDropdownHost reports the Dropdown Panel's active Host. The
+	// Panel renders the Quake Workspace, whose state is wired after this
+	// manager, so the provider is installed later and read every frame.
+	wallpaperDropdownHost func() (model.HostID, bool)
 	// closeToTray asks whether a main-window close should hide the window
 	// instead. It is consulted live, so disabling the tray icon or
 	// close-to-tray takes effect without reopening the window.
@@ -321,6 +331,9 @@ type windowManager struct {
 	// onFocus runs after any window gains focus, beside the App Lock activity
 	// record. The sync engine uses it for its debounced focus trigger.
 	onFocus func()
+	// mainClosed runs when the main window has gone, before its Sessions
+	// close. The Wallpaper runtime releases the window's render state here.
+	mainClosed func()
 	// windowsMu guards the window collections that windows() enumerates. A
 	// background redraw can call it while the UI thread creates or destroys a
 	// window, so the list must be built under a lock even though every writer
@@ -533,6 +546,12 @@ func (m *windowManager) each(fn func(hostWindow)) {
 // windows invisibly, so the first Show lands at the requested rectangle with
 // no flash at a stale position.
 func (m *windowManager) create(spec windowSpec, hooks windowHooks) hostWindow {
+	// The main, detached, and Dropdown windows paint the Wallpaper; Settings
+	// is one of the surfaces that stays opaque.
+	if m.wallpaper != nil && spec.Key != "settings" {
+		options := wallpaper.WindowOptions{Host: m.wallpaperHost(spec.Key)}
+		spec.Content = m.wallpaper.Window(spec.Key, options).Frame(spec.Content)
+	}
 	window := m.host.Create(spec, hooks)
 	if spec.Bounds != nil {
 		window.SetBounds(*spec.Bounds)
@@ -581,6 +600,50 @@ func (m *windowManager) SetThemeProvider(fn func() *ui.Theme) { m.theme = fn }
 // window. Nil falls back to the plain shell view.
 func (m *windowManager) SetMainContentProvider(fn func() func(*ui.Context)) {
 	m.mainContent = fn
+}
+
+// SetMainClosedHandler installs the cleanup that runs when the main window
+// closes. Nil does nothing.
+func (m *windowManager) SetMainClosedHandler(fn func()) { m.mainClosed = fn }
+
+// SetWallpaperManager installs the render manager that binds each
+// participating window's content. It is set once before any window opens.
+func (m *windowManager) SetWallpaperManager(manager *wallpaper.Manager) {
+	m.wallpaper = manager
+}
+
+// SetWallpaperDropdownHost installs the Dropdown Panel's active Host provider.
+// The Quake Workspace is built after the window manager, so this is set before
+// the Panel's first show; the provider itself is read every frame.
+func (m *windowManager) SetWallpaperDropdownHost(fn func() (model.HostID, bool)) {
+	m.wallpaperDropdownHost = fn
+}
+
+// wallpaperHost resolves the focused Host each window kind follows: the main
+// window the active Tab's focused Pane, a detached window its own Tab's, and
+// the Dropdown Panel its active Quake Tab. Settings never renders a Wallpaper,
+// so it asks for none.
+func (m *windowManager) wallpaperHost(key string) func() (model.HostID, bool) {
+	switch {
+	case key == "main":
+		return m.state.FocusedHostID
+	case strings.HasPrefix(key, "detached:"):
+		tabID := model.TabID(strings.TrimPrefix(key, "detached:"))
+		return func() (model.HostID, bool) {
+			return m.state.DetachedFocusedHostID(tabID)
+		}
+	case key == "dropdown":
+		return m.wallpaperDropdownHost
+	default:
+		return nil
+	}
+}
+
+// closeWallpaperWindow forgets a closed window's render state.
+func (m *windowManager) closeWallpaperWindow(key string) {
+	if m.wallpaper != nil {
+		m.wallpaper.CloseWindow(key)
+	}
 }
 
 func (m *windowManager) mainView() func(*ui.Context) {
@@ -836,6 +899,9 @@ func (m *windowManager) OpenMain() hostWindow {
 		OnFocus:        m.recordActivity,
 		OnCloseRequest: m.allowMainClose,
 		OnClosed: func() {
+			if m.mainClosed != nil {
+				m.mainClosed()
+			}
 			m.state.Persist()
 			// A detached window keeps the app alive: closing the main window
 			// ends only its own Sessions. Their resumable credentials survive so
@@ -950,6 +1016,7 @@ func (m *windowManager) OpenDetached(tabID model.TabID) {
 			delete(m.detached, tabID)
 			m.windowsMu.Unlock()
 			delete(m.forceClose, "detached:"+string(tabID))
+			m.closeWallpaperWindow("detached:" + string(tabID))
 			// Detached Tabs are not part of the persisted Workspace, so a
 			// saved credential pair could never be reattached after a restart.
 			// Closing the window therefore clears it, whether this is a quit or
@@ -1245,6 +1312,7 @@ func (m *windowManager) createDropdown(bounds windowBounds) hostWindow {
 		OnClosed: func() {
 			m.dropdownClosing = false
 			m.forgetDropdown(window)
+			m.closeWallpaperWindow("dropdown")
 			m.restoreMainOwnership(!m.quitting)
 		},
 	})
