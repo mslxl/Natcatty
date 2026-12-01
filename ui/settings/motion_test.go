@@ -17,7 +17,7 @@ func newMotionTester(t *testing.T) (*fakePreferences, *ui.Tester) {
 	prefs := newFakePreferences()
 	tester := ui.NewTester(viewAt(AreaAppearance, Config{
 		Preferences: NewPreferencesState(prefs),
-	}), 1100, 1800)
+	}), 1100, 2200)
 	tester.SetLocale("en")
 	tester.Frame()
 	return prefs, tester

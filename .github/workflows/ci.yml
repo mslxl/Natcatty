@@ -166,14 +166,13 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      - name: Install CJK fonts
+      - name: Install CJK fonts and native image decoder dependencies
         # Same reason as the checks job: the image has no font covering Han or
         # Hangul, and the real-size settings tests render the shipped zh-CN and
-        # zh-TW text through Pango.
-        if: runner.os == 'Linux'
+        # zh-TW text through Pango. The race build also compiles the cgo decoders.
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk libjpeg-dev libwebp-dev pkg-config
           fc-cache -f
 
       - name: Check for a C compiler

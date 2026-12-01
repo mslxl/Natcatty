@@ -5,8 +5,8 @@
 package state
 
 import (
-	"encoding/json"
 	"context"
+	"encoding/json"
 	"errors"
 	"sync"
 	"time"

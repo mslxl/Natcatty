@@ -489,6 +489,9 @@ jobs:
 
       - name: Set up the Android SDK
         uses: android-actions/setup-android@v3
+        with:
+          # The action's default also requests the retired SDK Tools package.
+          packages: platform-tools
 
       - name: Install the platform, build tools and NDK
         # android-abis.txt and mygo.json pin the minimum API and the NDK the
@@ -506,6 +509,8 @@ jobs:
             "platforms;android-36" \
             "build-tools;35.0.0" \
             "ndk;30.0.16248370"
+          # MyGo otherwise picks up the runner image's older default NDK.
+          echo "ANDROID_NDK_HOME=${ANDROID_HOME}/ndk/30.0.16248370" >> "${GITHUB_ENV}"
 
       - name: Build the pinned terminal archives
         # The Android app links one libghostty-vt archive per ABI. Build them
@@ -517,7 +522,7 @@ jobs:
           set -euo pipefail
           scripts/mobile/build-ghostty-vt.sh build \
             --platforms android \
-            --ndk "${ANDROID_HOME}/ndk/30.0.16248370" \
+            --ndk "${ANDROID_NDK_HOME}" \
             --no-manifest
 
       - name: Stage the terminal archives for cgo
@@ -618,8 +623,7 @@ jobs:
             echo "a native library is compressed in the APK" >&2
             exit 1
           fi
-          ndk_root="${ANDROID_NDK_HOME:-${ANDROID_HOME}/ndk/30.0.16248370}"
-          ndk_bin="${ndk_root}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+          ndk_bin="${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/bin"
           work="$(mktemp -d)"
           trap 'rm -rf "${work}"' EXIT
           # List the archive once, into a file. Piping `unzip -l` straight into
