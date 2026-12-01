@@ -54,10 +54,7 @@ var clearers = map[string]bool{
 	"clear": true, "cls": true, "clear-host": true, "clearhost": true,
 }
 
-func isClear(cmd model.Cmd) bool {
-	if len(cmd.Args) > 0 {
-		return false
-	}
+func isClearCommand(cmd model.Cmd) bool {
 	return clearers[strings.ToLower(cmd.Program)]
 }
 
@@ -90,8 +87,8 @@ func (e *Engine) Begin(cmd model.Cmd) {
 	}
 	id := e.store.LastID()
 	e.store.SetCmd(id, display) // the block always carries a normalized command
-	if isClear(match) {
-		e.cur = &run{id: id, clear: true}
+	if isClearCommand(match) {
+		e.cur = &run{id: id, cmd: match, clear: len(match.Args) == 0}
 		return
 	}
 	// Terminal's setting is the gate for the whole lens path: with "Native command
@@ -294,6 +291,14 @@ func isPictureNode(n Node) bool {
 	return false
 }
 
+// ScreenErased confirms that an invocation with options actually cleared the
+// main screen. Some options, such as clear -V, only print information.
+func (e *Engine) ScreenErased() {
+	if e.cur != nil && isClearCommand(e.cur.cmd) {
+		e.cur.clear = true
+	}
+}
+
 // End finishes the running lens and stores the view it built; a nil view (or
 // an error) leaves the block showing raw output, as in Terminal.
 func (e *Engine) End(status int) {
@@ -302,8 +307,8 @@ func (e *Engine) End(status int) {
 	}
 	r := e.cur
 	e.cur = nil
-	if r.clear {
-		e.store.Clear() // `clear` empties the screen and the blocks
+	if r.clear && status == 0 {
+		e.store.Clear()
 		return
 	}
 	if r.lens == nil {

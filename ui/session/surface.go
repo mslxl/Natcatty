@@ -410,8 +410,7 @@ type Surface struct {
 	flowLastID          int
 	flowLastExit        bool
 	terminalLiveFocused bool
-	// terminalOwnView tells that the last frame was drawn by the terminal's own
-	// view: that view sizes the terminal, so the pane's grid must not.
+	// terminalOwnView tracks which renderer held the keyboard last frame.
 	terminalOwnView bool
 	// viewport is this Pane's own room for the live screen, reported by
 	// appview.Pane from its flow's layout. It is per Surface (one Pane), so a
@@ -891,13 +890,15 @@ func (s *Surface) terminalViewInert(c *ui.Context) ui.Element {
 	cols, rows := s.terminal.Size()
 	size := appview.Size{Cols: cols, Rows: rows}
 	promptRow, promptRowKnown := s.flow.promptBoundary(size)
-	if s.options.RawTerminal != nil && s.options.RawTerminal() {
+	raw := s.options.RawTerminal != nil && s.options.RawTerminal()
+	if raw {
 		promptRow, promptRowKnown = 0, false
 	}
 	tail := appview.Tail{
 		PromptRow:          promptRow,
 		PromptRowKnown:     promptRowKnown,
 		PromptAfterCommand: s.flow.promptBoundaryAfterCommand(),
+		HideScrollback:     !raw && s.flow.store.Epoch() != 0,
 		PromptPending:      s.flow.promptBoundaryPending(),
 		ScreenCleared:      s.flow.screenCleared(),
 		Startup:            s.flow.startupBoundary(),
@@ -1368,17 +1369,13 @@ func (s *Surface) MotionViewport() (w, h float32, ok bool) {
 // PinViewport sets this Pane's final room and grid at a layout change, before
 // the Pane's own layout reports it. The grid is computed once here and the
 // PTY receives at most one size change; animation frames then draw the frame
-// already painted at that grid (ADR 0026). A Session whose peer owns its
-// screen size, or a full-screen program drawing its own view, is left alone:
-// neither is sized by the Pane.
+// already painted at that grid (ADR 0026). A Session whose peer owns the
+// screen size is left alone.
 func (s *Surface) PinViewport(w, h float32) {
 	if s == nil || s.terminal == nil || w <= 0 || h <= 0 {
 		return
 	}
 	if s.session != nil && s.session.ScreenSizeFromRemote() {
-		return
-	}
-	if s.terminalOwnView {
 		return
 	}
 	s.viewport = appview.Viewport{W: w, H: h}
@@ -1438,18 +1435,10 @@ func (s *Surface) gridForViewport() (appview.Size, bool) {
 // the floating autocomplete layers. It is the Session's one live view.
 func (s *Surface) terminalView(c *ui.Context) ui.Element {
 	if s.flow != nil && s.terminal != nil {
-		if !s.session.ScreenSizeFromRemote() && !s.terminalOwnView {
-			// A full-screen program is shown by MyGo's own view (see
-			// appview.Live), which sizes the terminal to fit its box, with the
-			// font metrics the terminal draws with. Sizing it here too, from the
-			// pane's coarser grid, makes the two disagree by a cell and resize
-			// the program twice every frame: it then repaints forever and its
-			// image placeholders are erased before a frame can show them.
-			if grid, ok := s.gridForViewport(); ok {
-				if cols, rows := s.terminal.Size(); cols != grid.Cols || rows != grid.Rows {
-					s.terminal.Resize(grid.Cols, grid.Rows)
-				}
-			}
+		if !s.session.ScreenSizeFromRemote() {
+			// Both renderers share the pane's grid so a full-screen exit
+			// cannot reflow the prompt the shell has just marked.
+			s.resizeTerminalToGrid()
 		}
 		cols, rows := s.terminal.Size()
 		s.flow.setSize(cols, rows)
@@ -1478,13 +1467,15 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 		// in force is the one the shell is drawing with now.
 		s.flow.setPromptTheme(terminalTheme)
 		promptRow, promptRowKnown := s.flow.promptBoundary(appview.Size{Cols: cols, Rows: rows})
-		if s.options.RawTerminal != nil && s.options.RawTerminal() {
+		raw := s.options.RawTerminal != nil && s.options.RawTerminal()
+		if raw {
 			promptRow, promptRowKnown = 0, false
 		}
 		tail := appview.Tail{
 			PromptRow:          promptRow,
 			PromptRowKnown:     promptRowKnown,
 			PromptAfterCommand: s.flow.promptBoundaryAfterCommand(),
+			HideScrollback:     !raw && s.flow.store.Epoch() != 0,
 			PromptPending:      s.flow.promptBoundaryPending(),
 			ScreenCleared:      s.flow.screenCleared(),
 			Startup:            s.flow.startupBoundary(),

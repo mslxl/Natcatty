@@ -484,6 +484,7 @@ func (s *Store) Clear() {
 	s.cur = nil
 	s.curRaw = nil
 	s.nextID = 0
+	s.pendingRaw = -1
 	s.epoch++
 	s.rev++
 }
@@ -631,6 +632,14 @@ func (s *Store) End(status int) {
 	s.mu.Unlock()
 	if h != nil {
 		h.End(status)
+	}
+}
+
+// ScreenErased reports a main-screen erase by the running command to hooks
+// that use it to distinguish clear commands from informational invocations.
+func (s *Store) ScreenErased() {
+	if h, ok := s.hooks.(interface{ ScreenErased() }); ok {
+		h.ScreenErased()
 	}
 }
 

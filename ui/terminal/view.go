@@ -34,6 +34,17 @@ import (
 // (Option+click on macOS) on the input of a shell's prompt moves the
 // shell's cursor there, when the shell marks its prompt (OSC 133).
 func View(c *ui.Context, t *Terminal) ui.Element {
+	return terminalView(c, t, false)
+}
+
+// ViewOnGrid shows a terminal whose local grid is sized by the enclosing pane.
+// The view still provides pixel metrics and reports its available size to a
+// peer that owns the grid.
+func ViewOnGrid(c *ui.Context, t *Terminal) ui.Element {
+	return terminalView(c, t, true)
+}
+
+func terminalView(c *ui.Context, t *Terminal, useCurrentGrid bool) ui.Element {
 	v := t.viewOf(c)
 	// A terminal's grid is left to right in a right-to-left interface too.
 	e := ui.Box(c).Direction(ui.LeftToRight).Focusable().FocusRing(false).Clip().Label("Terminal")
@@ -61,7 +72,9 @@ func View(c *ui.Context, t *Terminal) ui.Element {
 	e.Cursor(cursor)
 	e.HandleInput(v.input)
 	e.TextCaret(v.caret())
-	e.Draw(v.paint)
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		v.paint(p, r, useCurrentGrid)
+	})
 	e.ContextMenu(v.menu)
 	return e
 }
@@ -176,6 +189,8 @@ type view struct {
 	font                   fontKey
 	fonts                  [4]ui.Font
 	scale                  float32
+	fontCellW, fontCellH   int
+	fontBaseline           int
 	cellW, cellH, baseline int
 	fitW                   int
 	ox, oy                 int

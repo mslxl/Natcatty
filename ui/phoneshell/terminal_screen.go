@@ -247,7 +247,10 @@ func (s *ghosttyScreen) lensPane(c *ui.Context) ui.Element {
 	size := appview.Size{Cols: cols, Rows: rows}
 	s.flow.setSize(cols, rows)
 	blocks := s.flow.store.Snapshot()
-	tail := appview.Tail{ScreenCleared: s.flow.screenCleared()}
+	tail := appview.Tail{
+		ScreenCleared:  s.flow.screenCleared(),
+		HideScrollback: s.flow.store.Epoch() != 0,
+	}
 	if row, known := s.flow.promptBoundary(); known {
 		tail.PromptRow, tail.PromptRowKnown = row, true
 		tail.PromptAfterCommand = s.flow.promptFollowsCommand()

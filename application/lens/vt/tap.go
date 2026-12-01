@@ -70,7 +70,8 @@ type Tap struct {
 
 	// inCommand is between OSC 133;C and OSC 133;D.
 	inCommand bool
-	// alt is DECSET ?47/?1047/?1049 inside a command: a full-screen program
+	atPrompt  bool
+	// alt is DECSET ?47/?1047/?1049: a full-screen program
 	// (vim, less, top) owns the screen, and what it paints is not the
 	// command's output. The terminal restores the main screen when the
 	// program quits, so the tap ignores the painting in between instead of
@@ -227,9 +228,6 @@ func (t *Tap) ScreenCleared() bool { return t.tookOver.Load() }
 // applyCSI follows the cursor operations a program uses to draw its rows without
 // line feeds (PowerShell's formatting does), and the erases it uses to redraw.
 func (t *Tap) applyCSI(final byte) {
-	if !t.inCommand {
-		return
-	}
 	if final == 'h' || final == 'l' {
 		// DECSET/DECRST: of the modes a program sets, only the alternate
 		// screen matters to the transcript.
@@ -245,6 +243,14 @@ func (t *Tap) applyCSI(final byte) {
 	}
 	if t.alt {
 		return // the program's painting is not the command's output
+	}
+	if !t.inCommand {
+		// Line editors repaint the prompt with an erase and no command
+		// markers. A program erasing its own screen still owns its block.
+		if t.atPrompt && final == 'J' && (string(t.csi) == "2" || string(t.csi) == "3") {
+			t.store.Clear()
+		}
+		return
 	}
 	r := t.screen()
 	parts := strings.Split(string(t.csi), ";")
@@ -306,7 +312,9 @@ func (t *Tap) applyCSI(final byte) {
 			// The command owns the main screen now; the Pane draws it from
 			// its first row instead of cropping at the shell's prompt (see
 			// ScreenCleared).
-			t.tookOver.Store(true)
+			if !t.tookOver.Swap(true) {
+				t.store.ScreenErased()
+			}
 		}
 	case 'm':
 		if !r.drawingFixedRow {
@@ -652,7 +660,10 @@ func (t *Tap) dispatchOSC() {
 	case "133":
 		sub, args, _ := strings.Cut(rest, ";")
 		switch sub {
+		case "B":
+			t.atPrompt = !t.inCommand && !t.alt
 		case "C":
+			t.atPrompt = false
 			// Every C the stream delivers gets one mark, even when it starts no
 			// block: the terminal flow records one prompt-row capture per C
 			// from its own mirror, and the two queues are paired in order.
