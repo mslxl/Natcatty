@@ -46,6 +46,30 @@ func TestNormalizeDraftTrimsFillsDefaultsAndFallsBackToHostname(t *testing.T) {
 	}
 }
 
+// DefaultUsername stores root for a blank field, the default its placeholder
+// shows, unless the Host Group supplies a username to inherit. Telnet has no
+// username and keeps the field empty instead of carrying dead state.
+func TestDefaultUsernameFillsRootUnlessTheGroupSuppliesOne(t *testing.T) {
+	for _, test := range []struct {
+		name     string
+		draft    Draft
+		defaults GroupDefaults
+		want     string
+	}{
+		{"blank SSH", Draft{}, GroupDefaults{}, "root"},
+		{"blank VNC", Draft{Protocol: ProtocolVNC}, GroupDefaults{}, "root"},
+		{"blank Telnet", Draft{Protocol: ProtocolTelnet}, GroupDefaults{}, ""},
+		{"typed username", Draft{Username: "deploy"}, GroupDefaults{}, "deploy"},
+		{"group username", Draft{}, GroupDefaults{Username: "groupuser"}, ""},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			if got := DefaultUsername(test.draft, test.defaults).Username; got != test.want {
+				t.Fatalf("Username = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
 func TestNormalizeDraftRequiresTheX11WarningAcknowledgement(t *testing.T) {
 	_, err := NormalizeDraft(Draft{
 		Label: "web", Hostname: "example.com", X11Forwarding: true,

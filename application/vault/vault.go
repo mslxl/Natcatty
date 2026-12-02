@@ -213,11 +213,30 @@ func (s *Service) Get(ctx context.Context, id model.HostID) (domainvault.Host, e
 	return host, nil
 }
 
+// defaultDraftUsername stores the username a blank editor field implies. The
+// Host Group's defaults decide: a group that supplies a username keeps the Host
+// field blank so the saved Host still inherits it at connection time.
+func (s *Service) defaultDraftUsername(ctx context.Context, draft domainvault.Draft) (domainvault.Draft, error) {
+	var defaults domainvault.GroupDefaults
+	if draft.Username == "" && draft.Group != "" && s.groups != nil {
+		groups, err := s.ListGroups(ctx)
+		if err != nil {
+			return domainvault.Draft{}, err
+		}
+		defaults = domainvault.ResolveGroupDefaults(groups, draft.Group)
+	}
+	return domainvault.DefaultUsername(draft, defaults), nil
+}
+
 // Create validates a draft, assigns identity and timestamps, and persists it.
 func (s *Service) Create(ctx context.Context, draft domainvault.Draft) (domainvault.Host, error) {
 	normalized, err := domainvault.NormalizeDraft(draft)
 	if err != nil {
 		return domainvault.Host{}, invalid(err)
+	}
+	normalized, err = s.defaultDraftUsername(ctx, normalized)
+	if err != nil {
+		return domainvault.Host{}, err
 	}
 	hosts, err := s.repo.List(ctx)
 	if err != nil {
@@ -318,6 +337,10 @@ func (s *Service) Update(ctx context.Context, id model.HostID, draft domainvault
 	normalized, err := domainvault.NormalizeDraft(draft)
 	if err != nil {
 		return domainvault.Host{}, invalid(err)
+	}
+	normalized, err = s.defaultDraftUsername(ctx, normalized)
+	if err != nil {
+		return domainvault.Host{}, err
 	}
 	hosts, err := s.repo.List(ctx)
 	if err != nil {

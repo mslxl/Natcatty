@@ -300,6 +300,12 @@ func (s *Service) PreviewImport(ctx context.Context, text string, opts PreviewIm
 		}
 
 		normalized, err := domainvault.NormalizeDraft(draft)
+		if err == nil {
+			// The source document may leave a username blank. Store the form's
+			// implied default unless an existing Host Group supplies its own.
+			normalized = domainvault.DefaultUsername(normalized,
+				domainvault.ResolveGroupDefaults(groups, normalized.Group))
+		}
 		if err != nil {
 			row.Status = ImportStatusInvalid
 			row.Selected = false

@@ -147,6 +147,26 @@ func TestCreateHostNormalizesAndPersists(t *testing.T) {
 	}
 }
 
+// A blank Username saves as root, the default the editor's placeholder shows,
+// so the connection never authenticates as an empty user.
+func TestCreateHostStoresRootForABlankUsername(t *testing.T) {
+	repo := &fakeHosts{}
+	service := newTestService(t, repo)
+
+	host, err := service.Create(context.Background(), domainvault.Draft{
+		Hostname: "example.com",
+	})
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if host.Username != "root" {
+		t.Fatalf("Username = %q, want root", host.Username)
+	}
+	if repo.hosts[0].Username != "root" {
+		t.Fatalf("stored Username = %q, want root", repo.hosts[0].Username)
+	}
+}
+
 func TestCreateHostRejectsInvalidDraftsWithATypedError(t *testing.T) {
 	repo := &fakeHosts{}
 	service := newTestService(t, repo)
