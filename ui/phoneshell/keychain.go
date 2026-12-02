@@ -393,7 +393,7 @@ func (v *vaultPages) drawIdentityDraft(c *ui.Context) {
 		ui.TextInput(c, &f.label).Placeholder("A name you recognize").FillWidth()
 	})
 	kit.FormRow(c, "Username", func() {
-		ui.TextInput(c, &f.username).Placeholder("user").FillWidth()
+		ui.TextInput(c, &f.username).Placeholder("root").FillWidth()
 	})
 	kit.FormRow(c, "Authentication", func() {
 		// The labels carry "auth" so the segmented control's text cannot be
