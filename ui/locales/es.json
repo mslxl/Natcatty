@@ -3715,7 +3715,6 @@
   "settingsAboutNoticesTitle": "Avisos de terceros",
   "settingsAboutNoticesBody": "Licencias y avisos de copyright de MyGo, libghostty-vt, los módulos de Go, EternalTerminal y otros componentes incluidos.",
   "settingsAboutUnavailable": "Los documentos legales faltan en esta instalación. Reinstale desde un artefacto de versión.",
-  "settingsAboutLegalReview": "El cumplimiento de la distribución se comprueba mecánicamente y sigue pendiente de revisión humana y legal.",
   "connectionHostAtuinDetected": "Este Host ejecuta Atuin. Netcatty importa su historial en modo de solo lectura. Los comandos capturados en esta sesión permanecen en memoria solo para sugerencias y Netcatty no los guarda ni los sincroniza.",
   "logsHostOrigin": "Origen: {origin}",
   "logsDeleteConfirm": "¿Eliminar este comando del historial?",

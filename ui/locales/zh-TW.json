@@ -3715,7 +3715,6 @@
   "settingsAboutNoticesTitle": "第三方聲明",
   "settingsAboutNoticesBody": "MyGo、libghostty-vt、Go 模組、EternalTerminal 及其他隨附元件的授權與版權聲明。",
   "settingsAboutUnavailable": "此安裝缺少法律文件。請從發行產物重新安裝。",
-  "settingsAboutLegalReview": "散布合規性已進行機械檢查，仍有待人工與法律審查。",
   "connectionHostAtuinDetected": "此主機正在使用 Atuin。Netcatty 以唯讀方式匯入其歷史記錄。本工作階段中擷取的命令僅保留在記憶體中用於提示，不會由 Netcatty 儲存或同步。",
   "logsHostOrigin": "來源：{origin}",
   "logsDeleteConfirm": "要從歷史中刪除此命令嗎？",

@@ -125,7 +125,6 @@ func licensesArea(c *ui.Context, state *LicensesState, m locales.Messages, t *ui
 			ui.Text(c, m.SettingsAboutVersion(version)).FontSize(kit.M(c).Font.Callout).FontWeight(500)
 		}
 		ui.Text(c, m.SettingsAboutLicenseBody()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-		ui.Text(c, m.SettingsAboutLegalReview()).FontSize(kit.M(c).Font.Caption).TextColor(uitheme.WarningText(t))
 	})
 
 	section(c, m.SettingsAboutModificationTitle(), "", t, func() {

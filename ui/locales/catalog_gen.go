@@ -27988,16 +27988,6 @@ func (msgs Messages) SettingsAboutUnavailable() string {
 	return Catalog.Format(msgs.locale, "settingsAboutUnavailable", nil)
 }
 
-// SettingsAboutLegalReview says "Distribution compliance is mechanically checked and remains pending human and legal review."
-// in the language the app shows.
-func SettingsAboutLegalReview() string { return In(i18n.Locale()).SettingsAboutLegalReview() }
-
-// SettingsAboutLegalReview says "Distribution compliance is mechanically checked and remains pending human and legal review."
-// in the language of msgs.
-func (msgs Messages) SettingsAboutLegalReview() string {
-	return Catalog.Format(msgs.locale, "settingsAboutLegalReview", nil)
-}
-
 // ConnectionHostAtuinDetected says "This Host runs Atuin. Netcatty imports its history read-only. Commands captured in this Session stay in memory for su…"
 // in the language the app shows.
 func ConnectionHostAtuinDetected() string { return In(i18n.Locale()).ConnectionHostAtuinDetected() }
