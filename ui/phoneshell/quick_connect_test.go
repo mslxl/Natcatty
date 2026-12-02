@@ -8,8 +8,29 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	launch "github.com/mslxl/natcatty/domain/model/launch"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 )
+
+// An Unsaved Host never passes through a save, so a blank username must reach
+// the Session as root instead of as an empty user. Telnet has no username.
+func TestQuickConnectHostDefaultsABlankUsernameToRoot(t *testing.T) {
+	host := quickConnectHost(launch.Target{
+		Kind: launch.TargetSSH, Hostname: "example.com",
+	}, false)
+	if host.Username != "root" {
+		t.Fatalf("Username = %q, want root", host.Username)
+	}
+	if host.Label != "root@example.com" {
+		t.Fatalf("Label = %q, want root@example.com", host.Label)
+	}
+	telnet := quickConnectHost(launch.Target{
+		Kind: launch.TargetTelnet, Hostname: "console.local",
+	}, false)
+	if telnet.Username != "" {
+		t.Fatalf("Telnet Username = %q, want empty", telnet.Username)
+	}
+}
 
 // quickConnectOpener records the Unsaved Hosts the form hands the opener. It
 // delegates the actual open to the shared fake, so the handle's lifecycle is

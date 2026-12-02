@@ -100,15 +100,21 @@ func quickConnectHost(target launch.Target, networkDevice bool) domainvault.Host
 			port = launch.DefaultSSHPort
 		}
 	}
+	// An Unsaved Host never passes through a save, so it has no later chance
+	// to fill the form's default username: take it now. Telnet has none.
+	username := domainvault.DefaultUsername(domainvault.Draft{
+		Username: target.Username,
+		Protocol: protocol,
+	}, domainvault.GroupDefaults{}).Username
 	label := target.Hostname
-	if target.Username != "" {
-		label = target.Username + "@" + target.Hostname
+	if username != "" {
+		label = username + "@" + target.Hostname
 	}
 	host := domainvault.Host{
 		Label:    label,
 		Hostname: target.Hostname,
 		Port:     port,
-		Username: target.Username,
+		Username: username,
 		Protocol: protocol,
 	}
 	if networkDevice && protocol == domainvault.ProtocolSSH {

@@ -843,6 +843,21 @@ func NormalizeDraft(draft Draft) (Draft, error) {
 	return draft, nil
 }
 
+// DefaultUsername fills a blank Username with root, the default the editor's
+// placeholder shows, so a saved Host never authenticates as an empty user. A
+// Host Group that supplies a username keeps the field blank: storing root would
+// override the group default the Host is meant to inherit. Telnet has no
+// username and keeps the field empty rather than carrying dead state.
+func DefaultUsername(draft Draft, defaults GroupDefaults) Draft {
+	if draft.Username != "" || defaults.Username != "" {
+		return draft
+	}
+	if draft.UsesSSHAuth() || draft.Protocol == ProtocolVNC {
+		draft.Username = "root"
+	}
+	return draft
+}
+
 // NormalizeHost canonicalizes the protocol and transport of a Host record read
 // from storage, a sync payload, or an import. It is deliberately narrow: it
 // does not re-run the draft rules, so editing an unrelated field never silently

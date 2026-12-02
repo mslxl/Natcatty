@@ -306,7 +306,7 @@ func (e *hostEditor) drawBasics(c *ui.Context) {
 		ui.TextInput(c, &form.Port).Placeholder(e.state.HostPortPlaceholder()).Width(120)
 	})
 	kit.FormRow(c, "Username", func() {
-		ui.TextInput(c, &form.Username).Placeholder("user").FillWidth()
+		ui.TextInput(c, &form.Username).Placeholder("root").FillWidth()
 	})
 	kit.FormRow(c, "Protocol", func() {
 		// VNC is not offered: the phone carries no pixel-session transport,

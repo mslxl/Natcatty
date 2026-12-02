@@ -143,7 +143,8 @@ func quickConnectFields(c *ui.Context, s *state.State, m locales.Messages, t *ui
 	switch form.Protocol {
 	case domainvault.ProtocolSSH:
 		kit.FormRow(c, m.QuickConnectUsername(), func() {
-			ui.TextInput(c.Key("quick-connect-username"), &form.Username).FillWidth()
+			ui.TextInput(c.Key("quick-connect-username"), &form.Username).
+				Placeholder("root").FillWidth()
 		}).FillWidth()
 		kit.FormRow(c, m.QuickConnectPassword(), func() {
 			ui.TextInput(c.Key("quick-connect-password"), &form.Password).Password().FillWidth()
@@ -155,7 +156,8 @@ func quickConnectFields(c *ui.Context, s *state.State, m locales.Messages, t *ui
 		quickConnectJumpHosts(c, s, m, t)
 	case domainvault.ProtocolVNC:
 		kit.FormRow(c, m.QuickConnectUsername(), func() {
-			ui.TextInput(c.Key("quick-connect-username"), &form.Username).FillWidth()
+			ui.TextInput(c.Key("quick-connect-username"), &form.Username).
+				Placeholder("root").FillWidth()
 		}).FillWidth()
 		kit.FormRow(c, m.VaultHostVNCPassword(), func() {
 			ui.TextInput(c.Key("quick-connect-vnc-password"), &form.VNCPassword).

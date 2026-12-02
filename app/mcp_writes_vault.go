@@ -123,6 +123,17 @@ func (e *mcpWriteExecutor) createHosts(ctx context.Context, tool string,
 			return nil, appmcp.InvalidArgumentError(tool,
 				fmt.Sprintf("Host %q: %s", entryHostname(entry), normalizeErr))
 		}
+		// Probe the same username Create will store, so a root-defaulted Host
+		// still matches the duplicate it was saved as.
+		var defaults domainvault.GroupDefaults
+		if normalized.Username == "" && normalized.Group != "" {
+			groups, groupsErr := e.vault.ListGroups(ctx)
+			if groupsErr != nil {
+				return nil, e.vaultToolError(tool, groupsErr)
+			}
+			defaults = domainvault.ResolveGroupDefaults(groups, normalized.Group)
+		}
+		normalized = domainvault.DefaultUsername(normalized, defaults)
 		probe := domainvault.Host{
 			Label: draft.Label, Hostname: normalized.Hostname, Port: normalized.Port,
 			Username: normalized.Username, Protocol: normalized.Protocol,
