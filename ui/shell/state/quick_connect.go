@@ -540,7 +540,13 @@ func (s *State) ConnectQuickConnect() error {
 	}
 	s.quickConnect.issue = QuickConnectIssueNone
 
-	username := strings.TrimSpace(form.Username)
+	// An Unsaved Host never passes through a save, so it has no later chance
+	// to fill the form's default username: take it now. Telnet has none.
+	username := domainvault.DefaultUsername(domainvault.Draft{
+		Username:  strings.TrimSpace(form.Username),
+		Protocol:  protocol,
+		Transport: form.Transport,
+	}, domainvault.GroupDefaults{}).Username
 	host := domainvault.Host{
 		Label:    hostname,
 		Hostname: hostname,

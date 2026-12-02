@@ -80,6 +80,29 @@ func TestQuickConnectOpensAnUnsavedHostSession(t *testing.T) {
 	}
 }
 
+// An Unsaved Host never passes through a save, so a blank Username must reach
+// the Session as root instead of as an empty user.
+func TestQuickConnectDefaultsABlankUsernameToRoot(t *testing.T) {
+	graph := newTestGraph(t)
+	graph.state.OpenQuickConnect()
+	form := graph.state.QuickConnectForm()
+	form.Hostname = "switch.local"
+	if err := graph.state.ConnectQuickConnect(); err != nil {
+		t.Fatalf("ConnectQuickConnect: %v", err)
+	}
+	waitFor(t, "the quick-connect Tab", func() bool {
+		graph.state.Flush()
+		return tabAttached(graph.state, 0)
+	})
+	spec := graph.factory.lastSpec()
+	if spec.Username != "root" {
+		t.Fatalf("Username = %q, want root", spec.Username)
+	}
+	if label, _, ok := graph.state.TabLabel(0); !ok || label != "root@switch.local" {
+		t.Fatalf("tab label = %q, %v; want root@switch.local", label, ok)
+	}
+}
+
 func TestQuickConnectTelnetSkipsSSHCredentials(t *testing.T) {
 	graph := newTestGraph(t)
 	graph.state.OpenQuickConnect()
