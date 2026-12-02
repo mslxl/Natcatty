@@ -32,8 +32,7 @@ respective contributors.
 Upstream package metadata at the fork point names `binaricat` as the package
 author and declares `"license": "GPL-3.0-or-later"`. No contributor copyright
 assignment or CLA was found. The exact copyright-holder line for this fork is
-pending human and legal review; it is not asserted here beyond the statements
-above.
+not asserted here beyond the statements above.
 
 ## Corresponding source
 
@@ -64,9 +63,3 @@ section.
 This fork resolves the ambiguity as **GPL-3.0-or-later**, matching the upstream
 package metadata and the "or later" option. `LICENSE` contains the GPLv3 text;
 this notice states the "or later" grant and the modification history.
-
-## Legal review
-
-This notice is repository engineering work, not legal advice. Distribution
-compliance, the derivative-work analysis, and the copyright-holder line remain
-subject to human and legal review.

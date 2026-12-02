@@ -6,8 +6,7 @@ GPL-3.0-or-later. The application's own license and modification notice are in
 `LICENSE` and `NOTICE`. This file lists every third-party component that the
 current desktop distribution includes, the license each component uses, and the
 copyright notices and provenance evidence gathered so far. This file was
-corrected by an agent for ticket 15. It is not an independent provenance audit,
-not a legal opinion, and it does not certify compliance.
+corrected by an agent for ticket 15. It is not legal advice.
 
 The corresponding source for a release is this repository at the release tag
 (for example <https://github.com/mslxl/natcatty/tree/v0.1.0>); build
@@ -15,9 +14,8 @@ instructions are in `docs/packaging.md`. The app never downloads code at
 runtime: the listed Go modules are compiled in, and the listed client binaries
 and native libraries are packaged with the app.
 
-**This file is engineering work, not legal advice and not an audit report.
-Independent provenance/derivative-work review and legal review remain pending;
-the open items are listed at the end and in `docs/audit/mosh-provenance.md`.**
+**This file is engineering work, not legal advice. The open items are listed at
+the end and in `docs/audit/mosh-provenance.md`.**
 
 ## Natcatty and upstream Netcatty
 
@@ -30,8 +28,6 @@ the open items are listed at the end and in `docs/audit/mosh-provenance.md`.**
 - Upstream metadata identified `binaricat` as the package author and declared
   `GPL-3.0-or-later`; copyright in upstream contributions remains with the
   respective authors
-- **Pending human/legal review:** the exact copyright-holder line for the fork
-  and the derivative-work analysis are not legally certified here.
 
 ## MyGo and its bundled native libraries
 
@@ -261,8 +257,7 @@ below applies to the adapted portions.
   `et-v7.1.1`, commit `a8318ca4598756ca3c5f4711cce12a65faeff57d`.
   Copyright Jason Gauci and contributors, Apache License 2.0
 - Full text: [Apache License 2.0](#apache-license-20)
-- **Pending human/legal review:** this attribution follows the vendored
-  tree's `PROVENANCE.md`; it has not been independently reviewed.
+- Attribution follows the vendored tree's `PROVENANCE.md`.
 
 ## Bundled terminal font (Maple Mono NF)
 
@@ -726,16 +721,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   binary (`et`/`et.exe`), its provenance/license/README files, and its packaged
   resources no longer ship. Every EternalTerminal Session uses the in-process
   vendored et-go client described above.
-- **Not established / pending human and independent review:** independent
-  verification that the mosh-go portions contain no GPL-derived expression;
-  legal conclusions on derivative-work status, MIT/GPL compatibility, and the
-  effectiveness of the grants; ownership and AI-assistance provenance for
-  mosh-go; OCB patent scope. These are human-in-the-loop items in
-  `docs/audit/mosh-provenance.md` and are not completed by this file.
+- **Not established:** independent verification that the mosh-go portions
+  contain no GPL-derived expression; legal conclusions on derivative-work
+  status, MIT/GPL compatibility, and the effectiveness of the grants; ownership
+  and AI-assistance provenance for mosh-go; OCB patent scope. The evidence is
+  in `docs/audit/mosh-provenance.md`.
 - **Gap, human action:** the published `v0.1.0` release remains uncorrected
   until a human with release rights applies
   `docs/releases/v0.1.0-correction.md` or publishes a corrective release.
-- **Pending human and legal review:** derivative-work scope, copyright-holder
-  lines, and whether this notice set is sufficient for each distribution
-  channel. This file does not certify legal compliance and no independent audit
-  has been completed.

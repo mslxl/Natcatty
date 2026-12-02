@@ -33,7 +33,6 @@ feature.
 | Trademark and naming constraints recorded | Provisional rules recorded in this directory. |
 | Supported-version and compatibility statement published | Published in this directory |
 | Independent-client disclaimer | Published here and in the compatibility statement |
-| Human/legal review | Pending. These documents are engineering policy, not legal advice. |
 
 These documents publish the legal and compatibility contract for the feature.
 They are not evidence that every implementation ticket is merged or that the

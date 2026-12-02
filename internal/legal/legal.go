@@ -5,9 +5,7 @@
 // and checks a repository checkout or a packaged artifact for them.
 //
 // The checks are mechanical: they prove the documents are present and name the
-// expected components. They are not a legal opinion and do not replace the
-// independent provenance audit and human/legal review tracked by tickets 15
-// and 19.
+// expected components. They are not a legal opinion.
 package legal
 
 import (

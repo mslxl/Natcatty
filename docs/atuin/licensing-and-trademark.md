@@ -1,8 +1,7 @@
 # Atuin licensing, attribution, and trademark constraints
 
 Recorded for the Atuin-compatible history sync feature. This is engineering
-policy documentation, not legal advice. Human and legal review remain required
-before release.
+policy documentation, not legal advice.
 
 ## Upstream project and reference pin
 
@@ -137,8 +136,7 @@ verified, so these rules assume the name and marks belong to Atuin, Inc.
    for a naming or disclaimer change, make the change promptly and keep the
    compatibility statement factual. Do not argue trademark rights in public.
 
-### Pending review
+### Branding restrictions
 
-- Human/legal trademark review is pending.
-- Until review closes, do not ship Atuin-branded artwork and do not use
-  "official", "partner", or endorsement language anywhere.
+- Do not ship Atuin-branded artwork and do not use "official", "partner", or
+  endorsement language anywhere.

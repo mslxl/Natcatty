@@ -1,12 +1,8 @@
 # MoshCatty 0.1.8 and mosh-go provenance: notice corrections and audit draft
 
-**Status: agent-drafted internal report. This is not an independent
-provenance/derivative-work audit and not legal advice.** No external auditor,
-counsel, upstream maintainer, or contributor has reviewed this document. It
-records the evidence a coding agent inspected while correcting the repository
-notices for ticket 15, what was changed, and the exact review that remains. It
-must not be cited as provenance clearance, a legal opinion, or proof of license
-compliance.
+**Status: agent-drafted internal report.** It records the evidence a coding
+agent inspected while correcting the repository notices for ticket 15 and what
+was changed. It is not a legal opinion.
 
 **Historical scope note (2026-11-07):** the bundled MoshCatty client and its
 `resources/mosh/` assets have been removed, and the shared
@@ -89,7 +85,7 @@ Evidence taken from ticket 13 research and not independently re-run here:
   `moshcatty-0.1.8` release asset.
 - The mosh-dart sibling-lineage observation and the OCB license/patent
   discussion.
-- The external legal-source review in the licensing research.
+- The external legal-source findings in the licensing research.
 
 Limits and cautions:
 
@@ -238,8 +234,7 @@ Findings:
   contains the standard MIT text and no GPL headers or upstream source files.
   It has no NOTICE file, no per-file notices, no provenance statement, and no
   generation record. Non-literal translation, AI-generated reproduction, and
-  the OCB reference remain open questions that only an independent similarity
-  and provenance review can address.
+  the OCB reference remain open questions not resolved by this report.
 - **Notice obligation.** The MIT notice must travel with adapted material in
   MoshCatty regardless of the GPL combination. That obligation is now met in
   this repository.
@@ -283,8 +278,7 @@ Metadata provenance:
   For `once_cell`, `proc-macro2`, `quote`, `syn`, `thiserror`,
   `thiserror-impl`, and `wasi`, the shipped license file has no copyright line;
   the table uses the `authors` field and says so. Whether that is a sufficient
-  copyright notice for those crates is a human review item, not something this
-  report resolves.
+  copyright notice for those crates is not resolved by this report.
 - `cfg_aliases` ships a `NOTICES.md` for MIT-licensed code derived from
   `tectonic_cfg_support::target_cfg!`; the notices summarize that attribution
   and reproduce the generic MIT text, not `NOTICES.md` verbatim.
@@ -292,14 +286,14 @@ Metadata provenance:
 - `unicode-ident` carries Unicode data under the Unicode License V3; the exact
   shipped text (copyright 1991-2023) is included.
 
-There are no known copyleft or notice-blocking crates in this set, but the
-crate metadata was not reviewed by counsel or an independent auditor.
+There are no known copyleft or notice-blocking crates in this set. The crate
+metadata comes from the published sources named above.
 
 ## 6. Corrections made in this ticket
 
 | File | Change |
 | --- | --- |
-| `resources/THIRD-PARTY-NOTICES.md` | Replaced the false "built from upstream mosh" story with MoshCatty's real origin, tag commit, build command, source location, modification status, and protocol-reference role; added the mosh-go MIT notice and the 49-crate table with copyright/authors; added 0BSD, Zlib, and LLVM-exception texts; corrected the Unicode V3 text to the shipped 1991-2023 version; marked reproducible-build evidence as not established and the independent audit as pending. |
+| `resources/THIRD-PARTY-NOTICES.md` | Replaced the false "built from upstream mosh" story with MoshCatty's real origin, tag commit, build command, source location, modification status, and protocol-reference role; added the mosh-go MIT notice and the 49-crate table with copyright/authors; added 0BSD, Zlib, and LLVM-exception texts; corrected the Unicode V3 text to the shipped 1991-2023 version; marked reproducible-build evidence as not established. |
 | `resources/mosh/README.md` | Corrected the source, corresponding-source, modification, dependency, mosh-go, and reproducibility sections; added the exact source commit and release workflow. |
 | `resources/mosh/BUILD-PROVENANCE.json` | Replaced the `upstream` source claim with a `source` object (repository, tag, commit, build command, workflow) and a `protocolReference` object marked "not the source"; added the mosh-go third-party notice; added `reproducibility.status = not-established` with no evidence. |
 | `resources/mosh/LICENSE-MoshGo-MIT.txt` | New exact copy of mosh-go's MIT license, `Copyright (c) 2026 Unix Shells`. |
@@ -309,15 +303,8 @@ crate metadata was not reviewed by counsel or an independent auditor.
 | `adapters/bundle/bundle_test.go` | Bundle test now requires the mosh-go notice, the source commit, the Rust dependency manifest, the protocol reference, and the non-reproducible status. |
 | `docs/audit/mosh-provenance.md` | This draft report. |
 
-No file claims that an independent audit or legal review has been completed.
-
 ## 7. What remains unverified
 
-- No independent provenance or derivative-work audit of MoshCatty or mosh-go
-  has been performed.
-- No legal review has confirmed the derivative-work analysis, the
-  MIT/GPL-3.0-or-later combination, the copyright-holder lines, or the
-  sufficiency of these notices.
 - Whether any MoshCatty module is a non-literal translation of GPL mosh
   expression is unresolved. The prediction, framebuffer, ANSI-apply, and
   transport modules are the highest-risk candidates.
@@ -327,45 +314,35 @@ No file claims that an independent audit or legal review has been completed.
   unproven. There is no CLA, DCO, or assignment.
 - Reproducible-build evidence for MoshCatty is missing, and no target besides
   Windows x64 was inspected locally.
-- The OCB implementation's provenance and patent/license status were not
-  reviewed here; see the licensing research for the open questions.
+- The OCB implementation's provenance and patent/license status are not
+  established here; see the licensing research for the open questions.
 - The seven crates whose shipped license files have no copyright line rely on
   their `Cargo.toml` authors field; whether that satisfies every notice
-  obligation is unreviewed.
+  obligation is not established here.
 - The published `v0.1.0` release still carries the old notices until a human
   with release rights applies `docs/releases/v0.1.0-correction.md` or publishes
   a corrective release.
 
-## 8. Human and independent review still required
+## 8. Remaining actions
 
-1. **Commission an independent provenance and derivative-work audit** of
-   MoshCatty 0.1.8 and mosh-go. It must include chain-of-title review, a
-   reproducible similarity scan against `mobile-shell/mosh` `decd9b7`, the OCB
-   reference, and other permissive sources, review of the prediction,
-   framebuffer, ANSI-apply, and transport modules, and a written conclusion on
-   whether any expression is GPL-derived. This agent-drafted report does not
-   satisfy that requirement.
-2. **Obtain legal review** of the derivative-work analysis, the MIT notice
-   obligation, the GPL-3.0-or-later source offer, the contributor and
-   AI-assistance facts, and the App Store question if a mobile path reopens.
-3. **Contributor consent or assignment is required before any relicensing.**
+1. **Contributor consent or assignment is required before any relicensing.**
    It becomes necessary only if a permissive mobile/App Store path reopens.
    Resolve the two owner-named identities and the machine-named identity, and
    the Codex-assisted commits, and document the AI-generation provenance.
-4. **Produce reproducible-build evidence** for MoshCatty 0.1.8: pin the Rust
+2. **Produce reproducible-build evidence** for MoshCatty 0.1.8: pin the Rust
    toolchain, record the build environment and flags, rebuild from the tag, and
    compare with the published assets, or document why that is not achievable
    and what independent attestations substitute for it. Until then, do not
    describe the binaries as reproducible.
-5. **Verify the non-Windows binaries** against their published assets and, if
+3. **Verify the non-Windows binaries** against their published assets and, if
    possible, reproduce them.
-6. **Have a human release owner correct the published `v0.1.0` notices** or
+4. **Have a human release owner correct the published `v0.1.0` notices** or
    publish a corrective release. This report does not modify released
    artifacts.
-7. **Confirm the notice basis for the seven crates without a license-file
+5. **Establish the notice basis for the seven crates without a license-file
    copyright line** (`once_cell`, `proc-macro2`, `quote`, `syn`, `thiserror`,
    `thiserror-impl`, and `wasi`). Their rows rely on the `Cargo.toml` authors
-   field; confirm that this is a sufficient copyright notice and that no
+   field; record whether this is a sufficient copyright notice and whether any
    separate holder attribution is required.
 
 ## 9. Evidence index

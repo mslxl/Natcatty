@@ -2,7 +2,7 @@
 
 Published: 2026-11-07
 Feature: Atuin-compatible history sync in Netcatty Native
-Status: published; subject to human/legal review.
+Status: published.
 
 ## Statement
 

@@ -90,8 +90,8 @@ engineering record, not a legal certification.
 ## Risk acceptance
 
 On 2026-11-06 the release owner recorded a risk acceptance for the remaining
-human/legal gates in tickets 15 (mosh provenance audit and relicensing) and 19
-(host GPL compliance remediation), and marked both `wontfix`. The compliance
+compliance items in tickets 15 (mosh provenance and relicensing) and 19 (host
+GPL compliance remediation), and marked both `wontfix`. The compliance
 artifacts remain in every artifact and are not removed: GPL-3.0-or-later
 `LICENSE`/`NOTICE`, `THIRD-PARTY-NOTICES.md`, `internal/mosh/NOTICE` (stock mosh
 port plus mosh-go MIT), et-go Apache-2.0 `LICENSE`/`NOTICE`, and
