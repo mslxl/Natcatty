@@ -2,6 +2,7 @@ package terminal
 
 import (
 	"strings"
+	"sync/atomic"
 )
 
 // Ghostty's C API preserves prompts by default. A source that redraws its
@@ -15,6 +16,11 @@ type promptTracker struct {
 	body     []byte
 	length   int
 	atPrompt bool
+	// commandRunning is true between a command's OSC 133;C and its 133;D.
+	// While a program runs, a newline is the program's own drawing and the
+	// terminal must not hold a column back from it; at a prompt, a newline
+	// is the shell redrawing the line and the hold applies.
+	commandRunning atomic.Bool
 }
 
 func (p *promptTracker) feed(data []byte) {
@@ -90,7 +96,11 @@ func (p *promptTracker) finish() {
 	switch mark[0] {
 	case 'A', 'B', 'I', 'N', 'P':
 		p.atPrompt = true
-	case 'C', 'D':
+	case 'C':
 		p.atPrompt = false
+		p.commandRunning.Store(true)
+	case 'D':
+		p.atPrompt = false
+		p.commandRunning.Store(false)
 	}
 }

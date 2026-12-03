@@ -1606,6 +1606,14 @@ func ScreenFrameWithCursorTheme(term *terminal.Terminal, size Size, showCursor b
 		return Frame{}
 	}
 	sc := parseScreenWithTheme(term.Snapshot(), size.Cols, size.Rows, showCursor, cursor, theme)
+	// A program's newline leaves the terminal's cursor on the next row's
+	// first column before that line is drawn: a shell prompt or a redrawn
+	// line supplies the real column a moment later. Until it does, place the
+	// cursor at the column it had, so an Enter does not dash it to the left
+	// edge and back.
+	if col, held := term.CursorColumn(); held && col > 0 && col < size.Cols {
+		sc.c = col
+	}
 	lines, row, col := sc.Lines()
 	return Frame{Lines: lines, CursorRow: row, CursorCol: col, Mouse: sc.Mouse(), sc: sc}
 }

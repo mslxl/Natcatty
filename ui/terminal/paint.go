@@ -176,6 +176,12 @@ func (v *view) paint(p *ui.Painter, r ui.Rect) {
 	}
 	all := prev == nil || rs.Dirty() == vt.Full
 	v.colors, v.contrast, v.cursor = colors, contrast, rs.Cursor()
+	// A program's synchronized update, or a shell prompt still being drawn
+	// after a newline, holds the column the cursor had: draw that one, so an
+	// Enter does not dash the cursor to the row's first column and back.
+	if col, held := v.t.CursorColumn(); held && col >= 0 && col < cols {
+		v.cursor.X = col
+	}
 	v.updateRows(rs, prev, all, cols, rows)
 	rs.Clean()
 	v.draw(p, r)

@@ -28,6 +28,7 @@
 package terminal
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"io"
@@ -574,6 +575,17 @@ type Terminal struct {
 	// prompt is guarded by mu too.
 	prompt promptTracker
 
+	// lineStartHeld says the cursor sits on a row's first column because a
+	// write ended in a line feed or a carriage return and the line that
+	// follows (a prompt, a gutter) has not been drawn yet; lineStartCol is
+	// the last column that was the terminal's, which frames draw instead.
+	// syncHoldCol is the column a program's synchronized update (mode 2026)
+	// started from, or -1. Frames read all three without t.mu, so they are
+	// atomic.
+	lineStartHeld atomic.Bool
+	lineStartCol  atomic.Int64
+	syncHoldCol   atomic.Int64
+
 	// clipForward are reads of the clipboard for a Mirror to pass on, with
 	// ClipboardForward: whether each is of the primary selection. The
 	// first Mirror to frame takes them, as one terminal answers a read.
@@ -652,6 +664,7 @@ func New(opts Options) (*Terminal, error) {
 	}
 	opts.Font.Features = append([]string(nil), opts.Font.Features...)
 	t := &Terminal{opts: opts, done: make(chan struct{})}
+	t.syncHoldCol.Store(-1)
 	t.binds = keybinds(&opts)
 	t.size = gridSize{80, 24, 8, 16}
 	var err error
@@ -755,10 +768,18 @@ func (t *Terminal) write(p []byte) {
 	var ev events
 	var title string
 	if t.term != nil {
-		if t.opts.ShellIntegration {
+		// The tracker runs whether or not ShellIntegration is on: its
+		// commandRunning bit tells the cursor whether a newline is a shell
+		// prompt being redrawn or a running program's own output. The
+		// option itself still decides whether the prompt is cleared on a
+		// resize. A write with no escape byte cannot start an OSC mark, so
+		// bulk output skips the scan; a mark split across writes keeps the
+		// tracker mid-sequence and is fed regardless.
+		if t.prompt.state != 0 || bytes.IndexByte(p, 0x1b) >= 0 {
 			t.prompt.feed(p)
 		}
 		t.term.Write(p)
+		t.noteCursorColumn(p)
 		ev, t.events = t.events, events{}
 		if ev.title {
 			title = t.term.Title()
@@ -767,6 +788,45 @@ func (t *Terminal) write(p []byte) {
 	t.mu.Unlock()
 	t.fire(ev, title)
 	t.redraw()
+}
+
+// noteCursorColumn records where a write left the cursor. A write that ends
+// in a line feed or a carriage return leaves it on a row's first column
+// before that line is drawn: the column to show stays the one the cursor had,
+// and the emulator is not asked for the cell it just left. A later write that
+// only resets modes or colours leaves the cursor on that same first column
+// and draws nothing on the line, so the hold survives it; the first write
+// that moves the cursor elsewhere takes the column over. t.mu is held.
+func (t *Terminal) noteCursorColumn(p []byte) {
+	if len(p) > 0 && (p[len(p)-1] == '\n' || p[len(p)-1] == '\r') {
+		t.lineStartHeld.Store(true)
+		return
+	}
+	x, _ := t.term.Cursor()
+	if t.lineStartHeld.Load() && x == 0 {
+		return
+	}
+	t.lineStartCol.Store(int64(x))
+	t.lineStartHeld.Store(false)
+}
+
+// CursorColumn reports the column the live cursor should be drawn at while
+// the terminal holds its own back, and whether it is holding one.
+//
+// A program's synchronized update (mode 2026) draws the screen as it was when
+// the update started, so the cursor stays on the column that frame showed. A
+// bare line feed leaves the cursor on a row's first column before the line
+// that follows is drawn, and the column from before it is the one to show;
+// that hold only applies while no command runs, so a program writing plain
+// output keeps its own column and its cursor never oscillates.
+func (t *Terminal) CursorColumn() (col int, held bool) {
+	if v := t.syncHoldCol.Load(); v >= 0 {
+		return int(v), true
+	}
+	if t.lineStartHeld.Load() && !t.prompt.commandRunning.Load() {
+		return int(t.lineStartCol.Load()), true
+	}
+	return int(t.lineStartCol.Load()), false
 }
 
 func (t *Terminal) fire(ev events, title string) {
@@ -1345,9 +1405,16 @@ func (t *Terminal) viewResize(s gridSize) {
 // frames show the screen as it was when it started; t.mu is held.
 func (t *Terminal) renderHold(held bool) {
 	t.rmu.Lock()
-	if held && t.rs != nil {
-		t.rs.Update(t.term)
+	if held {
+		if t.rs != nil {
+			t.rs.Update(t.term)
+		}
 		t.heldSince = time.Now()
+		// The frame the update started on showed the last committed column;
+		// keep it until the update closes, even when no native view paints.
+		t.syncHoldCol.Store(t.lineStartCol.Load())
+	} else {
+		t.syncHoldCol.Store(-1)
 	}
 	t.held = held
 	t.rmu.Unlock()
