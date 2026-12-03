@@ -45,12 +45,13 @@ func countCursorPixels(img *image.RGBA) int {
 }
 
 // sampleCursorFrames draws repeatedly across two blink periods and reports
-// whether the cursor was ever visible and ever hidden.
+// whether the cursor was ever visible and ever hidden. The view's clock is
+// the frame clock, so the time is advanced on the tester rather than slept.
 func sampleCursorFrames(t *testing.T, tester *ui.Tester) (visible, hidden bool) {
 	t.Helper()
 	tester.Frame()
 	for i := 0; i < 8; i++ {
-		time.Sleep(300 * time.Millisecond)
+		tester.Advance(300 * time.Millisecond)
 		tester.Frame()
 		if countCursorPixels(tester.Image()) == 0 {
 			hidden = true
@@ -162,9 +163,14 @@ func TestSetTerminalCursorRestylesLiveTerminal(t *testing.T) {
 
 	surface.SetTerminalCursor(domainpreferences.CursorBlock, false)
 	tester.Frame()
+	// The animation morphs a shape change; measure once it has landed.
+	tester.Advance(200 * time.Millisecond)
+	tester.Frame()
 	block := countCursorPixels(tester.Image())
 
 	surface.SetTerminalCursor(domainpreferences.CursorBar, false)
+	tester.Frame()
+	tester.Advance(200 * time.Millisecond)
 	tester.Frame()
 	bar := countCursorPixels(tester.Image())
 
