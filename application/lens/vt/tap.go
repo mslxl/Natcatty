@@ -713,6 +713,7 @@ func (t *Tap) dispatchOSC() {
 				cwd = t.pendingCwd
 			}
 			markID = t.store.Begin(model.Cmd{Line: line, Typed: typed, Cwd: cwd})
+			t.store.SetCaptureCols(markID, t.screen().cols)
 			t.binaryCapture = t.store.BinaryRunning()
 			t.binTail = t.binTail[:0]
 			t.pendingTyped = ""

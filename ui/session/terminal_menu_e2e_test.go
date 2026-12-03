@@ -24,16 +24,11 @@ func liveMenuWant(m locales.Messages) []string {
 	}
 }
 
-// textMenuWant is the menu a text view shows: MyGo's editing items first, so
-// Copy and Select All act on the view's own paragraph selection, then the
-// terminal's commands. The application does not repeat Copy or Select All.
+// textMenuWant is the menu a finished command's rows show. They are the
+// transcript's rows, so the menu is the terminal's: Copy and Select All act on
+// the transcript selection, and Paste still reaches the shell.
 func textMenuWant(m locales.Messages) []string {
-	return []string{
-		m.SessionMenuCopy(), "-", m.SessionMenuSelectAll(), "-",
-		m.SessionMenuPaste(), "-",
-		m.TerminalMenuCopyWorkingDirectory(), m.SessionMenuClearBuffer(), "-",
-		m.SessionMenuLabel(),
-	}
+	return liveMenuWant(m)
 }
 
 func sameMenu(got, want []string) bool {
@@ -153,9 +148,10 @@ func TestTerminalContextMenuOnBlankSpace(t *testing.T) {
 	}
 }
 
-// A finished command's text keeps MyGo's Copy and Select All for the text
-// selection and gains the terminal's commands after them. Paste still reaches
-// the shell: the right-click does not move the keyboard away from it.
+// A finished command's rows are part of the pane's transcript, so its menu is
+// the terminal's: Copy and Select All read the transcript selection and Paste
+// still reaches the shell. The right-click does not move the keyboard away
+// from it.
 func TestTerminalContextMenuOnFinishedOutput(t *testing.T) {
 	surface, transport, tester := newSelectionSurface(t)
 	emitEchoBlock(t, surface, transport, tester)

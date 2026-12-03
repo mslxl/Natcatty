@@ -62,6 +62,11 @@ type Block struct {
 	Status  int
 	Exited  bool
 	Raw     string // the output as the program wrote it, escapes stripped
+	// CaptureCols is the terminal width the output was captured at. Copy and
+	// rehydration use it as Tern does ("as a terminal of the capture's width
+	// shows it"); zero falls back to the historical 120 columns for binary
+	// output.
+	CaptureCols int
 	// rawBytes holds the complete raw byte stream of a finished binary-captured
 	// block until Raw is first requested (switching to Raw view or Copy), so
 	// Native image blocks pay zero formatting cost while preserving every byte.
@@ -362,7 +367,7 @@ func (s *Store) Raw(id int) string {
 	}
 	b := &s.blocks[id]
 	if b.Binary && b.Exited && b.Raw == "" && len(b.rawBytes) > 0 {
-		b.Raw = FormatBinaryRaw(b.rawBytes)
+		b.Raw = FormatBinaryRawWidth(b.rawBytes, b.CaptureCols)
 		b.rawBytes = nil
 		s.rev++
 	}
@@ -378,9 +383,96 @@ func (s *Store) PartialRaw(id int) string {
 		return ""
 	}
 	if s.cur.Binary {
-		return FormatBinaryRaw(s.curRaw)
+		return FormatBinaryRawWidth(s.curRaw, s.cur.CaptureCols)
 	}
 	return string(s.curRaw)
+}
+
+// SetCaptureCols records the terminal width a command's output was captured at.
+// The tap calls it when the command starts; copy and rehydration use it instead
+// of the current view width.
+func (s *Store) SetCaptureCols(id, cols int) {
+	if cols <= 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if id < 0 || id >= len(s.blocks) {
+		return
+	}
+	if s.blocks[id].CaptureCols == cols {
+		return
+	}
+	s.blocks[id].CaptureCols = cols
+	s.rev++
+}
+
+// RawText is the block's canonical output text: the program's logical lines,
+// with the line break that ended the prompt row and trailing blank lines
+// removed, and inner blank lines kept empty. Every copy path uses it, so the
+// block's Copy button, a drag over its raw view and a transcript selection all
+// put the same bytes on the clipboard.
+func (s *Store) RawText(id int) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return CanonicalText(s.rawTextLocked(id))
+}
+
+// RawLines is RawText split into logical lines. An empty output has no lines.
+func (s *Store) RawLines(id int) []string {
+	return CanonicalLines(s.RawText(id))
+}
+
+// rawTextLocked returns the block's captured text before canonical trimming.
+// The caller holds s.mu.
+func (s *Store) rawTextLocked(id int) string {
+	if id < 0 || id >= len(s.blocks) {
+		return ""
+	}
+	b := &s.blocks[id]
+	if !b.Exited {
+		if s.cur == nil || s.cur.ID != id {
+			return ""
+		}
+		if b.Binary {
+			return FormatBinaryRawWidth(s.curRaw, b.CaptureCols)
+		}
+		return string(s.curRaw)
+	}
+	if b.Binary && b.Raw == "" && len(b.rawBytes) > 0 {
+		b.Raw = FormatBinaryRawWidth(b.rawBytes, b.CaptureCols)
+		b.rawBytes = nil
+		s.rev++
+	}
+	return b.Raw
+}
+
+// CanonicalText trims a captured block's raw text the way a terminal of the
+// capture's width shows it: "\r\n" is the same line ending as "\n", the break
+// that ended the prompt row is not a line, and trailing blank lines are not
+// output.
+func CanonicalText(raw string) string {
+	raw = strings.TrimRight(strings.ReplaceAll(raw, "\r\n", "\n"), "\n")
+	if rest, ok := cutLeadingBreak(raw); ok {
+		raw = rest
+	}
+	return raw
+}
+
+// CanonicalLines splits canonical block text into logical lines.
+func CanonicalLines(text string) []string {
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
+}
+
+// cutLeadingBreak removes one leading line break from s.
+func cutLeadingBreak(s string) (string, bool) {
+	if strings.HasPrefix(s, "\n") {
+		return s[1:], true
+	}
+	return s, false
 }
 
 // SetCmd records the normalized command on the block with id.
@@ -648,8 +740,17 @@ func (s *Store) ScreenErased() {
 // non-printable C0/C1 control codes dropped (preserving newlines and tabs),
 // and long newline-less runs wrapped to binaryRawWrapCols.
 func FormatBinaryRaw(data []byte) string {
+	return FormatBinaryRawWidth(data, binaryRawWrapCols)
+}
+
+// FormatBinaryRawWidth is FormatBinaryRaw at a captured terminal width. A
+// width of zero falls back to binaryRawWrapCols.
+func FormatBinaryRawWidth(data []byte, cols int) string {
 	if len(data) == 0 {
 		return ""
+	}
+	if cols <= 0 {
+		cols = binaryRawWrapCols
 	}
 	cleaned := StripANSI(string(data))
 	var b strings.Builder
@@ -674,7 +775,7 @@ func FormatBinaryRaw(data []byte) string {
 			b.WriteRune(r)
 			col++
 		}
-		if col >= binaryRawWrapCols {
+		if col >= cols {
 			b.WriteByte('\n')
 			col = 0
 		}

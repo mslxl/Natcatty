@@ -67,7 +67,6 @@ import (
 
 	"github.com/mslxl/natcatty/application/lens/lens"
 	"github.com/mslxl/natcatty/application/lens/lens/parse"
-	"github.com/mslxl/natcatty/ui/terminal/outputselection"
 	"github.com/mslxl/natcatty/ui/terminal/surface"
 	"github.com/mslxl/natcatty/ui/terminal/theme"
 )
@@ -79,7 +78,7 @@ func Render(c *ui.Context, n lens.Node) {
 	// code expansion, editor buffers) is keyed by scope, and two unrelated trees
 	// must never share it. Callers that want a section click to survive the next
 	// frame pass a stable scope to RenderScoped.
-	renderSelectable(c, n, &renderState{scope: fmt.Sprintf("anon-%d", anonScope.Add(1))}, nil)
+	renderProjection(c, n, &renderState{scope: fmt.Sprintf("anon-%d", anonScope.Add(1))}, nil)
 }
 
 // anonScope numbers the scopes Render hands out.
@@ -103,48 +102,35 @@ func RenderInto(c *ui.Context, n lens.Node, scope string, sink Sink) {
 }
 
 // RenderIntoMenu is RenderInto with the application's terminal context menu on
-// the lens body. MyGo's own editing items stay first, so Copy and Select All
-// still act on the body's text selection; the application's terminal items
-// follow. Nil keeps MyGo's default text menu.
+// the lens body. The body is a projection: the menu carries the application's
+// items only (Copy reads the block's canonical raw output from the caller's
+// menu), never MyGo's paragraph editing items. Nil keeps MyGo's default menu.
 func RenderIntoMenu(c *ui.Context, n lens.Node, scope string, sink Sink, menu func(*ui.Menu)) {
-	RenderIntoWithSelection(c, n, scope, sink, menu, nil)
+	renderProjection(c, n, &renderState{scope: scope, sink: sink}, menu)
 }
 
-func RenderIntoWithSelection(c *ui.Context, n lens.Node, scope string, sink Sink, menu func(*ui.Menu), selection *outputselection.Frame) {
-	renderSelectable(c, n, &renderState{scope: scope, sink: sink, selection: selection}, menu)
-}
-
-// renderSelectable wraps the tree in the Selectable container that gives the
-// lens view a selection of its own: the Text and RichText descendants share
-// one paragraph selection, so a drag or the Copy gesture over the body copies
-// the rendered rows instead of landing on the terminal's cell selection. A
-// nested Selectable (Markdown, the raw cell) keeps its own scope. The wrapper
-// hands the body the terminal's configured font — the same comma-separated
-// family list and size the terminal plugin draws with — so a lens view is the
-// terminal's own text, not a widget in a different typeface.
-func renderSelectable(c *ui.Context, n lens.Node, rs *renderState, menu func(*ui.Menu)) {
+// renderProjection wraps the tree in an unselectable container: a lens view is
+// a projection of the command's raw output, not a text document of its own.
+// The pane's selection and Copy read the canonical raw rows (see blockview);
+// letting the rendered paragraphs own a second selection made Copy mean
+// different bytes depending on where the drag started. A widget that needs a
+// local selection (an editor, a nested Markdown document) can still opt in
+// under its own scope; the pane never consults it.
+//
+// The wrapper hands the body the terminal's configured font — the same
+// comma-separated family list and size the terminal plugin draws with — so a
+// lens view is the terminal's own text, not a widget in a different typeface.
+func renderProjection(c *ui.Context, n lens.Node, rs *renderState, menu func(*ui.Menu)) {
 	family, size := surface.TerminalFont()
 	if family == "" {
 		family = "monospace" // the terminal plugin's default when unset
 	}
-	if rs.selection != nil {
-		c.Key(rs.scope)
-	}
-	col := ui.Column(c).Selectable().Font(family)
+	col := ui.Column(c).Unselectable().Font(family)
 	if size > 0 {
 		col = col.FontSize(size)
 	}
 	if menu != nil {
-		col = col.ContextMenu(func(m *ui.Menu) {
-			m.EditItems()
-			m.Separator()
-			menu(m)
-		})
-	}
-	rs.output = rs.selection.Track(col)
-	rs.font = ui.Font{Family: family, Size: size}
-	if rs.font.Size <= 0 {
-		rs.font.Size = c.Theme().FontSize
+		col = col.ContextMenu(menu)
 	}
 	col.Children(func() {
 		renderWith(c, n, rs)
@@ -156,12 +142,9 @@ func renderSelectable(c *ui.Context, n lens.Node, rs *renderState, menu func(*ui
 // duplicates) rather than the walk position, so inserting a sibling above a node
 // no longer moves that node's state to a different key.
 type renderState struct {
-	scope     string
-	sink      Sink
-	seen      map[string]int
-	selection *outputselection.Frame
-	output    *outputselection.Scope
-	font      ui.Font
+	scope string
+	sink  Sink
+	seen  map[string]int
 }
 
 func (rs *renderState) key(kind, content string) string {
@@ -311,7 +294,7 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 	}
 	switch n := n.(type) {
 	case lens.Text:
-		rs.outputText(c, n.Spans, false)
+		outputText(c, n.Spans, false)
 	case lens.Column:
 		col := ui.Column(c)
 		if n.Gap > 0 {
@@ -377,9 +360,13 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 		// long lines, and markdownBlock wraps a table's cells and display math,
 		// instead of giving the document a sideways scroll of its own
 		// (ADR-0022).
-		opts := &markdown.Options{Theme: md, WrapCode: true}
+		// ShareSelection: the document is a projection of the block's canonical
+		// lines, so it has no selection of its own. A drag over it names the
+		// canonical rows of the Pane's one transcript, and Copy takes their raw
+		// text, not the rendered Markdown.
+		opts := &markdown.Options{Theme: md, WrapCode: true, ShareSelection: true}
 		opts.Block = markdownBlock
-		rs.selection.Track(markdown.View(c, n.Text, opts))
+		markdown.View(c, n.Text, opts)
 	case lens.Meter:
 		renderMeter(c, n)
 	case lens.Progress:
@@ -408,16 +395,12 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 // ---------------------------------------------------------------------------
 // Text and spans
 
-func (rs *renderState) outputText(c *ui.Context, spans []lens.Span, singleLine bool) ui.Element {
-	e := text(c, spans)
-	if rs.output.Active() {
-		runs := make([]ui.Span, 0, len(spans))
-		for _, s := range spans {
-			runs = append(runs, span(c, s))
-		}
-		rs.output.Highlight(c, e, runs, rs.font, singleLine, 0)
-	}
-	return e
+// outputText renders spans as display text. It is not selectable: a block's
+// Copy reads its canonical raw rows, and a rendered paragraph cannot supply
+// those bytes. singleLine is the row shape the caller is about to apply; the
+// text itself is laid out by that call.
+func outputText(c *ui.Context, spans []lens.Span, singleLine bool) ui.Element {
+	return text(c, spans)
 }
 
 // text renders spans as plain text, rich text, or links.
@@ -976,12 +959,12 @@ func renderDiagnostic(c *ui.Context, d lens.Diagnostic, rs *renderState) {
 				}
 			}
 			if loc := diagnosticLocation(d); loc != "" {
-				ui.Text(c, loc).TextColor(t.TextMuted).FontSize(t.FontSize - 1).Selectable()
+				ui.Text(c, loc).TextColor(t.TextMuted).FontSize(t.FontSize - 1)
 				ui.Link(c, "open", diagnosticHref(d))
 			}
 		})
 		if d.Message != "" {
-			ui.Text(c, d.Message).FontSize(t.FontSize).Selectable()
+			ui.Text(c, d.Message).FontSize(t.FontSize)
 		}
 		if d.Snippet != "" {
 			renderCode(c, lens.Code{Text: d.Snippet, Start: d.SnippetFirst, Clamp: 24}, rs)
@@ -1135,11 +1118,8 @@ func renderTable(c *ui.Context, n lens.Table, rs *renderState) {
 		col := n.Cols[i]
 		box := columnBox(w).Role(ui.RoleColumnHeader).Label(col.Head)
 		box.Children(func() {
-			e := ui.Text(c, col.Head).FontSize(s.SmallSize).FontWeight(500).
+			ui.Text(c, col.Head).FontSize(s.SmallSize).FontWeight(500).
 				TextColor(s.T3).SingleLine()
-			font := rs.font
-			font.Size, font.Weight = s.SmallSize, 500
-			rs.output.Highlight(c, e, []ui.Span{{Text: col.Head}}, font, true, 0)
 			// The grip resizes the column; the header still shows its title.
 			headerEdge(c, cols[i].key, w, cols[i].Min, inset)
 		})
@@ -1455,10 +1435,10 @@ func columnWidthForget(key string) {
 func headerEdge(c *ui.Context, key string, startWidth, minimum, inset float32) {
 	s := styleFor(c)
 	edge := ui.Box(c).Absolute().Top(0).Bottom(0).End(inset).Width(6).Cursor(ui.CursorResizeEW)
-	// Take the press itself: the Selectable body around the table would
-	// otherwise start a text selection from the press on the edge. A double
-	// click is handled here too: an element that takes its press is not
-	// counted as a double-clicked target.
+	// Take the press itself: the table below must not also act on it (a row
+	// press, or a nested widget's selection). A double click is handled here
+	// too: an element that takes its press is not counted as a
+	// double-clicked target.
 	edge.HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind != ui.InputPointerDown || ev.Button != 0 {
 			return false
@@ -1624,7 +1604,7 @@ func renderCellNode(c *ui.Context, cell lens.Cell, col lens.Col, limit int, tabl
 				if limit > 0 {
 					sp = truncateSpans(sp, limit, col.Truncate)
 				}
-				rs.outputText(c, sp, true).SingleLine().Ellipsis("…")
+				outputText(c, sp, true).SingleLine().Ellipsis("…")
 			}
 		})
 	case cell.Badge != nil:
@@ -1646,16 +1626,16 @@ func renderCellNode(c *ui.Context, cell lens.Cell, col lens.Col, limit int, tabl
 		case lens.AlignEnd:
 			ui.Row(c).Grow(1).Children(func() {
 				ui.Spacer(c)
-				rs.outputText(c, spans, true).SingleLine().Ellipsis("…")
+				outputText(c, spans, true).SingleLine().Ellipsis("…")
 			})
 		case lens.AlignCenter:
 			ui.Row(c).Grow(1).Children(func() {
 				ui.Spacer(c)
-				rs.outputText(c, spans, true).SingleLine().Ellipsis("…")
+				outputText(c, spans, true).SingleLine().Ellipsis("…")
 				ui.Spacer(c)
 			})
 		default:
-			rs.outputText(c, spans, true).SingleLine().Ellipsis("…").FillWidth()
+			outputText(c, spans, true).SingleLine().Ellipsis("…").FillWidth()
 		}
 	}
 }
@@ -1839,7 +1819,7 @@ func markdownBlock(c *ui.Context, d *parser.Document, i int) bool {
 	case parser.MathBlock:
 		tex := strings.TrimRight(d.Lines(i), "\n")
 		ui.Text(c, tex).Font(monoFamily()).TextColor(c.Theme().TextMuted).
-			FillWidth().TextAlign(ui.Center).Selectable()
+			FillWidth().TextAlign(ui.Center)
 		return true
 	}
 	return false
@@ -1878,7 +1858,7 @@ func renderMarkdownTable(c *ui.Context, d *parser.Document, i int) {
 	s := styleFor(c)
 	width, _ := c.Size()
 	widths := markdownColWidths(s, width, head, rows)
-	ui.Column(c).Selectable().Children(func() {
+	ui.Column(c).Children(func() {
 		markdownTableRow(c, s, head, tbl.Align, widths, true)
 		ui.Box(c).FillWidth().Height(1).Background(s.L2)
 		for r := range rows {
@@ -3014,7 +2994,7 @@ func renderANSI(c *ui.Context, n lens.ANSI) {
 	// coloured output was.
 	box := ui.Box(c).FillWidth().Background(c.Theme().Surface).Radius(6).Padding(6)
 	box.Children(func() {
-		col := ui.Column(c).Gap(0).Selectable()
+		col := ui.Column(c).Gap(0)
 		col.Children(func() {
 			for _, spans := range scr.lines() {
 				if len(spans) == 0 {

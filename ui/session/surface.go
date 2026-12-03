@@ -31,6 +31,7 @@ import (
 	"github.com/mslxl/natcatty/ui/terminal/appview"
 	terminaleffects "github.com/mslxl/natcatty/ui/terminal/effects"
 	terminalsurface "github.com/mslxl/natcatty/ui/terminal/surface"
+	"github.com/mslxl/natcatty/ui/terminal/transcript"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
 	"github.com/mslxl/natcatty/ui/wallpaper"
 	"github.com/mslxl/natcatty/ui/wallpaperui"
@@ -347,6 +348,12 @@ type Surface struct {
 	// lives here because the Pane is rebuilt every frame; see
 	// appview.Selection for why MyGo's paragraph selection cannot serve it.
 	liveSelection appview.Selection
+	// transcriptSelection is one selection across the finished scrollback: the
+	// startup rows, every finished command's prompt band and captured output.
+	// It lives here for the same reason the live selection does: the Pane is
+	// rebuilt every frame. A drag can start in one command's output and end in
+	// another's; Copy reads the same canonical rows.
+	transcriptSelection transcript.Selection
 	// liveHover is the printed link Command is held over on the live screen.
 	// The Pane writes it, because it draws the grid and owns the pointer
 	// mapping; it lives here for the same reason the selection does.
@@ -640,6 +647,7 @@ func (s *Surface) attach(conn io.ReadWriteCloser) error {
 	// The selection named cells of the terminal that was showing; Resume (or a
 	// reattach) brings a different screen and the rows no longer name it.
 	s.liveSelection.Clear()
+	s.transcriptSelection.Clear()
 	s.liveHover = appview.Hover{}
 	if s.flow != nil {
 		s.flow.bindBellTracker(term)
@@ -1344,6 +1352,7 @@ func (s *Surface) clearBuffer() {
 		}
 	}
 	s.liveSelection.Clear()
+	s.transcriptSelection.Clear()
 	s.liveHover = appview.Hover{}
 	s.flowScroll.Y = math.MaxFloat32
 	s.flowFollow = appview.Follow{}
@@ -1601,9 +1610,10 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 			},
 			terminalTheme,
 			appview.Hooks{
-				Key:       s.terminalKey + "-" + strconv.FormatUint(s.focusEpoch, 10),
-				TextInput: s.textInputClient(),
-				Selection: &s.liveSelection,
+				Key:        s.terminalKey + "-" + strconv.FormatUint(s.focusEpoch, 10),
+				TextInput:  s.textInputClient(),
+				Selection:  &s.liveSelection,
+				Transcript: &s.transcriptSelection,
 				// The pane draws the live screen itself, so it resolves and
 				// opens links too, with the same policy the plugin's view
 				// gets from Options.OpenLink: an archive name fills its
@@ -1658,8 +1668,9 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 					}
 				},
 				// One menu for the whole terminal: the live grid, blank space,
-				// finished blocks, raw cells and Lens bodies. The text views
-				// prepend MyGo's editing items and pass no live actions.
+				// finished blocks, raw cells and Lens bodies. Each surface
+				// passes the commands its selection offers; a native Lens body
+				// copies its block's canonical output.
 				Menu: func(m *ui.Menu, acts appview.MenuActions) {
 					model, actions := s.chrome(c, s.session.Snapshot())
 					dir := s.Dir()

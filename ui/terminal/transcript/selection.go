@@ -1,0 +1,654 @@
+// Package transcript keeps one text selection across the terminal's whole
+// document: the startup rows, every finished command's prompt band and
+// captured output, and the live screen's rows, in the order they appear. The
+// Pane, blockview and lens views register the rows they draw, so a drag that
+// starts in one command's output can end in another's or on the live prompt,
+// and the Copy chord reads the same rows the pointer crossed.
+//
+// A row is a terminal line, counted in cells: a wide rune owns two columns and
+// a combining mark none. Copy therefore takes whole runes even when a selection
+// starts or ends inside one, leaves out blank cells past a line's text, and
+// puts one line break after each row, as Tern's ansi selection does.
+package transcript
+
+import (
+	"strings"
+	"unicode/utf16"
+
+	"github.com/egoist/mygo/ui"
+
+	"github.com/mslxl/natcatty/application/lens/lens/parse"
+)
+
+// Kind names the band of scrollback a row belongs to.
+type Kind uint8
+
+const (
+	Startup Kind = iota // a replay row above the first finished block
+	Prompt              // a captured prompt row of a finished command
+	Output              // a canonical output line of a command
+	Live                // a row of the live screen
+)
+
+// Key names one row across frames. Owner is the block id for Prompt and Output
+// rows, the replay row for Startup rows, and the screen (0 main, 1 alternate)
+// for Live rows; Index is the row's place inside that owner (always zero for
+// Startup). The screen in a Live owner keeps a selection made on one screen
+// from naming the other's rows when a full-screen program switches.
+type Key struct {
+	Kind  Kind
+	Owner int
+	Index int
+}
+
+// Point is a cell in a row: Col counts terminal cells from the row's start.
+type Point struct {
+	Key Key
+	Col int
+}
+
+type row struct {
+	key     Key
+	text    string
+	cells   int
+	font    ui.Font
+	dir     ui.Direction
+	rect    ui.Rect // the row's window box in the last committed frame
+	textRow bool
+	// whole marks a row a projecting surface draws itself. The surface's layout
+	// does not line its glyphs up with the canonical line's cells, so the row
+	// is selected as a unit: any hit names it, and a covered row copies its
+	// whole line.
+	whole bool
+}
+
+// Selection is one drag over the transcript. The Pane is rebuilt every frame,
+// so the Surface owns the value and passes it through Hooks.Transcript.
+type Selection struct {
+	anchor, caret Point
+	has           bool
+	dragging      bool
+	// moved records that the pointer moved after the press that started the
+	// selection. A whole row selects as a unit, so its anchor and caret are the
+	// same point however far the drag went: without this a drag inside one
+	// native line would read as a bare click and copy nothing.
+	moved bool
+	// cellWidth, rows and index are the last committed frame: the transcript
+	// the user is looking at when a pointer event or a menu action reads it.
+	// nextCellWidth, nextRows and nextIndex collect the frame being built, so
+	// a reader in the middle of a build (a context menu's action runs while the
+	// Pane builds) never sees half a frame. Commit swaps them in.
+	cellWidth, nextCellWidth float32
+	rows, nextRows           []row
+	index, nextIndex         map[Key]int
+}
+
+// Reset begins a frame: the rows registered after it are the transcript as it
+// is drawn now, and Commit makes them the ones hit tests and copies read. The
+// selection itself survives, so it can be painted while the flow keeps
+// rebuilding.
+func (s *Selection) Reset(cellWidth float32) {
+	if s == nil {
+		return
+	}
+	s.nextCellWidth = cellWidth
+	s.nextRows = s.nextRows[:0]
+	if s.nextIndex == nil {
+		s.nextIndex = make(map[Key]int)
+	}
+	clear(s.nextIndex)
+}
+
+// AddCell registers a row painted as terminal cells, as the startup and prompt
+// bands are. e is the element that paints it; its committed box is where a
+// pointer hits the row.
+func (s *Selection) AddCell(key Key, text string, e ui.Element) {
+	s.add(key, text, ui.Font{}, ui.LeftToRight, e, false)
+}
+
+// AddText registers a row drawn as one paragraph of terminal text, as a
+// command's captured output lines are. font and dir are the ones the paragraph
+// is drawn with, so a hit test lands on the rune under the pointer.
+func (s *Selection) AddText(key Key, text string, font ui.Font, dir ui.Direction, e ui.Element) {
+	s.add(key, text, font, dir, e, true)
+}
+
+// AddCells registers a cell-painted row whose place in the window the caller
+// already knows, as the live grid's rows are: it lays every row at its index
+// times the cell height, so the row is addressable in the frame it first
+// appears rather than only once an element has been laid out. width is the
+// row's width on screen: the blank cells past its text are part of the row, so
+// a selection that covers it paints them, though Copy leaves them out.
+func (s *Selection) AddCells(key Key, text string, width int, rect ui.Rect) {
+	if s == nil {
+		return
+	}
+	s.put(row{key: key, text: text, cells: max(cellWidthOf(text), width), rect: rect})
+}
+
+// AddRegion registers a row drawn by a surface that paints itself, as a lens's
+// native view does. There is no paragraph element to ask for the row's box, so
+// rect is its place in the window from the last committed frame, and the
+// caller paints the selection over it. text is still the canonical line the row
+// copies, and its cells are counted as terminal cells. The surface's own layout
+// does not put a glyph on each of those cells, so the row is selected whole:
+// a hit names the line, and a selected line is copied entire.
+func (s *Selection) AddRegion(key Key, text string, rect ui.Rect) {
+	if s == nil {
+		return
+	}
+	s.put(row{key: key, text: text, cells: cellWidthOf(text), rect: rect, whole: true})
+}
+
+func (s *Selection) add(key Key, text string, font ui.Font, dir ui.Direction, e ui.Element, textRow bool) {
+	if s == nil {
+		return
+	}
+	r := row{key: key, text: text, cells: cellWidthOf(text), font: font, dir: dir, textRow: textRow}
+	r.rect = windowBox(e)
+	s.put(r)
+}
+
+// put adds a row to the frame being built.
+func (s *Selection) put(r row) {
+	s.nextIndex[r.key] = len(s.nextRows)
+	s.nextRows = append(s.nextRows, r)
+}
+
+// CellWidth is the width of one terminal cell in the committed frame. A
+// surface painting a cell-counted selection over rows it draws itself uses it
+// to place the highlight.
+func (s *Selection) CellWidth() float32 {
+	if s == nil {
+		return 0
+	}
+	return s.cellWidth
+}
+
+// windowBox is the element's box in window coordinates from the committed
+// frame: the geometry the user is looking at when the next pointer event
+// arrives. A row built for the first time has none until the next frame.
+func windowBox(e ui.Element) ui.Rect {
+	b := e.LayoutBounds()
+	if b.W <= 0 || b.H <= 0 {
+		return ui.Rect{}
+	}
+	x, y := e.LocalToWindow(0, 0)
+	return ui.Rect{X: x, Y: y, W: b.W, H: b.H}
+}
+
+// Commit ends a frame: the rows registered since Reset become the transcript
+// that hit tests and copies read. A selection whose endpoints no longer name
+// rows (the buffer was cleared, a block disappeared, or the replay shifted) is
+// dropped rather than copied from whatever took the rows' place.
+func (s *Selection) Commit() {
+	if s == nil {
+		return
+	}
+	if s.has {
+		_, a := s.nextIndex[s.anchor.Key]
+		_, c := s.nextIndex[s.caret.Key]
+		if !a || !c {
+			s.Clear()
+		}
+	}
+	s.rows, s.nextRows = s.nextRows, s.rows[:0]
+	s.index, s.nextIndex = s.nextIndex, s.index
+	s.cellWidth = s.nextCellWidth
+}
+
+// Clear forgets the selection.
+func (s *Selection) Clear() {
+	if s == nil {
+		return
+	}
+	s.anchor, s.caret = Point{}, Point{}
+	s.has, s.dragging, s.moved = false, false, false
+}
+
+// Dragging reports whether the pointer is still choosing the free end.
+func (s *Selection) Dragging() bool { return s != nil && s.dragging }
+
+// Empty reports whether the selection holds nothing: no selection, or a press
+// that never moved.
+func (s *Selection) Empty() bool {
+	return s == nil || !s.has || (s.anchor == s.caret && !s.moved)
+}
+
+// HasRows reports whether the transcript has any finished row.
+func (s *Selection) HasRows() bool { return s != nil && len(s.rows) > 0 }
+
+// SelectAll selects every finished row the transcript drew.
+func (s *Selection) SelectAll() {
+	if s == nil || len(s.rows) == 0 {
+		return
+	}
+	first, last := s.rows[0], s.rows[len(s.rows)-1]
+	s.anchor = Point{Key: first.key}
+	s.caret = Point{Key: last.key, Col: max(last.cells-1, 0)}
+	s.has, s.dragging, s.moved = true, false, true
+}
+
+// Pointer handles a pointer event at the window point (x, y). It reports
+// whether the transcript took the event; a right click and a press that names
+// no row are left for the caller.
+func (s *Selection) Pointer(ev ui.InputEvent, x, y float32) bool {
+	if s == nil {
+		return false
+	}
+	switch ev.Kind {
+	case ui.InputPointerDown:
+		if ev.Button != 0 {
+			return false
+		}
+		p, ok := s.hit(x, y)
+		if !ok {
+			return false
+		}
+		s.moved = false
+		switch {
+		case ev.Clicks >= 3:
+			s.selectRow(p)
+		case ev.Clicks == 2:
+			s.selectWord(p)
+		case ev.Mods&ui.Shift != 0 && s.has:
+			s.caret = p
+		default:
+			s.anchor, s.caret, s.has = p, p, true
+		}
+		s.dragging = true
+		return true
+	case ui.InputPointerMove:
+		if !s.dragging {
+			return false
+		}
+		if p, ok := s.hit(x, y); ok {
+			prev := s.caret
+			s.caret = p
+			// A move within one cell selects nothing, as a click there does.
+			// A whole row is one unit, so any move inside it selects it.
+			if s.caret != prev || s.wholeRow(s.caret.Key) {
+				s.moved = true
+			}
+		}
+		return true
+	case ui.InputPointerUp:
+		if !s.dragging {
+			return false
+		}
+		s.dragging = false
+		return true
+	}
+	return false
+}
+
+// hit finds the row under the window point, or the nearest one when the point
+// is in a gap between bands, and names the cell under it.
+func (s *Selection) hit(x, y float32) (Point, bool) {
+	best := -1
+	bestDist := float32(0)
+	for i := range s.rows {
+		r := &s.rows[i]
+		if r.rect.W <= 0 || r.rect.H <= 0 {
+			continue
+		}
+		if y >= r.rect.Y && y < r.rect.Y+r.rect.H {
+			best = i
+			break
+		}
+		d := float32(0)
+		switch {
+		case y < r.rect.Y:
+			d = r.rect.Y - y
+		default:
+			d = y - (r.rect.Y + r.rect.H)
+		}
+		if best < 0 || d < bestDist {
+			best, bestDist = i, d
+		}
+	}
+	if best < 0 {
+		return Point{}, false
+	}
+	r := &s.rows[best]
+	col := 0
+	if r.whole {
+		// The surface's layout has no cell under the pointer: the line is the unit.
+	} else if r.textRow {
+		col = s.textCellAt(r, x, y)
+	} else if s.cellWidth > 0 {
+		col = int((x - r.rect.X) / s.cellWidth)
+	}
+	col = max(0, min(col, r.cells-1))
+	col = clusterStart(r.text, col)
+	return Point{Key: r.key, Col: col}, true
+}
+
+// textCellAt maps a point inside a text row to the cell column of the rune
+// under it, using the same shaping the paragraph is drawn with.
+func (s *Selection) textCellAt(r *row, x, y float32) int {
+	width := r.rect.W
+	if width <= 0 {
+		return 0
+	}
+	layout := ui.ShapeRichTextWith([]ui.Span{{Text: r.text}}, r.font, ui.TextShape{Width: width, Direction: r.dir})
+	at := layout.PositionAt(ui.Point{X: x - r.rect.X, Y: y - r.rect.Y}).Index
+	runes := []rune(r.text)
+	units, n := 0, 0
+	for _, ru := range runes {
+		units += utf16.RuneLen(ru)
+		if units > at {
+			break
+		}
+		n++
+	}
+	col := 0
+	for _, ru := range runes[:min(n, len(runes))] {
+		col += runeCells(ru)
+	}
+	return col
+}
+
+// selectWord takes the run of non-blank cells around p, as a double click
+// does. A double click on blank space stays a click.
+func (s *Selection) selectWord(p Point) {
+	r := s.rowAt(p.Key)
+	if r == nil || r.whole {
+		s.selectRow(p)
+		return
+	}
+	from, to := wordAt(r.text, p.Col)
+	s.anchor = Point{Key: p.Key, Col: from}
+	s.caret = Point{Key: p.Key, Col: to}
+	s.has = true
+}
+
+// selectRow takes the whole row, as a triple click does.
+func (s *Selection) selectRow(p Point) {
+	r := s.rowAt(p.Key)
+	if r == nil {
+		s.anchor, s.caret, s.has, s.moved = p, p, true, true
+		return
+	}
+	s.anchor = Point{Key: p.Key}
+	s.caret = Point{Key: p.Key, Col: max(r.cells-1, 0)}
+	s.has, s.moved = true, true
+}
+
+func (s *Selection) rowAt(key Key) *row {
+	i, ok := s.index[key]
+	if !ok {
+		return nil
+	}
+	return &s.rows[i]
+}
+
+// wholeRow reports whether key names a row a projecting surface draws as a
+// unit.
+func (s *Selection) wholeRow(key Key) bool {
+	r := s.rowAt(key)
+	return r != nil && r.whole
+}
+
+// WholeRow reports whether key names a row a projecting surface draws as a
+// unit. Its highlight spans the surface's width, not the canonical line's
+// cells, which the surface's layout does not line up with.
+func (s *Selection) WholeRow(key Key) bool { return s != nil && s.wholeRow(key) }
+
+// Text is the clipboard text of the selection: the selected cells of each row
+// in reading order, one line break between rows, blank cells past a line's
+// text and trailing blank rows left out.
+func (s *Selection) Text() string {
+	if s == nil || s.Empty() {
+		return ""
+	}
+	lo, hi, fromCol, toCol, ok := s.bounds()
+	if !ok {
+		return ""
+	}
+	var out strings.Builder
+	for i := lo; i <= hi; i++ {
+		r := &s.rows[i]
+		if i > lo {
+			out.WriteByte('\n')
+		}
+		if r.whole {
+			// A projecting surface's row is one unit: a selection that reaches
+			// it takes the whole canonical line, whatever cells the pointer was
+			// over.
+			out.WriteString(r.text)
+			continue
+		}
+		from, to := 0, max(r.cells-1, 0)
+		if i == lo {
+			from = fromCol
+		}
+		if i == hi {
+			to = toCol
+		}
+		out.WriteString(strings.TrimRight(sliceCells(r.text, from, to), " "))
+	}
+	return strings.TrimRight(out.String(), "\n")
+}
+
+// Cover reports the cells of row key the selection covers, for painting its
+// background, and whether it covers any.
+func (s *Selection) Cover(key Key) (from, to int, ok bool) {
+	if s == nil || s.Empty() {
+		return 0, 0, false
+	}
+	lo, hi, fromCol, toCol, ok := s.bounds()
+	if !ok {
+		return 0, 0, false
+	}
+	i, ok := s.index[key]
+	if !ok || i < lo || i > hi {
+		return 0, 0, false
+	}
+	if s.rows[i].whole {
+		return 0, max(1, s.rows[i].cells) - 1, true
+	}
+	from, to = 0, max(1, s.rows[i].cells)-1
+	if i == lo {
+		from = fromCol
+	}
+	if i == hi {
+		to = toCol
+	}
+	from = max(0, min(from, to))
+	to = max(from, min(to, max(s.rows[i].cells-1, 0)))
+	return from, to, true
+}
+
+// bounds returns the selected row indices and the endpoint columns in reading
+// order.
+func (s *Selection) bounds() (lo, hi, fromCol, toCol int, ok bool) {
+	a, aok := s.index[s.anchor.Key]
+	c, cok := s.index[s.caret.Key]
+	if !aok || !cok {
+		return 0, 0, 0, 0, false
+	}
+	lo, hi = a, c
+	fromCol, toCol = s.anchor.Col, s.caret.Col
+	if hi < lo || hi == lo && toCol < fromCol {
+		lo, hi = hi, lo
+		fromCol, toCol = toCol, fromCol
+	}
+	return lo, hi, fromCol, toCol, true
+}
+
+// DrawText paints the selection over a text row. The element is the paragraph
+// the row was drawn as; spans are its rich text, so a selection rect follows
+// the runes' own shaping.
+func (s *Selection) DrawText(e ui.Element, key Key, spans []ui.Span, font ui.Font, dir ui.Direction, color ui.Color) {
+	if s == nil {
+		return
+	}
+	from, to, ok := s.Cover(key)
+	if !ok {
+		return
+	}
+	text := spansText(spans)
+	start, end := cellRangeUnits(text, from, to)
+	if start == end {
+		return
+	}
+	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		layout := ui.ShapeRichTextWith(spans, font, ui.TextShape{Width: r.W, Direction: dir})
+		for _, rect := range layout.SelectionRects(ui.TextInputRange{Start: start, End: end}) {
+			rect.X += r.X
+			rect.Y += r.Y
+			rect.W = min(rect.W, r.X+r.W-rect.X)
+			rect.H = min(rect.H, r.Y+r.H-rect.Y)
+			if rect.W > 0 && rect.H > 0 {
+				p.Fill(rect, color, 0)
+			}
+		}
+	})
+}
+
+// CellHighlight is the cells a cell-painted row selects, for gridRow.
+type CellHighlight struct {
+	From, To int
+	Color    ui.Color
+}
+
+// Cells returns the row's selection as a grid-painted highlight.
+func (s *Selection) Cells(key Key, color ui.Color) CellHighlight {
+	from, to, ok := s.Cover(key)
+	if !ok {
+		return CellHighlight{}
+	}
+	return CellHighlight{From: from, To: to, Color: color}
+}
+
+// cellWidthOf is how many terminal cells text occupies.
+func cellWidthOf(text string) int {
+	n := 0
+	for _, r := range text {
+		n += runeCells(r)
+	}
+	return n
+}
+
+func runeCells(r rune) int {
+	w := parse.RuneWidth(r)
+	if w < 0 {
+		return 0
+	}
+	return w
+}
+
+// clusterStart moves a column inside a wide rune to the column the rune starts
+// at, so a selection never begins or ends on its second half.
+func clusterStart(text string, col int) int {
+	cell := 0
+	for _, r := range text {
+		w := runeCells(r)
+		if w == 0 {
+			continue
+		}
+		if col >= cell && col < cell+w {
+			return cell
+		}
+		cell += w
+	}
+	return col
+}
+
+// sliceCells takes the runes that start in the inclusive cell range from..to.
+// A wide rune is kept whole or left out entirely.
+func sliceCells(text string, from, to int) string {
+	var out strings.Builder
+	cell := 0
+	for _, r := range text {
+		w := runeCells(r)
+		if w == 0 {
+			if out.Len() > 0 {
+				out.WriteRune(r)
+			}
+			continue
+		}
+		if cell >= from && cell <= to {
+			out.WriteRune(r)
+		}
+		cell += w
+	}
+	return out.String()
+}
+
+// cellRangeUnits converts an inclusive cell range into the UTF-16 range
+// TextLayout uses, so SelectionRects can paint exactly those runes.
+func cellRangeUnits(text string, from, to int) (start, end int) {
+	cell, units := 0, 0
+	start, end = -1, -1
+	for _, r := range text {
+		w := runeCells(r)
+		n := utf16.RuneLen(r)
+		if w == 0 {
+			if start >= 0 {
+				end = units + n
+			}
+			units += n
+			continue
+		}
+		if cell >= from && cell <= to {
+			if start < 0 {
+				start = units
+			}
+			end = units + n
+		}
+		units += n
+		cell += w
+	}
+	if start < 0 {
+		return 0, 0
+	}
+	return start, end
+}
+
+// wordAt returns the inclusive cell range of the run of non-blank cells around
+// col, or col..col on blank space. Cells are walked as runes, so the second
+// half of a wide rune belongs to that rune and is not a blank between words.
+func wordAt(text string, col int) (from, to int) {
+	type cellRune struct {
+		start, width int
+		r            rune
+	}
+	var cells []cellRune
+	cell := 0
+	for _, r := range text {
+		w := runeCells(r)
+		if w == 0 {
+			continue
+		}
+		cells = append(cells, cellRune{start: cell, width: w, r: r})
+		cell += w
+	}
+	at := -1
+	for i, cr := range cells {
+		if col >= cr.start && col < cr.start+cr.width {
+			at = i
+			break
+		}
+	}
+	if at < 0 || strings.TrimSpace(string(cells[at].r)) == "" {
+		return col, col
+	}
+	i, j := at, at
+	for i > 0 && strings.TrimSpace(string(cells[i-1].r)) != "" {
+		i--
+	}
+	for j+1 < len(cells) && strings.TrimSpace(string(cells[j+1].r)) != "" {
+		j++
+	}
+	return cells[i].start, cells[j].start + cells[j].width - 1
+}
+
+func spansText(spans []ui.Span) string {
+	var b strings.Builder
+	for _, sp := range spans {
+		b.WriteString(sp.Text)
+	}
+	return b.String()
+}

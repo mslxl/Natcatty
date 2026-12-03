@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mslxl/natcatty/application/lens/lens/parse"
+	"github.com/mslxl/natcatty/ui/terminal/transcript"
 )
 
 // The live screen is painted cell by cell: every row is one cell tall and every
@@ -20,8 +21,9 @@ import (
 //
 // gridRow builds one screen row as a box painted by paintGridRow. Its Label is
 // the row's text, which keeps the flow's accessibility text and the text the
-// tests find frame to frame exactly as the RichText rows carried it.
-func gridRow(c *ui.Context, spans []ui.Span, size float32) ui.Element {
+// tests find frame to frame exactly as the RichText rows carried it. hl paints
+// the cells a transcript selection covers, underneath the row's own runs.
+func gridRow(c *ui.Context, spans []ui.Span, size float32, hl transcript.CellHighlight) ui.Element {
 	text := rowTextOf(spans)
 	if text == "" {
 		// A blank row still carries one blank, as the RichText rows did, so a
@@ -30,6 +32,16 @@ func gridRow(c *ui.Context, spans []ui.Span, size float32) ui.Element {
 	}
 	e := ui.Box(c).FillWidth().Height(cellHeight).Clip().Label(text)
 	e.Draw(func(p *ui.Painter, r ui.Rect) {
+		if hl.Color.A != 0 && cellWidth > 0 {
+			from := max(0, hl.From)
+			to := max(from, hl.To)
+			p.Fill(ui.Rect{
+				X: r.X + float32(from)*cellWidth,
+				Y: r.Y,
+				W: float32(to-from+1) * cellWidth,
+				H: cellHeight,
+			}, hl.Color, 0)
+		}
 		paintGridRow(p, r, spans, size)
 	})
 	return e
