@@ -67,6 +67,20 @@ changing size asks a terminal to lay out at every intermediate size, which
   0.15 s, 1.0 and none. `Motion` is already stripped by `Portable` and kept by
   `MergePortable`, so the animation never travels through device sync. Particle
   parameters are internal constants in the first version.
+- **The terminal owns the drawn column.** A write that ends in a line feed or
+  a carriage return leaves the emulator's cursor on a row's first column
+  before that line is drawn (a shell prompt, a program's gutter). While no
+  command runs — the OSC 133;C..D window, which the terminal tracks from the
+  marks themselves — the Terminal keeps reporting the column the cursor had
+  before that write until the line supplies its own, and both renderers
+  (`paint.go` for the native view, `ScreenFrameWithCursorTheme` for the
+  appview) place the cursor there instead of on the first column. A running
+  program keeps its own column, so bulk output never oscillates. A program's
+  synchronized update (mode 2026) holds its starting column for the same
+  reason, since the screen shows as it was when the update began. This is a
+  placement rule, not an animation one: the core is never handed a cell the
+  terminal would not show, so an Enter moves the cursor straight to the
+  prompt or indent column rather than dashing to the left edge and back.
 - **Effects are off by default and bounded.** All six Neovide VFX are
   implemented faithfully, but a cursor generates at most 64 particles on the
   desktop and 24 on the phone, with no global counter. There is no global frame
