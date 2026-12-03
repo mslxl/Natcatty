@@ -2,8 +2,10 @@ package phoneshell
 
 import (
 	"io"
+	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
@@ -42,6 +44,7 @@ func newTerminalScreen(conn io.ReadWriteCloser, appearance TerminalAppearance) (
 	// The screen exists before the terminal because the terminal's OnKey hook
 	// dispatches through it: an external keyboard's application bindings are
 	// resolved before the terminal encodes the key.
+	cursorAnim := phoneCursorAnimation(appearance)
 	screen := &ghosttyScreen{
 		appearance:   appearance,
 		flow:         flow,
@@ -51,6 +54,7 @@ func newTerminalScreen(conn io.ReadWriteCloser, appearance TerminalAppearance) (
 		viewConn:     conn,
 		pasteKeys:    phonePasteKeys(appearance.Keybinds),
 	}
+	screen.flowAnim.SetOptions(terminal.CursorAnimationOptions(cursorAnim), cursorAnim.Enabled)
 	term, err := terminal.New(terminal.Options{
 		Conn: &lensTapConn{conn: conn, flow: flow},
 		// The screen paints the terminal base behind the grid, so default
@@ -67,6 +71,9 @@ func newTerminalScreen(conn io.ReadWriteCloser, appearance TerminalAppearance) (
 		Keybinds:     appearance.Keybinds,
 		OnKey:        screen.onKey,
 		OnPaste:      screen.onPaste,
+		// The native view draws a full-screen program that placed pictures;
+		// it animates the cursor with the same phone settings as the flow.
+		CursorAnimation: cursorAnim,
 	})
 	if err != nil {
 		flow.close()
@@ -129,6 +136,12 @@ type ghosttyScreen struct {
 	scroll    ui.ScrollState
 	follow    appview.Follow
 	input     *appview.InputClient
+	// Cursor animation, the phone's copy of the Session Surface's state. The
+	// Pane is rebuilt every frame, so the state lives here; the options outlive
+	// it and change when the Appearance document does.
+	flowAnim     appview.CursorAnim
+	animAlt      bool
+	animPictures bool
 	// keyboard is the external-keyboard dispatcher the Sessions page installs
 	// on every frame the Pane is visible. It is nil when the Shell has no
 	// binding document, and the terminal then keeps its own keys alone.
@@ -175,6 +188,9 @@ func (s *ghosttyScreen) View(c *ui.Context) ui.Element {
 	s.flow.setRedraw(c.Invalidate)
 	return terminalWallpaperBase(c, s.appearance.Theme, func() ui.Element {
 		if !s.lensMode {
+			// The native view draws the cursor itself: drop the flow's state so
+			// a move or its particles cannot resume when the Lens returns.
+			s.flowAnim.Hide(c)
 			return terminal.View(c, s.term).Fill()
 		}
 		return s.lensView(c)
@@ -246,6 +262,7 @@ func (s *ghosttyScreen) lensPane(c *ui.Context) ui.Element {
 	cols, rows := s.term.Size()
 	size := appview.Size{Cols: cols, Rows: rows}
 	s.flow.setSize(cols, rows)
+	s.flowAnim.Prepare(c, s.term, cols, rows, true)
 	blocks := s.flow.store.Snapshot()
 	tail := appview.Tail{
 		ScreenCleared:  s.flow.screenCleared(),
@@ -283,14 +300,33 @@ func (s *ghosttyScreen) lensPane(c *ui.Context) ui.Element {
 		appview.Bell{Col: -1, Row: -1},
 		tail,
 		appview.Cursor{
-			Style: s.appearance.Cursor,
-			Color: cursorColor,
-			Blink: s.appearance.Blink,
+			Style:      s.appearance.Cursor,
+			Color:      cursorColor,
+			Blink:      s.appearance.Blink,
+			BlinkStart: &s.flowAnim.BlinkStart,
+			// The live grid is the phone's only keyboard target: it keeps focus
+			// on every frame, so the cursor is focused whenever it draws.
+			Focused: true,
 		},
 		s.appearance.Theme,
 		appview.Hooks{
 			Key:       s.term,
 			TextInput: s.input,
+			// The Pane advances this screen's one cursor animation and reads
+			// the one-shot snap prepared for this frame.
+			CursorAnim:     s.flowAnim.State,
+			CursorAnimSnap: &s.flowAnim.Snap,
+			// The alternate screen is seen inside the Pane build; its change
+			// snaps the flow's animation. The phone has no own-view pictures.
+			OwnView: func(pictures, alt bool) {
+				if pictures != s.animPictures || alt != s.animAlt {
+					s.flowAnim.Snap = true
+				}
+				if pictures && !s.animPictures {
+					s.flowAnim.Hide(c)
+				}
+				s.animPictures, s.animAlt = pictures, alt
+			},
 			// An external keyboard's application bindings and the shared
 			// paste path run before the terminal encodes a key.
 			Input:     s.handleInput,
@@ -322,6 +358,8 @@ func (s *ghosttyScreen) lensPane(c *ui.Context) ui.Element {
 		},
 		func(text string) { c.Services().WriteClipboard(text) },
 	)
+	// The Pane consumed this frame's snap: the next snap is a fresh change.
+	s.flowAnim.Snap = false
 	// The pointer's coordinates are relative to the Pane. The live grid sits
 	// flowPadY inside the flow and livePad inside the live box; the Pane's
 	// content is pinned to the flow's end while the reader follows, so the
@@ -706,6 +744,29 @@ func (s *ghosttyScreen) SetAppearance(a TerminalAppearance) {
 	s.term.SetFont(a.Font)
 	s.term.SetTheme(a.Theme, nil)
 	s.term.SetCursor(a.Cursor, a.Blink)
+	s.SetTerminalCursorAnimation(phoneCursorAnimation(a))
+}
+
+// SetTerminalCursorAnimation applies a cursor animation setting to the live
+// screen. The flow's state takes the new options on its next build and snaps
+// once when the animation is turned on or off; the native view is updated now.
+func (s *ghosttyScreen) SetTerminalCursorAnimation(a terminal.CursorAnimation) {
+	s.flowAnim.SetOptions(terminal.CursorAnimationOptions(a), a.Enabled)
+	if s.term != nil {
+		s.term.SetCursorAnimation(a)
+	}
+}
+
+// phoneCursorAnimation builds the phone's cursor animation from the shared
+// Appearance document. The phone caps each trail mode at 24 particles.
+func phoneCursorAnimation(a TerminalAppearance) terminal.CursorAnimation {
+	return terminal.CursorAnimation{
+		Enabled:       a.CursorAnimationEnabled,
+		Length:        time.Duration(a.CursorAnimationLengthSeconds * float64(time.Second)),
+		TrailSize:     float32(a.CursorTrailSize),
+		VfxModes:      slices.Clone(a.CursorVfxModes),
+		ParticleLimit: 24,
+	}
 }
 
 // InScrollback reports whether the viewport is above the live screen. The

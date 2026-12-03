@@ -32,6 +32,7 @@ import (
 	"github.com/mslxl/natcatty/ui/motion"
 	uisearch "github.com/mslxl/natcatty/ui/search"
 	sessionui "github.com/mslxl/natcatty/ui/session"
+	"github.com/mslxl/natcatty/ui/terminal"
 	"github.com/mslxl/natcatty/ui/vault/section"
 )
 
@@ -162,6 +163,12 @@ type TerminalThemeSetter interface {
 // window uses it to apply a cursor change to open Sessions.
 type TerminalCursorSetter interface {
 	SetTerminalCursor(style domainpreferences.CursorStyle, blink bool)
+}
+
+// TerminalCursorAnimationSetter is implemented by a Surface whose terminal can
+// take a new cursor animation setting without being recreated.
+type TerminalCursorAnimationSetter interface {
+	SetTerminalCursorAnimation(a terminal.CursorAnimation)
 }
 
 // TextInserter is implemented by a Surface that can put text into its

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -20,6 +21,7 @@ import (
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	domainworkspace "github.com/mslxl/natcatty/domain/workspace"
 	sessionui "github.com/mslxl/natcatty/ui/session"
+	"github.com/mslxl/natcatty/ui/terminal"
 )
 
 // fakeTransport keeps a Session alive until the test closes it.
@@ -177,6 +179,8 @@ type fakeSurface struct {
 	browserOpen   bool
 	fontFamily    string
 	fontSize      float32
+	cursorAnim    terminal.CursorAnimation
+	cursorAnimSet bool
 	theme         domaintheme.TerminalTheme
 	themed        bool
 	inserted      []string
@@ -214,6 +218,10 @@ func (f *fakeSurface) SetTerminalFont(family string, size float32) {
 
 func (f *fakeSurface) SetTerminalTheme(preset domaintheme.TerminalTheme) {
 	f.theme, f.themed = preset, true
+}
+
+func (f *fakeSurface) SetTerminalCursorAnimation(a terminal.CursorAnimation) {
+	f.cursorAnim, f.cursorAnimSet = a, true
 }
 
 func (f *fakeSurface) InsertText(text string) error {
@@ -537,13 +545,13 @@ func TestMotionPullsTheLivePreference(t *testing.T) {
 	motion := domainpreferences.Defaults().Appearance.Motion
 	motion.Enabled = false
 	state := NewState(WithMotion(func() domainpreferences.Motion { return motion }))
-	if got := state.Motion(); got != motion {
+	if got := state.Motion(); !reflect.DeepEqual(got, motion) {
 		t.Fatalf("Motion = %+v, want %+v", got, motion)
 	}
 
 	motion.Enabled = true
 	motion.Speed = domainpreferences.MotionFast
-	if got := state.Motion(); got != motion {
+	if got := state.Motion(); !reflect.DeepEqual(got, motion) {
 		t.Fatalf("Motion cached its first value: %+v, want %+v", got, motion)
 	}
 }
@@ -552,7 +560,7 @@ func TestMotionPullsTheLivePreference(t *testing.T) {
 // a fresh profile is, so a view built without the app cannot silently disable
 // animation.
 func TestMotionDefaultsToOnWithoutAWiring(t *testing.T) {
-	if got, want := NewState().Motion(), domainpreferences.Defaults().Appearance.Motion; got != want {
+	if got, want := NewState().Motion(), domainpreferences.Defaults().Appearance.Motion; !reflect.DeepEqual(got, want) {
 		t.Fatalf("unwired Motion = %+v, want %+v", got, want)
 	}
 }
@@ -981,6 +989,16 @@ func TestTerminalAppearanceReachesOpenSurfaces(t *testing.T) {
 	graph.state.SetTerminalTheme(preset)
 	if !graph.surface.themed || graph.surface.theme.ID != preset.ID {
 		t.Errorf("theme = %+v", graph.surface.theme)
+	}
+	anim := terminal.CursorAnimation{
+		Enabled:   false,
+		Length:    250 * time.Millisecond,
+		TrailSize: 0.5,
+		VfxModes:  []string{"railgun"},
+	}
+	graph.state.SetTerminalCursorAnimation(anim)
+	if !graph.surface.cursorAnimSet || !reflect.DeepEqual(graph.surface.cursorAnim, anim) {
+		t.Errorf("cursor animation = %+v, want %+v", graph.surface.cursorAnim, anim)
 	}
 }
 

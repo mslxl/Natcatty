@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -16,6 +17,7 @@ import (
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/motion"
+	"github.com/mslxl/natcatty/ui/terminal"
 )
 
 // testTransport keeps a Session alive until the test closes it. It is the
@@ -140,15 +142,17 @@ func (s *testHostSource) Hosts() []domainvault.Host { return s.hosts }
 
 // recordingSurface records what the state asked of it.
 type recordingSurface struct {
-	closed      int
-	fontFamily  string
-	fontSize    float32
-	cursorStyle domainpreferences.CursorStyle
-	cursorBlink bool
-	theme       domaintheme.TerminalTheme
-	themeSet    bool
-	grab        bool
-	hibernated  bool
+	closed        int
+	fontFamily    string
+	fontSize      float32
+	cursorStyle   domainpreferences.CursorStyle
+	cursorBlink   bool
+	cursorAnim    terminal.CursorAnimation
+	cursorAnimSet bool
+	theme         domaintheme.TerminalTheme
+	themeSet      bool
+	grab          bool
+	hibernated    bool
 }
 
 func (s *recordingSurface) View(c *ui.Context) ui.Element {
@@ -163,6 +167,10 @@ func (s *recordingSurface) SetTerminalFont(family string, size float32) {
 
 func (s *recordingSurface) SetTerminalCursor(style domainpreferences.CursorStyle, blink bool) {
 	s.cursorStyle, s.cursorBlink = style, blink
+}
+
+func (s *recordingSurface) SetTerminalCursorAnimation(a terminal.CursorAnimation) {
+	s.cursorAnim, s.cursorAnimSet = a, true
 }
 
 func (s *recordingSurface) SetTerminalTheme(preset domaintheme.TerminalTheme) {
@@ -504,13 +512,13 @@ func TestMotionPullsTheLivePreference(t *testing.T) {
 		return &recordingSurface{}, nil
 	}, WithMotion(func() domainpreferences.Motion { return motion }))
 	t.Cleanup(state.Shutdown)
-	if got := state.Motion(); got != motion {
+	if got := state.Motion(); !reflect.DeepEqual(got, motion) {
 		t.Fatalf("Motion = %+v, want %+v", got, motion)
 	}
 
 	motion.Enabled = true
 	motion.Speed = domainpreferences.MotionFast
-	if got := state.Motion(); got != motion {
+	if got := state.Motion(); !reflect.DeepEqual(got, motion) {
 		t.Fatalf("Motion cached its first value: %+v, want %+v", got, motion)
 	}
 }
@@ -522,7 +530,7 @@ func TestMotionDefaultsToOnWithoutAWiring(t *testing.T) {
 		return &recordingSurface{}, nil
 	})
 	t.Cleanup(state.Shutdown)
-	if got, want := state.Motion(), domainpreferences.Defaults().Appearance.Motion; got != want {
+	if got, want := state.Motion(), domainpreferences.Defaults().Appearance.Motion; !reflect.DeepEqual(got, want) {
 		t.Fatalf("unwired Motion = %+v, want %+v", got, want)
 	}
 }
@@ -765,6 +773,13 @@ func TestTerminalSettingsReachEverySurface(t *testing.T) {
 	state.SetTerminalTheme(theme)
 	state.SetTerminalFont("Test Mono", 15)
 	state.SetTerminalCursor(domainpreferences.CursorBar, false)
+	anim := terminal.CursorAnimation{
+		Enabled:   false,
+		Length:    250 * time.Millisecond,
+		TrailSize: 0.5,
+		VfxModes:  []string{"railgun"},
+	}
+	state.SetTerminalCursorAnimation(anim)
 
 	for index, surface := range []*recordingSurface{first, second} {
 		if !surface.themeSet || surface.theme.Name != theme.Name {
@@ -775,6 +790,9 @@ func TestTerminalSettingsReachEverySurface(t *testing.T) {
 		}
 		if surface.cursorStyle != domainpreferences.CursorBar || surface.cursorBlink {
 			t.Fatalf("surface %d cursor = %q blink=%v, want bar without blink", index, surface.cursorStyle, surface.cursorBlink)
+		}
+		if !surface.cursorAnimSet || !reflect.DeepEqual(surface.cursorAnim, anim) {
+			t.Fatalf("surface %d cursor animation = %+v, want %+v", index, surface.cursorAnim, anim)
 		}
 	}
 }

@@ -315,6 +315,41 @@ does not Hibernate or detach the Session and does not move Tabs. It is not an
 Observer either: the owner draws the live Surface, not a read-only snapshot.
 _Avoid_: focus owner, active window, control owner
 
+**Cursor Animation**:
+The terminal cursor's smooth travel from one cell to the next, and its morph when
+its shape changes, instead of jumping to the new cell. It changes only how the
+cursor is drawn: terminal content, the program's cursor state, and the PTY size
+are untouched. It is a device-local motion preference, is suppressed by Reduce
+Motion, and places the cursor without animating across structural changes.
+_Avoid_: smooth cursor, cursor easing, cursor transition
+
+**Cursor Trail**:
+The transient stretch of a moving cursor's rectangle along its direction of
+travel. Trail size 0 keeps the rectangle rigid; 1 lets the leading edge arrive
+immediately while the trailing edge catches up, giving the longest stretch.
+_Avoid_: motion blur, smear, tail
+
+**Cursor VFX**:
+The optional particle and landing effects drawn over the terminal cursor:
+railgun, torpedo, and pixiedust trails as it moves, and sonicboom, ripple, and
+wireframe highlights where it lands. They take the cursor's color, draw above
+the text, disappear while the cursor blinks off, and are off by default.
+_Avoid_: cursor effects, particles, flair
+
+**Cursor Snap**:
+A cursor update that places the cursor on its target with no interpolation and
+clears its VFX. Structural changes — resize, font or grid change, alternate
+screen, tab, Pane or focus change, hiding, Reduce Motion, or a jump beyond half
+the viewport — snap.
+_Avoid_: warp, teleport, instant move
+
+**Critically Damped Spring**:
+The motion model behind Cursor Animation: each of the cursor rectangle's four
+corners approaches its target on a spring tuned to settle as quickly as possible
+without overshooting or oscillating. The cursor animation length sets its
+stiffness.
+_Avoid_: easing curve, tween, lerp
+
 **Hotkey Mode**:
 The user-selected action of the global shortcut: `none` releases the
 accelerator to the system, `toggle` shows or hides the main window, `quake`

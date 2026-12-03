@@ -30,6 +30,7 @@ import (
 	domainworkspace "github.com/mslxl/natcatty/domain/workspace"
 	"github.com/mslxl/natcatty/ui/motion"
 	sessionui "github.com/mslxl/natcatty/ui/session"
+	"github.com/mslxl/natcatty/ui/terminal"
 )
 
 // ErrUnknownSession reports a restored Pane descriptor this shell cannot
@@ -3409,6 +3410,34 @@ func (s *State) SetTerminalCursor(style domainpreferences.CursorStyle, blink boo
 				continue
 			}
 			setter.SetTerminalCursor(style, blink)
+		}
+	}
+	for _, tab := range s.tabs {
+		apply(tab)
+	}
+	for _, tab := range s.detached {
+		apply(tab)
+	}
+}
+
+// SetTerminalCursorAnimation applies a cursor animation preference to every
+// open terminal in the main and detached windows. A Surface that cannot change
+// live is left alone; a new Session reads the setting when its terminal is
+// created.
+func (s *State) SetTerminalCursorAnimation(a terminal.CursorAnimation) {
+	apply := func(tab *Tab) {
+		if tab == nil {
+			return
+		}
+		for _, pane := range tab.panes {
+			if pane == nil {
+				continue
+			}
+			setter, ok := pane.surface.(TerminalCursorAnimationSetter)
+			if !ok {
+				continue
+			}
+			setter.SetTerminalCursorAnimation(a)
 		}
 	}
 	for _, tab := range s.tabs {

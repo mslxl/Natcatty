@@ -137,6 +137,15 @@ func spanFont(sp ui.Span, size float32) ui.Font {
 // CellSize is the measured cell, for tests and diagnostics.
 func CellSize() (w, h float32) { return cellWidth, cellHeight }
 
+// MeasureCell measures the grid cell for c now and returns it. The Pane measures
+// the cell itself when it builds, so a caller that needs the metrics before the
+// Pane (to decide an animation snap when the font or DPI changed) can ask here
+// rather than wait a frame for the Pane's own measurement.
+func MeasureCell(c *ui.Context) (w, h float32) {
+	measureCell(c)
+	return cellWidth, cellHeight
+}
+
 // Viewport is the room one Pane's live screen gets, measured from that Pane's
 // own flow layout: the scroll's content box, with the flow's padding removed.
 // It belongs to the Pane, never to the package: a sibling Pane's viewport must

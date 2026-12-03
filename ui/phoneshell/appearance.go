@@ -6,6 +6,8 @@ package phoneshell
 // screen to restyle itself when it changes, as the desktop root does.
 
 import (
+	"slices"
+
 	domaintheme "github.com/mslxl/natcatty/domain/model/theme"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	"github.com/mslxl/natcatty/ui/terminal"
@@ -19,6 +21,13 @@ type TerminalAppearance struct {
 	Theme  *terminal.Theme
 	Cursor terminal.CursorStyle
 	Blink  bool
+	// Cursor animation, read from the shared Motion block. The phone keeps the
+	// same semantics as the desktop; only the per-cursor particle budget
+	// differs.
+	CursorAnimationEnabled       bool
+	CursorAnimationLengthSeconds float64
+	CursorTrailSize              float64
+	CursorVfxModes               []string
 	// Keybinds are the external-keyboard bindings MyGo honors in this
 	// terminal. They are captured when the terminal is built, as on the
 	// desktop; a live terminal keeps the table it was created with. The
@@ -41,6 +50,11 @@ func TerminalAppearanceFromAppearance(appearance domainpreferences.Appearance,
 		Theme:  phoneTerminalTheme(appearance, systemDark),
 		Cursor: phoneCursor(appearance.TerminalCursorStyle),
 		Blink:  !appearance.TerminalCursorSteady,
+
+		CursorAnimationEnabled:       appearance.Motion.TerminalCursor.Enabled,
+		CursorAnimationLengthSeconds: appearance.Motion.TerminalCursor.Length,
+		CursorTrailSize:              appearance.Motion.TerminalCursor.TrailSize,
+		CursorVfxModes:               slices.Clone(appearance.Motion.TerminalCursor.VfxModes),
 	}
 }
 

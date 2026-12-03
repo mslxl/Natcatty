@@ -150,6 +150,14 @@ func SearchIndex(m locales.Messages, sources ...ShortcutSource) []SearchHit {
 	add(AreaAppearance, domain.FieldTerminalFontSize, m.SettingsTerminalFontSize(), "terminal font size")
 	add(AreaAppearance, domain.FieldTerminalCursorStyle, m.SettingsTerminalCursorStyle(), "terminal cursor shape block bar underline")
 	add(AreaAppearance, domain.FieldTerminalCursorBlink, m.SettingsTerminalCursorBlink(), "terminal cursor blink blinking steady")
+	add(AreaAppearance, domain.FieldTerminalCursorAnimation, m.SettingsTerminalCursorAnimation(),
+		"cursor animation smooth enable")
+	add(AreaAppearance, domain.FieldTerminalCursorAnimationLength, m.SettingsTerminalCursorAnimationLength(),
+		"cursor animation smooth length duration milliseconds")
+	add(AreaAppearance, domain.FieldTerminalCursorTrailSize, m.SettingsTerminalCursorTrailSize(),
+		"cursor animation smooth trail size")
+	add(AreaAppearance, domain.FieldTerminalCursorVfx, m.SettingsTerminalCursorVfx(),
+		"cursor animation smooth vfx effects railgun torpedo pixiedust sonicboom ripple wireframe")
 	add(AreaAppearance, "", m.SettingsMotionTitle(), "motion animation")
 	add(AreaAppearance, domain.FieldMotionEnabled, m.SettingsMotionEnabled(), "motion animation enable master")
 	add(AreaAppearance, domain.FieldMotionPaneOpen, m.SettingsMotionPaneOpen(), "motion animation pane open split")

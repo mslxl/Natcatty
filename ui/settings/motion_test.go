@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 
@@ -83,7 +84,7 @@ func TestMotionMasterOffHidesDependentsButKeepsTheirValues(t *testing.T) {
 	// Only Enabled changed; the hidden choices keep their values.
 	want := before
 	want.Enabled = false
-	if prefs.settings.Appearance.Motion != want {
+	if !reflect.DeepEqual(prefs.settings.Appearance.Motion, want) {
 		t.Fatalf("motion after turning it off = %+v, want %+v",
 			prefs.settings.Appearance.Motion, want)
 	}
@@ -225,7 +226,7 @@ func TestMotionFieldAndGroupResets(t *testing.T) {
 		t.Fatalf("click the Appearance group reset: %v", err)
 	}
 	tester.Frame()
-	if prefs.settings.Appearance.Motion != domain.Defaults().Appearance.Motion {
+	if !reflect.DeepEqual(prefs.settings.Appearance.Motion, domain.Defaults().Appearance.Motion) {
 		t.Fatalf("motion after the group reset = %+v, want the defaults",
 			prefs.settings.Appearance.Motion)
 	}

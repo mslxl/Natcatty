@@ -2,6 +2,8 @@ package phoneshell
 
 import (
 	"fmt"
+	"math"
+	"slices"
 
 	"github.com/egoist/mygo/ui"
 
@@ -166,7 +168,70 @@ func (p *settingsPages) appearance(c *ui.Context) {
 			})
 		}),
 	})
+
+	// Cursor animation. It has its own switch and is not gated by the global
+	// Motion master, so it stays here beside the cursor shape.
+	cursor := appearance.Motion.TerminalCursor
+	p.toggle(c, "Animate the cursor", cursor.Enabled, func(on bool) {
+		p.updatePreferences(func(s *domainpreferences.Settings) {
+			s.Appearance.Motion.TerminalCursor.Enabled = on
+		})
+	})
+	lengthMillis := int(math.Round(cursor.Length * 1000))
+	p.stepper(c, "Cursor animation length (ms)", lengthMillis, 50, 1000, 50, func(value int) {
+		p.updatePreferences(func(s *domainpreferences.Settings) {
+			s.Appearance.Motion.TerminalCursor.Length = float64(value) / 1000
+		})
+	})
+	p.choices(c, "Cursor trail", []choice{
+		pick("None", cursor.TrailSize == 0, func() {
+			p.updatePreferences(func(s *domainpreferences.Settings) {
+				s.Appearance.Motion.TerminalCursor.TrailSize = 0
+			})
+		}),
+		pick("Subtle", cursor.TrailSize == 0.5, func() {
+			p.updatePreferences(func(s *domainpreferences.Settings) {
+				s.Appearance.Motion.TerminalCursor.TrailSize = 0.5
+			})
+		}),
+		pick("Max", cursor.TrailSize == 1, func() {
+			p.updatePreferences(func(s *domainpreferences.Settings) {
+				s.Appearance.Motion.TerminalCursor.TrailSize = 1
+			})
+		}),
+	})
+	for _, mode := range domainpreferences.CursorVfxModes() {
+		mode := mode
+		on := slices.Contains(cursor.VfxModes, mode)
+		p.toggle(c, phoneCursorVfxLabel(mode), on, func(on bool) {
+			p.updatePreferences(func(s *domainpreferences.Settings) {
+				s.Appearance.Motion.TerminalCursor.VfxModes =
+					domainpreferences.WithCursorVfx(s.Appearance.Motion.TerminalCursor.VfxModes, mode, on)
+			})
+		})
+	}
 	p.wallpaperSection(c)
+}
+
+// phoneCursorVfxLabel names a cursor effect. The effect identifiers are
+// proper names, so the phone page uses them as written.
+func phoneCursorVfxLabel(mode string) string {
+	switch mode {
+	case domainpreferences.CursorVfxRailgun:
+		return "Railgun"
+	case domainpreferences.CursorVfxTorpedo:
+		return "Torpedo"
+	case domainpreferences.CursorVfxPixiedust:
+		return "Pixiedust"
+	case domainpreferences.CursorVfxSonicboom:
+		return "Sonicboom"
+	case domainpreferences.CursorVfxRipple:
+		return "Ripple"
+	case domainpreferences.CursorVfxWireframe:
+		return "Wireframe"
+	default:
+		return mode
+	}
 }
 
 // wallpaperSection is the same Wallpaper controls the desktop Settings uses,

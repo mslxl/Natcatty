@@ -144,6 +144,14 @@ func TestTerminalAppearanceMapping(t *testing.T) {
 		TerminalCursorStyle:    domainpreferences.CursorUnderline,
 		TerminalCursorSteady:   true,
 		FollowAppTerminalTheme: false,
+		Motion: domainpreferences.Motion{
+			TerminalCursor: domainpreferences.TerminalCursorMotion{
+				Enabled:   true,
+				Length:    0.25,
+				TrailSize: 0.5,
+				VfxModes:  []string{domainpreferences.CursorVfxRipple, domainpreferences.CursorVfxWireframe},
+			},
+		},
 	}
 	got := TerminalAppearanceFromAppearance(appearance, true)
 	if got.Font.Family != "Fira Code, monospace" || got.Font.Size != 15 {
@@ -151,6 +159,20 @@ func TestTerminalAppearanceMapping(t *testing.T) {
 	}
 	if got.Cursor != terminal.CursorUnderline || got.Blink {
 		t.Fatalf("cursor = %v blink=%v, want underline, steady", got.Cursor, got.Blink)
+	}
+	if !got.CursorAnimationEnabled || got.CursorAnimationLengthSeconds != 0.25 ||
+		got.CursorTrailSize != 0.5 {
+		t.Fatalf("cursor animation = %v / %v / %v, want on / 0.25 / 0.5",
+			got.CursorAnimationEnabled, got.CursorAnimationLengthSeconds, got.CursorTrailSize)
+	}
+	wantVfx := []string{domainpreferences.CursorVfxRipple, domainpreferences.CursorVfxWireframe}
+	if len(got.CursorVfxModes) != len(wantVfx) {
+		t.Fatalf("cursor effects = %v, want %v", got.CursorVfxModes, wantVfx)
+	}
+	for index, mode := range wantVfx {
+		if got.CursorVfxModes[index] != mode {
+			t.Fatalf("cursor effects = %v, want %v", got.CursorVfxModes, wantVfx)
+		}
 	}
 	light := themeForTest(t, "netcatty-light")
 	if got.Theme == nil || got.Theme.Background != light.Background {

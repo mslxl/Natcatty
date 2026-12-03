@@ -8,6 +8,7 @@ import (
 	"net"
 	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 
 	atuinmodel "github.com/mslxl/natcatty/domain/model/atuin"
@@ -407,6 +408,134 @@ func (speed MotionSpeed) Valid() bool {
 	}
 }
 
+// Terminal cursor animation bounds. The minimum keeps a stored near-zero
+// duration from being read as "off"; the terminal layer treats an explicit
+// zero as its 150ms default.
+const (
+	MinCursorAnimationLength = 0.016
+	MaxCursorAnimationLength = 1.0
+)
+
+// Cursor effect modes, in render order. Every mode is an independent effect;
+// the mode names are also the stored identifiers, so they never change with
+// the interface language.
+const (
+	CursorVfxRailgun   = "railgun"
+	CursorVfxTorpedo   = "torpedo"
+	CursorVfxPixiedust = "pixiedust"
+	CursorVfxSonicboom = "sonicboom"
+	CursorVfxRipple    = "ripple"
+	CursorVfxWireframe = "wireframe"
+)
+
+// ValidCursorVfxMode reports whether mode is one the cursor renderer knows.
+func ValidCursorVfxMode(mode string) bool {
+	switch mode {
+	case CursorVfxRailgun, CursorVfxTorpedo, CursorVfxPixiedust,
+		CursorVfxSonicboom, CursorVfxRipple, CursorVfxWireframe:
+		return true
+	default:
+		return false
+	}
+}
+
+// CursorVfxModes returns the known effects in render order.
+func CursorVfxModes() []string {
+	return []string{
+		CursorVfxRailgun, CursorVfxTorpedo, CursorVfxPixiedust,
+		CursorVfxSonicboom, CursorVfxRipple, CursorVfxWireframe,
+	}
+}
+
+// WithCursorVfx returns modes with mode added at the end when on, or removed
+// when off. The order stays the order each mode first appeared; an empty set
+// is nil, the stored default.
+func WithCursorVfx(modes []string, mode string, on bool) []string {
+	next := make([]string, 0, len(modes)+1)
+	for _, current := range modes {
+		if current != mode {
+			next = append(next, current)
+		}
+	}
+	if on {
+		next = append(next, mode)
+	}
+	if len(next) == 0 {
+		return nil
+	}
+	return next
+}
+
+// TerminalCursorMotion is the terminal cursor's own animation setting. It is
+// separate from Motion: the global Enabled switch governs panes and tabs, not
+// the cursor. Length is in seconds; TrailSize is 0 (rigid) to 1 (maximum
+// stretch).
+type TerminalCursorMotion struct {
+	Enabled   bool     `json:"enabled"`
+	Length    float64  `json:"length"`
+	TrailSize float64  `json:"trailSize"`
+	VfxModes  []string `json:"vfxModes"`
+}
+
+// Normalized clamps the duration and trail and drops unknown or duplicate
+// effect modes, keeping the first occurrence. The booleans are left alone:
+// false is a real choice, and an absent document never reaches here as a zero
+// value because Load starts from Defaults().
+func (cursor TerminalCursorMotion) Normalized() TerminalCursorMotion {
+	cursor.Length = normalizeCursorAnimationLength(cursor.Length)
+	cursor.TrailSize = normalizeCursorTrailSize(cursor.TrailSize)
+	cursor.VfxModes = normalizeCursorVfxModes(cursor.VfxModes)
+	return cursor
+}
+
+// normalizeCursorAnimationLength clamps to the supported range and rounds to
+// 10ms, the precision the settings UI stores.
+func normalizeCursorAnimationLength(value float64) float64 {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		value = MinCursorAnimationLength
+	}
+	if value < MinCursorAnimationLength {
+		value = MinCursorAnimationLength
+	} else if value > MaxCursorAnimationLength {
+		value = MaxCursorAnimationLength
+	}
+	return math.Round(value*100) / 100
+}
+
+// normalizeCursorTrailSize clamps to 0..1 and rounds to two decimal places. A
+// non-finite value becomes a rigid trail.
+func normalizeCursorTrailSize(value float64) float64 {
+	if math.IsNaN(value) || math.IsInf(value, 0) {
+		return 0
+	}
+	if value < 0 {
+		value = 0
+	} else if value > 1 {
+		value = 1
+	}
+	return math.Round(value*100) / 100
+}
+
+// normalizeCursorVfxModes keeps only known modes, drops duplicates, and keeps
+// the order in which each mode first appeared. An empty result is nil, the
+// stored default.
+func normalizeCursorVfxModes(modes []string) []string {
+	if len(modes) == 0 {
+		return nil
+	}
+	kept := make([]string, 0, len(modes))
+	for _, mode := range modes {
+		if !ValidCursorVfxMode(mode) || slices.Contains(kept, mode) {
+			continue
+		}
+		kept = append(kept, mode)
+	}
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}
+
 // Motion is the Pane and Tab motion preferences. The event switches and
 // Enabled are positive booleans defaulting to true; the store overlays
 // Defaults() on every load, so an absent value means on. It is device-local:
@@ -426,6 +555,10 @@ type Motion struct {
 	CloseStyle  MotionStyle       `json:"closeStyle"`
 	SwitchStyle MotionSwitchStyle `json:"switchStyle"`
 	Speed       MotionSpeed       `json:"speed"`
+
+	// TerminalCursor is the cursor animation, which has its own Enable switch
+	// and is not gated by Enabled above.
+	TerminalCursor TerminalCursorMotion `json:"terminalCursor"`
 }
 
 // Normalized replaces unknown styles and speeds with defaults. The booleans
@@ -444,6 +577,7 @@ func (motion Motion) Normalized(defaults Motion) Motion {
 	if !motion.Speed.Valid() {
 		motion.Speed = defaults.Speed
 	}
+	motion.TerminalCursor = motion.TerminalCursor.Normalized()
 	return motion
 }
 
@@ -912,6 +1046,13 @@ func Defaults() Settings {
 				CloseStyle:  MotionPopin,
 				SwitchStyle: MotionSwitchSlide,
 				Speed:       MotionStandard,
+				// Cursor animation is on by default and independent of the
+				// pane/tab master switch above.
+				TerminalCursor: TerminalCursorMotion{
+					Enabled:   true,
+					Length:    0.15,
+					TrailSize: 1.0,
+				},
 			},
 			Wallpaper: DefaultWallpaper(),
 		},
@@ -1136,71 +1277,75 @@ func ResetGroup(settings Settings, group Group) Settings {
 type Field string
 
 const (
-	FieldThemeMode                    Field = "appearance.themeMode"
-	FieldLightTheme                   Field = "appearance.lightTheme"
-	FieldDarkTheme                    Field = "appearance.darkTheme"
-	FieldAccentMode                   Field = "appearance.accentMode"
-	FieldAccentColor                  Field = "appearance.accentColor"
-	FieldAppIcon                      Field = "appearance.appIcon"
-	FieldUIFont                       Field = "appearance.uiFont"
-	FieldWindowOpacity                Field = "appearance.windowOpacity"
-	FieldInterfaceStyle               Field = "appearance.interfaceStyle"
-	FieldTerminalTheme                Field = "appearance.terminalTheme"
-	FieldFollowAppTerminalTheme       Field = "appearance.followAppTerminalTheme"
-	FieldTerminalFontFamily           Field = "appearance.terminalFontFamily"
-	FieldTerminalFontSize             Field = "appearance.terminalFontSize"
-	FieldTerminalCursorStyle          Field = "appearance.terminalCursorStyle"
-	FieldTerminalCursorBlink          Field = "appearance.terminalCursorBlink"
-	FieldMotionEnabled                Field = "appearance.motionEnabled"
-	FieldMotionPaneOpen               Field = "appearance.motionPaneOpen"
-	FieldMotionPaneClose              Field = "appearance.motionPaneClose"
-	FieldMotionPaneReorder            Field = "appearance.motionPaneReorder"
-	FieldMotionTabOpen                Field = "appearance.motionTabOpen"
-	FieldMotionTabClose               Field = "appearance.motionTabClose"
-	FieldMotionTabSwitch              Field = "appearance.motionTabSwitch"
-	FieldMotionTabReorder             Field = "appearance.motionTabReorder"
-	FieldMotionOpenStyle              Field = "appearance.motionOpenStyle"
-	FieldMotionCloseStyle             Field = "appearance.motionCloseStyle"
-	FieldMotionSwitchStyle            Field = "appearance.motionSwitchStyle"
-	FieldMotionSpeed                  Field = "appearance.motionSpeed"
-	FieldTerminalShiftEnter           Field = "appearance.terminalShiftEnter"
-	FieldLocalShell                   Field = "appearance.localShell"
-	FieldLocalShellArgs               Field = "appearance.localShellArgs"
-	FieldShowHostTreeSidebar          Field = "layout.showHostTreeSidebar"
-	FieldShowSFTPTab                  Field = "layout.showSftpTab"
-	FieldShowRecentHosts              Field = "layout.showRecentHosts"
-	FieldShowOnlyUngroupedHostsInRoot Field = "layout.showOnlyUngroupedHostsInRoot"
-	FieldHostClickBehavior            Field = "layout.hostClickBehavior"
-	FieldTabBarPosition               Field = "layout.tabBarPosition"
-	FieldShellOnlyTabNumberShortcuts  Field = "layout.shellOnlyTabNumberShortcuts"
-	FieldShowTabNumberBadges          Field = "layout.showTabNumberBadges"
-	FieldRestorePreviousSession       Field = "layout.restorePreviousSession"
-	FieldStartupLanding               Field = "layout.startupLanding"
-	FieldSidePanelDock                Field = "layout.sidePanelDock"
-	FieldDoubleClickBehavior          Field = "sftpEditor.doubleClickBehavior"
-	FieldAutoSync                     Field = "sftpEditor.autoSync"
-	FieldShowHiddenFiles              Field = "sftpEditor.showHiddenFiles"
-	FieldUseCompressedUpload          Field = "sftpEditor.useCompressedUpload"
-	FieldAutoOpenSidebar              Field = "sftpEditor.autoOpenSidebar"
-	FieldFollowTerminalCwd            Field = "sftpEditor.followTerminalCwd"
-	FieldDefaultViewMode              Field = "sftpEditor.defaultViewMode"
-	FieldEditorWordWrap               Field = "sftpEditor.editorWordWrap"
-	FieldEditorFontSize               Field = "sftpEditor.editorFontSize"
-	FieldDefaultOpener                Field = "sftpEditor.defaultOpener"
-	FieldSSHDebug                     Field = "logs.sshDebug"
-	FieldSyncEnabled                  Field = "sync.enabled"
-	FieldSyncAutoSync                 Field = "sync.autoSync"
-	FieldSyncConflictStrategy         Field = "sync.conflictStrategy"
-	FieldSyncProvider                 Field = "sync.provider"
-	FieldConfirmCloseSessions         Field = "security.confirmCloseSessions"
-	FieldConfirmDestructive           Field = "security.confirmDestructive"
-	FieldMoshPredictionDisplay        Field = "transport.moshPredictionDisplay"
-	FieldDefaultProxy                 Field = "proxy.defaultProfileId"
-	FieldHistorySyncEnabled           Field = "history.syncEnabled"
-	FieldHistorySyncAddress           Field = "history.syncAddress"
-	FieldHistoryUsername              Field = "history.username"
-	FieldHistoryAuthMode              Field = "history.authMode"
-	FieldHistorySyncInterval          Field = "history.syncIntervalMinutes"
+	FieldThemeMode                     Field = "appearance.themeMode"
+	FieldLightTheme                    Field = "appearance.lightTheme"
+	FieldDarkTheme                     Field = "appearance.darkTheme"
+	FieldAccentMode                    Field = "appearance.accentMode"
+	FieldAccentColor                   Field = "appearance.accentColor"
+	FieldAppIcon                       Field = "appearance.appIcon"
+	FieldUIFont                        Field = "appearance.uiFont"
+	FieldWindowOpacity                 Field = "appearance.windowOpacity"
+	FieldInterfaceStyle                Field = "appearance.interfaceStyle"
+	FieldTerminalTheme                 Field = "appearance.terminalTheme"
+	FieldFollowAppTerminalTheme        Field = "appearance.followAppTerminalTheme"
+	FieldTerminalFontFamily            Field = "appearance.terminalFontFamily"
+	FieldTerminalFontSize              Field = "appearance.terminalFontSize"
+	FieldTerminalCursorStyle           Field = "appearance.terminalCursorStyle"
+	FieldTerminalCursorBlink           Field = "appearance.terminalCursorBlink"
+	FieldTerminalCursorAnimation       Field = "appearance.terminalCursorAnimation"
+	FieldTerminalCursorAnimationLength Field = "appearance.terminalCursorAnimationLength"
+	FieldTerminalCursorTrailSize       Field = "appearance.terminalCursorTrailSize"
+	FieldTerminalCursorVfx             Field = "appearance.terminalCursorVfx"
+	FieldMotionEnabled                 Field = "appearance.motionEnabled"
+	FieldMotionPaneOpen                Field = "appearance.motionPaneOpen"
+	FieldMotionPaneClose               Field = "appearance.motionPaneClose"
+	FieldMotionPaneReorder             Field = "appearance.motionPaneReorder"
+	FieldMotionTabOpen                 Field = "appearance.motionTabOpen"
+	FieldMotionTabClose                Field = "appearance.motionTabClose"
+	FieldMotionTabSwitch               Field = "appearance.motionTabSwitch"
+	FieldMotionTabReorder              Field = "appearance.motionTabReorder"
+	FieldMotionOpenStyle               Field = "appearance.motionOpenStyle"
+	FieldMotionCloseStyle              Field = "appearance.motionCloseStyle"
+	FieldMotionSwitchStyle             Field = "appearance.motionSwitchStyle"
+	FieldMotionSpeed                   Field = "appearance.motionSpeed"
+	FieldTerminalShiftEnter            Field = "appearance.terminalShiftEnter"
+	FieldLocalShell                    Field = "appearance.localShell"
+	FieldLocalShellArgs                Field = "appearance.localShellArgs"
+	FieldShowHostTreeSidebar           Field = "layout.showHostTreeSidebar"
+	FieldShowSFTPTab                   Field = "layout.showSftpTab"
+	FieldShowRecentHosts               Field = "layout.showRecentHosts"
+	FieldShowOnlyUngroupedHostsInRoot  Field = "layout.showOnlyUngroupedHostsInRoot"
+	FieldHostClickBehavior             Field = "layout.hostClickBehavior"
+	FieldTabBarPosition                Field = "layout.tabBarPosition"
+	FieldShellOnlyTabNumberShortcuts   Field = "layout.shellOnlyTabNumberShortcuts"
+	FieldShowTabNumberBadges           Field = "layout.showTabNumberBadges"
+	FieldRestorePreviousSession        Field = "layout.restorePreviousSession"
+	FieldStartupLanding                Field = "layout.startupLanding"
+	FieldSidePanelDock                 Field = "layout.sidePanelDock"
+	FieldDoubleClickBehavior           Field = "sftpEditor.doubleClickBehavior"
+	FieldAutoSync                      Field = "sftpEditor.autoSync"
+	FieldShowHiddenFiles               Field = "sftpEditor.showHiddenFiles"
+	FieldUseCompressedUpload           Field = "sftpEditor.useCompressedUpload"
+	FieldAutoOpenSidebar               Field = "sftpEditor.autoOpenSidebar"
+	FieldFollowTerminalCwd             Field = "sftpEditor.followTerminalCwd"
+	FieldDefaultViewMode               Field = "sftpEditor.defaultViewMode"
+	FieldEditorWordWrap                Field = "sftpEditor.editorWordWrap"
+	FieldEditorFontSize                Field = "sftpEditor.editorFontSize"
+	FieldDefaultOpener                 Field = "sftpEditor.defaultOpener"
+	FieldSSHDebug                      Field = "logs.sshDebug"
+	FieldSyncEnabled                   Field = "sync.enabled"
+	FieldSyncAutoSync                  Field = "sync.autoSync"
+	FieldSyncConflictStrategy          Field = "sync.conflictStrategy"
+	FieldSyncProvider                  Field = "sync.provider"
+	FieldConfirmCloseSessions          Field = "security.confirmCloseSessions"
+	FieldConfirmDestructive            Field = "security.confirmDestructive"
+	FieldMoshPredictionDisplay         Field = "transport.moshPredictionDisplay"
+	FieldDefaultProxy                  Field = "proxy.defaultProfileId"
+	FieldHistorySyncEnabled            Field = "history.syncEnabled"
+	FieldHistorySyncAddress            Field = "history.syncAddress"
+	FieldHistoryUsername               Field = "history.username"
+	FieldHistoryAuthMode               Field = "history.authMode"
+	FieldHistorySyncInterval           Field = "history.syncIntervalMinutes"
 )
 
 // Fields returns every resettable field in Settings-window order.
@@ -1210,6 +1355,8 @@ func Fields() []Field {
 		FieldAccentColor, FieldAppIcon, FieldUIFont,
 		FieldWindowOpacity, FieldInterfaceStyle, FieldFollowAppTerminalTheme, FieldTerminalTheme, FieldTerminalFontFamily,
 		FieldTerminalFontSize, FieldTerminalCursorStyle, FieldTerminalCursorBlink,
+		FieldTerminalCursorAnimation, FieldTerminalCursorAnimationLength,
+		FieldTerminalCursorTrailSize, FieldTerminalCursorVfx,
 		FieldMotionEnabled, FieldMotionPaneOpen, FieldMotionPaneClose, FieldMotionPaneReorder,
 		FieldMotionTabOpen, FieldMotionTabClose, FieldMotionTabSwitch, FieldMotionTabReorder,
 		FieldMotionOpenStyle, FieldMotionCloseStyle, FieldMotionSwitchStyle, FieldMotionSpeed,
@@ -1241,6 +1388,8 @@ func GroupOf(field Field) (Group, bool) {
 		FieldAccentColor, FieldAppIcon, FieldUIFont,
 		FieldWindowOpacity, FieldInterfaceStyle, FieldFollowAppTerminalTheme, FieldTerminalTheme, FieldTerminalFontFamily,
 		FieldTerminalFontSize, FieldTerminalCursorStyle, FieldTerminalCursorBlink,
+		FieldTerminalCursorAnimation, FieldTerminalCursorAnimationLength,
+		FieldTerminalCursorTrailSize, FieldTerminalCursorVfx,
 		FieldMotionEnabled, FieldMotionPaneOpen, FieldMotionPaneClose, FieldMotionPaneReorder,
 		FieldMotionTabOpen, FieldMotionTabClose, FieldMotionTabSwitch, FieldMotionTabReorder,
 		FieldMotionOpenStyle, FieldMotionCloseStyle, FieldMotionSwitchStyle, FieldMotionSpeed,
@@ -1307,6 +1456,14 @@ func ResetField(settings Settings, field Field) Settings {
 		settings.Appearance.TerminalCursorStyle = defaults.Appearance.TerminalCursorStyle
 	case FieldTerminalCursorBlink:
 		settings.Appearance.TerminalCursorSteady = defaults.Appearance.TerminalCursorSteady
+	case FieldTerminalCursorAnimation:
+		settings.Appearance.Motion.TerminalCursor.Enabled = defaults.Appearance.Motion.TerminalCursor.Enabled
+	case FieldTerminalCursorAnimationLength:
+		settings.Appearance.Motion.TerminalCursor.Length = defaults.Appearance.Motion.TerminalCursor.Length
+	case FieldTerminalCursorTrailSize:
+		settings.Appearance.Motion.TerminalCursor.TrailSize = defaults.Appearance.Motion.TerminalCursor.TrailSize
+	case FieldTerminalCursorVfx:
+		settings.Appearance.Motion.TerminalCursor.VfxModes = defaults.Appearance.Motion.TerminalCursor.VfxModes
 	case FieldMotionEnabled:
 		settings.Appearance.Motion.Enabled = defaults.Appearance.Motion.Enabled
 	case FieldMotionPaneOpen:
