@@ -109,6 +109,14 @@ type Tap struct {
 	csi       []byte
 	cwd       string
 
+	// drainedRows counts the rows drained for the running command, and
+	// droppedBreak records that the first of them was the empty row the prompt
+	// row's line break ended. The canonical output text cuts that break (see
+	// model.CanonicalText), so every later row's canonical index is one less
+	// than its drained position; lenses name lines by that index (model.Line).
+	drainedRows  int
+	droppedBreak bool
+
 	// Progress is what OSC 9;4 reported last.
 	Progress float64
 	HasProg  bool
@@ -199,8 +207,19 @@ func (t *Tap) screen() *rows {
 // same text as raw output.
 func (t *Tap) drain() {
 	for _, ln := range t.rowsOut {
+		if t.drainedRows == 0 && ln.Text == "" {
+			// The break that ended the prompt row. The canonical text cuts it,
+			// so the row is not a canonical line and every later row's index
+			// shifts down by one.
+			t.droppedBreak = true
+		}
+		index := t.drainedRows
+		if t.droppedBreak {
+			index--
+		}
+		t.drainedRows++
 		if ln.Text != "" {
-			t.store.AddLine(model.Line{Text: ln.Text, Styled: ln.Styled})
+			t.store.AddLine(model.Line{Text: ln.Text, Styled: ln.Styled, Index: index})
 		}
 		t.store.Append([]byte(ln.Text + "\n"))
 	}
@@ -643,6 +662,7 @@ func (t *Tap) dispatchOSC() {
 			t.binTail = t.binTail[:0]
 			t.rowsModel = nil
 			t.rowsOut = t.rowsOut[:0]
+			t.drainedRows, t.droppedBreak = 0, false
 			t.line = t.line[:0]
 			t.ansi = t.ansi[:0]
 			t.col = 0
@@ -685,6 +705,7 @@ func (t *Tap) dispatchOSC() {
 			// A fresh scratch screen; the prompt and the echoed command are not output.
 			t.rowsModel = newRowsH(t.screen().cols, captureRows)
 			t.rowsOut = t.rowsOut[:0]
+			t.drainedRows, t.droppedBreak = 0, false
 			t.fixedLine = t.fixedLine[:0]
 			t.line = t.line[:0]
 			t.ansi = t.ansi[:0]
