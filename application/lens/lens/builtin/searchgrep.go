@@ -51,6 +51,7 @@ type grepHit struct {
 	path, text string
 	line, col  int
 	context    bool
+	src        lens.Src // the output line the hit was printed on
 }
 
 type grepState struct {
@@ -58,11 +59,18 @@ type grepState struct {
 	hits    []grepHit
 	matched int            // hits that are matches, not -A/-B/-C context lines
 	counts  map[string]int // grep -c: path -> count
-	stats   map[string]int // ripgrep's "N matches" summary lines
-	files   map[string]bool
-	notes   []string // the tools' own diagnostics (rg: path: message)
-	file    string   // the file the current hits belong to
-	heading string   // a file line waiting for a hit to prove it
+	// countSrc is each count's output line; the count table sorts by path, so
+	// the rows do not stand in the output's order.
+	countSrc map[string]lens.Src
+	stats    map[string]int // ripgrep's "N matches" summary lines
+	files    map[string]bool
+	notes    []string // the tools' own diagnostics (rg: path: message)
+	// line is the output line being observed, which any hit parsed from it
+	// names as its source.
+	line       lens.Src
+	file       string // the file the current hits belong to
+	heading    string // a file line waiting for a hit to prove it
+	headingSrc lens.Src
 	// fileFromHeading tells that file came from a --heading line rather than
 	// from the command's own file operand.
 	fileFromHeading bool
@@ -82,11 +90,12 @@ func (g *searchGrep) Match(cmd model.Cmd) bool {
 
 func (g *searchGrep) Open(cmd model.Cmd, cx *lens.Ctx) (any, error) {
 	return &grepState{
-		pattern: grepPattern(cmd.Args),
-		file:    grepDefaultFile(cmd.Args), // single-file runs print no name
-		counts:  map[string]int{},
-		stats:   map[string]int{},
-		files:   map[string]bool{},
+		pattern:  grepPattern(cmd.Args),
+		file:     grepDefaultFile(cmd.Args), // single-file runs print no name
+		counts:   map[string]int{},
+		countSrc: map[string]lens.Src{},
+		stats:    map[string]int{},
+		files:    map[string]bool{},
 	}, nil
 }
 
@@ -95,7 +104,7 @@ func (g *searchGrep) Line(state any, l model.Line) error {
 	if !ok {
 		return errBadState
 	}
-	st.observe(l.Text)
+	st.observe(l.Text, l.Index)
 	return nil
 }
 
@@ -153,7 +162,8 @@ func grepFlagTakesValue(a string) bool {
 	return false
 }
 
-func (st *grepState) observe(text string) {
+func (st *grepState) observe(text string, index int) {
+	st.line = lens.LineSrc(index)
 	s := strings.TrimRight(text, "\r")
 	if s == "" || s == "--" {
 		return
@@ -186,6 +196,7 @@ func (st *grepState) observe(text string) {
 	if st.heading != "" && allDigits(strings.TrimSpace(s)) {
 		n, _ := strconv.Atoi(strings.TrimSpace(s))
 		st.counts[st.heading] = n
+		st.countSrc[st.heading] = st.headingSrc.Union(st.line)
 		st.files[st.heading] = true
 		st.file, st.fileFromHeading, st.heading = st.heading, true, ""
 		st.any = true
@@ -195,6 +206,7 @@ func (st *grepState) observe(text string) {
 	if p, rest, ok := grepSplitPath(s); ok && allDigits(strings.TrimSpace(rest)) {
 		n, _ := strconv.Atoi(strings.TrimSpace(rest))
 		st.counts[p] = n
+		st.countSrc[p] = st.line
 		st.files[p] = true
 		st.heading = ""
 		st.any = true
@@ -205,6 +217,9 @@ func (st *grepState) observe(text string) {
 	if line, col, body, ok := grepPositionOnly(s); ok {
 		hit := grepHit{path: st.file, line: line, col: col, text: body}
 		if st.heading != "" {
+			// The row's path comes from the heading line and its text from
+			// this one, so the row names both.
+			hit.src = st.headingSrc.Union(st.line)
 			st.file, st.fileFromHeading, st.heading = st.heading, true, ""
 			hit.path = st.file
 		}
@@ -218,7 +233,7 @@ func (st *grepState) observe(text string) {
 		// becomes the current file once a hit proves it, so that unrelated
 		// output still falls back to raw.
 		if grepHeadingCandidate(s, st) {
-			st.heading = s
+			st.heading, st.headingSrc = s, st.line
 			return
 		}
 		st.heading = ""
@@ -236,6 +251,9 @@ func (st *grepState) observe(text string) {
 
 // addHit records one match or context line.
 func (st *grepState) addHit(h grepHit) {
+	if !h.src.Known() {
+		h.src = st.line
+	}
 	st.hits = append(st.hits, h)
 	if !h.context {
 		if h.path != "" {
@@ -513,6 +531,7 @@ func grepMatchTable(st *grepState) lens.Table {
 	cols = append(cols, lens.Col{ID: "match", Head: "Match", Grow: 2})
 
 	rows := make([][]lens.Cell, 0, len(st.hits))
+	rowSrc := make([]lens.Src, 0, len(st.hits))
 	for _, h := range st.hits {
 		cells := []lens.Cell{
 			{Spans: []lens.Span{{Text: h.path, Style: "path"}}},
@@ -533,8 +552,9 @@ func grepMatchTable(st *grepState) lens.Table {
 		// grep hit instead of relying on the program's own colours.
 		cells = append(cells, lens.Cell{Spans: grepMarkSpans(h.text, st.pattern, style)})
 		rows = append(rows, cells)
+		rowSrc = append(rowSrc, h.src)
 	}
-	return lens.Table{Cols: cols, Rows: rows}
+	return lens.Table{Cols: cols, Rows: rows, RowSrc: rowSrc}
 }
 
 // grepMarkSpans splits text on the pattern and marks each occurrence. The match
@@ -575,18 +595,21 @@ func grepLineLabel(h grepHit) string {
 // grepCountTable is `grep -c` output: path and how many matches it holds.
 func grepCountTable(st *grepState) lens.Table {
 	rows := make([][]lens.Cell, 0, len(st.counts))
+	rowSrc := make([]lens.Src, 0, len(st.counts))
 	for _, p := range grepSortedKeys(st.counts) {
 		rows = append(rows, []lens.Cell{
 			{Spans: []lens.Span{{Text: p, Style: "path"}}},
 			{Spans: []lens.Span{{Text: strconv.Itoa(st.counts[p]), Style: "num"}}},
 		})
+		rowSrc = append(rowSrc, st.countSrc[p])
 	}
 	return lens.Table{
 		Cols: []lens.Col{
 			{ID: "path", Head: "Path", Grow: 1},
 			{ID: "count", Head: "Matches", Align: lens.AlignEnd},
 		},
-		Rows: rows,
+		Rows:   rows,
+		RowSrc: rowSrc,
 	}
 }
 
