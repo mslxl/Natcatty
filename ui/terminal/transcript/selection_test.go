@@ -2,6 +2,8 @@ package transcript
 
 import (
 	"testing"
+
+	"github.com/egoist/mygo/ui"
 )
 
 // newSelection builds a selection over output rows owned by block 1, without
@@ -78,6 +80,88 @@ func TestCommitDropsASelectionWhoseRowsAreGone(t *testing.T) {
 	s.Commit()
 	if !s.Empty() {
 		t.Fatalf("selection survived its rows: %q", s.Text())
+	}
+}
+
+// A row can leave the frame while its owner stays in the document (the replay
+// cap drops a row being selected). The selection stays, and Copy keeps the text
+// the user last saw.
+func TestSelectionKeepsItsTextWhileItsOwnerOutlivesTheRows(t *testing.T) {
+	s := newSelection("one", "two")
+	selectCells(s, 0, 0, 1, 2)
+	s.Reset(10)
+	s.put(row{key: Key{Kind: Output, Owner: 1, Index: 9}, text: "later", cells: 5})
+	s.Commit()
+	if s.Empty() {
+		t.Fatal("selection was dropped although its block still has rows")
+	}
+	if got, want := s.Text(), "one\ntwo"; got != want {
+		t.Fatalf("selection text after its rows left = %q, want %q", got, want)
+	}
+}
+
+// A selection made on the live screen follows its rows into the block that
+// draws them once the command ends: the prompt and output are the same rows of
+// the document, named by the block now.
+func TestCarryLiveReHomesASelectionOntoTheBlock(t *testing.T) {
+	s := &Selection{}
+	s.Reset(10)
+	s.put(row{key: Key{Kind: Live, Owner: 0, Index: 3}, text: "$ cmd", cells: 5})
+	s.put(row{key: Key{Kind: Live, Owner: 0, Index: 4}, text: "one", cells: 3})
+	s.put(row{key: Key{Kind: Live, Owner: 0, Index: 5}, text: "two", cells: 3})
+	s.Commit()
+	s.anchor = Point{Key: Key{Kind: Live, Owner: 0, Index: 4}}
+	s.caret = Point{Key: Key{Kind: Live, Owner: 0, Index: 5}, Col: 2}
+	s.has = true
+
+	s.Reset(10)
+	s.CarryLive(0, 3, [][]ui.Span{{{Text: "$ cmd"}}}, func() []string { return []string{"one", "two"} }, 7)
+	s.put(row{key: Key{Kind: Prompt, Owner: 7, Index: 0}, text: "$ cmd", cells: 5})
+	s.put(row{key: Key{Kind: Output, Owner: 7, Index: 0}, text: "one", cells: 3})
+	s.put(row{key: Key{Kind: Output, Owner: 7, Index: 1}, text: "two", cells: 3})
+	s.Commit()
+
+	if want := (Key{Kind: Output, Owner: 7, Index: 0}); s.anchor.Key != want {
+		t.Fatalf("anchor key = %+v, want %+v", s.anchor.Key, want)
+	}
+	if want := (Key{Kind: Output, Owner: 7, Index: 1}); s.caret.Key != want {
+		t.Fatalf("caret key = %+v, want %+v", s.caret.Key, want)
+	}
+	if got, want := s.Text(), "one\ntwo"; got != want {
+		t.Fatalf("carried selection text = %q, want %q", got, want)
+	}
+}
+
+// A live row whose text is not the block's line (the program repainted, or the
+// grid wrapped it) is not the row the block draws: the selection keeps its
+// place and copies the text it had.
+func TestCarryLiveLeavesARepaintedRowOnTheScreen(t *testing.T) {
+	s := &Selection{}
+	s.Reset(10)
+	s.put(row{key: Key{Kind: Live, Owner: 0, Index: 3}, text: "$ cmd", cells: 5})
+	s.put(row{key: Key{Kind: Live, Owner: 0, Index: 4}, text: "progress 10%", cells: 12})
+	s.Commit()
+	s.anchor = Point{Key: Key{Kind: Live, Owner: 0, Index: 4}}
+	s.caret = Point{Key: Key{Kind: Live, Owner: 0, Index: 4}, Col: 11}
+	s.has = true
+	if got, want := s.Text(), "progress 10%"; got != want {
+		t.Fatalf("live selection text = %q, want %q", got, want)
+	}
+
+	s.Reset(10)
+	s.CarryLive(0, 3, [][]ui.Span{{{Text: "$ cmd"}}}, func() []string { return []string{"progress 100%"} }, 7)
+	s.put(row{key: Key{Kind: Prompt, Owner: 7, Index: 0}, text: "$ cmd", cells: 5})
+	s.put(row{key: Key{Kind: Output, Owner: 7, Index: 0}, text: "progress 100%", cells: 13})
+	// The next prompt is live, so the screen still owns rows; the selected row
+	// itself is not drawn there anymore.
+	s.put(row{key: Key{Kind: Live, Owner: 0, Index: 6}, text: "$ ", cells: 2})
+	s.Commit()
+
+	if want := (Key{Kind: Live, Owner: 0, Index: 4}); s.anchor.Key != want {
+		t.Fatalf("anchor key = %+v, want it left at %+v", s.anchor.Key, want)
+	}
+	if got, want := s.Text(), "progress 10%"; got != want {
+		t.Fatalf("selection text = %q, want the text the user saw %q", got, want)
 	}
 }
 

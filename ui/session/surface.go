@@ -1625,6 +1625,10 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 				// captured at the command's OSC 133;C mark: the shell's own
 				// prompt, not one this app could only approximate.
 				PromptRows: s.flow.promptRowsFor,
+				// The same capture names the replay row those prompt rows came
+				// from: a selection made on the live prompt or output follows
+				// its command into the block's own rows instead of being lost.
+				PromptAnchor: s.flow.promptAnchorFor,
 				// The Pane reports the box it laid its live screen out in.
 				// It is this Surface's own Pane, so the grid computed from it
 				// cannot read a sibling's viewport.

@@ -9,6 +9,14 @@
 // a combining mark none. Copy therefore takes whole runes even when a selection
 // starts or ends inside one, leaves out blank cells past a line's text, and
 // puts one line break after each row, as Tern's ansi selection does.
+//
+// Rows are named by their place in the document, not by their place in a
+// buffer: a Live or Startup row's Index is the replay row counted from the
+// session's first row, including rows the replay cap has since dropped (see
+// appview.CursorReplayRow), and a block's rows are named by its id. Output can
+// push the capped window down without renaming a row the user selected, which
+// is what lets a selection outlive the frame it was made in (Commit keeps it
+// and Text falls back to the text it last resolved).
 package transcript
 
 import (
@@ -31,10 +39,13 @@ const (
 )
 
 // Key names one row across frames. Owner is the block id for Prompt and Output
-// rows, the replay row for Startup rows, and the screen (0 main, 1 alternate)
-// for Live rows; Index is the row's place inside that owner (always zero for
-// Startup). The screen in a Live owner keeps a selection made on one screen
-// from naming the other's rows when a full-screen program switches.
+// rows, the absolute replay row for Startup rows, and the screen (0 main, 1
+// alternate) for Live rows. Index is the row's place inside that owner: the
+// canonical line or prompt row for a block, and the absolute replay row for
+// Live rows (see CursorReplayRow in appview; it counts from the session's first
+// row, including the rows the replay cap has dropped). The screen in a Live
+// owner keeps a selection made on one screen from naming the other's rows when
+// a full-screen program switches.
 type Key struct {
 	Kind  Kind
 	Owner int
@@ -81,6 +92,13 @@ type Selection struct {
 	cellWidth, nextCellWidth float32
 	rows, nextRows           []row
 	index, nextIndex         map[Key]int
+	// snap is the selection's text the last time both of its endpoints named
+	// rows, and snapOK says it holds one. A row can leave the frame under a
+	// selection without the document losing it (the replay cap drops a row the
+	// user is still selecting, or a running command's live rows become its
+	// block's): Copy then reads the text the user saw instead of nothing.
+	snap   string
+	snapOK bool
 }
 
 // Reset begins a frame: the rows registered after it are the transcript as it
@@ -179,8 +197,12 @@ func windowBox(e ui.Element) ui.Rect {
 
 // Commit ends a frame: the rows registered since Reset become the transcript
 // that hit tests and copies read. A selection whose endpoints no longer name
-// rows (the buffer was cleared, a block disappeared, or the replay shifted) is
-// dropped rather than copied from whatever took the rows' place.
+// rows keeps its text while the document still owns them: a live row that the
+// replay cap dropped, or one that a finishing command's block has not
+// registered this frame, is the same row of the document, not a different
+// line that took its place. When the owner itself is gone (the block
+// disappeared, the buffer was cleared) the selection is dropped, because
+// there is no document left to hold it.
 func (s *Selection) Commit() {
 	if s == nil {
 		return
@@ -189,12 +211,108 @@ func (s *Selection) Commit() {
 		_, a := s.nextIndex[s.anchor.Key]
 		_, c := s.nextIndex[s.caret.Key]
 		if !a || !c {
-			s.Clear()
+			// The endpoints are leaving the frame. Remember the text while the
+			// committed rows still hold them: this is the last frame in which
+			// the selection was whole.
+			if _, a := s.index[s.anchor.Key]; a {
+				if _, c := s.index[s.caret.Key]; c {
+					s.snap, s.snapOK = s.textNow(), true
+				}
+			}
+			if !s.ownerPresent(s.anchor.Key) || !s.ownerPresent(s.caret.Key) {
+				s.Clear()
+			}
 		}
 	}
 	s.rows, s.nextRows = s.nextRows, s.rows[:0]
 	s.index, s.nextIndex = s.nextIndex, s.index
 	s.cellWidth = s.nextCellWidth
+	if s.has {
+		if _, a := s.index[s.anchor.Key]; a {
+			if _, c := s.index[s.caret.Key]; c {
+				// Keep the text the user is looking at: the next frame may move
+				// the rows out from under the selection (see snap).
+				s.snap, s.snapOK = s.textNow(), true
+			}
+		}
+	}
+}
+
+// ownerPresent reports whether the frame being built still has any row of k's
+// owner: the block, the replay band, or the screen.
+func (s *Selection) ownerPresent(k Key) bool {
+	for i := range s.nextRows {
+		r := &s.nextRows[i]
+		if r.key.Kind == k.Kind && r.key.Owner == k.Owner {
+			return true
+		}
+	}
+	return false
+}
+
+// CarryLive re-homes a selection made on the live screen to the block that
+// now draws those rows. While a command runs, its prompt and output are live
+// rows; when it ends, the block draws the same rows from its capture. A key
+// names one row of the document either way, so the selection follows it:
+// promptRow is the absolute replay row where the run's prompt starts, prompt
+// is the captured prompt band the block draws (its rows occupy the live rows
+// at the same offsets), lines yields the block's canonical output (all rows,
+// including leading blanks; it is only called when an endpoint really names a
+// live output row, so a frame with nothing to carry does not reformat the
+// block), and blockID owns them now. The live text must equal the captured
+// row's text: a program that repainted, or output that the live grid wrapped
+// into more rows than the canonical line, is not the same row, and the
+// selection keeps its place and its snap text instead of naming a line it
+// never covered.
+//
+// Called while a frame is being built, before Commit: the rows it reads are
+// the last committed frame's, the rows the user was looking at.
+func (s *Selection) CarryLive(screen, promptRow int, prompt [][]ui.Span, lines func() []string, blockID int) {
+	if s == nil || !s.has || promptRow < 0 || len(prompt) == 0 {
+		return
+	}
+	var raw []string
+	var rawOK bool
+	rawLines := func() []string {
+		if !rawOK {
+			raw, rawOK = lines(), true
+		}
+		return raw
+	}
+	mapKey := func(k Key) (Key, bool) {
+		if k.Kind != Live || k.Owner != screen || k.Index < promptRow {
+			return k, false
+		}
+		off := k.Index - promptRow
+		if off < len(prompt) {
+			if !s.liveTextIs(k, spansText(prompt[off])) {
+				return k, false
+			}
+			return Key{Kind: Prompt, Owner: blockID, Index: off}, true
+		}
+		i := off - len(prompt)
+		rows := rawLines()
+		if i >= len(rows) || !s.liveTextIs(k, rows[i]) {
+			return k, false
+		}
+		return Key{Kind: Output, Owner: blockID, Index: i}, true
+	}
+	if k, ok := mapKey(s.anchor.Key); ok {
+		s.anchor.Key = k
+	}
+	if k, ok := mapKey(s.caret.Key); ok {
+		s.caret.Key = k
+	}
+}
+
+// liveTextIs reports whether the committed row k draws text (ignoring the
+// blank cells past a line's text, which no row owns).
+func (s *Selection) liveTextIs(k Key, text string) bool {
+	r := s.rowAt(k)
+	if r == nil {
+		return false
+	}
+	return strings.TrimRight(r.text, " ") == strings.TrimRight(text, " ")
 }
 
 // Clear forgets the selection.
@@ -204,6 +322,7 @@ func (s *Selection) Clear() {
 	}
 	s.anchor, s.caret = Point{}, Point{}
 	s.has, s.dragging, s.moved = false, false, false
+	s.snap, s.snapOK = "", false
 }
 
 // Dragging reports whether the pointer is still choosing the free end.
@@ -395,13 +514,40 @@ func (s *Selection) wholeRow(key Key) bool {
 // cells, which the surface's layout does not line up with.
 func (s *Selection) WholeRow(key Key) bool { return s != nil && s.wholeRow(key) }
 
+// RowRect is where row key was drawn in the committed frame, in window
+// coordinates: the band a surface reported for it. It is the geometry a
+// pointer hit test reads, and what an overlay drawn at a row starts from.
+func (s *Selection) RowRect(key Key) (ui.Rect, bool) {
+	r := s.rowAt(key)
+	if r == nil || r.rect.W <= 0 || r.rect.H <= 0 {
+		return ui.Rect{}, false
+	}
+	return r.rect, true
+}
+
 // Text is the clipboard text of the selection: the selected cells of each row
 // in reading order, one line break between rows, blank cells past a line's
-// text and trailing blank rows left out.
+// text and trailing blank rows left out. A selection whose endpoints are not
+// in this frame's rows copies the text it last resolved to (see snap): the
+// document still owns those rows even when the frame does not draw them.
 func (s *Selection) Text() string {
 	if s == nil || s.Empty() {
 		return ""
 	}
+	if _, _, _, _, ok := s.bounds(); !ok {
+		if s.snapOK {
+			return s.snap
+		}
+		return ""
+	}
+	text := s.textNow()
+	s.snap, s.snapOK = text, true
+	return text
+}
+
+// textNow builds the selection's text from the committed rows, which must hold
+// both endpoints.
+func (s *Selection) textNow() string {
 	lo, hi, fromCol, toCol, ok := s.bounds()
 	if !ok {
 		return ""

@@ -4,10 +4,12 @@ import (
 	"encoding/base64"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"github.com/mslxl/natcatty/ui/locales"
+	"github.com/mslxl/natcatty/ui/terminal/transcript"
 )
 
 // emitPlainCommand runs one command no lens claims, with its own output, so
@@ -176,6 +178,62 @@ func TestTranscriptSelectionReachesTheLiveScreen(t *testing.T) {
 	}
 	if clipboard := tester.Clipboard(); clipboard != want {
 		t.Fatalf("live menu Copy wrote %q, want %q", clipboard, want)
+	}
+}
+
+// A selection made while a command runs names the live screen's rows, and the
+// block that replaces them draws the same rows of the document: when the
+// command ends the selection is carried onto the block's prompt band and
+// output, so Copy still returns what the user selected. Before the carry, the
+// selection was dropped with the live rows the moment the block took over.
+func TestLiveSelectionFollowsItsCommandIntoTheBlock(t *testing.T) {
+	surface, transport, tester := newSelectionSurface(t)
+	transport.emit("\x1b]133;A\x07\x1b]133;B\x07✦ work ❯ ")
+	transport.emit("echo gamma1\r\n")
+	transport.emit("\x1b]1337;NetcattyExec;zsh;" +
+		base64.StdEncoding.EncodeToString([]byte("/tmp/work")) + ";" +
+		base64.StdEncoding.EncodeToString([]byte("echo gamma1")) +
+		"\x07\x1b]133;C\x07")
+	transport.emit("gamma1\r\n")
+
+	var out ui.Rect
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		tester.Frame()
+		if r, ok := tester.Find("gamma1"); ok {
+			out = r
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("the running command's output was not drawn: %q", tester.Texts())
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	tester.Press(out.X+1, out.Y+out.H/2)
+	tester.Move(out.X+out.W-1, out.Y+out.H/2)
+	tester.Release(out.X+out.W-1, out.Y+out.H/2)
+	tester.Frame()
+	if got, want := surface.transcriptSelection.Text(), "gamma1"; got != want {
+		t.Fatalf("live selection = %q, want %q", got, want)
+	}
+
+	// The command ends: its live rows become the block's prompt band and
+	// output rows. The selection is the same document range, though the frame
+	// that draws it changed.
+	transport.emit("\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07✦ work ❯ ")
+	waitForFinishedTerminalBlock(t, surface, 1)
+	for i := 0; i < 8; i++ {
+		tester.Frame()
+	}
+	if got, want := surface.transcriptSelection.Text(), "gamma1"; got != want {
+		t.Fatalf("selection after the block replaced the live rows = %q, want %q", got, want)
+	}
+	// The text alone could come from the selection's saved copy. The carried
+	// row is the block's own now: its selection highlight covers the canonical
+	// line the block draws.
+	key := transcript.Key{Kind: transcript.Output, Owner: 0, Index: 0}
+	if _, _, ok := surface.transcriptSelection.Cover(key); !ok {
+		t.Fatal("the selection did not move onto the finished block's own output row")
 	}
 }
 

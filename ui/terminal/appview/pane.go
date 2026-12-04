@@ -123,6 +123,15 @@ type Hooks struct {
 	// not one this app draws. Nil, or nil rows for a block, falls back to the
 	// typed line alone; a prompt is never invented.
 	PromptRows func(blockID int) [][]ui.Span
+	// PromptAnchor returns the absolute replay row where a finished block's
+	// prompt run starts, the OSC 133;B boundary the rows above were captured
+	// from. The live screen drew those same rows at that row while the command
+	// ran, so the Pane hands the row to the transcript, which carries a
+	// selection made there onto the block's own rows (see
+	// transcript.Selection.CarryLive). ok is false when the row has scrolled out
+	// of the replay or was never recorded. Nil keeps a live selection from
+	// following its command into the block.
+	PromptAnchor func(blockID int) (row int, ok bool)
 	// Viewport reports the room this Pane's live screen was laid out in: its
 	// own flow's content box, measured in this frame from this Pane's scroll.
 	// The caller keeps it per Pane and computes the grid from it (see
@@ -462,6 +471,22 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 				if (!blocks[i].Exited && !runningWithView) || !renderHistory {
 					continue
 				}
+				// The command's rows were live rows until this block appeared:
+				// carry a selection made there onto the block's own prompt band
+				// and output lines before the block registers them. The live
+				// text must match the captured row, so a program that repainted
+				// its screen does not re-home the selection onto a line it never
+				// showed.
+				if hooks.Transcript != nil && hooks.PromptRows != nil && hooks.PromptAnchor != nil {
+					if rows := hooks.PromptRows(blocks[i].ID); len(rows) > 0 {
+						if row, ok := hooks.PromptAnchor(blocks[i].ID); ok {
+							// RawLines canonicalizes the whole capture; only ask for
+							// it when an endpoint really is one of these live rows.
+							lines := func() []string { return store.RawLines(blocks[i].ID) }
+							hooks.Transcript.CarryLive(0, row, rows, lines, blocks[i].ID)
+						}
+					}
+				}
 				// The live grid sits `livePad` inside its rounded background; a
 				// finished command's rows replace that grid, so they need the same
 				// inset or the prompt jumps left and up the moment the command ends
@@ -622,9 +647,17 @@ func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, h
 			return false
 		})
 		selColor := SelectionColor(c, theme)
+		// Startup rows are named by their row in the replay counted from the
+		// session's first line, including the rows the cap has dropped: the cap
+		// slides the window down as output arrives, and a row key must keep
+		// naming the same line while it is still shown.
+		dropped := 0
+		if frame.sc != nil {
+			dropped = frame.sc.dropped
+		}
 		grid.Children(func() {
 			for i, row := range rows {
-				key := transcript.Key{Kind: transcript.Startup, Owner: i}
+				key := transcript.Key{Kind: transcript.Startup, Owner: dropped + i}
 				var hl transcript.CellHighlight
 				if hooks.Transcript != nil {
 					hl = hooks.Transcript.Cells(key, selColor)
@@ -992,6 +1025,14 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 		return PaneWave{}
 	}
 	from := liveStart(frame, tail)
+	// Live rows are named by their row in the replay counted from the session's
+	// first line, like the shell integration's prompt row (CursorReplayRow):
+	// the cap can drop the rows above the visible screen while the user is
+	// selecting, and the keys of the rows still shown must not shift with it.
+	replayDropped := 0
+	if frame.sc != nil {
+		replayDropped = frame.sc.dropped
+	}
 	if frame.AltScreen() {
 		bell.Col, bell.Row = -1, -1
 	}
@@ -1384,7 +1425,7 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			}
 			cursorShown := paintCursor
 			for i, spans := range lines {
-				key := transcript.Key{Kind: transcript.Live, Owner: liveOwner, Index: from + i}
+				key := transcript.Key{Kind: transcript.Live, Owner: liveOwner, Index: replayDropped + from + i}
 				var hl transcript.CellHighlight
 				if hooks.Transcript != nil {
 					hl = hooks.Transcript.Cells(key, selColor)
