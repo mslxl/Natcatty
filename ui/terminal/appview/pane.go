@@ -18,7 +18,7 @@ import (
 	"github.com/mslxl/natcatty/ui/terminal/cursoranim"
 	"github.com/mslxl/natcatty/ui/terminal/effects"
 	"github.com/mslxl/natcatty/ui/terminal/lensview"
-	"github.com/mslxl/natcatty/ui/terminal/outputselection"
+	"github.com/mslxl/natcatty/ui/terminal/transcript"
 	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
@@ -64,10 +64,10 @@ type Hooks struct {
 	RestoreFocus func()
 	// Menu adds the application's items to every context menu the Pane opens:
 	// the live screen, blank space, finished blocks, raw cells and Lens
-	// bodies. acts holds the live screen's selection commands for the frame
-	// the menu was opened over; text views pass the zero value and add their
-	// own editing items, so the application must omit Copy and Select All when
-	// acts.Copy is nil (see MenuActions). Nil shows no menu.
+	// bodies. acts holds the selection commands for the surface the menu was
+	// opened over: the live cells, the transcript rows, or a Lens block's
+	// canonical output. Copy is nil when the surface has nothing to copy, and
+	// the application shows it disabled (see MenuActions). Nil shows no menu.
 	Menu func(m *ui.Menu, acts MenuActions)
 	// Focus requests the one frame in which the Pane should take keyboard
 	// focus. A steady frame leaves focus with controls such as Compose.
@@ -98,7 +98,12 @@ type Hooks struct {
 	// the Pane is rebuilt every frame. It is nil when the caller offers no
 	// selection.
 	Selection *Selection
-	output    *outputselection.Frame
+	// Transcript is the one selection over the finished scrollback: startup
+	// rows, every finished command's prompt band and captured output, in flow
+	// order. A drag that starts in one command's output can end in another's,
+	// and Copy reads the same canonical rows. The caller owns it because the
+	// Pane is rebuilt every frame; nil leaves the rows unselectable.
+	Transcript *transcript.Selection
 	// OpenLink is asked to open the link a Command+click names in the live
 	// screen: an OSC 8 hyperlink, a URL printed as text, or a printed file
 	// path. It returns whether it took the link. A URL it declines opens in
@@ -118,6 +123,15 @@ type Hooks struct {
 	// not one this app draws. Nil, or nil rows for a block, falls back to the
 	// typed line alone; a prompt is never invented.
 	PromptRows func(blockID int) [][]ui.Span
+	// PromptAnchor returns the absolute replay row where a finished block's
+	// prompt run starts, the OSC 133;B boundary the rows above were captured
+	// from. The live screen drew those same rows at that row while the command
+	// ran, so the Pane hands the row to the transcript, which carries a
+	// selection made there onto the block's own rows (see
+	// transcript.Selection.CarryLive). ok is false when the row has scrolled out
+	// of the replay or was never recorded. Nil keeps a live selection from
+	// following its command into the block.
+	PromptAnchor func(blockID int) (row int, ok bool)
 	// Viewport reports the room this Pane's live screen was laid out in: its
 	// own flow's content box, measured in this frame from this Pane's scroll.
 	// The caller keeps it per Pane and computes the grid from it (see
@@ -158,16 +172,16 @@ type LiveAnchor struct {
 	HasCursor bool
 }
 
-// MenuActions are the live screen's selection commands at the time a context
-// menu was built. The Pane supplies them from the frame it was showing; a
-// text view (a Lens body, a finished block's cells) passes the zero value and
-// prepends MyGo's own editing items instead. Copy is nil when nothing is
-// selected, and SelectAll is nil when the screen cannot be replayed.
+// MenuActions are the selection commands of the surface a context menu opened
+// over, at the time it was built. The Pane supplies them from the frame it was
+// showing. Copy is nil when nothing can be copied, and SelectAll is nil when
+// the surface has no whole to select (a native Lens projection copies raw but
+// has no text selection of its own).
 type MenuActions struct {
-	// Live marks a menu that opened on the live screen. Only then does the
-	// application add its Copy and Select All items: a text view's own
-	// editing items already hold them, and a second Copy would be a
-	// duplicate label acting on a different selection.
+	// Live marks a menu that offers the terminal's Copy and Select All items,
+	// as opposed to a menu with only the application's commands. A native
+	// Lens body uses it for Copy alone: its view is a projection, so only the
+	// block's raw output is canonical.
 	Live         bool
 	HasSelection bool
 	Copy         func()
@@ -226,6 +240,11 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// Measure the cell before anything is built: the rows, the cursor and the
 	// pointer all use it, and MeasureText lays the text out in this same frame.
 	measureCell(c)
+	// The transcript is rebuilt from the rows this frame draws; the selection
+	// itself survives, so it keeps painting and copying across frames.
+	if hooks.Transcript != nil {
+		hooks.Transcript.Reset(cellWidth)
+	}
 	// Replay the live screen once, before the layout: a full-screen program
 	// that placed a picture is drawn by the terminal's own view (see Live), and
 	// that view paints the program's background itself. The flow's padding ring
@@ -247,6 +266,9 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 		}
 		if hooks.Selection != nil {
 			hooks.Selection.Clear()
+		}
+		if hooks.Transcript != nil {
+			hooks.Transcript.Clear()
 		}
 		if hooks.Hover != nil {
 			*hooks.Hover = Hover{}
@@ -274,14 +296,24 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	if scroll != nil {
 		s = s.TrackScroll(scroll)
 	}
-	output := ui.Local(s, "output-selection", func() outputselection.State { return outputselection.State{} })
-	if cleared {
-		output.Clear()
-	}
-	hooks.output = &outputselection.Frame{State: output, Color: SelectionColor(c, theme)}
+	// A left press anywhere in the flow ends the scrollback's selection. An
+	// observer runs outermost first, before the nearest handler: a press on a
+	// transcript row clears the old selection and then starts the new one,
+	// while a press on a Lens projection or on blank space leaves none behind.
+	// A release ends a drag the flow followed itself (see the pointer poll
+	// below), wherever inside the flow it lands.
+	scrollX, scrollY := s.LocalToWindow(0, 0)
 	s.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
-			output.Clear()
+		if hooks.Transcript == nil {
+			return
+		}
+		switch {
+		case ev.Kind == ui.InputPointerDown && ev.Button == 0 && !hooks.Transcript.Dragging():
+			hooks.Transcript.Clear()
+		case ev.Kind == ui.InputPointerUp && ev.Button == 0 && hooks.Transcript.Dragging():
+			x, y := scrollX+ev.X, scrollY+ev.Y
+			hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, x, y)
+			hooks.Transcript.Pointer(ev, x, y)
 		}
 	})
 	// The flow's scroll is the innermost input handler for the finished
@@ -312,11 +344,9 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// Every surface the application owns opens the same terminal menu. The
 	// flow itself is the fallback for blank space between and around blocks:
 	// it offers the live screen's Copy and Select All like the grid, so the
-	// menu reads the same wherever the right-click lands. The text views
-	// inside blocks attach the text form of the menu too, after their own
-	// editing items; without that their Selectable would keep MyGo's
-	// two-item text menu and right-click would differ from one row to the
-	// next.
+	// menu reads the same wherever the right-click lands. Finished blocks
+	// attach their own form (the transcript's selection, or a native body's
+	// canonical output); this one covers the chrome around them.
 	var textMenu func(*ui.Menu)
 	if hooks.Menu != nil {
 		textMenu = func(m *ui.Menu) { hooks.Menu(m, MenuActions{}) }
@@ -382,6 +412,46 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			// on a page background of the opposite lightness, the way a program's
 			// output never does (the live grid always carries the terminal fill).
 			termFG, termBG := TermColors(c, theme)
+			selColor := SelectionColor(c, theme)
+			var transcriptMenu func(*ui.Menu)
+			if hooks.Menu != nil {
+				acts := transcriptMenuActions(c, hooks)
+				transcriptMenu = func(m *ui.Menu) { hooks.Menu(m, acts) }
+			}
+			blockSel := &blockview.Selection{
+				Transcript: hooks.Transcript,
+				Menu:       transcriptMenu,
+				Color:      selColor,
+				NativeMenu: func(b *model.Block) func(*ui.Menu) {
+					if hooks.Menu == nil {
+						return nil
+					}
+					acts := nativeMenuActions(c, store, b)
+					return func(m *ui.Menu) { hooks.Menu(m, acts) }
+				},
+				Begin: func() {
+					if hooks.Selection != nil {
+						hooks.Selection.Clear()
+					}
+				},
+				// A body or row that handles its own input is nearer in the hit
+				// chain than the flow's handler, so the flow never hears the
+				// press. Report it here: a left press asks for the terminal's
+				// keyboard back, a right press opens a menu on the terminal's
+				// keys, exactly as a press on blank flow space does.
+				Press: func(button int) {
+					switch button {
+					case 0:
+						if hooks.Click != nil {
+							hooks.Click()
+						}
+					case 1:
+						if hooks.RestoreFocus != nil {
+							hooks.RestoreFocus()
+						}
+					}
+				},
+			}
 			if startupEnd > 0 {
 				renderStartup(c, frame, startupEnd, theme, hooks)
 			}
@@ -401,6 +471,22 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 				if (!blocks[i].Exited && !runningWithView) || !renderHistory {
 					continue
 				}
+				// The command's rows were live rows until this block appeared:
+				// carry a selection made there onto the block's own prompt band
+				// and output lines before the block registers them. The live
+				// text must match the captured row, so a program that repainted
+				// its screen does not re-home the selection onto a line it never
+				// showed.
+				if hooks.Transcript != nil && hooks.PromptRows != nil && hooks.PromptAnchor != nil {
+					if rows := hooks.PromptRows(blocks[i].ID); len(rows) > 0 {
+						if row, ok := hooks.PromptAnchor(blocks[i].ID); ok {
+							// RawLines canonicalizes the whole capture; only ask for
+							// it when an endpoint really is one of these live rows.
+							lines := func() []string { return store.RawLines(blocks[i].ID) }
+							hooks.Transcript.CarryLive(0, row, rows, lines, blocks[i].ID)
+						}
+					}
+				}
 				// The live grid sits `livePad` inside its rounded background; a
 				// finished command's rows replace that grid, so they need the same
 				// inset or the prompt jumps left and up the moment the command ends
@@ -414,12 +500,12 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 					// A block with no prompt rows at all keeps the inset on its own
 					// body instead.
 					bodyPad := float32(livePad)
-					if renderCommandPrompt(c, &blocks[i], hooks, termFG, termBG) {
+					if renderCommandPrompt(c, &blocks[i], hooks, termFG, termBG, selColor) {
 						bodyPad = 0
 					}
 					body := ui.Column(c).Padding(bodyPad, 0, 0, livePad).FillWidth()
 					body.Children(func() {
-						blockview.RenderCommandWithSelection(c, store, engine, &blocks[i], viewport, onCopy, textMenu, hooks.output)
+						blockview.RenderCommandWithSelection(c, store, engine, &blocks[i], viewport, onCopy, textMenu, blockSel)
 					})
 				})
 			}
@@ -457,6 +543,21 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			p.Fill(r, tint, 4)
 			p.Stroke(r, ink, 4, 1.5)
 		})
+	}
+	// A drag that starts on a surface taking no press of its own — a native
+	// lens view's canonical rows are projections, and the view's own click
+	// targets keep the press — is followed here, after every row of the frame
+	// is registered: the transcript moves its free end to the pointer, as the
+	// handler of a raw row does itself. PointerPosition asks for a frame on
+	// every move while the drag lasts.
+	if hooks.Transcript != nil && hooks.Transcript.Dragging() {
+		px, py, _ := s.PointerPosition()
+		hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, scrollX+px, scrollY+py)
+	}
+	// The rows are all registered: drop a selection whose endpoints no longer
+	// name them (a cleared buffer, a block removed, a shifted replay).
+	if hooks.Transcript != nil {
+		hooks.Transcript.Commit()
 	}
 	return s.Label("Terminal")
 }
@@ -514,6 +615,7 @@ func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, h
 			acts := liveMenuActions(c, frame, hooks)
 			grid.ContextMenu(func(m *ui.Menu) { hooks.Menu(m, acts) })
 		}
+		ox, oy := grid.LocalToWindow(0, 0)
 		grid.HandleInput(func(ev ui.InputEvent) bool {
 			if ev.Kind == ui.InputPointerDown && (ev.Button == 0 || ev.Button == 1) && hooks.RestoreFocus != nil {
 				hooks.RestoreFocus()
@@ -530,15 +632,40 @@ func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, h
 					return true
 				}
 			}
-			if sel := hooks.Selection; sel != nil && sel.pointer(frame.sc, ev, row, col, ok) {
-				c.Invalidate()
-				return true
+			// The startup rows are the transcript's first rows: a drag here
+			// continues into the blocks below. The live screen's own selection
+			// is replaced, as a press anywhere outside it starts anew.
+			if hooks.Transcript != nil {
+				if ev.Kind == ui.InputPointerDown && ev.Button == 0 && hooks.Selection != nil {
+					hooks.Selection.Clear()
+				}
+				if hooks.Transcript.Pointer(ev, ox+ev.X, oy+ev.Y) {
+					c.Invalidate()
+					return true
+				}
 			}
 			return false
 		})
+		selColor := SelectionColor(c, theme)
+		// Startup rows are named by their row in the replay counted from the
+		// session's first line, including the rows the cap has dropped: the cap
+		// slides the window down as output arrives, and a row key must keep
+		// naming the same line while it is still shown.
+		dropped := 0
+		if frame.sc != nil {
+			dropped = frame.sc.dropped
+		}
 		grid.Children(func() {
-			for _, row := range rows {
-				gridRow(c, row, cellFontSize)
+			for i, row := range rows {
+				key := transcript.Key{Kind: transcript.Startup, Owner: dropped + i}
+				var hl transcript.CellHighlight
+				if hooks.Transcript != nil {
+					hl = hooks.Transcript.Cells(key, selColor)
+				}
+				e := gridRow(c, row, cellFontSize, hl)
+				if hooks.Transcript != nil {
+					hooks.Transcript.AddCell(key, rowTextOf(row), e)
+				}
 			}
 		})
 	})
@@ -555,7 +682,7 @@ func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, h
 // could not match the shell's own (starship, powerlevel10k, any PS1). It
 // reports whether it drew any rows: without a band the block body carries the
 // top inset instead.
-func renderCommandPrompt(c *ui.Context, b *model.Block, hooks Hooks, termFG, termBG ui.Color) bool {
+func renderCommandPrompt(c *ui.Context, b *model.Block, hooks Hooks, termFG, termBG, selColor ui.Color) bool {
 	var rows [][]ui.Span
 	if hooks.PromptRows != nil {
 		rows = hooks.PromptRows(b.ID)
@@ -581,9 +708,34 @@ func renderCommandPrompt(c *ui.Context, b *model.Block, hooks Hooks, termFG, ter
 	if bandDraw != nil {
 		band.Draw(bandDraw)
 	}
+	ox, oy := band.LocalToWindow(0, 0)
+	if hooks.Transcript != nil {
+		band.HandleInput(func(ev ui.InputEvent) bool {
+			if ev.Kind == ui.InputPointerDown && ev.Button == 0 && hooks.Selection != nil {
+				hooks.Selection.Clear()
+			}
+			if hooks.Transcript.Pointer(ev, ox+ev.X, oy+ev.Y) {
+				c.Invalidate()
+				return true
+			}
+			return false
+		})
+		if hooks.Menu != nil {
+			acts := transcriptMenuActions(c, hooks)
+			band.ContextMenu(func(m *ui.Menu) { hooks.Menu(m, acts) })
+		}
+	}
 	band.Children(func() {
-		for _, row := range rows {
-			gridRow(c, row, cellFontSize)
+		for i, row := range rows {
+			key := transcript.Key{Kind: transcript.Prompt, Owner: b.ID, Index: i}
+			var hl transcript.CellHighlight
+			if hooks.Transcript != nil {
+				hl = hooks.Transcript.Cells(key, selColor)
+			}
+			e := gridRow(c, row, cellFontSize, hl)
+			if hooks.Transcript != nil {
+				hooks.Transcript.AddCell(key, rowTextOf(row), e)
+			}
 		}
 	})
 	return true
@@ -698,6 +850,25 @@ func paneWaveOrigin(live, pane ui.Rect, origin ui.Point) ui.Point {
 // on, which shows the application's items disabled.
 func liveMenuActions(c *ui.Context, frame Frame, hooks Hooks) MenuActions {
 	acts := MenuActions{Live: true}
+	// The transcript covers the live rows too, so its selection is the one the
+	// Copy and Select All items act on; the live cells are the fallback for a
+	// bare Pane.
+	if tr := hooks.Transcript; tr != nil && tr.HasRows() {
+		acts.HasSelection = !tr.Empty()
+		if !tr.Empty() {
+			acts.Copy = func() {
+				if text := tr.Text(); text != "" {
+					c.Services().WriteClipboard(text)
+					c.Invalidate()
+				}
+			}
+		}
+		acts.SelectAll = func() {
+			tr.SelectAll()
+			c.Invalidate()
+		}
+		return acts
+	}
 	sel := hooks.Selection
 	if sel == nil {
 		return acts
@@ -715,10 +886,51 @@ func liveMenuActions(c *ui.Context, frame Frame, hooks Hooks) MenuActions {
 	}
 	if frame.sc != nil {
 		acts.SelectAll = func() {
-			hooks.output.Clear()
 			sel.SelectAll(frame.sc)
 			c.Invalidate()
 		}
+	}
+	return acts
+}
+
+// nativeMenuActions returns the commands a context menu opened over a native
+// Lens body offers. The body is a projection, not a text document: Copy names
+// the block's canonical raw output, the same bytes as the block's Copy button,
+// and there is no rendered-text selection to copy or extend. The item stays
+// disabled while the block has no output.
+func nativeMenuActions(c *ui.Context, store *model.Store, b *model.Block) MenuActions {
+	raw := store.RawText(b.ID)
+	acts := MenuActions{Live: true, HasSelection: raw != ""}
+	if raw != "" {
+		acts.Copy = func() {
+			c.Services().WriteClipboard(raw)
+			c.Invalidate()
+		}
+	}
+	return acts
+}
+
+// transcriptMenuActions returns the selection commands a context menu opened
+// over a finished command's prompt or output offers. Copy reads the one
+// transcript selection, the same bytes the Copy chord and the block's Copy
+// button put on the clipboard.
+func transcriptMenuActions(c *ui.Context, hooks Hooks) MenuActions {
+	acts := MenuActions{Live: true}
+	if hooks.Transcript == nil {
+		return acts
+	}
+	acts.HasSelection = !hooks.Transcript.Empty()
+	if acts.HasSelection {
+		acts.Copy = func() {
+			if text := hooks.Transcript.Text(); text != "" {
+				c.Services().WriteClipboard(text)
+				c.Invalidate()
+			}
+		}
+	}
+	acts.SelectAll = func() {
+		hooks.Transcript.SelectAll()
+		c.Invalidate()
 	}
 	return acts
 }
@@ -813,6 +1025,14 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 		return PaneWave{}
 	}
 	from := liveStart(frame, tail)
+	// Live rows are named by their row in the replay counted from the session's
+	// first line, like the shell integration's prompt row (CursorReplayRow):
+	// the cap can drop the rows above the visible screen while the user is
+	// selecting, and the keys of the rows still shown must not shift with it.
+	replayDropped := 0
+	if frame.sc != nil {
+		replayDropped = frame.sc.dropped
+	}
 	if frame.AltScreen() {
 		bell.Col, bell.Row = -1, -1
 	}
@@ -847,7 +1067,14 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	reduced := ReduceMotion(c)
 	cursor, paintCursor, animDraw, animOut := advanceCursorAnim(c, &frame, from, len(lines),
 		showCursor, cursor, term, viewportHeight, size, theme, now, reduced, hooks)
-	lines = frame.gridLines(c, from, len(lines), hooks.Selection, theme)
+	// The live cells' own selection is the bare Pane's fallback: with a
+	// transcript the live rows are rows of that one document, and the
+	// transcript paints the highlight itself.
+	var cellSel *Selection
+	if hooks.Transcript == nil {
+		cellSel = hooks.Selection
+	}
+	lines = frame.gridLines(c, from, len(lines), cellSel, theme)
 	_, bg := TermColors(c, theme)
 
 	// A bell ripples out from the cursor, as Terminal's does: the program rang it, so
@@ -939,8 +1166,9 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	// press, so neither offers a link.
 	setHover := func(mods ui.Modifiers, x, y float32) (string, bool) {
 		next := Hover{}
-		if mods&ui.Cmd != 0 && !frame.Mouse.Enabled() &&
-			!(hooks.Selection != nil && hooks.Selection.Dragging()) {
+		selecting := (hooks.Selection != nil && hooks.Selection.Dragging()) ||
+			(hooks.Transcript != nil && hooks.Transcript.Dragging())
+		if mods&ui.Cmd != 0 && !frame.Mouse.Enabled() && !selecting {
 			if col, row, ok := pointerCell(lines, x, y, size.Cols); ok {
 				if link, path, x0, x1 := linkUnder(row, col); link != "" {
 					next = Hover{
@@ -1003,6 +1231,11 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 		// insertion changes the node identity and drops keyboard focus even though
 		// the live container itself is stable.
 		box := ui.Column(c.Key("terminal-input")).Gap(0).FillWidth().FillHeight().Focusable()
+		// The box's place in the window from the last laid-out frame: pointer
+		// events are in the box's coordinates, the transcript's rows in the
+		// window's. An Element is only usable in the pass that built it, so
+		// the origin is read here, as the other bands do.
+		bx, by := box.LocalToWindow(0, 0)
 		if client := hooks.TextInput; client != nil && takesPlatformTextInput {
 			box = box.HandleTextInput(client)
 		}
@@ -1046,7 +1279,14 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 				return true
 			}
 			if CopyKey(ev) {
-				text := hooks.output.Text()
+				// The transcript's selection is the scrollback's: it wins over
+				// the live screen's cells, which a press elsewhere has already
+				// replaced. A native Lens projection has no selection of its
+				// own; its Copy is the block menu's raw action.
+				text := ""
+				if hooks.Transcript != nil {
+					text = hooks.Transcript.Text()
+				}
 				if text == "" && hooks.Selection != nil {
 					text = frame.SelectionText(*hooks.Selection)
 				}
@@ -1075,6 +1315,16 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			// land, not at the cursor.
 			if ripple != nil && cellOK {
 				ripple.PointerAt(col, row, ui.Point{X: livePad + ev.X, Y: livePad + ev.Y})
+			}
+			// The live rows are the document's last rows. A left press without
+			// Shift starts a new selection there, so an earlier one ends first;
+			// Shift extends the selection in hand, as it does in the scrollback.
+			// A press that arrives while the button is still choosing the free
+			// end leaves the drag alone.
+			if ev.Kind == ui.InputPointerDown && ev.Button == 0 &&
+				ev.Mods&ui.Shift == 0 && hooks.Transcript != nil &&
+				!hooks.Transcript.Dragging() {
+				hooks.Transcript.Clear()
 			}
 			// Command over a link underlines it and a click opens it, before a
 			// program that takes the mouse sees the press (setHover offers no
@@ -1112,20 +1362,39 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 					return true
 				}
 			}
-			// The live screen's selection is the Pane's own (see Selection):
-			// a program that asked for the mouse keeps the pointer, and the
-			// modifier that extends a selection is offered when none exists.
-			if sel := hooks.Selection; sel != nil {
-				canSelect := ev.Kind != ui.InputPointerDown || ev.Mods&ui.Shift != 0 || !frame.Mouse.Enabled()
-				if sel.pointer(frame.sc, ev, from+row, col, cellOK && canSelect) {
+			// The live rows are the last rows of the one transcript: a drag
+			// that starts here can end in the finished blocks above, and one
+			// that starts above can end here. A program's mouse claim wins
+			// unless Shift asks for the selection, as in the live grid's own
+			// selection. A drag in progress keeps the pointer even when it
+			// leaves the grid for the scrollback.
+			canSelect := ev.Kind != ui.InputPointerDown || ev.Mods&ui.Shift != 0 || !frame.Mouse.Enabled()
+			if hooks.Transcript != nil && canSelect && (cellOK || hooks.Transcript.Dragging()) {
+				if hooks.Transcript.Pointer(ev, bx+ev.X, by+ev.Y) {
 					c.Invalidate()
 					return true
+				}
+			}
+			// A bare Pane still selects the live cells with Selection; when the
+			// Session gives the Pane the transcript, the block above already
+			// took the pointer for the one document selection.
+			if sel := hooks.Selection; sel != nil {
+				if hooks.Transcript == nil {
+					if sel.pointer(frame.sc, ev, from+row, col, cellOK && canSelect) {
+						c.Invalidate()
+						return true
+					}
 				}
 				switch ev.Kind {
 				case ui.InputKeyDown, ui.InputCommand:
 					if SelectAllKey(ev) {
-						hooks.output.Clear()
-						sel.SelectAll(frame.sc)
+						// Select All takes the finished scrollback when there is
+						// any: it is the same selection a drag over the flow makes.
+						if hooks.Transcript != nil && hooks.Transcript.HasRows() {
+							hooks.Transcript.SelectAll()
+						} else {
+							sel.SelectAll(frame.sc)
+						}
 						c.Invalidate()
 						return true
 					}
@@ -1145,10 +1414,31 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			// icon) no longer lays out taller than the others: the glyph is
 			// centered in its cell, so the rows below, the pointer mapping and
 			// the cursor stay on the grid.
+			// The live rows are the transcript's last rows: registered here,
+			// one selection crosses between the scrollback and the screen. The
+			// owner names the screen, so a selection made on the main screen
+			// cannot survive into a full-screen program's alternate one.
+			selColor := SelectionColor(c, theme)
+			liveOwner := 0
+			if frame.AltScreen() {
+				liveOwner = 1
+			}
 			cursorShown := paintCursor
 			for i, spans := range lines {
+				key := transcript.Key{Kind: transcript.Live, Owner: liveOwner, Index: replayDropped + from + i}
+				var hl transcript.CellHighlight
+				if hooks.Transcript != nil {
+					hl = hooks.Transcript.Cells(key, selColor)
+					// The grid lays every row at its index times the cell
+					// height, so the transcript can address it from the first
+					// frame, before the row's element has ever been laid out.
+					hooks.Transcript.AddCells(key, rowTextOf(spans), size.Cols, ui.Rect{
+						X: bx, Y: by + float32(i)*cellHeight,
+						W: float32(size.Cols) * cellWidth, H: cellHeight,
+					})
+				}
 				if i != cursorRow {
-					gridRow(c, spans, rowSize)
+					gridRow(c, spans, rowSize, hl)
 					continue
 				}
 				// The wrapper is the cursor overlay's containing block, so the
@@ -1173,13 +1463,13 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 					}
 				}
 				rowBox.Children(func() {
-					gridRow(c, spans, rowSize)
+					gridRow(c, spans, rowSize, hl)
 					// Keep the whole cursor cell visible while following.
 					if following {
 						rowBox.ScrollIntoView()
 					}
 					if cursorShown {
-						renderCursor(c, cursor, float32(frame.CursorCol)*cellWidth, theme)
+						renderCursor(c, cursor, frame.CursorCol, theme)
 					}
 				})
 			}
@@ -1249,32 +1539,19 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	return wave
 }
 
-// renderCursor draws the overlay as a child of the row that contains the cell,
-// which is the context the caller builds it in. Its top is therefore the row's
-// own top, and every row is one cell tall. Its left is the cell's place in the
-// grid: col times the measured cell width. The cursor itself stays one cell
-// tall, as a terminal's cursor does.
-func renderCursor(c *ui.Context, cursor Cursor, left float32, theme *terminal.Theme) {
+// renderCursor draws the cursor as a child of the row that contains the cell,
+// which is the context the caller builds it in. The row is the containing
+// block, so its top is the row's own top and the cell is row 0; the column is
+// the one the replay reported. cursorRect supplies the rectangle, the same
+// function the animation aims at, so the static cursor and the moving one
+// cannot disagree about the cell.
+func renderCursor(c *ui.Context, cursor Cursor, col int, theme *terminal.Theme) {
 	if cellWidth <= 0 || cellHeight <= 0 {
 		return
 	}
-	color := cursorAnimDrawColor(c, cursor, theme)
-	top := float32(0)
-	width, height := cellWidth, cellHeight
-	switch cursor.Style {
-	case terminal.CursorBar:
-		width = 2
-	case terminal.CursorUnderline:
-		top += cellHeight - 2
-		height = 2
-	default:
-		if cursor.Wide {
-			// A wide character's block covers both of its cells.
-			width = cellWidth * 2
-		}
-	}
-	ui.Box(c).Absolute().Left(left).Top(top).Width(width).Height(height).
-		Background(color).PassThrough()
+	rect := cursorRect(col, 0, cursor.Style, cursor.Wide)
+	ui.Box(c).Absolute().Left(rect.X).Top(rect.Y).Width(rect.W).Height(rect.H).
+		Background(cursorAnimDrawColor(c, cursor, theme)).PassThrough()
 }
 
 // advanceCursorAnim advances the cursor animation for this frame. It reads the
@@ -1310,7 +1587,7 @@ func advanceCursorAnim(c *ui.Context, frame *Frame, from, rows int, blinkLit boo
 		}
 		out = hooks.CursorAnim.Update(cursoranim.Input{
 			Now:            now,
-			Target:         cursorTargetRect(frame.CursorCol, liveRow, cursor.Style, cursor.Wide),
+			Target:         cursorRect(frame.CursorCol, liveRow, cursor.Style, cursor.Wide),
 			CellWidth:      cellWidth,
 			CellHeight:     cellHeight,
 			ViewportHeight: viewportHeight,
@@ -1331,10 +1608,12 @@ func advanceCursorAnim(c *ui.Context, frame *Frame, from, rows int, blinkLit boo
 	return cursor, paint, draw, out
 }
 
-// cursorTargetRect is the cursor's destination rectangle in grid DIP: a block
-// is a whole cell (two for a wide character), a bar is 2 DIP wide and an
-// underline is 2 DIP tall at the cell's bottom.
-func cursorTargetRect(col, row int, style terminal.CursorStyle, wide bool) cursoranim.Rect {
+// cursorRect is the cursor's rectangle in grid DIP: a block is a whole cell
+// (two for a wide character), a bar is 2 DIP wide and an underline is 2 DIP
+// tall at the cell's bottom. The static box and the animation's moving target
+// both read it, so the caret that settles and the caret that travels cannot
+// disagree about where the cell is.
+func cursorRect(col, row int, style terminal.CursorStyle, wide bool) cursoranim.Rect {
 	x, y := float32(col)*cellWidth, float32(row)*cellHeight
 	w, h := cellWidth, cellHeight
 	switch style {

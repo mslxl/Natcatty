@@ -30,6 +30,7 @@ type lsRow struct {
 	date                            string
 	name, target                    string
 	dir                             bool
+	src                             lens.Src // the output line the entry was printed on
 }
 
 type lsState struct {
@@ -42,18 +43,24 @@ type lsState struct {
 	// this flag picks the table without the columns eza never prints.
 	eza      bool
 	ezaGroup bool // eza -g/--group added a group column
+	// longHead is the "Permissions … Name" header eza (and lsd) prints under
+	// --header, which the table draws itself; naming its line keeps a pointer
+	// on the drawn header selecting the printed one.
+	longHead lens.Src
 
 	// PowerShell's `ls` is Get-ChildItem: a "Directory:" heading, then a
 	// Mode/LastWriteTime/Length/Name header over two rules, then the rows. It is a
 	// different table from ls -l, so it is read on its own.
 	psDir  string
 	psMode bool
+	psHead lens.Src // the output line the Mode header was printed on
 	psRows []psRow
 }
 
 type psRow struct {
 	mode, date, size, name string
 	dir                    bool
+	src                    lens.Src // the output line the entry was printed on
 }
 
 func (f *filesLS) ID() string { return "files.ls" }
@@ -75,7 +82,7 @@ func (f *filesLS) Line(state any, l model.Line) error {
 	if !ok {
 		return errBadState
 	}
-	st.observe(l.Text)
+	st.observe(l.Text, l.Index)
 	return nil
 }
 
@@ -83,7 +90,7 @@ func (f *filesLS) Finish(state any, status int) error { return nil }
 
 func (f *filesLS) Event(state any, ev lens.Event) error { return nil }
 
-func (st *lsState) observe(text string) {
+func (st *lsState) observe(text string, index int) {
 	if text == "" || strings.HasPrefix(text, "total ") {
 		return
 	}
@@ -98,6 +105,7 @@ func (st *lsState) observe(text string) {
 	if !st.psMode {
 		if strings.HasPrefix(trimmed, "Mode") && strings.Contains(trimmed, "LastWriteTime") {
 			st.psMode = true
+			st.psHead = lens.LineSrc(index)
 			return
 		}
 	} else {
@@ -105,9 +113,17 @@ func (st *lsState) observe(text string) {
 			return
 		}
 		if row, ok := parsePSRow(trimmed); ok {
+			row.src = lens.LineSrc(index)
 			st.psRows = append(st.psRows, row)
 			return
 		}
+		return
+	}
+	// eza/lsd print their long-format header under --header; the table draws
+	// the same heads over the rows, so the printed line is the drawn header's
+	// source.
+	if strings.HasPrefix(trimmed, "Permissions ") && strings.HasSuffix(trimmed, "Name") {
+		st.longHead = lens.LineSrc(index)
 		return
 	}
 	fields := strings.Fields(text)
@@ -115,6 +131,7 @@ func (st *lsState) observe(text string) {
 		return
 	}
 	if row, ok := parseLSRow(fields); ok {
+		row.src = lens.LineSrc(index)
 		if row.sizeBytes > st.maxSize {
 			st.maxSize = row.sizeBytes
 		}
@@ -122,6 +139,7 @@ func (st *lsState) observe(text string) {
 		return
 	}
 	if row, ok := parseEzaRow(text, fields); ok {
+		row.src = lens.LineSrc(index)
 		st.eza = true
 		st.ezaGroup = st.ezaGroup || row.group != ""
 		if row.sizeBytes > st.maxSize {
@@ -677,6 +695,7 @@ func lsPSTable(st *lsState) lens.Node {
 		{ID: "name", Head: "Name", Grow: 1, Truncate: lens.TruncateMiddle},
 	}
 	rows := make([][]lens.Cell, 0, len(st.psRows))
+	rowSrc := make([]lens.Src, 0, len(st.psRows))
 	for _, r := range st.psRows {
 		size := r.size
 		if digits := strings.ReplaceAll(r.size, ",", ""); digits != "" && allDigits(digits) {
@@ -694,12 +713,13 @@ func lsPSTable(st *lsState) lens.Node {
 			{Spans: []lens.Span{{Text: size, Style: "num"}}},
 			{Spans: []lens.Span{{Text: name, Style: style}}},
 		})
+		rowSrc = append(rowSrc, r.src)
 	}
 	children := []lens.Node{}
 	if st.psDir != "" {
 		children = append(children, lens.Spans(lens.Span{Text: st.psDir, Style: toneMuted}))
 	}
-	children = append(children, lens.Table{Cols: cols, Rows: rows})
+	children = append(children, lens.Table{Cols: cols, Rows: rows, RowSrc: rowSrc, HeadSrc: st.psHead})
 	return lens.Cols(children...)
 }
 
@@ -716,6 +736,7 @@ func lsTable(st *lsState) lens.Node {
 		{ID: "name", Head: "Name", Align: lens.AlignStart, Grow: 6, Truncate: lens.TruncateMiddle},
 	}
 	rows := make([][]lens.Cell, 0, len(st.rows))
+	rowSrc := make([]lens.Src, 0, len(st.rows))
 	for _, r := range st.rows {
 		nameSpans := []lens.Span{{Text: r.name, Style: lsNameStyle(r)}}
 		if r.target != "" {
@@ -734,8 +755,9 @@ func lsTable(st *lsState) lens.Node {
 			{Meter: &lens.MeterCell{Value: ratio}},
 			{Spans: nameSpans},
 		})
+		rowSrc = append(rowSrc, r.src)
 	}
-	return lens.Table{Cols: cols, Rows: rows}
+	return lens.Table{Cols: cols, Rows: rows, RowSrc: rowSrc, HeadSrc: st.longHead}
 }
 
 // lsEzaTable lays an eza/exa listing out. eza prints no link count, so that
@@ -755,6 +777,7 @@ func lsEzaTable(st *lsState) lens.Node {
 		lens.Col{ID: "name", Head: "Name", Align: lens.AlignStart, Grow: 6, Truncate: lens.TruncateMiddle},
 	)
 	rows := make([][]lens.Cell, 0, len(st.rows))
+	rowSrc := make([]lens.Src, 0, len(st.rows))
 	for _, r := range st.rows {
 		nameSpans := []lens.Span{{Text: r.name, Style: lsNameStyle(r)}}
 		if r.target != "" {
@@ -777,8 +800,9 @@ func lsEzaTable(st *lsState) lens.Node {
 			lens.Cell{Spans: nameSpans},
 		)
 		rows = append(rows, cells)
+		rowSrc = append(rowSrc, r.src)
 	}
-	return lens.Table{Cols: cols, Rows: rows}
+	return lens.Table{Cols: cols, Rows: rows, RowSrc: rowSrc, HeadSrc: st.longHead}
 }
 
 func lsNameStyle(r lsRow) string {

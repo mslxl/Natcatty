@@ -515,6 +515,8 @@ type dockerTableState struct {
 	cols   []string
 	starts []int
 	rows   [][]string
+	srcs   []lens.Src // each row's output line, parallel to rows
+	head   lens.Src   // the header's output line
 	saw    bool
 }
 
@@ -542,7 +544,7 @@ func (d *dockerTable) Line(state any, l model.Line) error {
 	if !ok {
 		return errBadState
 	}
-	st.observe(l.Text)
+	st.observe(l.Text, l.Index)
 	return nil
 }
 
@@ -550,7 +552,7 @@ func (d *dockerTable) Finish(state any, status int) error { return nil }
 
 func (d *dockerTable) Event(state any, ev lens.Event) error { return nil }
 
-func (st *dockerTableState) observe(text string) {
+func (st *dockerTableState) observe(text string, index int) {
 	t := strings.TrimSpace(text)
 	if t == "" {
 		return
@@ -558,6 +560,7 @@ func (st *dockerTableState) observe(text string) {
 	if !st.saw {
 		if cols := dockerTableHeader(t); cols != nil {
 			st.cols, st.starts = cols, dockerColStarts(t)
+			st.head = lens.LineSrc(index)
 			st.saw = true
 			return
 		}
@@ -570,6 +573,7 @@ func (st *dockerTableState) observe(text string) {
 		return
 	}
 	st.rows = append(st.rows, row)
+	st.srcs = append(st.srcs, lens.LineSrc(index))
 }
 
 // dockerTableHeader recognizes the header of docker's two main tables.  【推断】
@@ -631,7 +635,7 @@ func (d *dockerTable) View(state any) (lens.Node, error) {
 		}
 		rows = append(rows, cells)
 	}
-	return lens.Table{Cols: cols, Rows: rows}, nil
+	return lens.Table{Cols: cols, Rows: rows, RowSrc: st.srcs, HeadSrc: st.head}, nil
 }
 
 // dockerCellStyle gives a cell its span style: ids are mono, STATUS uses the

@@ -86,17 +86,19 @@ type terminalFlow struct {
 	// powerlevel10k, any PS1 — instead of one this app invents.
 	promptMu       sync.Mutex
 	promptMarks    []vt.CommandMark
-	promptCaptures [][][]ui.Span
+	promptCaptures []promptCapture
 	promptRows     map[int]promptCapture
 }
 
-// promptCapture is one OSC 133;C capture: the rows the shell drew, and the
-// store epoch the mark was recorded under. Block ids restart at zero after
-// Clear, so an epoch mismatch means the rows belong to a block that no longer
-// exists.
+// promptCapture is one OSC 133;C capture: the rows the shell drew, the replay
+// row the prompt run started at (the OSC 133;B boundary, an absolute row as
+// CursorReplayRow reports it; -1 when unknown), and the store epoch the mark
+// was recorded under. Block ids restart at zero after Clear, so an epoch
+// mismatch means the rows belong to a block that no longer exists.
 type promptCapture struct {
 	epoch uint64
 	rows  [][]ui.Span
+	row   int
 }
 
 // maxPromptCaptures bounds the two pairing queues. They drain after every feed;
@@ -418,15 +420,17 @@ func (s *terminalFlow) notePromptMarks(marks []vt.CommandMark) {
 // Called with bellMu held, after the mirror has consumed the marker.
 func (s *terminalFlow) notePromptCapture() {
 	var rows [][]ui.Span
+	row := -1
 	if s.promptRowKnown && s.bellTerm != nil {
+		row = s.promptRow
 		if got, ok := appview.PromptRows(s.bellTerm.Snapshot(), s.bellSize, s.promptRow, s.flowPromptTheme()); ok {
 			rows = got
 		}
 	}
 	s.promptMu.Lock()
-	s.promptCaptures = append(s.promptCaptures, rows)
+	s.promptCaptures = append(s.promptCaptures, promptCapture{rows: rows, row: row})
 	if len(s.promptCaptures) > maxPromptCaptures {
-		s.promptCaptures = append([][][]ui.Span(nil), s.promptCaptures[len(s.promptCaptures)-maxPromptCaptures:]...)
+		s.promptCaptures = append([]promptCapture(nil), s.promptCaptures[len(s.promptCaptures)-maxPromptCaptures:]...)
 	}
 	s.promptMu.Unlock()
 }
@@ -443,17 +447,17 @@ func (s *terminalFlow) pairPrompts() {
 	n := min(len(s.promptMarks), len(s.promptCaptures))
 	for i := 0; i < n; i++ {
 		mark := s.promptMarks[i]
-		rows := s.promptCaptures[i]
-		if mark.ID < 0 || len(rows) == 0 {
+		capture := s.promptCaptures[i]
+		if mark.ID < 0 || len(capture.rows) == 0 {
 			continue
 		}
 		if s.promptRows == nil {
 			s.promptRows = make(map[int]promptCapture)
 		}
-		s.promptRows[mark.ID] = promptCapture{epoch: mark.Epoch, rows: rows}
+		s.promptRows[mark.ID] = promptCapture{epoch: mark.Epoch, rows: capture.rows, row: capture.row}
 	}
 	s.promptMarks = append([]vt.CommandMark(nil), s.promptMarks[n:]...)
-	s.promptCaptures = append([][][]ui.Span(nil), s.promptCaptures[n:]...)
+	s.promptCaptures = append([]promptCapture(nil), s.promptCaptures[n:]...)
 	s.promptMu.Unlock()
 }
 
@@ -472,6 +476,24 @@ func (s *terminalFlow) promptRowsFor(id int) [][]ui.Span {
 		return nil
 	}
 	return capture.rows
+}
+
+// promptAnchorFor returns the absolute replay row the block's prompt run
+// started at, the row its captured prompt rows were taken from (see
+// Hooks.PromptAnchor). ok is false without a capture or when the boundary was
+// not known at the mark, so a selection is never carried by arithmetic alone.
+func (s *terminalFlow) promptAnchorFor(id int) (int, bool) {
+	if s == nil {
+		return 0, false
+	}
+	epoch := s.store.Epoch()
+	s.promptMu.Lock()
+	defer s.promptMu.Unlock()
+	capture, ok := s.promptRows[id]
+	if !ok || capture.epoch != epoch || capture.row < 0 {
+		return 0, false
+	}
+	return capture.row, true
 }
 
 // bindBellTracker attaches the exact-BEL cursor mirror to the visible terminal.

@@ -33,13 +33,15 @@ func init() {
 }
 
 // textView is a viewer that only needs the command and its output lines: the
-// builder turns them into the node tree, and nil leaves the block raw.
+// builder turns them into the node tree, and nil leaves the block raw. The
+// lines keep the index the lens model gave them so a view that draws one row
+// per line (a table) can name each row's source line.
 type textView struct {
 	id     string
 	match  func(model.Cmd) bool
-	build  func(cmd model.Cmd, lines []string) lens.Node
+	build  func(cmd model.Cmd, lines []model.Line) lens.Node
 	cmd    model.Cmd
-	lines  []string
+	lines  []model.Line
 	hidden int
 	// max bounds the collected lines. Table viewers keep more so the 5000-row
 	// clamp can count its overflow; the others stop at maxFileLines.
@@ -67,7 +69,7 @@ func (v *textView) Line(st any, ln model.Line) error {
 		limit = maxFileLines
 	}
 	if len(s.lines) < limit {
-		s.lines = append(s.lines, ln.Text)
+		s.lines = append(s.lines, model.Line{Text: ln.Text, Index: ln.Index})
 		return nil
 	}
 	s.hidden++
@@ -169,19 +171,19 @@ func matchTable(cmd model.Cmd) bool {
 
 // --- builders ---------------------------------------------------------------
 
-func buildFileView(cmd model.Cmd, lines []string) lens.Node {
+func buildFileView(cmd model.Cmd, lines []model.Line) lens.Node {
 	if len(lines) == 0 {
 		return nil
 	}
-	text := strings.Join(lines, "\n")
+	text := strings.Join(lineTexts(lines), "\n")
 	if strings.TrimSpace(text) == "" {
 		return nil
 	}
 	return fileNode(lastPathArg(cmd.Args), text)
 }
 
-func buildDiff(_ model.Cmd, lines []string) lens.Node {
-	text := strings.Join(lines, "\n")
+func buildDiff(_ model.Cmd, lines []model.Line) lens.Node {
+	text := strings.Join(lineTexts(lines), "\n")
 	if strings.TrimSpace(text) == "" {
 		// `diff -u` on identical files prints nothing; Terminal still shows the diff
 		// surface with its "No changes" line.
@@ -230,8 +232,8 @@ func diffTargetPath(text string) string {
 	return ""
 }
 
-func buildJSON(cmd model.Cmd, lines []string) lens.Node {
-	text := strings.Join(lines, "\n")
+func buildJSON(cmd model.Cmd, lines []model.Line) lens.Node {
+	text := strings.Join(lineTexts(lines), "\n")
 	if n, ok := lens.JSONTree(text); ok {
 		return n
 	}
@@ -251,7 +253,7 @@ func buildJSON(cmd model.Cmd, lines []string) lens.Node {
 // parseTable reads the table shapes the viewers' programs print: `column -t`'s
 // space-aligned columns, `csvlook`'s pipe rows, psql's `|` columns over a `--+--`
 // rule, mysql's `+---+` boxes and sqlite3's bare `a|b` rows.
-func buildTable(_ model.Cmd, lines []string) lens.Node {
+func buildTable(_ model.Cmd, lines []model.Line) lens.Node {
 	t, ok := tableFrom(lines)
 	if !ok {
 		return nil
@@ -262,6 +264,9 @@ func buildTable(_ model.Cmd, lines []string) lens.Node {
 	if len(t.Rows) > maxTableRows {
 		hidden := len(t.Rows) - maxTableRows
 		t.Rows = t.Rows[:maxTableRows]
+		if len(t.RowSrc) > maxTableRows {
+			t.RowSrc = t.RowSrc[:maxTableRows]
+		}
 		return lens.Cols(t, lens.Overflow{Hidden: hidden})
 	}
 	return t
@@ -273,10 +278,10 @@ const maxTableRows = 5000
 // buildSQLOutput is Terminal's view.sql composition (0x143D393B0): a JSON result is
 // handed to parse.json_tree (psql/duckdb --json), anything else is parsed as a
 // table.
-func buildSQLOutput(cmd model.Cmd, lines []string) lens.Node {
+func buildSQLOutput(cmd model.Cmd, lines []model.Line) lens.Node {
 	// Only a JSON document (an object or array, as psql/duckdb --json print) is a
 	// tree; a bare number would otherwise turn a one-column pipe table into JSON.
-	if t := strings.TrimSpace(strings.Join(lines, "\n")); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+	if t := strings.TrimSpace(strings.Join(lineTexts(lines), "\n")); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
 		if n, ok := lens.JSONTree(t); ok {
 			return n
 		}
@@ -284,13 +289,26 @@ func buildSQLOutput(cmd model.Cmd, lines []string) lens.Node {
 	return buildTable(cmd, lines)
 }
 
+// lineTexts is the output text the viewers that render a whole document
+// (file, diff, JSON) build from.
+func lineTexts(lines []model.Line) []string {
+	out := make([]string, len(lines))
+	for i, ln := range lines {
+		out[i] = ln.Text
+	}
+	return out
+}
+
 var spaceCols = regexp.MustCompile(`\s{2,}`)
 
-func tableFrom(lines []string) (lens.Table, bool) {
+func tableFrom(lines []model.Line) (lens.Table, bool) {
 	rows := make([][]string, 0, len(lines))
+	// srcs is each row's output line, parallel to rows: a rule, a blank line or
+	// the footer is not a row, so the row's position is not its line.
+	srcs := make([]lens.Src, 0, len(lines))
 	headerAt := -1
 	for _, ln := range lines {
-		t := strings.TrimSpace(ln)
+		t := strings.TrimSpace(ln.Text)
 		if t == "" || isFooter(t) {
 			continue
 		}
@@ -316,17 +334,21 @@ func tableFrom(lines []string) (lens.Table, bool) {
 			return lens.Table{}, false
 		}
 		rows = append(rows, cells)
+		srcs = append(srcs, lens.LineSrc(ln.Index))
 	}
 	if len(rows) < 2 {
 		return lens.Table{}, false
 	}
 	body := rows
+	bodySrc := srcs
 	if headerAt < 0 && looksLikeHeader(rows[0]) {
 		headerAt = 0
 	}
 	var head []string
+	var headSrc lens.Src
 	if headerAt >= 0 {
 		head, body = rows[headerAt], rows[headerAt+1:]
+		headSrc, bodySrc = srcs[headerAt], srcs[headerAt+1:]
 	}
 	if len(body) == 0 {
 		return lens.Table{}, false
@@ -348,7 +370,7 @@ func tableFrom(lines []string) (lens.Table, bool) {
 			cols[i].Align = lens.AlignEnd
 		}
 	}
-	t := lens.Table{Cols: cols}
+	t := lens.Table{Cols: cols, RowSrc: bodySrc, HeadSrc: headSrc}
 	for _, r := range body {
 		cells := make([]lens.Cell, width)
 		for i := range cells {

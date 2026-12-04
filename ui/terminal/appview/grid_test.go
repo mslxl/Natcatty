@@ -11,6 +11,8 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+
+	"github.com/mslxl/natcatty/ui/terminal/transcript"
 )
 
 // TestGridRowPaintsItsGlyphs checks a painted row draws its text where the label
@@ -23,8 +25,8 @@ func TestGridRowPaintsItsGlyphs(t *testing.T) {
 		// treated the Draw rect as local coordinates would draw the glyph outside
 		// the row instead of at its place on the canvas.
 		ui.Column(c).Gap(0).Padding(20, 0, 0, 30).Children(func() {
-			gridRow(c, []ui.Span{{Text: "M", Font: "monospace", Color: ui.RGBA(255, 0, 0, 1)}}, 13)
-			gridRow(c, []ui.Span{{Text: " ", Font: "monospace"}}, 13)
+			gridRow(c, []ui.Span{{Text: "M", Font: "monospace", Color: ui.RGBA(255, 0, 0, 1)}}, 13, transcript.CellHighlight{})
+			gridRow(c, []ui.Span{{Text: " ", Font: "monospace"}}, 13, transcript.CellHighlight{})
 		})
 	}, 200, 100)
 	tester.Frame()
