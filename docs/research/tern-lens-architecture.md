@@ -786,6 +786,18 @@ selection universes that make symptom 3 recur.
   menu's Copy/Select All read the transcript. A drag now crosses history and
   the live prompt in either direction. `appview.Selection` survives only for a
   bare Pane built without a transcript (appview tests, standalone callers).
+- Row identity is the document's, not a frame's: Startup and Live keys name the
+  absolute replay row (`CursorReplayRow` coordinates, dropped rows included),
+  so the replay cap sliding under a selection does not rename the rows still
+  shown. `Commit` keeps a selection whose endpoints left the frame while its
+  owner (block, replay band, screen) still draws rows, and `Text` falls back to
+  the last text the selection resolved to. A selection made while a command
+  runs is carried onto the block that replaces its live rows: the flow records
+  the prompt run's absolute replay row at OSC 133;C (`PromptAnchor`), and
+  `Selection.CarryLive` maps the live prompt/output rows to the block's Prompt
+  and Output keys only where the live text equals the captured row, so a
+  repainting program or a wrapped live row is never re-homed onto a line it did
+  not show (`TestLiveSelectionFollowsItsCommandIntoTheBlock`).
 - Step 4 is in for lens bodies: they render without a `Selectable` scope or an
   `outputselection` frame, Markdown is built with `ShareSelection`, and the
   diagnostic/ANSI/table `Selectable` islands were removed, so a drag inside a
@@ -794,25 +806,70 @@ selection universes that make symptom 3 recur.
   `DrawOver`; its menu prefers the transcript's actions when a selection
   exists, and the block's raw Copy otherwise. The collapse/filter/selection
   maps remain presentation caches keyed by block scope and node content, which
-  the note above allows. Residual: the projection's rows map to canonical lines
-  by linear band division, so a view that wraps lines only approximates the
-  pointer-to-line mapping.
+  the note above allows.
+- Projection rows are exact where the view can report its layout. Two shapes
+  fill `lensview.LineBands`: the code editor records each line's top and
+  height (`editor.State.LineTop`, soft wraps and folds included), and the ANSI
+  mini terminal records each screen row's own element, so a row's band is the
+  box it really drew in (the view's padding belongs to no row). The block uses
+  those bands for the canonical lines whose text the surface drew instead of
+  splitting the view's height by line count
+  (`TestNativeCodeRowsFollowTheWidgetsWrappedLines`,
+  `TestNativeANSIRowsUseTheRowsOwnBoxes`).
+- Source line ranges carry the exact mapping into transformed views.
+  `lens.Src{From, To}` names canonical output lines (0-based, half-open) on
+  `Item`, `TreeNode`, `Table` (`RowSrc` parallel to `Rows`, plus `HeadSrc`)
+  and `Markdown`. The tap gives every line it feeds a lens its canonical index
+  (`model.Line.Index`): the drained rows of a command are the canonical lines,
+  shifted by one when the first row is the empty row the prompt's break left,
+  which `CanonicalText` cuts — so the index names the same line `RawLines`
+  returns and Copy reads (`TestTapIndexesLinesAgainstTheCanonicalText`).
+  `lensview` records the element every sourced node drew (`LineBands.SourceRows`);
+  the block maps a range's lines onto that element's box (one line is the
+  element's own box, a longer range divides it evenly, and elements that name
+  the same line merge, so a directory covers all its entries). A line surface's
+  own bands still win over a source range for the lines it draws.
+  `files.ls`, `git.status`, `search.grep`, `git.branch`, `git.remote`,
+  `docker.table`, `sys.ps`, `sys.df` and the generic table viewers
+  (`view.table`/`view.sql`, where a rule or footer is not a row) name their
+  ranges as the reference implementations; a lens that does not name them
+  keeps the linear fallback
+  (`TestNativeListRowsFollowTheirSourceLines`,
+  `TestNativeTableRowsFollowTheirSourceLines`,
+  `TestBandsRecordSourcedNodes`, `TestFilesLSSourceLinesNameEachRowsOutputLine`,
+  `TestGitStatusTreeNamesEachEntrysLine`,
+  `TestGrepCountRowsKeepTheirOutputLines`,
+  `TestViewTableRowsKeepTheirOutputLines`,
+  `TestDockerTableRowsKeepTheirOutputLines`,
+  `TestSysPSRowsKeepTheirOutputLines`,
+  `TestSysDFRowsKeepTheirOutputLines`,
+  `TestGitBranchRowsKeepTheirOutputLines`,
+  `TestGitRemoteRowsKeepTheirOutputLines`). A Markdown document still lays its
+  own text out as one surface, so its range only clamps the linear division to
+  the document's box, not to a rendered block.
 - Step 5 is partial: one `cursorRect` feeds both the static cursor and the
   animation target, and selection highlight now comes from the one transcript
-  in every band; the lens-internal carets (filter field, read-only editor)
-  remain their widgets' own, as inputs must.
+  in every band. The read-only code editor is a projection, not an input: it is
+  built with `IgnoreInput` (`lensview.go`, `renderCode`), so a press, the wheel
+  and focus reach the pane and its transcript instead of starting the editor's
+  own selection or drawing its own blinking caret — a drag over a code block
+  now selects canonical rows (`TestNativeCodeRowsFollowTheWidgetsWrappedLines`).
+  The filter field remains a real input and keeps its caret, as an input must;
+  making it program-owned is the lens-API change in open question 7.
 
 ---
 
 ## 6. Open questions and risks
 
-1. **What does Tern copy when the selection crosses a native lens view?** The
-   docs define the block's Copy action as raw output (`elements/work.md`) and
-   the ansi selection semantics (`elements/text.md`), but not the byte rule for
-   selecting a rendered table/list node. If Tern copies rendered text there,
-   Natcatty's "raw is canonical for everything" would be stricter than Tern and
-   might surprise users who select a visible table cell. Needs a decision and a
-   test fixture.
+1. **What does Tern copy when the selection crosses a native lens view?**
+   Settled for this branch: copy is Tern's block rule — the canonical raw
+   output lines (`elements/work.md`) — so a selection anywhere, rendered table
+   cells included, puts those bytes on the clipboard, exactly as the block's
+   Copy button does. Tern's per-node copy (`md` source, `code`/`ansi`/`text`
+   raw, a block's raw output) belongs to its node widgets; Natcatty has one
+   transcript selection, so there is no second rule to reach. The source ranges
+   make each rendered row stand for its output line(s) without changing what
+   those lines copy.
 2. **Are prompts part of a Tern selection?** The layout sentence
    (`protocol/surfaces.md`) implies grid rows, prompts included, are selectable.
    Tern may have semantic exclusions not documented. Natcatty currently excludes
