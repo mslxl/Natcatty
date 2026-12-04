@@ -510,6 +510,10 @@ func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens
 		body = nativePointer(c, body, selection)
 	}
 	var view ui.Element
+	// The view reports where its line-based widget (the code editor) laid out
+	// each line it drew; nativeBands uses that geometry for the canonical lines
+	// the widget shows instead of splitting the whole view's height by count.
+	var bands lensview.LineBands
 	body.Children(func() {
 		// Empty lines the program printed first stay rows: the live grid showed
 		// them, so without them the body jumps up when the command ends. The raw
@@ -558,19 +562,19 @@ func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens
 					}
 				}
 			}
-			lensview.RenderIntoMenu(c, native, lensScope(store, b), func(ev lens.Event) {
+			lensview.RenderIntoMenuBands(c, native, lensScope(store, b), func(ev lens.Event) {
 				if engine != nil {
 					engine.Event(b.ID, ev)
 				}
 				c.Invalidate()
-			}, lensMenu)
+			}, lensMenu, &bands)
 		})
 		if tr != nil {
-			nativeRows(tr, b, lines, blanks, view)
+			nativeRows(tr, b, lines, blanks, view, body, &bands)
 		}
 	})
 	if tr != nil && selection != nil && selection.Color.A != 0 {
-		nativeHighlight(body, tr, b, lines, blanks, view, selection.Color)
+		nativeHighlight(body, tr, b, lines, blanks, view, &bands, selection.Color)
 	}
 }
 
@@ -584,24 +588,31 @@ type nativeRow struct {
 
 // nativeRows registers the canonical output lines a native view draws as
 // transcript rows, one band per line over the view's committed box. The view
-// may fold, shorten or rewrap its rendering; the mapping is by order, and the
-// text a selection copies is the canonical line, so copy never depends on how
-// the lens chose to draw it. The leading blank rows are already registered by
-// their own elements, and their band is the space above the view.
-func nativeRows(tr *transcript.Selection, b *model.Block, lines []string, blanks int, view ui.Element) {
-	n := len(lines) - blanks
-	if n <= 0 {
+// may fold, shorten or rewrap its rendering; a line-based widget reports its
+// own bands (LineBands), and those are used where its text is the canonical
+// line. The text a selection copies is the canonical line either way, so copy
+// never depends on how the lens chose to draw it. The leading blank rows are
+// already registered by their own elements, and their band is the space above
+// the view.
+func nativeRows(tr *transcript.Selection, b *model.Block, lines []string, blanks int, view, body ui.Element, bands *lensview.LineBands) {
+	rows := nativeBands(b, lines, blanks, view, body, bands)
+	if len(rows) == 0 {
 		return
 	}
 	box := view.LayoutBounds()
-	if box.W <= 0 || box.H <= 0 {
+	if box.W <= 0 {
 		return
 	}
-	x, y := view.LocalToWindow(0, 0)
-	pitch := box.H / float32(n)
-	for i := 0; i < n; i++ {
-		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: blanks + i}
-		tr.AddRegion(key, lines[blanks+i], ui.Rect{X: x, Y: y + float32(i)*pitch, W: box.W, H: pitch})
+	x, _ := view.LocalToWindow(0, 0)
+	_, bodyY := body.LocalToWindow(0, 0)
+	for _, row := range rows {
+		if row.key.Index < blanks || row.height <= 0 {
+			// The leading blank lines are registered by their own elements.
+			continue
+		}
+		tr.AddRegion(row.key, lines[row.key.Index], ui.Rect{
+			X: x, Y: bodyY + row.top, W: box.W, H: row.height,
+		})
 	}
 }
 
@@ -609,8 +620,8 @@ func nativeRows(tr *transcript.Selection, b *model.Block, lines []string, blanks
 // canonical line that the selection covers, in the same bands nativeRows
 // registered. The view paints itself, so the selection is an overlay; the
 // leading blank rows are included through the space above the view.
-func nativeHighlight(body ui.Element, tr *transcript.Selection, b *model.Block, lines []string, blanks int, view ui.Element, color ui.Color) {
-	rows := nativeBands(tr, b, lines, blanks, view, body)
+func nativeHighlight(body ui.Element, tr *transcript.Selection, b *model.Block, lines []string, blanks int, view ui.Element, bands *lensview.LineBands, color ui.Color) {
+	rows := nativeBands(b, lines, blanks, view, body, bands)
 	if len(rows) == 0 {
 		return
 	}
@@ -638,7 +649,7 @@ func nativeHighlight(body ui.Element, tr *transcript.Selection, b *model.Block, 
 
 // nativeBands is every line's place in the body: the blank rows above the view
 // share that space, and the view's own lines split its height.
-func nativeBands(tr *transcript.Selection, b *model.Block, lines []string, blanks int, view, body ui.Element) []nativeRow {
+func nativeBands(b *model.Block, lines []string, blanks int, view, body ui.Element, bands *lensview.LineBands) []nativeRow {
 	bodyBox := body.LayoutBounds()
 	viewBox := view.LayoutBounds()
 	if bodyBox.W <= 0 || bodyBox.H <= 0 || viewBox.W <= 0 || viewBox.H <= 0 {
@@ -670,7 +681,121 @@ func nativeBands(tr *transcript.Selection, b *model.Block, lines []string, blank
 			height: pitch,
 		})
 	}
+	nativeExact(rows, b, lines, blanks, bands, body)
 	return rows
+}
+
+// nativeExact replaces the fallback bands of the canonical lines the view can
+// place more exactly. Two kinds of evidence are used: the source ranges the
+// lens named on its nodes (a list item, a table row, a tree node; see
+// lens.Src), whose element is the band of the lines it was built from, and the
+// layout of a line-based surface (a widget holding every line, or a surface
+// drawing each line as its own element). The surface's line i is the canonical
+// line blanks+i; it only moves when the surface's text is that line, so a
+// projection built from other text, or a view that clamped lines away, keeps
+// the band it was given instead of claiming a row it does not draw. The
+// surface wins over a source range, being the later and more precise evidence
+// for the lines it draws.
+func nativeExact(rows []nativeRow, b *model.Block, lines []string, blanks int, bands *lensview.LineBands, body ui.Element) {
+	if bands == nil || len(rows) == 0 || body.LayoutBounds().H <= 0 {
+		return
+	}
+	pos := make(map[transcript.Key]int, len(rows))
+	for i := range rows {
+		pos[rows[i].key] = i
+	}
+	_, bodyTop := body.LocalToWindow(0, 0)
+	nativeSources(rows, pos, b, lines, bands, bodyTop)
+	if len(bands.Rows) > 0 {
+		for i, line := range bands.Rows {
+			idx := blanks + i
+			if idx >= len(lines) || !sameRowText(lines[idx], line.Text) {
+				continue
+			}
+			box := line.Element.LayoutBounds()
+			if box.H <= 0 {
+				continue
+			}
+			key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: idx}
+			j, ok := pos[key]
+			if !ok {
+				continue
+			}
+			_, y := line.Element.LocalToWindow(0, 0)
+			rows[j].top = y - bodyTop
+			rows[j].height = box.H
+		}
+		return
+	}
+	if len(bands.Lines) == 0 || bands.Element.LayoutBounds().H <= 0 {
+		return
+	}
+	_, editorY := bands.Element.LocalToWindow(0, 0)
+	top := editorY - bodyTop
+	for i, line := range bands.Lines {
+		idx := blanks + i
+		if idx >= len(lines) || line.H <= 0 || !sameRowText(lines[idx], line.Text) {
+			continue
+		}
+		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: idx}
+		j, ok := pos[key]
+		if !ok {
+			continue
+		}
+		rows[j].top = top + float32(line.Top)
+		rows[j].height = float32(line.H)
+	}
+}
+
+// nativeSources replaces the fallback bands of the canonical lines a lens node
+// named its source range for: the element the view drew for the node is the
+// band of the lines the node was built from. A range of one line is the
+// element's own box. A longer range divides the box evenly, because the view
+// folded those lines into one element and its own geometry says nothing more.
+// When several elements name one line (a directory row unioning its entries,
+// or a view drawing a line twice) their bands are merged, so the line is
+// covered wherever any of its elements is drawn.
+func nativeSources(rows []nativeRow, pos map[transcript.Key]int, b *model.Block, lines []string, bands *lensview.LineBands, bodyTop float32) {
+	if len(bands.SourceRows) == 0 {
+		return
+	}
+	claimed := make(map[int]bool, len(bands.SourceRows))
+	for _, src := range bands.SourceRows {
+		from, to := max(src.Src.From, 0), min(src.Src.To, len(lines))
+		if from >= to {
+			continue
+		}
+		box := src.Element.LayoutBounds()
+		if box.H <= 0 {
+			continue
+		}
+		_, y := src.Element.LocalToWindow(0, 0)
+		top := y - bodyTop
+		pitch := box.H / float32(to-from)
+		for idx := from; idx < to; idx++ {
+			j, ok := pos[transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: idx}]
+			if !ok {
+				continue
+			}
+			bandTop := top + float32(idx-from)*pitch
+			bandBottom := bandTop + pitch
+			if claimed[j] {
+				rows[j].top = min(rows[j].top, bandTop)
+				rows[j].height = max(rows[j].top+rows[j].height, bandBottom) - rows[j].top
+				continue
+			}
+			claimed[j] = true
+			rows[j].top = bandTop
+			rows[j].height = pitch
+		}
+	}
+}
+
+// sameRowText compares a canonical line with the text a projection drew for
+// it. The blank cells past a line's text belong to no row, so trailing spaces
+// do not make them different lines.
+func sameRowText(canonical, drawn string) bool {
+	return strings.TrimRight(canonical, " ") == strings.TrimRight(drawn, " ")
 }
 
 // nativePointer gives a native view the transcript's pointer handling. The
