@@ -69,6 +69,39 @@ func TestWordAtStopsAtBlanks(t *testing.T) {
 	}
 }
 
+// FLIPPED BY TICKET 12
+// A double click will select the maximal run of letters, digits and
+// underscores, with every other rune a boundary. The values are Tern's
+// measured selection for each input. Skipped until ticket 12 lands so the
+// suite has no failing test meanwhile.
+func TestWordAtSelectsWordRunsAfterTicket12(t *testing.T) {
+	t.Skip("FLIPPED BY TICKET 12: wordAt still stops at whitespace only")
+	cases := []struct {
+		name     string
+		text     string
+		col      int
+		wantFrom int
+		wantTo   int
+	}{
+		{"comma", "hello,world", 1, 0, 4},
+		{"comma second word", "hello,world", 7, 6, 10},
+		{"slash", "a/b/c", 2, 2, 2},
+		{"hyphen", "foo-bar", 1, 0, 2},
+		{"dot", "1.2.3", 2, 2, 2},
+		{"underscore", "foo_bar", 3, 0, 6},
+		{"cjk", "世界很大", 3, 0, 7},
+		{"cjk with latin", "世界abc", 1, 0, 6},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			from, to := wordAt(c.text, c.col)
+			if from != c.wantFrom || to != c.wantTo {
+				t.Fatalf("wordAt(%q, %d) = %d..%d, want %d..%d", c.text, c.col, from, to, c.wantFrom, c.wantTo)
+			}
+		})
+	}
+}
+
 // A selection whose rows are gone is dropped rather than copied from whatever
 // took their place.
 func TestCommitDropsASelectionWhoseRowsAreGone(t *testing.T) {

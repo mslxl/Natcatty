@@ -146,3 +146,57 @@ func TestSelectionTakesNativeBlockRawOutput(t *testing.T) {
 		t.Fatalf("selection through a native block = %q, want %q", got, want)
 	}
 }
+
+// FLIPPED BY TICKET 04
+// A native view's selection will copy the text the view draws (its source
+// text) instead of the block's canonical raw lines. The drag and fixture are
+// those of TestSelectionTakesNativeBlockRawOutput; after the flip the projected
+// "2 lines folded" replaces keep1/keep2 in the clipboard. Skipped until ticket
+// 04 lands so the suite has no failing test meanwhile.
+func TestSelectionTakesNativeViewTextAfterTicket04(t *testing.T) {
+	t.Skip("FLIPPED BY TICKET 04: native rows still copy the block's canonical raw lines")
+	store := model.NewStore(nil)
+	for _, out := range []string{"\nalpha1\n", "\nkeep1\nkeep2\n", "\nbeta1\n"} {
+		store.Begin(model.Cmd{Line: "cmd", Typed: "cmd"})
+		store.Append([]byte(out))
+		store.End(0)
+	}
+	blocks := store.Snapshot()
+	blocks[1].LensID = "test"
+	blocks[1].Native = lens.T("2 lines folded")
+
+	sel := &transcript.Selection{}
+	render := func(c *ui.Context) {
+		sel.Reset(1)
+		ui.Column(c).FillWidth().Gap(10).Children(func() {
+			for i := range blocks {
+				RenderCommandWithSelection(c, store, nil, &blocks[i], ui.Rect{}, func(string) {}, nil,
+					&Selection{Transcript: sel})
+			}
+		})
+		sel.Commit()
+	}
+	tester := ui.NewTester(render, 600, 400)
+	tester.Frame()
+	tester.Frame()
+
+	if _, ok := tester.Find("2 lines folded"); !ok {
+		t.Fatalf("the native view is not drawn: %q", tester.Texts())
+	}
+	first, ok := tester.Find("alpha1")
+	if !ok {
+		t.Fatalf("first command's row not drawn: %q", tester.Texts())
+	}
+	last, ok := tester.Find("beta1")
+	if !ok {
+		t.Fatalf("last command's row not drawn: %q", tester.Texts())
+	}
+	tester.Press(first.X+1, first.Y+first.H/2)
+	tester.Move(last.X+last.W-1, last.Y+last.H/2)
+	tester.Release(last.X+last.W-1, last.Y+last.H/2)
+
+	const wantAfterFlip = "alpha1\n2 lines folded\nbeta1"
+	if got := sel.Text(); got != wantAfterFlip {
+		t.Fatalf("selection through a native block after the flip = %q, want %q", got, wantAfterFlip)
+	}
+}
