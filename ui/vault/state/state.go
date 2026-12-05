@@ -1376,7 +1376,18 @@ func (s *State) ConfirmDelete() error {
 	id := s.pendingDelete
 	s.pendingDelete = ""
 	if err := s.hosts.Delete(context.Background(), id); err != nil {
-		s.problem = problemFor(err)
+		if errors.Is(err, appvault.ErrNotFound) {
+			// The Host is already gone. A write outside this surface, such as
+			// an MCP client or a sync apply, removed it after the card was
+			// drawn. Reload so the stale card and its Recently Connected
+			// shortcut disappear instead of keeping a record that can never
+			// be deleted again.
+			if loadErr := s.load(); loadErr == nil {
+				s.problem = ProblemNone
+			}
+		} else {
+			s.problem = problemFor(err)
+		}
 		s.redraw()
 		return nil
 	}
