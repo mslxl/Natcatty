@@ -58,8 +58,7 @@ func TestSelectionTextKeepsWideRunesWhole(t *testing.T) {
 	}
 }
 
-// A word is the run of non-blank cells around the pointer; blank space has no
-// word of its own.
+// A double click on blank space selects nothing, so wordAt stays at the click.
 func TestWordAtStopsAtBlanks(t *testing.T) {
 	if from, to := wordAt("git status", 5); from != 4 || to != 9 {
 		t.Fatalf("wordAt = %d..%d, want 4..9", from, to)
@@ -69,13 +68,11 @@ func TestWordAtStopsAtBlanks(t *testing.T) {
 	}
 }
 
-// FLIPPED BY TICKET 12
-// A double click will select the maximal run of letters, digits and
-// underscores, with every other rune a boundary. The values are Tern's
-// measured selection for each input. Skipped until ticket 12 lands so the
-// suite has no failing test meanwhile.
-func TestWordAtSelectsWordRunsAfterTicket12(t *testing.T) {
-	t.Skip("FLIPPED BY TICKET 12: wordAt still stops at whitespace only")
+// A word is the maximal run of letters, digits and underscores, with every
+// other rune a boundary. The values are Tern's measured selection for each
+// input: punctuation splits words, an underscore joins them, and CJK text is
+// one word with the Latin letters that follow it.
+func TestWordAtSelectsWordRuns(t *testing.T) {
 	cases := []struct {
 		name     string
 		text     string

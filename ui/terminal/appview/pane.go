@@ -294,10 +294,12 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	if scroll != nil {
 		s = s.TrackScroll(scroll)
 	}
-	// A left press anywhere in the flow ends the scrollback's selection. An
-	// observer runs outermost first, before the nearest handler: a press on a
-	// transcript row clears the old selection and then starts the new one,
-	// while a press on a Lens projection or on blank space leaves none behind.
+	// A left press without Shift anywhere in the flow ends the scrollback's
+	// selection. An observer runs outermost first, before the nearest handler:
+	// a press on a transcript row clears the old selection and then starts the
+	// new one, while a press on a Lens projection or on blank space leaves none
+	// behind. Shift extends the selection in hand instead, as it does in the
+	// live grid's own handler.
 	// A release ends a drag the flow followed itself (see the pointer poll
 	// below), wherever inside the flow it lands.
 	scrollX, scrollY := s.LocalToWindow(0, 0)
@@ -306,7 +308,7 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			return
 		}
 		switch {
-		case ev.Kind == ui.InputPointerDown && ev.Button == 0 && !hooks.Transcript.Dragging():
+		case ev.Kind == ui.InputPointerDown && ev.Button == 0 && ev.Mods&ui.Shift == 0 && !hooks.Transcript.Dragging():
 			hooks.Transcript.Clear()
 		case ev.Kind == ui.InputPointerUp && ev.Button == 0 && hooks.Transcript.Dragging():
 			x, y := scrollX+ev.X, scrollY+ev.Y
@@ -523,10 +525,27 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// targets keep the press — is followed here, after every row of the frame
 	// is registered: the transcript moves its free end to the pointer, as the
 	// handler of a raw row does itself. PointerPosition asks for a frame on
-	// every move while the drag lasts.
+	// every move while the drag lasts; a pointer held past the flow's edge
+	// scrolls it a row a frame instead (see dragAutoscroll).
 	if hooks.Transcript != nil && hooks.Transcript.Dragging() {
 		px, py, _ := s.PointerPosition()
-		hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, scrollX+px, scrollY+py)
+		wx, wy := scrollX+px, scrollY+py
+		// The flow's content box in the scroll element's own coordinates:
+		// the pointer comes in those, so a transformed window does not move
+		// the edge from under it.
+		r := s.LayoutBounds()
+		view := ui.Rect{W: r.W, H: r.H}
+		if !pictures {
+			view.Y, view.H = flowPadY, r.H-2*flowPadY
+		}
+		if moved := dragAutoscroll(scroll, view, py); moved != 0 {
+			// The rows were laid out before the scroll this frame adopts, so
+			// the hit moves with it: the caret names the row coming under the
+			// pointer, not the one that was there.
+			wy += moved
+			c.After(dragScrollInterval)
+		}
+		hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, wx, wy)
 	}
 	// The rows are all registered: drop a selection whose endpoints no longer
 	// name them (a cleared buffer, a block removed, a shifted replay).
@@ -534,6 +553,36 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 		hooks.Transcript.Commit()
 	}
 	return s.Label("Terminal")
+}
+
+// dragScrollInterval is how often a drag held past the flow's edge advances.
+const dragScrollInterval = 40 * time.Millisecond
+
+// dragAutoscroll scrolls the flow one row towards a pointer dragged past the
+// flow viewport's top or bottom, and reports how far the content moved.
+// viewport is the flow's content box in the scroll element's coordinates, and
+// py the pointer's own y in them. The transcript's drag calls it once per
+// frame: a pointer held out keeps scrolling a row a frame rather than one per
+// pointer event, and a pointer back inside the viewport moves nothing, so the
+// frames stop.
+func dragAutoscroll(scroll *ui.ScrollState, viewport ui.Rect, py float32) float32 {
+	if scroll == nil || scroll.MaxY <= 0 || viewport.W <= 0 || viewport.H <= 0 {
+		return 0
+	}
+	dir := 0
+	switch {
+	case py < viewport.Y:
+		dir = -1
+	case py >= viewport.Y+viewport.H:
+		dir = 1
+	}
+	if dir == 0 {
+		return 0
+	}
+	step := max(cellHeight, 1)
+	before := scroll.Y
+	scroll.Y = max(0, min(before+float32(dir)*step, scroll.MaxY))
+	return scroll.Y - before
 }
 
 // reportViewport tells the caller the room this Pane's live screen got. An

@@ -3,9 +3,12 @@ package appview
 import (
 	"runtime"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/mslxl/natcatty/ui/terminal"
+
+	"github.com/mslxl/natcatty/ui/terminal/transcript"
 )
 
 // Cell is a position on the replayed screen. Row counts from the first line
@@ -123,9 +126,10 @@ func (s *Selection) SelectAll(sc *screen) {
 	s.dragging = false
 }
 
-// SelectWord selects the run of non-blank cells around a cell on a replay row,
-// as a double click does. A double click on blank space leaves a click: there
-// is no word there to take.
+// SelectWord selects the run of word runes around a cell on a replay row, as a
+// double click does: letters, digits and underscores, so punctuation splits a
+// word and CJK text is one word. A double click on blank space leaves a click:
+// there is no word there to take.
 func (s *Selection) SelectWord(sc *screen, row, col int) {
 	s.dragging = false
 	if sc == nil || sc.cols <= 0 || row < 0 || row >= len(sc.grid) {
@@ -138,10 +142,12 @@ func (s *Selection) SelectWord(sc *screen, row, col int) {
 		col--
 	}
 	inWord := func(c int) bool {
-		if cells[c].cont {
-			return true
+		// A wide rune's second cell names the rune before it.
+		for c > 0 && cells[c].cont {
+			c--
 		}
-		return cells[c].s != "" && strings.TrimSpace(cells[c].s) != ""
+		r, _ := utf8.DecodeRuneInString(cells[c].s)
+		return transcript.IsWordRune(r)
 	}
 	if !inWord(col) {
 		s.anchor, s.caret = Cell{Row: row, Col: col}, Cell{Row: row, Col: col}
