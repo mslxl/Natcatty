@@ -71,6 +71,13 @@ type row struct {
 	// is selected as a unit: any hit names it, and a covered row copies its
 	// whole line.
 	whole bool
+	// exact marks a region the surface placed from its own layout (see
+	// AddRegionExact), rather than a fallback split of its box. A fallback band
+	// can cross a row the view does draw (a line the projection folds away has
+	// no place of its own, so the split divides the view evenly), and a hit
+	// prefers an exact band: a press on a drawn row must name the line that row
+	// shows.
+	exact bool
 }
 
 // Selection is one drag over the transcript. The Pane is rebuilt every frame,
@@ -152,10 +159,23 @@ func (s *Selection) AddCells(key Key, text string, width int, rect ui.Rect) {
 // does not put a glyph on each of those cells, so the row is selected whole:
 // a hit names the line, and a selected line is copied entire.
 func (s *Selection) AddRegion(key Key, text string, rect ui.Rect) {
+	s.addRegion(key, text, rect, false)
+}
+
+// AddRegionExact registers a region whose rect the surface placed from its own
+// layout: a node that names its source lines, or a line-based widget's own line
+// boxes. It is AddRegion in every way but a hit: when bands overlap, an exact
+// one wins, so a press on a row the view draws names the line that row shows
+// instead of a fallback band of a line the view folded away.
+func (s *Selection) AddRegionExact(key Key, text string, rect ui.Rect) {
+	s.addRegion(key, text, rect, true)
+}
+
+func (s *Selection) addRegion(key Key, text string, rect ui.Rect, exact bool) {
 	if s == nil {
 		return
 	}
-	s.put(row{key: key, text: text, cells: cellWidthOf(text), rect: rect, whole: true})
+	s.put(row{key: key, text: text, cells: cellWidthOf(text), rect: rect, whole: true, exact: exact})
 }
 
 func (s *Selection) add(key Key, text string, font ui.Font, dir ui.Direction, e ui.Element, textRow bool) {
@@ -406,14 +426,25 @@ func (s *Selection) Pointer(ev ui.InputEvent, x, y float32) bool {
 func (s *Selection) hit(x, y float32) (Point, bool) {
 	best := -1
 	bestDist := float32(0)
+	// contained says a band already holds the point. From then on only a band
+	// the surface placed exactly can replace it: a fallback split can cross a
+	// row the view does draw, and the drawn row's line must win there. The
+	// nearest-band fallback only applies while no band holds the point.
+	contained, bestExact := false, false
 	for i := range s.rows {
 		r := &s.rows[i]
 		if r.rect.W <= 0 || r.rect.H <= 0 {
 			continue
 		}
 		if y >= r.rect.Y && y < r.rect.Y+r.rect.H {
-			best = i
-			break
+			if !contained || (!bestExact && r.exact) {
+				best, bestExact = i, r.exact
+			}
+			contained = true
+			continue
+		}
+		if contained {
+			continue
 		}
 		d := float32(0)
 		switch {

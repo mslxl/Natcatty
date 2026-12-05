@@ -183,3 +183,22 @@ func TestSelectAllAndCover(t *testing.T) {
 		t.Fatal("cover named an unselected row")
 	}
 }
+
+// A fallback band and an exact one can overlap: a canonical line the view
+// folds away still takes an even share of the view's height, which can cross
+// a row the view does draw. A press there must name the drawn row's line, not
+// the earlier fallback band.
+func TestHitPrefersAnExactRegionOverAnOverlappingFallback(t *testing.T) {
+	s := &Selection{}
+	s.Reset(0)
+	fallback := Key{Kind: Output, Owner: 1, Index: 0}
+	drawn := Key{Kind: Output, Owner: 1, Index: 1}
+	s.AddRegion(fallback, "hint", ui.Rect{W: 100, H: 20})
+	s.AddRegionExact(drawn, "file", ui.Rect{Y: 10, W: 100, H: 20})
+	s.Commit()
+
+	p, ok := s.hit(5, 15)
+	if !ok || p.Key != drawn {
+		t.Fatalf("hit = %+v, %v; want the drawn line %+v", p, ok, drawn)
+	}
+}

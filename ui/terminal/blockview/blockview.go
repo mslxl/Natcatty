@@ -584,6 +584,11 @@ type nativeRow struct {
 	key    transcript.Key
 	top    float32
 	height float32
+	// exact marks a band the view placed from its own layout (a named source
+	// range or a line-based widget's line box), not the even fallback split.
+	// Overlapping bands are resolved in favour of the exact one (see
+	// transcript.Selection.AddRegionExact).
+	exact bool
 }
 
 // nativeRows registers the canonical output lines a native view draws as
@@ -610,16 +615,22 @@ func nativeRows(tr *transcript.Selection, b *model.Block, lines []string, blanks
 			// The leading blank lines are registered by their own elements.
 			continue
 		}
-		tr.AddRegion(row.key, lines[row.key.Index], ui.Rect{
-			X: x, Y: bodyY + row.top, W: box.W, H: row.height,
-		})
+		rect := ui.Rect{X: x, Y: bodyY + row.top, W: box.W, H: row.height}
+		if row.exact {
+			tr.AddRegionExact(row.key, lines[row.key.Index], rect)
+		} else {
+			tr.AddRegion(row.key, lines[row.key.Index], rect)
+		}
 	}
 }
 
 // nativeHighlight paints the selection over a native view, as one band per
 // canonical line that the selection covers, in the same bands nativeRows
 // registered. The view paints itself, so the selection is an overlay; the
-// leading blank rows are included through the space above the view.
+// leading blank rows are included through the space above the view. The
+// theme's selection colour is opaque because the raw and cell views paint it
+// under their glyphs; an overlay covers them, so it is laid down translucent
+// and the view's text stays readable beneath the tint.
 func nativeHighlight(body ui.Element, tr *transcript.Selection, b *model.Block, lines []string, blanks int, view ui.Element, bands *lensview.LineBands, color ui.Color) {
 	rows := nativeBands(b, lines, blanks, view, body, bands)
 	if len(rows) == 0 {
@@ -642,7 +653,7 @@ func nativeHighlight(body ui.Element, tr *transcript.Selection, b *model.Block, 
 			if right <= x || row.height <= 0 {
 				continue
 			}
-			p.Fill(ui.Rect{X: x, Y: r.Y + row.top, W: right - x, H: row.height}, color, 0)
+			p.Fill(ui.Rect{X: x, Y: r.Y + row.top, W: right - x, H: row.height}, withAlpha(color, 0.4), 0)
 		}
 	})
 }
@@ -724,6 +735,7 @@ func nativeExact(rows []nativeRow, b *model.Block, lines []string, blanks int, b
 			_, y := line.Element.LocalToWindow(0, 0)
 			rows[j].top = y - bodyTop
 			rows[j].height = box.H
+			rows[j].exact = true
 		}
 		return
 	}
@@ -744,6 +756,7 @@ func nativeExact(rows []nativeRow, b *model.Block, lines []string, blanks int, b
 		}
 		rows[j].top = top + float32(line.Top)
 		rows[j].height = float32(line.H)
+		rows[j].exact = true
 	}
 }
 
@@ -787,6 +800,7 @@ func nativeSources(rows []nativeRow, pos map[transcript.Key]int, b *model.Block,
 			claimed[j] = true
 			rows[j].top = bandTop
 			rows[j].height = pitch
+			rows[j].exact = true
 		}
 	}
 }
