@@ -664,6 +664,34 @@ func TestConfirmDeleteReportsOnlySuccessfulDeletions(t *testing.T) {
 	}
 }
 
+// A write outside the Vault surface (an MCP client or a sync apply) can
+// remove a Host while its card is still on screen. Deleting the stale card
+// must reload the list so the card and its Recently Connected shortcut go
+// away, rather than reporting a not-found and leaving the dead row forever.
+func TestConfirmDeleteDropsAHostTheStoreAlreadyRemoved(t *testing.T) {
+	repo := &fakeHosts{items: []domainvault.Host{{ID: "host-1", Label: "web"}}}
+	state, _ := newTestState(t, repo)
+	if err := state.Reload(); err != nil {
+		t.Fatal(err)
+	}
+
+	// The Host disappears from the store after the list was drawn.
+	repo.items = nil
+	state.RequestDelete("host-1")
+	if err := state.ConfirmDelete(); err != nil {
+		t.Fatalf("ConfirmDelete: %v", err)
+	}
+	if state.HostCount() != 0 {
+		t.Fatalf("the stale Host is still listed: %+v", state.Items())
+	}
+	if state.Problem() != ProblemNone {
+		t.Fatalf("Problem = %q, want none for an already-gone Host", state.Problem())
+	}
+	if state.PendingDelete() != "" {
+		t.Fatalf("pending delete = %q, want it cleared", state.PendingDelete())
+	}
+}
+
 func TestTogglePinnedPersistsThePreferenceThroughUpdate(t *testing.T) {
 	repo := &fakeHosts{items: []domainvault.Host{{
 		ID: "host-1", Label: "web", Hostname: "example.com", Port: 22,

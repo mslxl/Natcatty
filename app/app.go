@@ -1643,11 +1643,18 @@ func run(options runOptions) error {
 			return shellState.OpenHostForMCP(ctx, host)
 		},
 	)
-	// An MCP Host delete bypasses the Vault surface, so it releases the
-	// Host's Wallpaper override here too.
+	// An MCP write bypasses the Vault surface, so it releases a deleted Host's
+	// Wallpaper override here and marks the listed families stale. A deleted
+	// Host must leave the Vault, including its Recently Connected shortcut,
+	// on the next frame rather than waiting for an unrelated reload.
 	if wallpaperRT != nil {
 		mcpWrites.SetHostDeleted(wallpaperRT.RemoveHost)
 	}
+	mcpWrites.SetVaultChanged(func() {
+		if vaultState != nil {
+			vaultState.InvalidateLists()
+		}
+	})
 	mcpHandler.attachWrites(mcpWrites)
 	registry = newRegistry(shellState, mygo.App.Quit, gate.Lock, vaultState, func() {
 		if windows != nil {
