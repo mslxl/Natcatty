@@ -1643,9 +1643,9 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 				KeepFocus:      s.focused,
 				// A press on a finished command's row or Lens body must not
 				// leave the keyboard there. The block still selects text and
-				// its Native/Raw switch still works; the Session asks for the
-				// terminal's focus on the next frame so typing reaches the
-				// shell again.
+				// its Native/Raw switch still works by pointer; the Session
+				// asks for the terminal's focus on the next frame so typing
+				// reaches the shell again.
 				Click: func() {
 					// A press outside the live screen starts a new selection
 					// there: keeping the old highlight over text the user is
@@ -1664,12 +1664,6 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 				},
 				Focused: func(focused bool) {
 					s.terminalLiveFocused = focused
-				},
-				RestoreFocus: func() {
-					if s.focused {
-						s.focusPending = true
-						s.redraw()
-					}
 				},
 				// One menu for the whole terminal: the live grid, blank space,
 				// finished blocks, raw cells and Lens bodies. Each surface

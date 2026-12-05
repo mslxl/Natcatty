@@ -55,13 +55,11 @@ type Hooks struct {
 	// element's focus when the flow inserts a finished command block.
 	Key any
 	// Click is called when the pointer goes down on a finished command's row
-	// or block. A Lens body (selection, a section toggle, the Native/Raw
-	// switch) must not own the keyboard: Terminal's flow is still the shell's
-	// input surface, so the Session requests the terminal's focus again.
+	// or block. A Lens body is a projection, not a text scope, and MyGo clears
+	// its focus id on a press that no control takes; Terminal's flow is still
+	// the shell's input surface, so the Session requests the terminal's focus
+	// again. The block still selects text and its buttons still work.
 	Click func()
-	// RestoreFocus returns typing to the shell without clearing the terminal
-	// selection, which Copy may still need.
-	RestoreFocus func()
 	// Menu adds the application's items to every context menu the Pane opens:
 	// the live screen, blank space, finished blocks, raw cells and Lens
 	// bodies. acts holds the selection commands for the surface the menu was
@@ -320,23 +318,11 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// command rows (the live box below has its own handler), so a press on a
 	// block reaches this before the widget asks about its click. Report it
 	// and leave the event alone: the block still selects and its buttons still
-	// work, and the Session gives the keyboard back to the shell. The
-	// secondary button reports too: opening the text menu focuses the
-	// read-only paragraph under the pointer, and the shell must get the
-	// keyboard back as well.
-	if hooks.Click != nil || hooks.RestoreFocus != nil {
+	// work, and the Session gives the keyboard back to the shell.
+	if hooks.Click != nil {
 		s.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown {
-				switch ev.Button {
-				case 0:
-					if hooks.Click != nil {
-						hooks.Click()
-					}
-				case 1:
-					if hooks.RestoreFocus != nil {
-						hooks.RestoreFocus()
-					}
-				}
+			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+				hooks.Click()
 			}
 			return false
 		})
@@ -437,20 +423,8 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 				// A body or row that handles its own input is nearer in the hit
 				// chain than the flow's handler, so the flow never hears the
 				// press. Report it here: a left press asks for the terminal's
-				// keyboard back, a right press opens a menu on the terminal's
-				// keys, exactly as a press on blank flow space does.
-				Press: func(button int) {
-					switch button {
-					case 0:
-						if hooks.Click != nil {
-							hooks.Click()
-						}
-					case 1:
-						if hooks.RestoreFocus != nil {
-							hooks.RestoreFocus()
-						}
-					}
-				},
+				// keyboard back.
+				Press: hooks.Click,
 			}
 			if startupEnd > 0 {
 				renderStartup(c, frame, startupEnd, theme, hooks)
@@ -617,9 +591,6 @@ func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, h
 		}
 		ox, oy := grid.LocalToWindow(0, 0)
 		grid.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown && (ev.Button == 0 || ev.Button == 1) && hooks.RestoreFocus != nil {
-				hooks.RestoreFocus()
-			}
 			col, row, ok := pointerCell(rows, ev.X, ev.Y, frame.sc.cols)
 			row = min(row, end-1)
 			if ok && ev.Kind == ui.InputPointerDown && ev.Button == 0 && ev.Mods&ui.Cmd != 0 {

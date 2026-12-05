@@ -45,11 +45,11 @@ type Selection struct {
 	// starts: the Pane drops the live screen's selection, which the press
 	// replaces.
 	Begin func()
-	// Press reports a pointer press that starts on a transcript row, whatever
-	// the button. A body with a handler of its own is nearest in the hit chain,
-	// so the flow's own handler is never asked; this carries the same report
-	// (the terminal takes the keyboard back) through the body.
-	Press func(button int)
+	// Press reports a left pointer press that starts on a transcript row. A
+	// body with a handler of its own is nearest in the hit chain, so the
+	// flow's own handler is never asked; this carries the same report (the
+	// terminal takes the keyboard back) through the body.
+	Press func()
 }
 
 // Render draws every finished block in the store, in order. The prompt and
@@ -400,13 +400,12 @@ func renderActions(c *ui.Context, store *model.Store, b *model.Block, card ui.El
 			renderSegmented(c, store, b, hasNative, bc)
 		}
 
-		// .sf-block-copy: a 22x20 icon button, the muted step.
-		cp := ui.Row(c).Width(22).Height(20).Radius(5).Center().Focusable()
+		// .sf-block-copy: a 22x20 icon button, the muted step. It is pointer
+		// and assistive-technology only: no keyboard focus, because it edits no
+		// text, and the terminal keeps the keys.
+		cp := ui.Row(c).Width(22).Height(20).Radius(5).Center().
+			Label("Copy the raw output").Role(ui.RoleButton)
 		cp.Tooltip("Copy the raw output")
-		if cp.FocusVisible() {
-			cp.InsetShadow(0, 0, 0, 1, bc.Accent).
-				Shadow(0, 0, 0, 3, withAlpha(bc.Accent, 0.18))
-		}
 		cp.OnClick(func() {
 			// One canonical text for every copy path: the block's raw text at
 			// its capture width, without the prompt's break or trailing blank
@@ -441,7 +440,12 @@ func renderSegmented(c *ui.Context, store *model.Store, b *model.Block, hasNativ
 	seg := ui.Row(c).Height(20).Radius(6).Padding(1).Gap(1).Background(bc.L1)
 	seg.Children(func() {
 		opt := func(label string, on bool, set func()) {
-			e := ui.Row(c).Height(18).Padding(0, 7).Radius(5).Center()
+			// An option is pointer and assistive-technology only: it takes no
+			// keyboard focus, because it edits no text, and the terminal keeps
+			// the keys. The radio role and the checked state tell a screen
+			// reader which view the block shows.
+			e := ui.Row(c).Height(18).Padding(0, 7).Radius(5).Center().
+				Label(label).Role(ui.RoleRadio).AccessSelected(on)
 			col := bc.T3
 			if e.Hovered() || on {
 				col = bc.T1 // .sf-block-opt:hover { color: var(--t1) }
@@ -450,15 +454,8 @@ func renderSegmented(c *ui.Context, store *model.Store, b *model.Block, hasNativ
 			if on {
 				e.Background(bc.Chip).InsetShadow(0, 0, 0, 1, bc.L2)
 			}
-			e.Focusable()
 			if e.Pressed() {
 				e.Scale(0.97, 0.97) // .sf-block-opt:active
-			}
-			if e.FocusVisible() {
-				// .sf-block-opt:focus-visible { box-shadow: 0 0 0 1px var(--accent),
-				// 0 0 0 3px rgb(from var(--accent) r g b/18%) }
-				e.InsetShadow(0, 0, 0, 1, bc.Accent).
-					Shadow(0, 0, 0, 3, withAlpha(bc.Accent, 0.18))
 			}
 			e.OnClick(func() {
 				set()
@@ -825,8 +822,8 @@ func nativePointer(c *ui.Context, body ui.Element, selection *Selection) ui.Elem
 	return body.HandleInput(func(ev ui.InputEvent) bool {
 		switch ev.Kind {
 		case ui.InputPointerDown:
-			if selection.Press != nil {
-				selection.Press(ev.Button)
+			if ev.Button == 0 && selection.Press != nil {
+				selection.Press()
 			}
 			if ev.Button != 0 {
 				return false
@@ -921,11 +918,11 @@ func transcriptColumn(col ui.Element, selection *Selection) ui.Element {
 	}
 	ox, oy := col.LocalToWindow(0, 0)
 	col.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputPointerDown {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 			if selection.Press != nil {
-				selection.Press(ev.Button)
+				selection.Press()
 			}
-			if ev.Button == 0 && selection.Begin != nil {
+			if selection.Begin != nil {
 				selection.Begin()
 			}
 		}
