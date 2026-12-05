@@ -147,14 +147,81 @@ func TestSelectionTakesNativeBlockRawOutput(t *testing.T) {
 	}
 }
 
-// FLIPPED BY TICKET 04
-// A native view's selection will copy the text the view draws (its source
-// text) instead of the block's canonical raw lines. The drag and fixture are
-// those of TestSelectionTakesNativeBlockRawOutput; after the flip the projected
-// "2 lines folded" replaces keep1/keep2 in the clipboard. Skipped until ticket
-// 04 lands so the suite has no failing test meanwhile.
+// Copy takes the source between a native text node's endpoints, as Tern does:
+// the markers a Markdown view paints no glyphs for travel with the text. Each
+// case drags over the real rendered block and reads the transcript's copy.
+func TestNativeSelectionCopiesSourceText(t *testing.T) {
+	tests := []struct {
+		name   string
+		source string
+		want   string
+		drag   func(t *testing.T, tester *ui.Tester, sel *transcript.Selection, b model.Block)
+	}{
+		{
+			name:   "emphasis and inline code keep their markers",
+			source: "A **bold** word and `code`",
+			want:   "A **bold** word and `code`",
+			drag: func(t *testing.T, tester *ui.Tester, _ *transcript.Selection, _ model.Block) {
+				p := paragraphOf(t, tester, "A bold word and code")
+				p.drag(0, len([]rune(p.text))-1)
+			},
+		},
+		{
+			name:   "list items keep their markers",
+			source: "- alpha bullet\n- beta bullet",
+			want:   "- alpha bullet\n- beta bullet",
+			drag: func(t *testing.T, tester *ui.Tester, _ *transcript.Selection, _ model.Block) {
+				first := paragraphOf(t, tester, "alpha bullet")
+				last := paragraphOf(t, tester, "beta bullet")
+				x0, y0 := first.at(0)
+				x1, y1 := last.at(len([]rune(last.text)) - 1)
+				tester.Press(x0, y0)
+				tester.Move(x1, y1)
+				tester.Release(x1, y1)
+			},
+		},
+		{
+			name:   "a fenced code block keeps its fences",
+			source: "```go\nfunc main() {}\n```",
+			want:   "```go\nfunc main() {}\n```",
+			drag: func(t *testing.T, tester *ui.Tester, sel *transcript.Selection, b model.Block) {
+				first, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: 0})
+				if !ok {
+					t.Fatal("the opening fence is not a row of the view")
+				}
+				last, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: 2})
+				if !ok {
+					t.Fatal("the closing fence is not a row of the view")
+				}
+				x0, y0 := first.X+first.W/2, first.Y+first.H/2
+				x1, y1 := last.X+last.W/2, last.Y+last.H/2
+				tester.Press(x0, y0)
+				tester.Move(x1, y1)
+				tester.Release(x1, y1)
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			tester, sel, blocks := nativeMarkdownBlocks(t, nil, tc.source)
+			if len(blocks) != 1 {
+				t.Fatalf("the fixture drew %d blocks, want one", len(blocks))
+			}
+			tc.drag(t, tester, sel, blocks[0])
+			if got := sel.Text(); got != tc.want {
+				t.Fatalf("selection copied %q, want the source slice %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// A native view's selection copies the source text of the node it draws, not
+// the block's canonical raw lines. The drag is that of
+// TestSelectionTakesNativeBlockRawOutput; the projected Markdown paragraph
+// "2 lines folded" now replaces keep1/keep2 in the clipboard. A plain text
+// node (TestSelectionTakesNativeBlockRawOutput) still copies the raw output,
+// which is its source.
 func TestSelectionTakesNativeViewTextAfterTicket04(t *testing.T) {
-	t.Skip("FLIPPED BY TICKET 04: native rows still copy the block's canonical raw lines")
 	store := model.NewStore(nil)
 	for _, out := range []string{"\nalpha1\n", "\nkeep1\nkeep2\n", "\nbeta1\n"} {
 		store.Begin(model.Cmd{Line: "cmd", Typed: "cmd"})
@@ -163,7 +230,7 @@ func TestSelectionTakesNativeViewTextAfterTicket04(t *testing.T) {
 	}
 	blocks := store.Snapshot()
 	blocks[1].LensID = "test"
-	blocks[1].Native = lens.T("2 lines folded")
+	blocks[1].Native = lens.Markdown{Text: "2 lines folded"}
 
 	sel := &transcript.Selection{}
 	render := func(c *ui.Context) {
