@@ -44,6 +44,12 @@ type mcpWriteExecutor struct {
 	// Host's memory-only state. It is set once at startup, before any MCP
 	// call can run, and never changed afterwards.
 	hostDeleted func(model.HostID)
+	// vaultChanged runs after a write to a Vault record succeeds. The write
+	// bypasses the Vault surface, so the app marks its lists stale and the
+	// next frame reloads them; a deleted Host otherwise keeps its Recently
+	// Connected shortcut until an unrelated reload happens. It is set once
+	// at startup, before any MCP call can run, and never changed afterwards.
+	vaultChanged func()
 
 	toolTimeout time.Duration
 }
@@ -66,6 +72,27 @@ func newMCPWriteExecutor(policy *appmcp.Service, sessions *appsession.Service,
 // SetHostDeleted installs the observer that runs after a Host delete succeeds.
 func (e *mcpWriteExecutor) SetHostDeleted(fn func(model.HostID)) {
 	e.hostDeleted = fn
+}
+
+// SetVaultChanged installs the observer that runs after a Vault record write
+// succeeds. It only marks the live Vault state stale; the UI thread applies
+// the reload with FlushLists before the next frame.
+func (e *mcpWriteExecutor) SetVaultChanged(fn func()) {
+	e.vaultChanged = fn
+}
+
+// vaultRecordTool reports whether tool writes a record the Vault surface
+// lists. A terminal, SFTP, or Port Forwarding write leaves those lists alone.
+func vaultRecordTool(tool string) bool {
+	switch tool {
+	case "vault_hosts_create", "vault_hosts_update", "vault_hosts_delete",
+		"vault_hosts_import", "host_notes_set",
+		"vault_notes_create", "vault_notes_update", "vault_notes_delete", "vault_notes_import",
+		"vault_groups_create", "vault_groups_update", "vault_groups_delete",
+		"snippets_create", "snippets_update", "snippets_delete":
+		return true
+	}
+	return false
 }
 
 // Execute runs one authorized write. The handler has already checked policy;
@@ -92,6 +119,11 @@ func (e *mcpWriteExecutor) Execute(ctx context.Context, toolName string,
 		return mcpPolicyFailure(err, toolName)
 	}
 	e.recordSuccess(toolName, result)
+	// A dry run previews without writing, so it must not make the Vault
+	// surface reload.
+	if dryRun, _ := result["dryRun"].(bool); !dryRun && e.vaultChanged != nil && vaultRecordTool(toolName) {
+		e.vaultChanged()
+	}
 	return result
 }
 

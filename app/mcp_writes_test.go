@@ -23,6 +23,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	"github.com/mslxl/natcatty/adapters/localpty"
 	"github.com/mslxl/natcatty/adapters/store"
 	appforwarding "github.com/mslxl/natcatty/application/forwarding"
@@ -35,6 +37,9 @@ import (
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/internal/mcp/catalog"
 	platformsecrets "github.com/mslxl/natcatty/platform/secrets"
+	"github.com/mslxl/natcatty/ui/locales"
+	vaultui "github.com/mslxl/natcatty/ui/vault"
+	vaultstate "github.com/mslxl/natcatty/ui/vault/state"
 )
 
 // writeTestKeyRing is an in-memory platform secret store.
@@ -773,6 +778,105 @@ func TestMCPWriteVaultDryRunAndGroupDeleteHosts(t *testing.T) {
 	requireMCPWriteCode(t, "vault_hosts_delete", again, appmcp.CodeInvalidArgument)
 	if len(deletedHosts) != 2 {
 		t.Fatalf("a failed deletion reported %d Hosts (%v), want 2", len(deletedHosts), deletedHosts)
+	}
+}
+
+// A Vault write through MCP bypasses the Vault surface, so every committed
+// record write must mark the live lists stale; otherwise a deleted Host keeps
+// its Recently Connected shortcut on screen. Dry runs and failures write
+// nothing and must not ask for a reload.
+func TestMCPVaultWritesMarkTheVaultSurfaceStale(t *testing.T) {
+	fixture := newMCPWriteFixture(t)
+	changes := 0
+	fixture.executor.SetVaultChanged(func() { changes++ })
+
+	dryRun := callMCPTool(t, fixture, "vault_hosts_create", map[string]any{
+		"hosts": `[{"hostname":"dry-surface.example"}]`, "dryRun": "true",
+	})
+	requireMCPWriteOK(t, "vault_hosts_create", dryRun)
+	if changes != 0 {
+		t.Fatalf("a dry run marked the Vault surface stale %d time(s)", changes)
+	}
+
+	created := callMCPTool(t, fixture, "vault_hosts_create", map[string]any{
+		"hosts": `[{"hostname":"surface.example","label":"surface"}]`,
+	})
+	requireMCPWriteOK(t, "vault_hosts_create", created)
+	if changes != 1 {
+		t.Fatalf("a committed Host create marked the Vault surface stale %d time(s), want 1", changes)
+	}
+
+	deleted := callMCPTool(t, fixture, "vault_hosts_delete",
+		map[string]any{"hostId": string(fixture.host.ID)})
+	requireMCPWriteOK(t, "vault_hosts_delete", deleted)
+	if changes != 2 {
+		t.Fatalf("a Host delete marked the Vault surface stale %d time(s), want 2", changes)
+	}
+
+	// Deleting the same Host again fails without writing, so it must not ask
+	// for another reload.
+	again := callMCPTool(t, fixture, "vault_hosts_delete",
+		map[string]any{"hostId": string(fixture.host.ID)})
+	requireMCPWriteCode(t, "vault_hosts_delete", again, appmcp.CodeInvalidArgument)
+	if changes != 2 {
+		t.Fatalf("a failed Host delete marked the Vault surface stale %d time(s), want 2", changes)
+	}
+}
+
+// TestVaultRecordToolClassifiesVaultWrites pins the reload boundary: rewriting
+// a Vault record changes a listed family, while terminal, SFTP, and Port
+// Forwarding writes leave those lists alone.
+func TestVaultRecordToolClassifiesVaultWrites(t *testing.T) {
+	for _, tool := range []string{
+		"vault_hosts_create", "vault_hosts_update", "vault_hosts_delete",
+		"vault_hosts_import", "host_notes_set", "vault_notes_create",
+		"vault_notes_update", "vault_notes_delete", "vault_notes_import",
+		"vault_groups_create", "vault_groups_update", "vault_groups_delete",
+		"snippets_create", "snippets_update", "snippets_delete",
+	} {
+		if !vaultRecordTool(tool) {
+			t.Errorf("vaultRecordTool(%q) = false, want true", tool)
+		}
+	}
+	for _, tool := range []string{
+		"terminal_execute", "terminal_start", "sftp_write_file", "sftp_download",
+		"portforward_rules_create", "portforward_rules_delete", "snippets_run",
+	} {
+		if vaultRecordTool(tool) {
+			t.Errorf("vaultRecordTool(%q) = true, want false", tool)
+		}
+	}
+}
+
+// The Vault's Recently Connected section is a shortcut view over Hosts, not
+// connection history. A Host deleted through MCP must therefore leave the
+// section in the same frame the invalidated lists reload, exactly as a delete
+// through the Vault's own menu does.
+func TestMCPHostDeleteRemovesTheRecentlyConnectedShortcut(t *testing.T) {
+	fixture := newMCPWriteFixture(t)
+	if err := fixture.vault.MarkConnected(fixture.ctx, fixture.host.ID); err != nil {
+		t.Fatalf("MarkConnected: %v", err)
+	}
+	state := vaultstate.NewState(fixture.vault)
+	if err := state.Reload(); err != nil {
+		t.Fatalf("Reload: %v", err)
+	}
+	fixture.executor.SetVaultChanged(state.InvalidateLists)
+
+	m := locales.In("en")
+	tester := ui.NewTester(vaultui.View(state), 1000, 700)
+	tester.SetLocale("en")
+	tester.Frame()
+	if !tester.HasText(m.VaultHostsRecent()) || !tester.HasText(fixture.host.Label) {
+		t.Fatalf("the connected Host is not in Recently Connected: %q", tester.Texts())
+	}
+
+	deleted := callMCPTool(t, fixture, "vault_hosts_delete",
+		map[string]any{"hostId": string(fixture.host.ID)})
+	requireMCPWriteOK(t, "vault_hosts_delete", deleted)
+	tester.Frame()
+	if tester.HasText(m.VaultHostsRecent()) || tester.HasText(fixture.host.Label) {
+		t.Fatalf("the deleted Host is still in Recently Connected: %q", tester.Texts())
 	}
 }
 
