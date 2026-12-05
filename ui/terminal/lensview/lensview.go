@@ -1952,15 +1952,19 @@ func renderList(c *ui.Context, n lens.List, rs *renderState) {
 // markdownBlock takes the blocks MyGo's markdown view builds inside a
 // ui.ScrollHorizontal and draws them in the flow instead (ADR-0022): a table
 // wraps its cells at column widths that fit the view, and display math wraps
-// its TeX. A paragraph seltext can draw as MyGo does is a text node of the
-// Pane's transcript selection (text), so its element paints the selection
-// behind its glyphs; a rich paragraph, and any paragraph without a selection
-// sink, renders as MyGo renders it. markdown.Options has no hook for any of
-// these, so Options.Block takes them over.
+// its TeX. A block seltext can draw as MyGo does — a paragraph, a heading, or
+// one of a quote's, a list item's or a footnote definition's paragraphs — is a
+// text node of the Pane's transcript selection (text), so its element paints
+// the selection behind its glyphs; a rich block, and any block without a
+// selection sink, renders as MyGo renders it. MyGo builds a list item, a block
+// quote and a footnote definition itself and asks this hook for the paragraphs
+// they hold, so an item's marker, a quote's bar and a footnote's number stay
+// its own glyphs while their text selects by rune. markdown.Options has no
+// hook for any of these, so Options.Block takes them over.
 func markdownBlock(c *ui.Context, d *parser.Document, i int, md *markdown.Theme, text *TextRows) bool {
 	switch d.Block(i).Kind {
 	case parser.Table:
-		renderMarkdownTable(c, d, i)
+		renderMarkdownTable(c, d, i, md, text)
 		return true
 	case parser.MathBlock:
 		tex := strings.TrimRight(d.Lines(i), "\n")
@@ -1969,30 +1973,44 @@ func markdownBlock(c *ui.Context, d *parser.Document, i int, md *markdown.Theme,
 		return true
 	case parser.Paragraph:
 		return text.paragraph(c, d, i, md)
+	case parser.Heading:
+		return text.heading(c, d, i, md)
 	}
 	return false
+}
+
+// markdownCell is one of a Markdown table's cells: the block holding its
+// inlines, and the spans the table draws it with when it cannot be a native
+// text node.
+type markdownCell struct {
+	block int
+	spans []lens.Span
 }
 
 // renderMarkdownTable draws a Markdown table as a header over a hairline and
 // rows of wrapping cells. The columns are as wide as their widest cell, up to
 // a readable cap, and share the view's width when they do not fit, so a wide
-// table wraps instead of panning sideways inside the document.
-func renderMarkdownTable(c *ui.Context, d *parser.Document, i int) {
+// table wraps instead of panning sideways inside the document. A cell seltext
+// can draw as the table does is a native text node of the transcript
+// selection; one with a link, an image or another rich inline keeps the span
+// drawing it had. The native rows register as the cells are painted, row by
+// row, so their order in the selection is the table's draw order.
+func renderMarkdownTable(c *ui.Context, d *parser.Document, i int, md *markdown.Theme, tr *TextRows) {
 	tbl := d.Block(i)
 	n := len(tbl.Align)
 	if n == 0 {
 		return
 	}
-	var head [][]lens.Span
-	var rows [][][]lens.Span
+	var head []markdownCell
+	var rows [][]markdownCell
 	for r := i + 1; r < tbl.Next; r = d.Block(r).Next {
 		line := d.Block(r)
-		cells := make([][]lens.Span, 0, n)
+		cells := make([]markdownCell, 0, n)
 		for cell := r + 1; cell < line.Next && len(cells) < n; cell = d.Block(cell).Next {
-			cells = append(cells, markdownCellSpans(d, cell))
+			cells = append(cells, markdownCell{block: cell, spans: markdownCellSpans(d, cell)})
 		}
 		for len(cells) < n {
-			cells = append(cells, nil)
+			cells = append(cells, markdownCell{block: -1})
 		}
 		if line.Header && head == nil {
 			head = cells
@@ -2001,16 +2019,16 @@ func renderMarkdownTable(c *ui.Context, d *parser.Document, i int) {
 		rows = append(rows, cells)
 	}
 	if head == nil {
-		head = make([][]lens.Span, n)
+		head = make([]markdownCell, n)
 	}
 	s := styleFor(c)
 	width, _ := c.Size()
 	widths := markdownColWidths(s, width, head, rows)
 	ui.Column(c).Children(func() {
-		markdownTableRow(c, s, head, tbl.Align, widths, true)
+		markdownTableRow(c, d, s, md, tr, head, tbl.Align, widths, true)
 		ui.Box(c).FillWidth().Height(1).Background(s.L2)
 		for r := range rows {
-			row := markdownTableRow(c, s, rows[r], tbl.Align, widths, false)
+			row := markdownTableRow(c, d, s, md, tr, rows[r], tbl.Align, widths, false)
 			if r < len(rows)-1 {
 				row.InsetShadow(0, -1, 0, 0, s.L1)
 			}
@@ -2020,14 +2038,14 @@ func renderMarkdownTable(c *ui.Context, d *parser.Document, i int) {
 
 // markdownColWidths sizes a table's columns: their content's width in cells,
 // capped, sharing the view's width when the sum is too wide.
-func markdownColWidths(s style, width float32, head [][]lens.Span, rows [][][]lens.Span) []float32 {
+func markdownColWidths(s style, width float32, head []markdownCell, rows [][]markdownCell) []float32 {
 	n := len(head)
 	natural := make([]int, n)
 	for k := 0; k < n; k++ {
-		natural[k] = max(displayWidth(plain(head[k])), 4)
+		natural[k] = max(displayWidth(plain(head[k].spans)), 4)
 		for r := range rows {
 			if k < len(rows[r]) {
-				natural[k] = max(natural[k], displayWidth(plain(rows[r][k])))
+				natural[k] = max(natural[k], displayWidth(plain(rows[r][k].spans)))
 			}
 		}
 		natural[k] = min(natural[k], 40)
@@ -2057,23 +2075,41 @@ func markdownColWidths(s style, width float32, head [][]lens.Span, rows [][][]le
 }
 
 // markdownTableRow draws one row of a Markdown table. A header row is muted,
-// strong and small; every cell wraps at its column's width.
-func markdownTableRow(c *ui.Context, s style, cells [][]lens.Span, aligns []parser.Align, widths []float32, header bool) ui.Element {
+// strong and small; every cell wraps at its column's width. A cell seltext can
+// draw as the table does is a native text row of the Pane's selection; another
+// keeps the spans it had, and its row keeps the canonical band a press on it
+// names.
+func markdownTableRow(c *ui.Context, d *parser.Document, s style, md *markdown.Theme, tr *TextRows, cells []markdownCell, aligns []parser.Align, widths []float32, header bool) ui.Element {
 	row := ui.Row(c).Gap(0).AlignItems(ui.Start)
 	row.Children(func() {
 		for k := range widths {
-			var spans []lens.Span
-			if k < len(cells) {
-				spans = cells[k]
-			}
-			if header {
-				spans = markdownHeaderSpans(spans)
+			var cell *markdownCell
+			if k < len(cells) && cells[k].block >= 0 {
+				cell = &cells[k]
 			}
 			ui.Box(c).Width(widths[k]).Padding(2, s.CellPadX).ClipX().Children(func() {
-				el := text(c, spans).TextAlign(markdownAlign(aligns[k]))
-				if header {
-					el = el.FontSize(s.SmallSize)
+				var el ui.Element
+				ok := false
+				if cell != nil && tr != nil {
+					el, ok = tr.tableCell(c, d, cell.block, md, s, header)
 				}
+				if !ok {
+					var spans []lens.Span
+					if cell != nil {
+						spans = cell.spans
+					}
+					if header {
+						spans = markdownHeaderSpans(spans)
+					}
+					el = text(c, spans)
+					if header {
+						el = el.FontSize(s.SmallSize)
+					}
+					if cell != nil && tr != nil {
+						tr.fallback(el)
+					}
+				}
+				el = el.TextAlign(markdownAlign(aligns[k]))
 			})
 		}
 	})

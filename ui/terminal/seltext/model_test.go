@@ -232,3 +232,56 @@ func TestEscapesAndEntitiesMapToTheirWrittenForm(t *testing.T) {
 		t.Errorf("SourceAt inside a rune whose written form is not its text = %d, want the mark's end %d", got, want)
 	}
 }
+
+// TestFromMarkdownWalksAContainersSubtreeInDocumentOrder checks the documented
+// promise for a container: the first block of its subtree that holds inline
+// text comes back, not a later sibling of the container and not nil. The root
+// is the case that used to fail: a document whose first top-level block is a
+// list found no paragraph, because only direct children were inspected.
+func TestFromMarkdownWalksAContainersSubtreeInDocumentOrder(t *testing.T) {
+	const src = "- first\n\n> quoted"
+	tests := []struct {
+		kind  parser.Kind
+		runes string
+		slice string
+	}{
+		{parser.Root, "first", "- first"},
+		{parser.List, "first", "- first"},
+		{parser.Item, "first", "- first"},
+		{parser.Quote, "quoted", "quoted"},
+	}
+	d := parser.Parse(src)
+	for _, tt := range tests {
+		i := -1
+		for j := 0; j < d.Len(); j++ {
+			if d.Block(j).Kind == tt.kind {
+				i = j
+				break
+			}
+		}
+		if i < 0 {
+			t.Fatalf("%v block is not in the document", tt.kind)
+		}
+		m := FromMarkdown(d, i)
+		if m == nil {
+			t.Errorf("FromMarkdown(%q, %v) returned no model", src, tt.kind)
+			continue
+		}
+		if got := string(m.Runes); got != tt.runes {
+			t.Errorf("block %v: runes are %q, want %q", tt.kind, got, tt.runes)
+		}
+		if got := m.Slice(0, len(m.Runes)); got != tt.slice {
+			t.Errorf("block %v: selecting the line copies %q, want %q", tt.kind, got, tt.slice)
+		}
+	}
+
+	const table = "| a | b |\n| --- | --- |\n| c | d |"
+	td := parser.Parse(table)
+	m := FromMarkdown(td, 1)
+	if m == nil || string(m.Runes) != "a" {
+		t.Fatalf("FromMarkdown(%q, table) = %v, want the header cell %q", table, m, "a")
+	}
+	if got := m.Slice(0, len(m.Runes)); got != "a" {
+		t.Errorf("the table's first cell copies %q, want %q", got, "a")
+	}
+}

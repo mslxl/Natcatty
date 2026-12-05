@@ -70,17 +70,23 @@ type Model struct {
 	suffix int
 }
 
-// Faithful reports whether block i is a paragraph whose rendering seltext
-// reproduces as the Markdown view draws it. A link, an image, inline HTML and
-// a strikethrough each need something the view's own renderer adds — an
-// accent-coloured link with a click target, an image placeholder, the tag's
-// formatting, the strike rule — a formula is drawn in the view's code face, a
-// footnote reference is drawn as its number, and a soft line break would copy
-// the space the view shows where MyGo's canonical band copies the source's
-// line ending. A paragraph with any of them is left to MyGo, which renders it
-// exactly as it did before native paragraphs selected by rune.
+// Faithful reports whether block i is a paragraph, a heading or a table cell
+// whose rendering seltext reproduces as the Markdown view draws it. A link, an
+// image, inline HTML and a strikethrough each need something the view's own
+// renderer adds — an accent-coloured link with a click target, an image
+// placeholder, the tag's formatting, the strike rule — a formula is drawn in
+// the view's code face, a footnote reference is drawn as its number, and a
+// soft line break would copy the space the view shows where MyGo's canonical
+// band copies the source's line ending. A block with any of them is left to
+// MyGo, which renders it exactly as it did before native text selected by
+// rune.
 func Faithful(d *parser.Document, i int) bool {
-	if d == nil || i < 0 || i >= d.Len() || d.Block(i).Kind != parser.Paragraph {
+	if d == nil || i < 0 || i >= d.Len() {
+		return false
+	}
+	switch d.Block(i).Kind {
+	case parser.Paragraph, parser.Heading, parser.TableCell:
+	default:
 		return false
 	}
 	for _, n := range d.Inlines(i) {
@@ -94,9 +100,10 @@ func Faithful(d *parser.Document, i int) bool {
 }
 
 // FromMarkdown builds the model of block i of d. Block i may be a paragraph, a
-// heading or a table cell; for another block, as a list item, the first block
-// of its subtree that holds inline text is used. It returns nil when the block
-// holds none, as a code fence or a rule does.
+// heading or a table cell; for another block, as the root, a list, a quote or
+// a table, the first block of its subtree that holds inline text is used, in
+// document order. It returns nil when the block holds none, as a code fence or
+// a rule does.
 //
 // A selection that starts at the block's text takes the block's syntax: a
 // heading's #s are in its start, and a list item's marker is in the start of
@@ -117,13 +124,14 @@ func FromMarkdown(d *parser.Document, i int) *Model {
 }
 
 // inlineBlock returns i when its block holds inline text, or the first block
-// of its subtree that does, or -1.
+// of its subtree that does in document order, or -1. Blocks are flat and in
+// document order, so every index between i and its Next is a descendant.
 func inlineBlock(d *parser.Document, i int) int {
 	switch d.Block(i).Kind {
 	case parser.Paragraph, parser.Heading, parser.TableCell:
 		return i
 	}
-	for j := i + 1; j < d.Block(i).Next; j = d.Block(j).Next {
+	for j := i + 1; j < d.Block(i).Next; j++ {
 		switch d.Block(j).Kind {
 		case parser.Paragraph, parser.Heading, parser.TableCell:
 			return j

@@ -607,8 +607,10 @@ type nativeRow struct {
 // never depends on how the lens chose to draw it. The leading blank rows are
 // already registered by their own elements, and their band is the space above
 // the view. A fallback band that crosses a text node the view draws itself is
-// dropped: the node's native row names the rune under the pointer there. Exact
-// bands stay, since the view placed them from its own layout.
+// dropped: the node's native row names the rune under the pointer there. A
+// band of a row the view draws part of itself, as a table row with a rich cell
+// beside native ones, stays for that part. Exact bands stay, since the view
+// placed them from its own layout.
 func nativeRows(tr *transcript.Selection, b *model.Block, lines []string, blanks int, view, body ui.Element, bands *lensview.LineBands) {
 	rows := nativeBands(b, lines, blanks, view, body, bands)
 	if len(rows) == 0 {
@@ -621,17 +623,20 @@ func nativeRows(tr *transcript.Selection, b *model.Block, lines []string, blanks
 	x, _ := view.LocalToWindow(0, 0)
 	_, bodyY := body.LocalToWindow(0, 0)
 	native := tr.NativeBoxes()
+	fallback := tr.FallbackBoxes()
 	for _, row := range rows {
 		if row.key.Index < blanks || row.height <= 0 {
 			// The leading blank lines are registered by their own elements.
 			continue
 		}
 		rect := ui.Rect{X: x, Y: bodyY + row.top, W: box.W, H: row.height}
-		if !row.exact && overlapsAny(native, rect) {
-			// A text node the view draws is the row the pointer sees here: its
-			// rune-level row owns the press, and the fallback split would copy a
-			// canonical line the node does not draw. An exact band stays,
-			// since the view placed it from its own layout.
+		if !row.exact && overlapsAny(native, rect) && !overlapsAny(fallback, rect) {
+			// Text nodes the view draws cross this row and the view draws no
+			// part of it itself: their rune-level rows own the press, and the
+			// fallback split would copy a canonical line the nodes do not draw.
+			// A row with a cell the view still draws itself, as a rich table
+			// cell, keeps its band. An exact band stays too, since the view
+			// placed it from its own layout.
 			continue
 		}
 		if row.exact {
