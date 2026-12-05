@@ -92,13 +92,13 @@ func TestEmphasisAndCodeKeepTheirMarkers(t *testing.T) {
 	}
 }
 
-// TestSoftBreakIsANewline checks that a line ending inside a paragraph renders
-// as a newline, as Tern draws every source line break, and copies its source
-// newline.
-func TestSoftBreakIsANewline(t *testing.T) {
+// TestSoftBreakIsASpace checks that a line ending inside a paragraph renders
+// as the space MyGo draws, while a selection that reaches the break copies the
+// source's newline.
+func TestSoftBreakIsASpace(t *testing.T) {
 	const src = "one\ntwo"
 	m := modelOf(t, src, 1)
-	if got, want := string(m.Runes), "one\ntwo"; got != want {
+	if got, want := string(m.Runes), "one two"; got != want {
 		t.Fatalf("runes are %q, want %q", got, want)
 	}
 	if got := m.Slice(0, len(m.Runes)); got != src {
@@ -106,6 +106,9 @@ func TestSoftBreakIsANewline(t *testing.T) {
 	}
 	if got, want := m.Slice(0, 3), "one"; got != want {
 		t.Errorf("selecting before the break copies %q, want %q", got, want)
+	}
+	if got, want := m.Slice(4, 7), "two"; got != want {
+		t.Errorf("selecting after the break copies %q, want %q", got, want)
 	}
 	if got, want := m.SourceAt(3, false), 3; got != want {
 		t.Errorf("the break starts at %d, want %d", got, want)

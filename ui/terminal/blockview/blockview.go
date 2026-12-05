@@ -510,7 +510,12 @@ func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens
 	// The view reports where its line-based widget (the code editor) laid out
 	// each line it drew; nativeBands uses that geometry for the canonical lines
 	// the widget shows instead of splitting the whole view's height by count.
+	// It also registers its own text nodes — a Markdown paragraph — as rows of
+	// the same selection, so they select by rune instead of by canonical line.
 	var bands lensview.LineBands
+	if tr != nil && selection != nil {
+		bands.Text = &lensview.TextRows{Selection: tr, Owner: b.ID, Color: selection.Color}
+	}
 	body.Children(func() {
 		// Empty lines the program printed first stay rows: the live grid showed
 		// them, so without them the body jumps up when the command ends. The raw
@@ -567,6 +572,12 @@ func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens
 			}, lensMenu, &bands)
 		})
 		if tr != nil {
+			// The canonical bands still name the lines the view does not draw
+			// as text nodes, as a code block in a Markdown view: those keep
+			// their exact bands where the view places them, and their fallback
+			// band where it does not. Only a fallback band that crosses a text
+			// node is dropped, since the node is what the pointer sees there
+			// and it selects by rune.
 			nativeRows(tr, b, lines, blanks, view, body, &bands)
 		}
 	})
@@ -595,7 +606,9 @@ type nativeRow struct {
 // line. The text a selection copies is the canonical line either way, so copy
 // never depends on how the lens chose to draw it. The leading blank rows are
 // already registered by their own elements, and their band is the space above
-// the view.
+// the view. A fallback band that crosses a text node the view draws itself is
+// dropped: the node's native row names the rune under the pointer there. Exact
+// bands stay, since the view placed them from its own layout.
 func nativeRows(tr *transcript.Selection, b *model.Block, lines []string, blanks int, view, body ui.Element, bands *lensview.LineBands) {
 	rows := nativeBands(b, lines, blanks, view, body, bands)
 	if len(rows) == 0 {
@@ -607,18 +620,37 @@ func nativeRows(tr *transcript.Selection, b *model.Block, lines []string, blanks
 	}
 	x, _ := view.LocalToWindow(0, 0)
 	_, bodyY := body.LocalToWindow(0, 0)
+	native := tr.NativeBoxes()
 	for _, row := range rows {
 		if row.key.Index < blanks || row.height <= 0 {
 			// The leading blank lines are registered by their own elements.
 			continue
 		}
 		rect := ui.Rect{X: x, Y: bodyY + row.top, W: box.W, H: row.height}
+		if !row.exact && overlapsAny(native, rect) {
+			// A text node the view draws is the row the pointer sees here: its
+			// rune-level row owns the press, and the fallback split would copy a
+			// canonical line the node does not draw. An exact band stays,
+			// since the view placed it from its own layout.
+			continue
+		}
 		if row.exact {
 			tr.AddRegionExact(row.key, lines[row.key.Index], rect)
 		} else {
 			tr.AddRegion(row.key, lines[row.key.Index], rect)
 		}
 	}
+}
+
+// overlapsAny reports whether rect crosses one of the boxes vertically. The
+// bands a surface reports span the view's width, so only their rows matter.
+func overlapsAny(boxes []ui.Rect, rect ui.Rect) bool {
+	for _, box := range boxes {
+		if rect.Y < box.Y+box.H && box.Y < rect.Y+rect.H {
+			return true
+		}
+	}
+	return false
 }
 
 // nativeHighlight paints the selection over a native view, as one band per

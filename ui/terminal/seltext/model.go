@@ -51,8 +51,9 @@ type Run struct {
 // Model is a block's rendered text, the source it came from, and how the two
 // line up.
 type Model struct {
-	// Runes is the block's text as it renders: soft and hard line breaks are
-	// "\n", code is its text, and escapes and entities are resolved.
+	// Runes is the block's text as it renders: a soft line break is the space
+	// the view shows, a hard break is "\n", code is its text, and escapes and
+	// entities are resolved.
 	Runes []rune
 	// Marks maps runs of Runes back to the source, in order.
 	Marks []Mark
@@ -67,6 +68,29 @@ type Model struct {
 	// suffix is where a selection ending after the last rune ends: the end of
 	// the block's last inline, its closing markers included.
 	suffix int
+}
+
+// Faithful reports whether block i is a paragraph whose rendering seltext
+// reproduces as the Markdown view draws it. A link, an image, inline HTML and
+// a strikethrough each need something the view's own renderer adds — an
+// accent-coloured link with a click target, an image placeholder, the tag's
+// formatting, the strike rule — a formula is drawn in the view's code face, a
+// footnote reference is drawn as its number, and a soft line break would copy
+// the space the view shows where MyGo's canonical band copies the source's
+// line ending. A paragraph with any of them is left to MyGo, which renders it
+// exactly as it did before native paragraphs selected by rune.
+func Faithful(d *parser.Document, i int) bool {
+	if d == nil || i < 0 || i >= d.Len() || d.Block(i).Kind != parser.Paragraph {
+		return false
+	}
+	for _, n := range d.Inlines(i) {
+		switch n.Kind {
+		case parser.Link, parser.Image, parser.HTML, parser.Strikethrough, parser.SoftBreak,
+			parser.Math, parser.FootnoteRef:
+			return false
+		}
+	}
+	return true
 }
 
 // FromMarkdown builds the model of block i of d. Block i may be a paragraph, a
@@ -217,7 +241,10 @@ func (b *builder) inlines(from, to int, st Style) {
 		switch n.Kind {
 		case parser.Text, parser.Mention, parser.Reference:
 			b.addText(n, st)
-		case parser.SoftBreak, parser.LineBreak:
+		case parser.SoftBreak:
+			// A line ending inside a paragraph is the space the view shows.
+			b.add(" ", n.Start, n.End, false, st)
+		case parser.LineBreak:
 			b.add("\n", n.Start, n.End, false, st)
 		case parser.Code:
 			b.addCode(n, st)

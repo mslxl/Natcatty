@@ -184,6 +184,11 @@ type LineBands struct {
 	// element's box for the range's lines, dividing the box when the range is
 	// longer than the one row the element draws.
 	SourceRows []SourceRow
+	// Text is where the view's own text nodes register as rows of the Pane's
+	// transcript selection. A Markdown paragraph is one row: its endpoints are
+	// rune offsets, and its element paints the selection behind its glyphs
+	// (see TextRows). Nil leaves paragraphs to MyGo's renderer.
+	Text *TextRows
 	// set says a surface has filled the bands. A second surface clears them and
 	// sets ambiguous, so one surface's geometry never names another's rows.
 	set       bool
@@ -491,7 +496,13 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 		// canonical rows of the Pane's one transcript, and Copy takes their raw
 		// text, not the rendered Markdown.
 		opts := &markdown.Options{Theme: md, WrapCode: true, ShareSelection: true}
-		opts.Block = markdownBlock
+		var text *TextRows
+		if rs.bands != nil {
+			text = rs.bands.Text
+		}
+		opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
+			return markdownBlock(c, d, i, md, text)
+		}
 		rs.bands.recordSource(n.Src, markdown.View(c, n.Text, opts))
 	case lens.Meter:
 		renderMeter(c, n)
@@ -1941,9 +1952,12 @@ func renderList(c *ui.Context, n lens.List, rs *renderState) {
 // markdownBlock takes the blocks MyGo's markdown view builds inside a
 // ui.ScrollHorizontal and draws them in the flow instead (ADR-0022): a table
 // wraps its cells at column widths that fit the view, and display math wraps
-// its TeX. markdown.Options has no hook for either, so Options.Block takes
-// them over; every other block renders as MyGo renders it.
-func markdownBlock(c *ui.Context, d *parser.Document, i int) bool {
+// its TeX. A paragraph seltext can draw as MyGo does is a text node of the
+// Pane's transcript selection (text), so its element paints the selection
+// behind its glyphs; a rich paragraph, and any paragraph without a selection
+// sink, renders as MyGo renders it. markdown.Options has no hook for any of
+// these, so Options.Block takes them over.
+func markdownBlock(c *ui.Context, d *parser.Document, i int, md *markdown.Theme, text *TextRows) bool {
 	switch d.Block(i).Kind {
 	case parser.Table:
 		renderMarkdownTable(c, d, i)
@@ -1953,6 +1967,8 @@ func markdownBlock(c *ui.Context, d *parser.Document, i int) bool {
 		ui.Text(c, tex).Font(monoFamily()).TextColor(c.Theme().TextMuted).
 			FillWidth().TextAlign(ui.Center)
 		return true
+	case parser.Paragraph:
+		return text.paragraph(c, d, i, md)
 	}
 	return false
 }

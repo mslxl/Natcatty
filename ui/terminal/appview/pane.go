@@ -865,10 +865,10 @@ func liveMenuActions(c *ui.Context, frame Frame, hooks Hooks) MenuActions {
 }
 
 // nativeMenuActions returns the commands a context menu opened over a native
-// Lens body offers. The body is a projection, not a text document: Copy names
-// the block's canonical raw output, the same bytes as the block's Copy button,
-// and there is no rendered-text selection to copy or extend. The item stays
-// disabled while the block has no output.
+// Lens body offers when nothing is selected. Copy names the block's canonical
+// raw output, the same bytes as the block's Copy button; a drag over the body's
+// own text nodes has already made a transcript selection, whose menu replaces
+// this one. The item stays disabled while the block has no output.
 func nativeMenuActions(c *ui.Context, store *model.Store, b *model.Block) MenuActions {
 	raw := store.RawText(b.ID)
 	acts := MenuActions{Live: true, HasSelection: raw != ""}
@@ -1252,8 +1252,8 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			if CopyKey(ev) {
 				// The transcript's selection is the scrollback's: it wins over
 				// the live screen's cells, which a press elsewhere has already
-				// replaced. A native Lens projection has no selection of its
-				// own; its Copy is the block menu's raw action.
+				// replaced. A native Lens projection's paragraphs are rows of
+				// it too, so a drag there copies the text it draws.
 				text := ""
 				if hooks.Transcript != nil {
 					text = hooks.Transcript.Text()
