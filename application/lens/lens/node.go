@@ -14,38 +14,6 @@ type Span struct {
 	Href  string
 }
 
-// Src names the command's canonical output lines a node was built from, so a
-// view can map a pointer inside the node to the lines the user is selecting
-// (the same lines Copy reads, see model.RawLines). From is the first line,
-// 0-based, and To is one past the last, as Go slices are. The zero value means
-// the lens did not name them, and the view falls back to mapping the node's
-// rows by position.
-type Src struct{ From, To int }
-
-// Known reports whether the range names at least one line.
-func (s Src) Known() bool { return s.To > s.From }
-
-// LineSrc is the source range of one canonical output line.
-func LineSrc(i int) Src { return Src{From: i, To: i + 1} }
-
-// Union returns the smallest range covering both; an unknown range yields the
-// other.
-func (s Src) Union(t Src) Src {
-	switch {
-	case !s.Known():
-		return t
-	case !t.Known():
-		return s
-	}
-	if t.From < s.From {
-		s.From = t.From
-	}
-	if t.To > s.To {
-		s.To = t.To
-	}
-	return s
-}
-
 // Align is a table column's alignment.
 type Align int
 
@@ -147,10 +115,6 @@ type TreeNode struct {
 	Icon     string
 	Open     bool
 	Children []TreeNode
-	// Src names the output lines the node was built from. A directory the lens
-	// invented from its entries' paths usually unions its children's ranges, so
-	// a pointer on it selects the lines of everything it groups.
-	Src Src
 }
 
 // Item is a row of a list.
@@ -160,8 +124,6 @@ type Item struct {
 	Value  []Span
 	Icon   string
 	Tone   string
-	// Src names the output lines the item was built from.
-	Src Src
 }
 
 // Series is one point of a bar or spark series.
@@ -358,12 +320,6 @@ type Table struct {
 	// RowOpts names rows and adds their disabled/menu/title state; it may be
 	// shorter than Rows, and missing entries are plain rows.
 	RowOpts []RowOpts
-	// RowSrc names the output lines each row was built from, parallel to Rows;
-	// it may be shorter than Rows, and missing entries map by position.
-	RowSrc []Src
-	// HeadSrc names the output line the header was built from, when the command
-	// printed one.
-	HeadSrc Src
 }
 
 type Tree struct{ Nodes []TreeNode }
@@ -392,11 +348,6 @@ type Diff struct {
 
 type Markdown struct {
 	Text string
-	// Src names the output lines the document was built from. The renderer lays
-	// the document out as one surface, so the block divides the document's box
-	// over these lines; leaving it unknown makes the block divide the view's
-	// whole box over every line instead.
-	Src Src
 }
 
 type Meter struct {

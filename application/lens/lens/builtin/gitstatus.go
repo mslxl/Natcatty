@@ -23,7 +23,6 @@ type gitStatus struct{}
 type gitChange struct {
 	path string
 	code string
-	src  lens.Src // the output line the change was printed on
 }
 
 type gitStatusState struct {
@@ -39,9 +38,6 @@ type gitStatusState struct {
 	unstaged  []gitChange
 	untracked []gitChange
 	conflicts []gitChange
-	// line is the output line being observed, which any change parsed from it
-	// names as its source.
-	line lens.Src
 }
 
 func (g *gitStatus) ID() string { return "git.status" }
@@ -68,7 +64,7 @@ func (g *gitStatus) Line(state any, l model.Line) error {
 	if !ok {
 		return errBadState
 	}
-	st.observe(l.Text, l.Index)
+	st.observe(l.Text)
 	return nil
 }
 
@@ -80,11 +76,10 @@ func (g *gitStatus) Event(state any, ev lens.Event) error { return nil }
 // side then the work tree side.
 const gitShortCodes = " MADRCUX?!"
 
-func (st *gitStatusState) observe(text string, index int) {
+func (st *gitStatusState) observe(text string) {
 	if text == "" {
 		return
 	}
-	st.line = lens.LineSrc(index)
 	// ConPTY drops some line breaks when a program writes many short lines
 	// (Windows consoles re-serialise the screen, and a delayed newline can be
 	// lost), so `git status` can arrive as
@@ -188,7 +183,7 @@ func (st *gitStatusState) v2Line(text string) bool {
 			if path == "" {
 				return false
 			}
-			st.untracked = append(st.untracked, gitChange{path: path, code: "?", src: st.line})
+			st.untracked = append(st.untracked, gitChange{path: path, code: "?"})
 			return true
 		case '!':
 			return true // ignored files are not worth a line
@@ -204,14 +199,14 @@ func (st *gitStatusState) applyXY(xy, path string) {
 	}
 	x, y := xy[0], xy[1]
 	if isConflictXY(x, y) {
-		st.conflicts = append(st.conflicts, gitChange{path: path, code: "U", src: st.line})
+		st.conflicts = append(st.conflicts, gitChange{path: path, code: "U"})
 		return
 	}
 	if x != '.' && x != ' ' {
-		st.staged = append(st.staged, gitChange{path: path, code: string(x), src: st.line})
+		st.staged = append(st.staged, gitChange{path: path, code: string(x)})
 	}
 	if y != '.' && y != ' ' {
-		st.unstaged = append(st.unstaged, gitChange{path: path, code: string(y), src: st.line})
+		st.unstaged = append(st.unstaged, gitChange{path: path, code: string(y)})
 	}
 }
 
@@ -236,17 +231,17 @@ func (st *gitStatusState) shortLine(text string) bool {
 	case x == '!' && y == '!':
 		return true // ignored files are not worth a line
 	case x == '?' && y == '?':
-		st.untracked = append(st.untracked, gitChange{path: path, code: "?", src: st.line})
+		st.untracked = append(st.untracked, gitChange{path: path, code: "?"})
 		return true
 	case isConflictXY(x, y):
-		st.conflicts = append(st.conflicts, gitChange{path: path, code: "U", src: st.line})
+		st.conflicts = append(st.conflicts, gitChange{path: path, code: "U"})
 		return true
 	}
 	if x != ' ' {
-		st.staged = append(st.staged, gitChange{path: path, code: string(x), src: st.line})
+		st.staged = append(st.staged, gitChange{path: path, code: string(x)})
 	}
 	if y != ' ' {
-		st.unstaged = append(st.unstaged, gitChange{path: path, code: string(y), src: st.line})
+		st.unstaged = append(st.unstaged, gitChange{path: path, code: string(y)})
 	}
 	return true
 }
@@ -329,7 +324,7 @@ func (st *gitStatusState) entry(text string) bool {
 		body = b
 	}
 	if code, path, ok := gitStatusWord(body); ok {
-		ch := gitChange{path: cleanGitPath(path), code: code, src: st.line}
+		ch := gitChange{path: cleanGitPath(path), code: code}
 		switch st.section {
 		case "staged":
 			st.staged = append(st.staged, ch)
@@ -347,7 +342,7 @@ func (st *gitStatusState) entry(text string) bool {
 		if p == "" {
 			return false
 		}
-		st.untracked = append(st.untracked, gitChange{path: p, code: "?", src: st.line})
+		st.untracked = append(st.untracked, gitChange{path: p, code: "?"})
 		return true
 	}
 	return false
@@ -499,7 +494,7 @@ func statusSection(head string, entries []gitChange) lens.Node {
 	}
 	tree := make([]treeEntry, 0, len(entries))
 	for _, e := range entries {
-		tree = append(tree, treeEntry{path: e.path, code: e.code, src: e.src})
+		tree = append(tree, treeEntry{path: e.path, code: e.code})
 	}
 	return lens.Section{Head: headSpans, Children: []lens.Node{
 		lens.Row{Children: badges},

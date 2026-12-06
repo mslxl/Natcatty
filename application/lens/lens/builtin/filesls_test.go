@@ -253,46 +253,6 @@ func TestFilesLSEzaGroupAndHeader(t *testing.T) {
 	}
 }
 
-// The table is a projection of the output: every row names the canonical line
-// it was built from, even when the view skips lines. The printed header is not
-// a row, but the drawn header stands for it, so it names its line too.
-func TestFilesLSSourceLinesNameEachRowsOutputLine(t *testing.T) {
-	l := lens.ByID("files.ls")
-	state, err := l.Open(model.Cmd{Program: "eza", Args: []string{"-l", "--header"}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i, line := range []string{
-		"Permissions Size User Date Modified Name",    // the printed header
-		".rw-r--r--@ 0 mslxl 22 Nov 21:54 first.txt",  // the first row
-		".rw-r--r--@ 0 mslxl 22 Nov 21:54 second.txt", // the second row
-	} {
-		if err := l.Line(state, model.Line{Text: line, Index: i}); err != nil {
-			t.Fatal(err)
-		}
-	}
-	node, err := l.View(state)
-	if err != nil {
-		t.Fatal(err)
-	}
-	table, ok := node.(lens.Table)
-	if !ok {
-		t.Fatalf("view = %T, want lens.Table", node)
-	}
-	if table.HeadSrc != lens.LineSrc(0) {
-		t.Fatalf("header source = %+v, want line 0", table.HeadSrc)
-	}
-	want := []lens.Src{lens.LineSrc(1), lens.LineSrc(2)}
-	if len(table.RowSrc) != len(want) {
-		t.Fatalf("row sources = %d, want %d", len(table.RowSrc), len(want))
-	}
-	for i := range want {
-		if table.RowSrc[i] != want[i] {
-			t.Fatalf("row %d source = %+v, want %+v", i, table.RowSrc[i], want[i])
-		}
-	}
-}
-
 // --git adds a two-cell status column between the date and the name; a
 // user's `alias eza='eza --icons auto --git'` applies it to `ls` and `ll`
 // too. The status is not part of the file's name.

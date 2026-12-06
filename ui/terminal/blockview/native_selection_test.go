@@ -846,20 +846,17 @@ func TestNativeMarkdownKeepsLinkHeadings(t *testing.T) {
 	}
 }
 
-// A lens view's own text is selected by its element, not by the band overlay a
-// projection still keeps for the rows it draws itself: with the pane's colour
+// A lens view's own text is selected by its element: with the pane's colour
 // opaque red, the text's background turns that red and its glyph cores keep
-// their ink. A band overlay laid over the view would tint the glyphs and leave
-// the page a blend of red and white. A card names no source lines, so its band
-// is the fallback split; a list row names its own, so its exact band would
-// otherwise cover the label the node draws.
+// their ink, rather than the glyphs being tinted by a selection painted over
+// the view.
 func TestNativeLensTextPaintsItsOwnSelection(t *testing.T) {
 	tests := map[string]lens.Node{
 		"card": lens.Card{Head: []lens.Span{{Text: "Build"}}, Children: []lens.Node{
 			lens.Text{Spans: []lens.Span{{Text: "alpha beta gamma"}}},
 		}},
-		"list row with a source": lens.List{Items: []lens.Item{
-			{Label: []lens.Span{{Text: "alpha beta gamma"}}, Src: lens.LineSrc(0)},
+		"list row": lens.List{Items: []lens.Item{
+			{Label: []lens.Span{{Text: "alpha beta gamma"}}},
 		}},
 	}
 	for name, node := range tests {

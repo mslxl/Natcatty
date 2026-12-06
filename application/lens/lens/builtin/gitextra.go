@@ -838,7 +838,6 @@ func gitxCount(track, word string) (string, bool) {
 
 type gitxBranch struct {
 	rows [][]lens.Cell
-	srcs []lens.Src // each row's output line, parallel to rows
 }
 
 func (l *gitxBranch) ID() string { return "git.branch" }
@@ -894,7 +893,6 @@ func (l *gitxBranch) Line(st any, ln model.Line) error {
 		{Spans: gitxTrackSpans(track)},
 	}
 	b.rows = append(b.rows, row)
-	b.srcs = append(b.srcs, lens.LineSrc(ln.Index))
 	return nil
 }
 
@@ -912,8 +910,7 @@ func (l *gitxBranch) View(st any) (lens.Node, error) {
 			{ID: "upstream", Head: "UPSTREAM", Grow: 3},
 			{ID: "track", Head: "TRACK", Align: lens.AlignEnd, Grow: 1},
 		},
-		Rows:   b.rows,
-		RowSrc: b.srcs,
+		Rows: b.rows,
 	}, nil
 }
 
@@ -921,8 +918,7 @@ func (l *gitxBranch) View(st any) (lens.Node, error) {
 
 type gitxRemote struct {
 	rows  [][]lens.Cell
-	srcs  []lens.Src // each row's output line, parallel to rows
-	kinds bool       // any row carried a (fetch)/(push) suffix
+	kinds bool // any row carried a (fetch)/(push) suffix
 }
 
 func (l *gitxRemote) ID() string { return "git.remote" }
@@ -982,7 +978,6 @@ func (l *gitxRemote) Line(st any, ln model.Line) error {
 		{Spans: []lens.Span{{Text: url, Style: "path"}}},
 		{Spans: []lens.Span{{Text: kind, Style: "muted"}}},
 	})
-	r.srcs = append(r.srcs, lens.LineSrc(ln.Index))
 	return nil
 }
 
@@ -1011,9 +1006,8 @@ func (l *gitxRemote) View(st any) (lens.Node, error) {
 		rows = trimmed
 	}
 	return lens.Table{
-		Cols:   cols,
-		Rows:   rows,
-		RowSrc: r.srcs,
+		Cols: cols,
+		Rows: rows,
 	}, nil
 }
 

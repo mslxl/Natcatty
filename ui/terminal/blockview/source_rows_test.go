@@ -12,8 +12,7 @@ import (
 
 // A lens view transforms and may reorder the output: here the list shows the
 // second canonical line above the first. The rows are the view's own text
-// nodes now, so a drag copies them in the order they are drawn; the source
-// ranges the lens named do not change what the rows copy.
+// nodes now, so a drag copies them in the order they are drawn.
 func TestNativeListRowsSelectTheirRenderedText(t *testing.T) {
 	store := model.NewStore(nil)
 	store.Begin(model.Cmd{Line: "tool", Typed: "tool"})
@@ -27,8 +26,8 @@ func TestNativeListRowsSelectTheirRenderedText(t *testing.T) {
 	}
 	b.LensID = "test"
 	b.Native = lens.List{Items: []lens.Item{
-		{Label: []lens.Span{{Text: "one"}}, Src: lens.LineSrc(1)},
-		{Label: []lens.Span{{Text: "two"}}, Src: lens.LineSrc(0)},
+		{Label: []lens.Span{{Text: "one"}}},
+		{Label: []lens.Span{{Text: "two"}}},
 	}}
 
 	sel := &transcript.Selection{}

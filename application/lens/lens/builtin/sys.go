@@ -149,8 +149,6 @@ type sysPSRow struct {
 type sysPSState struct {
 	cols []string
 	rows []sysPSRow
-	srcs []lens.Src // each row's output line, parallel to rows
-	head lens.Src   // the header's output line
 }
 
 func (s *sysPS) ID() string                                    { return "sys.ps" }
@@ -164,11 +162,11 @@ func (s *sysPS) Line(state any, l model.Line) error {
 	if !ok {
 		return errBadState
 	}
-	st.observe(l.Text, l.Index)
+	st.observe(l.Text)
 	return nil
 }
 
-func (st *sysPSState) observe(text string, index int) {
+func (st *sysPSState) observe(text string) {
 	if text == "" {
 		return
 	}
@@ -178,7 +176,7 @@ func (st *sysPSState) observe(text string, index int) {
 			for i, c := range f {
 				st.cols[i] = strings.ToUpper(c)
 			}
-			st.head = lens.LineSrc(index)
+			return
 		}
 		return
 	}
@@ -215,7 +213,6 @@ func (st *sysPSState) observe(text string, index int) {
 		return
 	}
 	st.rows = append(st.rows, row)
-	st.srcs = append(st.srcs, lens.LineSrc(index))
 }
 
 // sysPSHeader reports whether a line is a ps column header. ps accepts its own
@@ -242,7 +239,6 @@ func (s *sysPS) View(state any) (lens.Node, error) {
 		return nil, nil
 	}
 	rows, hidden := sysCap(st.rows, sysMaxRows)
-	srcs, _ := sysCap(st.srcs, sysMaxRows)
 	cols := []lens.Col{
 		{ID: "pid", Head: "PID", Align: lens.AlignEnd, Priority: 1},
 		{ID: "command", Head: "Program", Grow: 5, Truncate: lens.TruncateMiddle},
@@ -264,7 +260,7 @@ func (s *sysPS) View(state any) (lens.Node, error) {
 			{Meter: sysMeter(r.mem/100, 0.5, 0.9)},
 		})
 	}
-	tbl := lens.Table{Cols: cols, Rows: out, RowSrc: srcs, HeadSrc: st.head}
+	tbl := lens.Table{Cols: cols, Rows: out}
 	if hidden > 0 {
 		return lens.Cols(tbl, lens.Overflow{Hidden: hidden}), nil
 	}
@@ -286,8 +282,6 @@ type sysDFRow struct {
 
 type sysDFState struct {
 	rows []sysDFRow
-	srcs []lens.Src // each row's output line, parallel to rows
-	head lens.Src   // the header's output line
 }
 
 func (s *sysDF) ID() string                                    { return "sys.df" }
@@ -301,11 +295,11 @@ func (s *sysDF) Line(state any, l model.Line) error {
 	if !ok {
 		return errBadState
 	}
-	st.observe(l.Text, l.Index)
+	st.observe(l.Text)
 	return nil
 }
 
-func (st *sysDFState) observe(text string, index int) {
+func (st *sysDFState) observe(text string) {
 	if text == "" {
 		return
 	}
@@ -314,7 +308,6 @@ func (st *sysDFState) observe(text string, index int) {
 		return
 	}
 	if sysDFHeader(text, f) {
-		st.head = lens.LineSrc(index)
 		return
 	}
 	pct := -1
@@ -342,7 +335,6 @@ func (st *sysDFState) observe(text string, index int) {
 		return
 	}
 	st.rows = append(st.rows, row)
-	st.srcs = append(st.srcs, lens.LineSrc(index))
 }
 
 // sysDFHeader reports whether a line is df's header, from the literals
@@ -367,7 +359,6 @@ func (s *sysDF) View(state any) (lens.Node, error) {
 		return nil, nil
 	}
 	rows, hidden := sysCap(st.rows, sysMaxRows)
-	srcs, _ := sysCap(st.srcs, sysMaxRows)
 	cols := []lens.Col{
 		{ID: "filesystem", Head: "Filesystem", Grow: 2, Truncate: lens.TruncateMiddle},
 		{ID: "size", Head: "Size", Align: lens.AlignEnd, Priority: 2},
@@ -389,7 +380,7 @@ func (s *sysDF) View(state any) (lens.Node, error) {
 			sysCells(sysSpan("path", r.mount)),
 		})
 	}
-	tbl := lens.Table{Cols: cols, Rows: out, RowSrc: srcs, HeadSrc: st.head}
+	tbl := lens.Table{Cols: cols, Rows: out}
 	if hidden > 0 {
 		return lens.Cols(tbl, lens.Overflow{Hidden: hidden}), nil
 	}

@@ -23,11 +23,6 @@ type Line struct {
 	// 801257-801258). It is empty when the line carried no escapes.
 	Styled string
 	Links  []Link
-	// Index is the line's 0-based position in the command's canonical output,
-	// the lines RawLines returns and Copy reads. Lenses name source lines by it
-	// (lens.Src), so a view can map a pointer back to them after it has
-	// transformed the text.
-	Index int
 }
 
 // Cmd is a command line as the shell reported it (OSC 133;C).
