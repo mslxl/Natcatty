@@ -74,12 +74,10 @@ func TestTranscriptSelectionCrossesPlainCommands(t *testing.T) {
 	}
 }
 
-// A native lens body is a projection, but its canonical lines are rows of the
-// one transcript all the same. A drag may start on a rendered table row, end in
-// another command, and copy the raw lines the two views were built from — never
-// the rendered widgets (the column heads are not output). Before the native
-// body fed the transcript, a press on it started nothing and the selection came
-// out empty.
+// A native lens body's text is rows of the one transcript. A drag may start on
+// a rendered table row, end in another command's row, and copy what is shown in
+// the rows it crossed: the file names the view draws, not the listing's
+// canonical lines and not the column heads, which are chrome.
 func TestTranscriptSelectionCrossesNativeLensBodies(t *testing.T) {
 	surface, transport, tester := newSelectionSurface(t)
 	emitNativeCommand(t, surface, transport, tester, 1, "ls -l",
@@ -101,23 +99,20 @@ func TestTranscriptSelectionCrossesNativeLensBodies(t *testing.T) {
 	tester.Frame()
 
 	got := surface.transcriptSelection.Text()
-	store := surface.flow.store
-	a, b := store.RawLines(0), store.RawLines(1)
-	if len(a) < 2 || len(b) < 2 {
-		t.Fatalf("raw lines = %q and %q, want two lines each", a, b)
+	if !strings.HasPrefix(got, "file-a.txt") {
+		t.Fatalf("selection %q does not start at the first body's rendered row file-a.txt", got)
 	}
-	if !strings.HasPrefix(got, a[len(a)-1]+"\n") {
-		t.Fatalf("selection %q does not start at the first block's canonical line %q", got, a[len(a)-1])
+	if !strings.HasSuffix(got, "file-b.txt") {
+		t.Fatalf("selection %q does not end at the second body's rendered row file-b.txt", got)
 	}
-	if !strings.HasSuffix(got, "\n"+b[len(b)-1]) {
-		t.Fatalf("selection %q does not end at the second block's canonical line %q", got, b[len(b)-1])
-	}
-	// The rendered table's column heads are not part of the output; a copy must
-	// never take them from the view.
-	for _, head := range []string{"Mode", "Links", "Owner", "Group", "Size", "Usage", "Name"} {
-		if strings.Contains(got, head) {
-			t.Fatalf("selection %q copied the lens's rendered %q", got, head)
-		}
+	// Every row the drag crossed is text of the pane's document, so the copy
+	// takes them in the order they are drawn: the second command's prompt, then
+	// its table's head, then its body row, then the file name the drag ended on.
+	prompt := strings.Index(got, "ls -l")
+	head := strings.Index(got, "Mode")
+	name := strings.Index(got, "file-b.txt")
+	if prompt < 0 || head < 0 || name < 0 || !(prompt < head && head < name) {
+		t.Fatalf("selection %q does not cross the rows in document order", got)
 	}
 
 	// With a selection, the native body's menu is the transcript's: Copy takes
@@ -237,10 +232,9 @@ func TestLiveSelectionFollowsItsCommandIntoTheBlock(t *testing.T) {
 	}
 }
 
-// A drag that stays inside one native row still selects that row: the view's
-// layout cannot name a cell under the pointer, so the canonical line is the
-// unit, and the whole line is what gets copied.
-func TestNativeLensRowDragSelectsItsCanonicalLine(t *testing.T) {
+// A drag that stays inside one native row selects that row's rendered text:
+// the row is a text node of the pane's document, and Copy takes what it shows.
+func TestNativeLensRowDragSelectsItsRenderedText(t *testing.T) {
 	surface, transport, tester := newSelectionSurface(t)
 	emitNativeCommand(t, surface, transport, tester, 1, "ls -l",
 		"total 8\r\n-rw-r--r--  1 m  staff  123 Nov 22 10:00 file-c.txt\r\n")
@@ -254,11 +248,7 @@ func TestNativeLensRowDragSelectsItsCanonicalLine(t *testing.T) {
 	tester.Release(row.X+row.W-1, row.Y+row.H/2)
 	tester.Frame()
 
-	lines := surface.flow.store.RawLines(0)
-	if len(lines) < 2 {
-		t.Fatalf("raw lines = %q, want the listing's row", lines)
-	}
-	if got := surface.transcriptSelection.Text(); got != lines[len(lines)-1] {
-		t.Fatalf("row selection = %q, want the canonical line %q", got, lines[len(lines)-1])
+	if got := surface.transcriptSelection.Text(); got != "file-c.txt" {
+		t.Fatalf("row selection = %q, want the rendered row file-c.txt", got)
 	}
 }

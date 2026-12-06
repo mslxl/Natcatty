@@ -23,6 +23,7 @@ import (
 	"github.com/mslxl/natcatty/application/lens/lens"
 	"github.com/mslxl/natcatty/application/lens/model"
 	"github.com/mslxl/natcatty/ui/terminal/lensview"
+	"github.com/mslxl/natcatty/ui/terminal/seltext"
 	"github.com/mslxl/natcatty/ui/terminal/surface"
 	"github.com/mslxl/natcatty/ui/terminal/transcript"
 )
@@ -516,6 +517,13 @@ func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens
 	if tr != nil && selection != nil {
 		bands.Text = &lensview.TextRows{Selection: tr, Owner: b.ID, Color: selection.Color}
 	}
+	// The text nodes register while the view builds and the canonical bands
+	// after it; ordering the added rows by where they were drawn makes
+	// registration order the draw order the selection reads as document order.
+	first := 0
+	if tr != nil {
+		first = tr.RowCount()
+	}
 	body.Children(func() {
 		// Empty lines the program printed first stay rows: the live grid showed
 		// them, so without them the body jumps up when the command ends. The raw
@@ -573,12 +581,13 @@ func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens
 		})
 		if tr != nil {
 			// The canonical bands still name the lines the view does not draw
-			// as text nodes, as a code block in a Markdown view: those keep
+			// as text nodes, as a table row with a rich cell: those keep
 			// their exact bands where the view places them, and their fallback
 			// band where it does not. Only a fallback band that crosses a text
 			// node is dropped, since the node is what the pointer sees there
 			// and it selects by rune.
 			nativeRows(tr, b, lines, blanks, view, body, &bands)
+			tr.OrderRows(first)
 		}
 	})
 	if tr != nil && selection != nil && selection.Color.A != 0 {
@@ -597,6 +606,12 @@ type nativeRow struct {
 	// Overlapping bands are resolved in favour of the exact one (see
 	// transcript.Selection.AddRegionExact).
 	exact bool
+	// sourced marks a band the view drew for a node that named its source
+	// range, as a list item or a table row does. Such a node draws its own
+	// text as native rows now, so the canonical band is kept only where the
+	// view draws part of the row itself (a rich cell): a selection that
+	// copied the canonical line beside the node's text would copy it twice.
+	sourced bool
 }
 
 // nativeRows registers the canonical output lines a native view draws as
@@ -624,19 +639,23 @@ func nativeRows(tr *transcript.Selection, b *model.Block, lines []string, blanks
 	_, bodyY := body.LocalToWindow(0, 0)
 	native := tr.NativeBoxes()
 	fallback := tr.FallbackBoxes()
+	covered := tr.CoveredBoxes()
 	for _, row := range rows {
 		if row.key.Index < blanks || row.height <= 0 {
 			// The leading blank lines are registered by their own elements.
 			continue
 		}
 		rect := ui.Rect{X: x, Y: bodyY + row.top, W: box.W, H: row.height}
-		if !row.exact && overlapsAny(native, rect) && !overlapsAny(fallback, rect) {
+		if (!row.exact || row.sourced) && (overlapsAny(native, rect) || overlapsAny(covered, rect)) && !overlapsAny(fallback, rect) {
 			// Text nodes the view draws cross this row and the view draws no
 			// part of it itself: their rune-level rows own the press, and the
-			// fallback split would copy a canonical line the nodes do not draw.
-			// A row with a cell the view still draws itself, as a rich table
-			// cell, keeps its band. An exact band stays too, since the view
-			// placed it from its own layout.
+			// fallback split or the node's source range would copy a canonical
+			// line the nodes do not draw. A row with a cell the view still
+			// draws itself, as a rich table cell, keeps its band. A code
+			// block's chrome is covered too: the code is a native row of its
+			// own, and the fence lines paint no glyphs. An exact band stays,
+			// since the view placed it from its own layout, unless it names
+			// the source range of a node whose own text is native rows now.
 			continue
 		}
 		if row.exact {
@@ -829,12 +848,14 @@ func nativeSources(rows []nativeRow, pos map[transcript.Key]int, b *model.Block,
 			if claimed[j] {
 				rows[j].top = min(rows[j].top, bandTop)
 				rows[j].height = max(rows[j].top+rows[j].height, bandBottom) - rows[j].top
+				rows[j].sourced = true
 				continue
 			}
 			claimed[j] = true
 			rows[j].top = bandTop
 			rows[j].height = pitch
 			rows[j].exact = true
+			rows[j].sourced = true
 		}
 	}
 }
@@ -1024,31 +1045,68 @@ func terminalTextFont(c *ui.Context) (family string, size float32) {
 // output or the prompt below it. Each line is one transcript row: the drag's
 // selection picks it up, and the Copy chord reads the canonical line rather
 // than the drawn one (a blank line is a space so the flow keeps its height).
+// A raw block's rows are native text nodes, so the selection is a span
+// background behind the glyphs; the rows of a command no lens claimed stay
+// cell-painted, as the terminal drew them.
 func outputRows(c *ui.Context, b *model.Block, lines []string, selection *Selection, plain bool) {
 	family, size := terminalTextFont(c)
 	font := ui.Font{Family: family, Size: size}
 	dir := c.Direction()
+	var tr *transcript.Selection
+	if selection != nil {
+		tr = selection.Transcript
+	}
 	for i, line := range lines {
 		txt := " "
 		if line != "" {
 			txt = line
 		}
-		e := ui.Text(c, txt).Font(family).FontSize(size)
+		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: i}
+		if plain {
+			e := ui.Text(c, txt).Font(family).FontSize(size)
+			if CellRowHeight > 0 {
+				e = e.FixedLineHeight(CellRowHeight)
+			}
+			if line == "" {
+				e = e.SingleLine()
+			}
+			if tr == nil {
+				continue
+			}
+			tr.AddText(key, line, font, dir, e)
+			if selection.Color.A != 0 {
+				tr.DrawText(e, key, []ui.Span{{Text: txt}}, font, dir, selection.Color)
+			}
+			continue
+		}
+		// A line's source is the canonical line without the blank cells past
+		// its text, as the cell rows trim them; an inner blank line stays an
+		// empty line.
+		m := seltext.Plain(strings.TrimRight(line, " "))
+		spans := []ui.Span{{Text: txt}}
+		if tr != nil {
+			if from, to, ok := tr.NativeRange(key); ok {
+				spans = seltext.Paint(spans, from, to+1, selection.Color)
+			} else if len(m.Runes) == 0 {
+				// A blank line draws one space but has no rune to name; the
+				// space is the whole row, so it takes the background when the
+				// selection covers the row.
+				if _, _, ok := tr.Cover(key); ok {
+					spans = seltext.Paint(spans, 0, 1, selection.Color)
+				}
+			}
+		}
+		e := ui.RichText(c, spans...).Font(family).FontSize(size)
 		if CellRowHeight > 0 {
 			e = e.FixedLineHeight(CellRowHeight)
 		}
-		singleLine := plain && line == ""
-		if singleLine {
-			e.SingleLine()
-		}
-		if selection == nil || selection.Transcript == nil {
+		if tr == nil {
 			continue
 		}
-		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: i}
-		selection.Transcript.AddText(key, line, font, dir, e)
-		if selection.Color.A != 0 {
-			selection.Transcript.DrawText(e, key, []ui.Span{{Text: txt}}, font, dir, selection.Color)
-		}
+		tr.AddNative(key, transcript.NativeText{Model: m, Spans: spans, Font: font, Dir: dir}, e)
+		// The row's box in the frame it paints is where the next pointer
+		// event hits it, not where it sat before a scroll.
+		e.Draw(func(_ *ui.Painter, r ui.Rect) { tr.SetNativeRect(key, r) })
 	}
 }
 
