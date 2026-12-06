@@ -231,7 +231,13 @@ type paneOutcome struct {
 	// the Session connects. Restores, splits, and duplicates all carry the
 	// source Pane's last known directory.
 	restore bool
-	err     error
+	// report asks Flush to record this outcome as the window's connection
+	// problem, so a failure becomes the pending toast and a success clears
+	// it. Only a user retry or reconnect reports: a restore, split, or
+	// duplicate keeps its failure in its own Pane, so an unrelated success
+	// cannot erase a failure the user has not seen.
+	report bool
+	err    error
 }
 
 // State is the main window's shell state. It is mutated only on the UI thread,

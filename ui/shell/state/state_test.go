@@ -854,6 +854,71 @@ func TestOpenHostKeepsTheConnectingTabAndShowsTheProblem(t *testing.T) {
 	}
 }
 
+// TestRetryReportsTheNewAttempt proves a Pane's Reconnect is a fresh
+// connection attempt for the window's toast: the stale failure clears when the
+// redial starts, a failed redial replaces it, and a successful one leaves no
+// pending failure behind.
+func TestRetryReportsTheNewAttempt(t *testing.T) {
+	graph := newTestGraph(t)
+	graph.factory.setError(&appconnection.Error{
+		Kind:  appconnection.KindAuth,
+		Cause: appconnection.ErrAuthentication,
+	})
+	if err := graph.state.OpenHost(domainvault.Host{
+		ID: "host-1", Label: "prod", Hostname: "example.com", Port: 22,
+		Username: "root", Protocol: domainvault.ProtocolSSH,
+	}); err != nil {
+		t.Fatalf("OpenHost: %v", err)
+	}
+	waitFor(t, "the failed connection", func() bool {
+		graph.state.Flush()
+		info, ok := graph.state.PaneInfoAt(0, mustFocusedPane(t, graph.state, 0))
+		return ok && !info.Pending && info.Err != nil
+	})
+	tabID, ok := graph.state.TabID(0)
+	if !ok {
+		t.Fatal("the failed Tab has no ID")
+	}
+
+	// A retry is a new attempt: the previous failure's notice must not stay
+	// up while the redial runs or claim to be the current problem.
+	graph.factory.setError(&appconnection.Error{
+		Kind:  appconnection.KindNetwork,
+		Cause: appconnection.ErrNetwork,
+	})
+	if !graph.state.RetryPane(tabID, mustFocusedPane(t, graph.state, 0)) {
+		t.Fatal("RetryPane rejected the failed Pane")
+	}
+	if graph.state.Problem() != "" {
+		t.Fatalf("problem = %q while the retry dials, want the stale failure cleared",
+			graph.state.Problem())
+	}
+	waitFor(t, "the failed retry", func() bool {
+		graph.state.Flush()
+		info, ok := graph.state.PaneInfoAt(0, mustFocusedPane(t, graph.state, 0))
+		return ok && !info.Pending && info.Err != nil
+	})
+	if graph.state.Problem() != appconnection.KindNetwork {
+		t.Fatalf("problem = %q after a failed retry, want the new failure",
+			graph.state.Problem())
+	}
+
+	// A successful retry clears the notice, so it cannot outlive the
+	// connection it described.
+	graph.factory.setError(nil)
+	if !graph.state.RetryPane(tabID, mustFocusedPane(t, graph.state, 0)) {
+		t.Fatal("RetryPane rejected the failed Pane after the second failure")
+	}
+	waitFor(t, "the reconnected Pane", func() bool {
+		graph.state.Flush()
+		return tabAttached(graph.state, 0)
+	})
+	if graph.state.Problem() != "" || graph.state.ProblemError() != nil {
+		t.Fatalf("problem = %q, %v after a successful retry, want none",
+			graph.state.Problem(), graph.state.ProblemError())
+	}
+}
+
 // hostGatedFactory holds an SSH dial open while opening every other Kind at
 // once, so a test can move a connecting Pane without also stalling the local
 // Tab it moves onto.

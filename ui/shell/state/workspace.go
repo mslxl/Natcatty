@@ -1090,7 +1090,7 @@ func (s *State) DuplicateTab(index int) error {
 
 	for newID, value := range copyTab.panes {
 		// A duplicate opens where its source last was.
-		s.requestPaneOpen(copyTab.ID, newID, value.descriptor, true)
+		s.requestPaneOpen(copyTab.ID, newID, value.descriptor, true, false)
 	}
 	s.recordMotion(motion.Event{Kind: motion.TabOpen, TabID: copyTab.ID, At: time.Now()})
 	s.save()
@@ -1113,7 +1113,7 @@ func (s *State) DuplicateTabToWindow(index int) error {
 	}
 	s.detached = append(s.detached, copyTab)
 	for newID, value := range copyTab.panes {
-		s.requestPaneOpen(copyTab.ID, newID, value.descriptor, true)
+		s.requestPaneOpen(copyTab.ID, newID, value.descriptor, true, false)
 	}
 	if s.onDetach != nil {
 		s.onDetach(copyTab.ID)
@@ -1834,7 +1834,7 @@ func (s *State) SplitFocusedPane(side domainworkspace.Side) error {
 	})
 	// The new Pane inherits the source Session's last known directory, as the
 	// original split did when it copied the shell's current cwd.
-	s.requestPaneOpen(tab.ID, newPaneID, descriptor, true)
+	s.requestPaneOpen(tab.ID, newPaneID, descriptor, true, false)
 	s.save()
 	s.RequestRedraw()
 	return nil
@@ -2732,14 +2732,14 @@ func (s *State) Restore(ctx context.Context) {
 	s.logsVisible = false
 	for _, tab := range s.tabs {
 		for id, value := range tab.panes {
-			s.requestPaneOpen(tab.ID, id, value.descriptor, true)
+			s.requestPaneOpen(tab.ID, id, value.descriptor, true, false)
 		}
 	}
 	s.RequestRedraw()
 }
 
 func (s *State) requestPaneOpen(tabID model.TabID, paneID model.PaneID,
-	descriptor domainworkspace.SessionDescriptor, restore bool) {
+	descriptor domainworkspace.SessionDescriptor, restore, report bool) {
 	if s.sessions == nil {
 		return
 	}
@@ -2748,7 +2748,7 @@ func (s *State) requestPaneOpen(tabID model.TabID, paneID model.PaneID,
 		session, err := s.openDescriptor(ctx, descriptor, paneID)
 		s.mu.Lock()
 		s.paneOutcomes = append(s.paneOutcomes, paneOutcome{
-			tabID: tabID, paneID: paneID, session: session, restore: restore, err: err,
+			tabID: tabID, paneID: paneID, session: session, restore: restore, report: report, err: err,
 		})
 		s.mu.Unlock()
 		s.RequestRedraw()
@@ -2782,7 +2782,11 @@ func (s *State) RetryPane(tabID model.TabID, paneID model.PaneID) bool {
 	}
 	value.pending = true
 	value.err = nil
-	s.requestPaneOpen(tab.ID, paneID, value.descriptor, true)
+	// The redial replaces the failure already reported, so a toast not shown
+	// yet must not announce it after the retry started; the redial's own
+	// outcome reports in its place.
+	s.setProblem(nil)
+	s.requestPaneOpen(tab.ID, paneID, value.descriptor, true, true)
 	s.RequestRedraw()
 	return true
 }
@@ -2828,7 +2832,10 @@ func (s *State) ReconnectPane(tabID model.TabID, paneID model.PaneID) bool {
 	value.surface = nil
 	value.pending = true
 	value.err = nil
-	s.requestPaneOpen(tab.ID, paneID, value.descriptor, true)
+	// A manual reconnect is a new attempt like a retry: the old failure is
+	// stale, and this dial reports its own outcome.
+	s.setProblem(nil)
+	s.requestPaneOpen(tab.ID, paneID, value.descriptor, true, true)
 	s.RequestRedraw()
 	return true
 }
@@ -2851,6 +2858,9 @@ func (s *State) applyPaneOutcome(outcome paneOutcome) {
 	if outcome.err != nil {
 		value.pending = false
 		value.err = outcome.err
+		if outcome.report {
+			s.setProblem(outcome.err)
+		}
 		return
 	}
 	surface, err := s.surfaces(outcome.session)
@@ -2858,12 +2868,18 @@ func (s *State) applyPaneOutcome(outcome paneOutcome) {
 		_ = outcome.session.Close()
 		value.pending = false
 		value.err = err
+		if outcome.report {
+			s.setProblem(err)
+		}
 		return
 	}
 	value.session = outcome.session
 	value.surface = surface
 	value.pending = false
 	value.err = nil
+	if outcome.report {
+		s.setProblem(nil)
+	}
 	s.wireScreenLayout(tab)
 	if outcome.restore {
 		restoreRemoteDirectory(outcome.session, value.descriptor)
