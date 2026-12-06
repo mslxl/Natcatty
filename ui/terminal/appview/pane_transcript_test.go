@@ -635,6 +635,38 @@ func TestCopyOnSelectWritesWhenTheReleaseLeavesTheFlow(t *testing.T) {
 
 // Turning Copy on select on after a selection was made while it was off does
 // not copy that selection: the drag left nothing armed behind it.
+// A raw view's rows copy on release too: the setting does not care which
+// kind of row the selection crossed.
+func TestCopyOnSelectCoversRawRows(t *testing.T) {
+	_, term := newProbeTerm(t, "PS> ", false)
+	store := copyOnSelectOutputStore(t)
+	if !store.RequestRaw(0) {
+		t.Fatal("the block did not switch to raw")
+	}
+	store.ConfirmRaw()
+	tester, sel, writes := copyOnSelectPane(t, store, nil, term, Tail{PromptRowKnown: true}, nil, true)
+
+	row, ok := tester.Find("hello world")
+	if !ok {
+		t.Fatalf("raw row not drawn: %q", tester.Texts())
+	}
+	cellW, _ := CellSize()
+	y := row.Y + row.H/2
+	tester.Press(row.X+cellW/2, y)
+	tester.Move(row.X+4.5*cellW, y)
+	if len(*writes) != 0 {
+		t.Fatalf("the drag wrote %q before the pointer went up", *writes)
+	}
+	tester.Release(row.X+4.5*cellW, y)
+	tester.Frame()
+	if got, want := sel.Text(), "hello"; got != want {
+		t.Fatalf("the drag selected %q, want %q", got, want)
+	}
+	if len(*writes) != 1 || (*writes)[0] != "hello" {
+		t.Fatalf("the release wrote %q, want one write of %q", *writes, "hello")
+	}
+}
+
 func TestCopyOnSelectDoesNotWriteASelectionMadeWhileOff(t *testing.T) {
 	_, term := newProbeTerm(t, "PS> ", false)
 	store := copyOnSelectOutputStore(t)
