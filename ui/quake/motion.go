@@ -8,7 +8,6 @@ import (
 
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	"github.com/mslxl/natcatty/ui/kit"
-	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/motion"
 	"github.com/mslxl/natcatty/ui/wallpaper"
 )
@@ -326,15 +325,8 @@ func (b *quakeBodyMotion) buildCurrent(c *ui.Context, s *State, transition ui.El
 		fn()
 	}
 	if number == 0 {
-		child.Children(func() {
-			run(func() {
-				if s.Problem() != nil {
-					ui.Column(c).Fill().Justify(ui.Center).Children(func() {
-						ui.Text(c, locales.In(c.Locale()).PaneOpenFailed()).TextColor(c.Theme().Danger)
-					})
-				}
-			})
-		})
+		// No Tab: the body stays empty. A failed open announced itself as a
+		// toast, so it needs no placeholder that would outlive the attempt.
 		return
 	}
 	child.Children(func() { run(func() { b.draw(c, s, number) }) })

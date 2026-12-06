@@ -11,6 +11,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	appconnection "github.com/mslxl/natcatty/application/connection"
 	appsession "github.com/mslxl/natcatty/application/session"
 	"github.com/mslxl/natcatty/domain/model"
 	domaintheme "github.com/mslxl/natcatty/domain/model/theme"
@@ -658,6 +659,28 @@ func TestFailedOpenSurfacesAProblemAndAddsNoTab(t *testing.T) {
 	}
 	if state.Problem() == nil {
 		t.Fatal("a failed open recorded no problem for the view")
+	}
+}
+
+// TestFailedOpenQueuesItsCauseAsAToast pins what the Panel announces: one
+// toast carrying the failure's cause, not a message a renderer repeats every
+// frame.
+func TestFailedOpenQueuesItsCauseAsAToast(t *testing.T) {
+	wantErr := &appconnection.Error{Kind: appconnection.KindNetwork, Cause: appconnection.ErrNetwork}
+	opener := &testOpener{err: wantErr}
+	state := NewState(opener, func(*appsession.Session) (Surface, error) {
+		return &recordingSurface{}, nil
+	})
+	t.Cleanup(state.Shutdown)
+	if err := state.Activate(); err == nil {
+		t.Fatal("Activate hid a failed local Shell")
+	}
+	err, ok := state.TakeProblemToast()
+	if !ok || !errors.Is(err, wantErr) {
+		t.Fatalf("toast error = %v, %v; want %v", err, ok, wantErr)
+	}
+	if _, ok := state.TakeProblemToast(); ok {
+		t.Fatal("the same failure was queued twice")
 	}
 }
 
