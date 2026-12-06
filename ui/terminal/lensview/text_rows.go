@@ -1,10 +1,14 @@
 package lensview
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/editor"
 	"github.com/egoist/mygo/ui/markdown"
 	"github.com/egoist/mygo/ui/markdown/parser"
 
+	"github.com/mslxl/natcatty/application/lens/lens"
 	"github.com/mslxl/natcatty/ui/terminal/seltext"
 	"github.com/mslxl/natcatty/ui/terminal/surface"
 	"github.com/mslxl/natcatty/ui/terminal/transcript"
@@ -17,10 +21,10 @@ const strongWeight = 600
 // TextRows registers a projection's own text nodes as rows of the Pane's one
 // transcript selection, in the order the view draws them. A Markdown block's
 // text — a paragraph, a heading, a paragraph of a quote, a list item or a
-// footnote definition, or a table cell — is one row: Col is a rune offset in
-// its seltext model, the element paints the selection behind its glyphs, and
-// Copy reads the source between the two offsets. Owner is the block whose
-// projection the rows belong to.
+// footnote definition, a table cell, or a fenced code block — is one row: Col
+// is a rune offset in its seltext model, the element paints the selection
+// behind its glyphs, and Copy reads the source between the two offsets. Owner
+// is the block whose projection the rows belong to.
 type TextRows struct {
 	Selection *transcript.Selection
 	Owner     int
@@ -33,6 +37,97 @@ func (t *TextRows) key() transcript.Key {
 	k := transcript.Key{Kind: transcript.Native, Owner: t.Owner, Index: t.next}
 	t.next++
 	return k
+}
+
+// nativeText draws a lens view's own text node as one row of the Pane's
+// transcript selection: a drag selects the runes the element draws, the
+// selection is painted as span backgrounds before the glyphs, and Copy returns
+// the text the node shows. A lens node carries no Markdown source, so there is
+// no mapping to keep: the model is the rendered text itself.
+//
+// font is the font the element draws in and the hit test shapes it in: the
+// caller passes the one the element really has rather than leaving it to
+// inheritance, so a pointer names the rune the view drew. width is the room a
+// node the view cuts short has on one line (a table cell, a key of a
+// key-value pair, a tree row): the run is cut to it with the ellipsis MyGo
+// appends, so the model holds exactly what is shown. Zero leaves the run
+// whole.
+//
+// It returns the plain element when the view has no selection sink, when the
+// run holds a link (which keeps its click target), or when it has no text.
+func (rs *renderState) nativeText(c *ui.Context, spans []lens.Span, font ui.Font, width float32) ui.Element {
+	tr := rs.rows()
+	if tr == nil || hasLink(spans) || plain(spans) == "" {
+		return applyFont(text(c, spans), font)
+	}
+	us := make([]ui.Span, 0, len(spans))
+	for _, s := range spans {
+		us = append(us, span(c, s))
+	}
+	dir := c.Direction()
+	if width > 0 {
+		us = fitLine(c, us, font, dir, width)
+	}
+	shown := spanText(us)
+	key := tr.key()
+	painted := us
+	if from, to, ok := tr.Selection.NativeRange(key); ok {
+		color := tr.Color
+		if color.A == 0 {
+			color = c.Theme().Selection
+		}
+		painted = seltext.Paint(us, from, to+1, color)
+	}
+	el := applyFont(ui.RichText(c, painted...), font)
+	tr.Selection.AddNative(key, transcript.NativeText{
+		Model: seltext.Plain(shown), Spans: painted, Font: font, Dir: dir,
+	}, el)
+	return el.Draw(func(_ *ui.Painter, r ui.Rect) { tr.Selection.SetNativeRect(key, r) })
+}
+
+// nativeString is nativeText for a label that is one plain string.
+func (rs *renderState) nativeString(c *ui.Context, s string, font ui.Font, width float32) ui.Element {
+	return rs.nativeText(c, []lens.Span{{Text: s}}, font, width)
+}
+
+// rows is the view's text-row sink, or nil when the caller asked for no
+// selection.
+func (rs *renderState) rows() *TextRows {
+	if rs == nil || rs.bands == nil {
+		return nil
+	}
+	return rs.bands.Text
+}
+
+// applyFont dresses el in the font its row's hit test shapes it in.
+func applyFont(el ui.Element, font ui.Font) ui.Element {
+	if font.Family != "" {
+		el = el.Font(font.Family)
+	}
+	if font.Size > 0 {
+		el = el.FontSize(font.Size)
+	}
+	if font.Weight > 0 {
+		el = el.FontWeight(font.Weight)
+	}
+	if font.Italic {
+		el = el.Italic()
+	}
+	if font.Features != "" {
+		el = el.FontFeatures(font.Features)
+	}
+	return el
+}
+
+// hasLink reports whether any span of a run is a link: a link keeps its own
+// click target, so the run stays a plain element and is not a text row.
+func hasLink(spans []lens.Span) bool {
+	for _, s := range spans {
+		if s.Href != "" {
+			return true
+		}
+	}
+	return false
 }
 
 // paragraph draws block i of d as a RichText whose spans carry the selection
@@ -137,6 +232,131 @@ func (t *TextRows) fallback(e ui.Element) {
 	if t != nil && t.Selection != nil {
 		t.Selection.AddFallback(e)
 	}
+}
+
+// codeBlock draws a fenced code block as native text: its code, without the
+// fences, is one text node whose runes map to the block's own text, so a drag
+// selects the code and Copy returns it. The editor's tokens keep the colours
+// the Markdown view gives them, and the selection is a span background before
+// the glyphs. The block's chrome — the language head and the copy button — is
+// MyGo's. It reports false when the block has no code to select or no theme to
+// highlight it, so MyGo draws the block and its canonical rows as before.
+func (t *TextRows) codeBlock(c *ui.Context, b *markdown.CodeBlockView, md *markdown.Theme) bool {
+	if t == nil || t.Selection == nil || b == nil || md == nil {
+		return false
+	}
+	code := strings.TrimSuffix(b.Code(), "\n")
+	if code == "" {
+		return false
+	}
+	m := seltext.Plain(code)
+	key := t.key()
+	color := t.Color
+	if color.A == 0 {
+		color = c.Theme().Selection
+	}
+	spans := codeSpans(code, b.Language, md, c.Theme())
+	start, end := 0, 0 // an empty selection leaves the spans whole
+	if from, to, ok := t.Selection.NativeRange(key); ok {
+		start, end = from, to+1
+	}
+	spans = seltext.Paint(spans, start, end, color)
+	font := ui.Font{
+		Family:     md.CodeFont,
+		Size:       md.FontSize * md.CodeSize,
+		LineHeight: md.CodeLineHeight,
+	}
+	box := ui.Column(c).Direction(ui.LeftToRight).
+		Background(md.CodeBlockBackground).Border(1, md.CodeBlockBorder).
+		Radius(md.CodeBlockRadius).AlignSelf(ui.Stretch).Clip()
+	box.Role(ui.RoleGroup).Label(codeBlockLabel(b.Language))
+	box.Children(func() {
+		head := ui.Row(c).AlignItems(ui.Center).Padding(
+			md.FontSize*0.35, md.FontSize*0.4, 0, md.FontSize*md.CodeBlockPadding)
+		head.Children(func() {
+			ui.Text(c, b.Language).FontSize(md.FontSize * 0.8).
+				TextColor(md.Muted).Unselectable()
+			ui.Spacer(c)
+			b.CopyButton(c)
+		})
+		pad := md.FontSize * md.CodeBlockPadding
+		ui.Column(c).Direction(ui.LeftToRight).AlignSelf(ui.Stretch).
+			Font(md.CodeFont).FontSize(md.FontSize * md.CodeSize).LineHeight(md.CodeLineHeight).
+			Children(func() {
+				ui.Column(c).Padding(md.FontSize*0.25, pad, pad, pad).Children(func() {
+					el := ui.RichText(c, spans...)
+					t.Selection.AddNative(key, transcript.NativeText{
+						Model: m, Spans: spans, Font: font, Dir: ui.LeftToRight,
+					}, el)
+					el.Draw(func(p *ui.Painter, r ui.Rect) { t.Selection.SetNativeRect(key, r) })
+				})
+			})
+	})
+	t.Selection.AddCovered(box)
+	return true
+}
+
+// codeBlockLabel is the accessible name MyGo gives a code block.
+func codeBlockLabel(lang string) string {
+	if lang == "" {
+		return "Code"
+	}
+	return "Code, " + lang
+}
+
+// codeSpans highlights code the way the Markdown view does: the block's
+// language tokenizer colours each token from the Markdown theme's code theme,
+// and the text between tokens takes the theme's code text colour. The spans
+// hold the code text exactly, so their runes line up with a seltext model of
+// the same text.
+func codeSpans(code, lang string, md *markdown.Theme, th *ui.Theme) []ui.Span {
+	ct := md.CodeColors
+	if ct == nil {
+		ct = editor.DefaultTheme(th)
+	}
+	var tok editor.Tokenizer
+	if lang != "" {
+		if l := editor.LanguageNamed(lang); l != nil {
+			tok = l.Tokenizer
+		}
+	}
+	lines := strings.Split(code, "\n")
+	spans := make([]ui.Span, 0, len(lines)*4)
+	state := uint64(0)
+	for k, line := range lines {
+		if k > 0 {
+			spans = append(spans, ui.Span{Text: "\n"})
+		}
+		if tok == nil {
+			if line != "" {
+				spans = append(spans, ui.Span{Text: line, Color: ct.Text})
+			}
+			continue
+		}
+		toks, next := tok.Tokenize(line, state, nil)
+		state = next
+		start := 0
+		for _, tk := range toks {
+			end := min(tk.End, len(line))
+			if end > start {
+				sp := ui.Span{Text: line[start:end], Color: ct.TokenColor(tk.Kind)}
+				if style := ct.Tokens[tk.Kind]; style.Bold {
+					sp.Weight = 600
+				} else if style.Italic {
+					sp.Italic = true
+				}
+				spans = append(spans, sp)
+			}
+			start = max(start, end)
+		}
+		if start < len(line) {
+			spans = append(spans, ui.Span{Text: line[start:], Color: ct.Text})
+		}
+	}
+	if len(spans) == 0 {
+		spans = append(spans, ui.Span{Text: " "})
+	}
+	return spans
 }
 
 // text renders block i as a RichText whose spans carry the selection as their

@@ -31,7 +31,7 @@ type nativeParagraph struct {
 // nativeMarkdown draws one block per Markdown source in a natively rendered
 // view, as the Pane does, and returns the tester and the transcript. The
 // block's canonical output is the source, as a lens showing a file's Markdown
-// has it: the code blocks in it keep canonical rows beside the paragraphs.
+// has it: its paragraphs and fenced code blocks are native text nodes.
 func nativeMarkdown(t *testing.T, theme *ui.Theme, sources ...string) (*ui.Tester, *transcript.Selection) {
 	t.Helper()
 	tester, sel, _ := nativeMarkdownBlocks(t, theme, sources...)
@@ -246,13 +246,13 @@ func TestNativeParagraphSelectionPaintsBehindGlyphs(t *testing.T) {
 	}
 }
 
+// diff8 is the distance between two 8-bit channel values.
 func diff8(a, b uint32) uint32 {
 	if a > b {
 		return a - b
 	}
 	return b - a
 }
-
 func TestNativeParagraphDoubleClickSelectsAWord(t *testing.T) {
 	tester, sel := nativeMarkdown(t, nil, "hello,world foo_bar")
 	p := paragraphOf(t, tester, "hello,world foo_bar")
@@ -314,23 +314,15 @@ func TestNativeFootnoteDefinitionDragCopiesTheSourceSlice(t *testing.T) {
 }
 
 // A Markdown view mixes paragraphs with blocks it does not take over. A drag
-// over a fenced code line must still select the canonical line there, while a
-// drag over the plain paragraph selects the paragraph's text and not the
-// canonical line a fallback band would name.
+// over a fenced code line selects its runes and copies the code, fences
+// excluded, while a drag over the plain paragraph selects the paragraph's
+// text.
 func TestNativeMarkdownSelectsParagraphAndCodeBlock(t *testing.T) {
 	const src = "intro paragraph\n\n```\ncode line\n```"
 	tester, sel := nativeMarkdown(t, nil, src)
 
-	code, ok := tester.Find("code line")
-	if !ok {
-		t.Fatalf("the code line is not drawn: %q", tester.Texts())
-	}
-	x0 := code.X + code.W*0.1
-	x1 := code.X + code.W*0.9
-	y := code.Y + code.H/2
-	tester.Press(x0, y)
-	tester.Move(x1, y)
-	tester.Release(x1, y)
+	code := codeTextOf(t, tester, "code line")
+	code.drag(0, len([]rune(code.text))-1)
 	if got, want := sel.Text(), "code line"; got != want {
 		t.Fatalf("a drag over the code line copied %q, want %q", got, want)
 	}
@@ -343,6 +335,261 @@ func TestNativeMarkdownSelectsParagraphAndCodeBlock(t *testing.T) {
 	para.drag(0, 4) // "intro": a canonical band would take the whole line
 	if got, want := sel.Text(), "intro"; got != want {
 		t.Fatalf("a drag over the paragraph copied %q, want the runes it drew %q", got, want)
+	}
+}
+
+// A fenced code block is one native text node: a drag over its lines selects
+// the code's runes, and Copy returns the code, not the fences or the language
+// head.
+func TestNativeCodeBlockDragCopiesCodeWithoutFences(t *testing.T) {
+	const code = "func main() {\n\tprintln(\"hi\")\n}"
+	tester, sel := nativeMarkdown(t, nil, "```go\n"+code+"\n```")
+	p := codeTextOf(t, tester, code)
+	p.drag(0, len([]rune(code))-1)
+	if got := sel.Text(); got != code {
+		t.Fatalf("a drag over the code copied %q, want the code %q", got, code)
+	}
+	// A drag inside the second line takes only that run of runes.
+	from := strings.Index(code, "println")
+	p.drag(from, from+len("println")-1)
+	if got, want := sel.Text(), "println"; got != want {
+		t.Fatalf("a drag inside a code line copied %q, want %q", got, want)
+	}
+}
+
+// The code block's selection is a span background painted before the glyphs:
+// with an opaque red selection the background turns red while the glyph cores
+// keep their ink.
+func TestNativeCodeBlockSelectionPaintsBehindGlyphs(t *testing.T) {
+	th := ui.LightTheme()
+	th.FontSize = testFontSize
+	th.Selection = ui.RGBA(255, 0, 0, 1)
+	const code = "func main() {\n\tprintln(hi)\n}"
+	tester, sel := nativeMarkdown(t, th, "```\n"+code+"\n```")
+	p := codeTextOf(t, tester, code)
+	before := tester.Image()
+	p.drag(5, 8) // "main"
+	if got, want := sel.Text(), "main"; got != want {
+		t.Fatalf("drag over a substring copied %q, want %q", got, want)
+	}
+	after := tester.Image()
+
+	runes := []rune(p.text)
+	u := func(i int) int {
+		n := 0
+		for _, r := range runes[:i] {
+			n += utf16.RuneLen(r)
+		}
+		return n
+	}
+	line := p.layout.Lines()[0]
+	x0 := p.box.X + p.layout.Caret(u(5)).X
+	x1 := p.box.X + p.layout.Caret(u(9)).X
+	y0 := p.box.Y + line.Rect.Y
+	y1 := y0 + line.Rect.H
+
+	bgx, bgy := int(x0+(x1-x0)/2), int(y1-1)
+	r0, g0, b0, _ := before.At(bgx, bgy).RGBA()
+	if r0>>8 > 240 && g0>>8 < 15 && b0>>8 < 15 {
+		t.Fatalf("the pixel below the glyphs was already red: %d %d %d", r0>>8, g0>>8, b0>>8)
+	}
+	r1, g1, b1, _ := after.At(bgx, bgy).RGBA()
+	if r1>>8 < 240 || g1>>8 > 15 || b1>>8 > 15 {
+		t.Fatalf("the selected background is RGB(%d,%d,%d), want opaque red", r1>>8, g1>>8, b1>>8)
+	}
+
+	cores := 0
+	for y := int(y0); y < int(y1); y++ {
+		for x := int(x0); x < int(x1); x++ {
+			br, bg, bb, _ := before.At(x, y).RGBA()
+			// A glyph's opaque core, the text's own colour (#18181b); the
+			// antialiased edges blend with the background on purpose, so they
+			// are not the proof.
+			if br>>8 > 28 || bg>>8 > 28 || bb>>8 > 28 {
+				continue
+			}
+			cores++
+			ar, ag, ab, _ := after.At(x, y).RGBA()
+			if diff8(br>>8, ar>>8) > 8 || diff8(bg>>8, ag>>8) > 8 || diff8(bb>>8, ab>>8) > 8 {
+				t.Fatalf("glyph pixel (%d,%d) changed from RGB(%d,%d,%d) to RGB(%d,%d,%d): the selection covers the glyphs",
+					x, y, br>>8, bg>>8, bb>>8, ar>>8, ag>>8, ab>>8)
+			}
+		}
+	}
+	if cores == 0 {
+		t.Fatal("no glyph core inside the selection to compare")
+	}
+}
+
+// Selecting part of a code block leaves every token outside the selected run
+// with the colour it had: the selection changes backgrounds only.
+func TestNativeCodeBlockSelectionKeepsSyntaxColours(t *testing.T) {
+	const code = "func main() {\n\tprintln(\"hi\")\n}"
+	tester, sel := nativeMarkdown(t, nil, "```go\n"+code+"\n```")
+	p := codeTextOf(t, tester, code)
+	before := tester.Image()
+	p.drag(0, len("func")-1)
+	if got, want := sel.Text(), "func"; got != want {
+		t.Fatalf("drag over a keyword copied %q, want %q", got, want)
+	}
+	after := tester.Image()
+
+	runes := []rune(p.text)
+	u := func(i int) int {
+		n := 0
+		for _, r := range runes[:i] {
+			n += utf16.RuneLen(r)
+		}
+		return n
+	}
+	line := p.layout.Lines()[0]
+	skip := ui.Rect{
+		X: p.box.X + p.layout.Caret(u(0)).X - 1,
+		Y: p.box.Y + line.Rect.Y - 1,
+		W: p.layout.Caret(u(4)).X - p.layout.Caret(u(0)).X + 2,
+		H: line.Rect.H + 2,
+	}
+	a, b := before, after
+	diff := 0
+	for y := a.Bounds().Min.Y; y < a.Bounds().Max.Y; y++ {
+		for x := a.Bounds().Min.X; x < a.Bounds().Max.X; x++ {
+			fx, fy := float32(x), float32(y)
+			if fx >= skip.X && fx < skip.X+skip.W && fy >= skip.Y && fy < skip.Y+skip.H {
+				continue
+			}
+			if a.RGBAAt(x, y) != b.RGBAAt(x, y) {
+				if diff == 0 {
+					t.Logf("first pixel changed outside the selection: (%d,%d) %v -> %v",
+						x, y, a.RGBAAt(x, y), b.RGBAAt(x, y))
+				}
+				diff++
+			}
+		}
+	}
+	if diff != 0 {
+		t.Fatalf("%d pixels outside the selected run changed when it was selected", diff)
+	}
+}
+
+// A triple click selects the code's source line, as it selects a paragraph's.
+func TestNativeCodeBlockTripleClickSelectsTheCodeLine(t *testing.T) {
+	const code = "alpha\nbeta\ngamma"
+	tester, sel := nativeMarkdown(t, nil, "```\n"+code+"\n```")
+	p := codeTextOf(t, tester, code)
+	x, y := p.at(strings.Index(code, "beta") + 1)
+	tester.ClickAt(x, y)
+	tester.ClickAt(x, y)
+	tester.ClickAt(x, y)
+	if got, want := sel.Text(), "beta"; got != want {
+		t.Fatalf("triple click selected %q, want the code line %q", got, want)
+	}
+}
+
+// A code line wraps visually but is one source line: selecting all of it
+// copies it once, with no newline inserted at the wrap.
+func TestNativeCodeBlockWrappedLineCopiesWithoutBreaks(t *testing.T) {
+	line := strings.Repeat("word ", 60)
+	tester, sel := nativeMarkdown(t, nil, "```\n"+line+"\n```")
+	p := codeTextOf(t, tester, line)
+	if len(p.layout.Lines()) < 2 {
+		t.Fatalf("the long line did not wrap: %d visual lines", len(p.layout.Lines()))
+	}
+	p.drag(0, len([]rune(line))-1)
+	if got := sel.Text(); got != line {
+		t.Fatalf("a wrapped line copied %q, want the line itself", got)
+	}
+}
+
+// A code block taken over as native text draws exactly as MyGo's own code
+// block does: the same chrome, padding, font, line height, wrapping and token
+// colours. Only the selection is new.
+func TestNativeCodeBlockMatchesMyGoFrame(t *testing.T) {
+	for _, src := range []string{
+		"```\ncode line\n```",
+		"```go\nfunc main() {\n\tprintln(\"hi\")\n}\n```",
+		"```python\nprint(\"hi\")\n```",
+		"```\n" + strings.Repeat("long line ", 40) + "\n```",
+		"```\n" + strings.Repeat("line\n", 40) + "```",
+		"    indented code\n    more code",
+		"```\n\n```",
+	} {
+		native, _ := nativeMarkdown(t, nil, src)
+		ref := mygoMarkdown(t, nil, src)
+		sameFrame(t, native, ref, src)
+	}
+}
+
+// A mixed Markdown document selects in document order: the code block's text
+// falls where it is drawn relative to the paragraphs, not where the rows were
+// registered. The HEAD values recorded by ticket 03 are shown beside each
+// case; the fences are gone by this ticket's copy rule, the order is HEAD's.
+func TestNativeMarkdownMixedDocumentOrder(t *testing.T) {
+	t.Run("code first", func(t *testing.T) {
+		// HEAD code -> paragraph: "```\n\nintro paragraph".
+		tester, sel := nativeMarkdown(t, nil, "```\ncode line\n```\n\nintro paragraph")
+		p := codeTextOf(t, tester, "code line")
+		q := paragraphOf(t, tester, "intro paragraph")
+		x0, y0 := p.at(0)
+		x1, y1 := q.at(len([]rune(q.text)) - 1)
+		tester.Press(x0, y0)
+		tester.Move(x1, y1)
+		tester.Release(x1, y1)
+		if got, want := sel.Text(), "code line\nintro paragraph"; got != want {
+			t.Fatalf("a drag from the code into the paragraph copied %q, want %q", got, want)
+		}
+	})
+
+	t.Run("between paragraphs", func(t *testing.T) {
+		// HEAD alpha -> beta: "alpha\n\n```\ncode\n```\n\nbeta".
+		tester, sel := nativeMarkdown(t, nil, "alpha\n\n```\ncode\n```\n\nbeta")
+		a := paragraphOf(t, tester, "alpha")
+		b := paragraphOf(t, tester, "beta")
+		x0, y0 := a.at(0)
+		x1, y1 := b.at(len([]rune(b.text)) - 1)
+		tester.Press(x0, y0)
+		tester.Move(x1, y1)
+		tester.Release(x1, y1)
+		if got, want := sel.Text(), "alpha\ncode\nbeta"; got != want {
+			t.Fatalf("a drag from alpha to beta copied %q, want %q", got, want)
+		}
+	})
+
+	t.Run("paragraph before code", func(t *testing.T) {
+		// HEAD paragraph -> code: "intro paragraph\n\n```\ncode line".
+		tester, sel := nativeMarkdown(t, nil, "intro paragraph\n\n```\ncode line\n```")
+		q := paragraphOf(t, tester, "intro paragraph")
+		p := codeTextOf(t, tester, "code line")
+		x0, y0 := q.at(0)
+		x1, y1 := p.at(len([]rune(p.text)) - 1)
+		tester.Press(x0, y0)
+		tester.Move(x1, y1)
+		tester.Release(x1, y1)
+		if got, want := sel.Text(), "intro paragraph\ncode line"; got != want {
+			t.Fatalf("a drag from the paragraph into the code copied %q, want %q", got, want)
+		}
+	})
+}
+
+// A rich paragraph MyGo still draws registers its canonical rows after the
+// native rows the view drew; the rows are ordered by where they were drawn, so
+// a drag keeps the paragraph before the text below it. HEAD copied
+// "see [label](...)\n\ntail paragraph"; the empty row between them belongs to
+// neither node, so the native document joins them with one newline.
+func TestNativeMarkdownOrdersCanonicalRowsByDrawOrder(t *testing.T) {
+	const src = "see [label](https://example.com) here\n\ntail paragraph"
+	tester, sel := nativeMarkdown(t, nil, src)
+	link, ok := tester.Find("see label here")
+	if !ok {
+		t.Fatalf("the link paragraph is not drawn: %q", tester.Texts())
+	}
+	tail := paragraphOf(t, tester, "tail paragraph")
+	x0, y0 := link.X+link.W/2, link.Y+link.H/2
+	x1, y1 := tail.at(len([]rune(tail.text)) - 1)
+	tester.Press(x0, y0)
+	tester.Move(x1, y1)
+	tester.Release(x1, y1)
+	if got, want := sel.Text(), "see [label](https://example.com) here\ntail paragraph"; got != want {
+		t.Fatalf("a drag from the rich paragraph to the text below copied %q, want %q", got, want)
 	}
 }
 
@@ -398,6 +645,22 @@ func headingFont() ui.Font {
 	th.FontSize = testFontSize
 	h := markdown.DefaultTheme(th).Headings[0]
 	return ui.Font{Family: "monospace", Size: testFontSize * h.Size, Weight: h.Weight, LineHeight: 1.5}
+}
+
+// codeFont is the font a Markdown code block's body is drawn in: the code
+// theme's family, size and line height.
+func codeFont() ui.Font {
+	th := ui.LightTheme()
+	th.FontSize = testFontSize
+	md := markdown.DefaultTheme(th)
+	return ui.Font{Family: md.CodeFont, Size: md.FontSize * md.CodeSize, LineHeight: md.CodeLineHeight}
+}
+
+// codeTextOf finds a code block's text in the frame and shapes it in the code
+// font, so a test can name a rune's glyph.
+func codeTextOf(t *testing.T, tester *ui.Tester, text string) *nativeParagraph {
+	t.Helper()
+	return shapedTextOf(t, tester, text, codeFont())
 }
 
 func TestNativeHeadingDragCopiesTheSourceSlice(t *testing.T) {
@@ -569,5 +832,118 @@ func TestNativeMarkdownKeepsLinkHeadings(t *testing.T) {
 	tester.ClickAt(link.X+link.W/2, link.Y+link.H/2)
 	if got := tester.OpenedURLs(); len(got) != 1 || got[0] != "https://example.com" {
 		t.Fatalf("clicking the link opened %v, want https://example.com", got)
+	}
+}
+
+// A lens view's own text is selected by its element, not by the band overlay a
+// projection still keeps for the rows it draws itself: with the pane's colour
+// opaque red, the text's background turns that red and its glyph cores keep
+// their ink. A band overlay laid over the view would tint the glyphs and leave
+// the page a blend of red and white. A card names no source lines, so its band
+// is the fallback split; a list row names its own, so its exact band would
+// otherwise cover the label the node draws.
+func TestNativeLensTextPaintsItsOwnSelection(t *testing.T) {
+	tests := map[string]lens.Node{
+		"card": lens.Card{Head: []lens.Span{{Text: "Build"}}, Children: []lens.Node{
+			lens.Text{Spans: []lens.Span{{Text: "alpha beta gamma"}}},
+		}},
+		"list row with a source": lens.List{Items: []lens.Item{
+			{Label: []lens.Span{{Text: "alpha beta gamma"}}, Src: lens.LineSrc(0)},
+		}},
+	}
+	for name, node := range tests {
+		t.Run(name, func(t *testing.T) {
+			th := ui.LightTheme()
+			th.FontSize = testFontSize
+			th.Selection = ui.RGBA(255, 0, 0, 1)
+			store := model.NewStore(nil)
+			store.Begin(model.Cmd{Line: "tool", Typed: "tool"})
+			store.Append([]byte("\nignored by the view\n"))
+			store.End(0)
+			blocks := store.Snapshot()
+			b := &blocks[0]
+			b.LensID = "test"
+			b.Native = node
+
+			sel := &transcript.Selection{}
+			render := func(c *ui.Context) {
+				c.SetTheme(th)
+				sel.Reset(1)
+				ui.Column(c).FillWidth().Children(func() {
+					RenderCommandWithSelection(c, store, nil, b, ui.Rect{}, func(string) {}, nil,
+						&Selection{Transcript: sel, Color: th.Selection})
+				})
+				sel.Commit()
+			}
+			tester := ui.NewTester(render, 600, 300)
+			tester.Frame()
+			tester.Frame()
+
+			box, ok := tester.Find("alpha beta gamma")
+			if !ok {
+				t.Fatalf("the view's text is not drawn: %q", tester.Texts())
+			}
+			font := ui.Font{Family: "monospace", Size: testFontSize}
+			p := &nativeParagraph{tester: tester, box: box, text: "alpha beta gamma",
+				layout: ui.ShapeRichText([]ui.Span{{Text: "alpha beta gamma"}}, font, box.W)}
+			before := tester.Image()
+			// The press reaches the transcript as the Pane's own pointer poll
+			// feeds it: a list row is clickable, so MyGo gives the press to the
+			// row and the poll is what follows the pointer.
+			x6, y6 := p.at(6)
+			x9, y9 := p.at(9)
+			sel.Pointer(ui.InputEvent{Kind: ui.InputPointerDown}, x6, y6)
+			sel.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, x9, y9)
+			sel.Pointer(ui.InputEvent{Kind: ui.InputPointerUp}, x9, y9)
+			if got, want := sel.Text(), "beta"; got != want {
+				t.Fatalf("the drag copied %q, want %q", got, want)
+			}
+			tester.Frame()
+			after := tester.Image()
+
+			runes := []rune(p.text)
+			u := func(i int) int {
+				n := 0
+				for _, r := range runes[:i] {
+					n += utf16.RuneLen(r)
+				}
+				return n
+			}
+			line := p.layout.Lines()[0]
+			x0 := p.box.X + p.layout.Caret(u(6)).X
+			x1 := p.box.X + p.layout.Caret(u(10)).X
+			y0 := p.box.Y + line.Rect.Y
+			y1 := y0 + line.Rect.H
+
+			bgx, bgy := int(x0+(x1-x0)/2), int(y1-1)
+			r0, g0, b0, _ := before.At(bgx, bgy).RGBA()
+			if r0>>8 < 240 || g0>>8 < 240 || b0>>8 < 240 {
+				t.Fatalf("the pixel below the glyphs was not the page: %d %d %d", r0>>8, g0>>8, b0>>8)
+			}
+			r1, g1, b1, _ := after.At(bgx, bgy).RGBA()
+			if r1>>8 < 240 || g1>>8 > 15 || b1>>8 > 15 {
+				t.Fatalf("the selected background is RGB(%d,%d,%d), want opaque red with no overlay",
+					r1>>8, g1>>8, b1>>8)
+			}
+
+			cores := 0
+			for y := int(y0); y < int(y1); y++ {
+				for x := int(x0); x < int(x1); x++ {
+					br, bg, bb, _ := before.At(x, y).RGBA()
+					if br>>8 > 28 || bg>>8 > 28 || bb>>8 > 28 {
+						continue
+					}
+					cores++
+					ar, ag, ab, _ := after.At(x, y).RGBA()
+					if diff8(br>>8, ar>>8) > 8 || diff8(bg>>8, ag>>8) > 8 || diff8(bb>>8, ab>>8) > 8 {
+						t.Fatalf("glyph pixel (%d,%d) changed from RGB(%d,%d,%d) to RGB(%d,%d,%d): something painted over it",
+							x, y, br>>8, bg>>8, bb>>8, ar>>8, ag>>8, ab>>8)
+					}
+				}
+			}
+			if cores == 0 {
+				t.Fatal("no glyph core inside the selection to compare")
+			}
+		})
 	}
 }
