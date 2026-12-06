@@ -193,10 +193,12 @@ func TestNativeLensBadgeLabelTakesNoPartInSelection(t *testing.T) {
 	if !ok {
 		t.Fatalf("the badge's label is not drawn: %q", tester.Texts())
 	}
-	tester.Press(box.X+1, box.Y+box.H/2)
-	tester.Move(box.X+box.W/2, box.Y+box.H/2)
-	tester.Release(box.X+box.W/2, box.Y+box.H/2)
-	tester.Frame()
+	// Drive the pane's one selection the way a pointer does: if the label
+	// were a text row, this drag would copy it.
+	y := box.Y + box.H/2
+	sel.Pointer(ui.InputEvent{Kind: ui.InputPointerDown}, box.X+1, y)
+	sel.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, box.X+box.W/2, y)
+	sel.Pointer(ui.InputEvent{Kind: ui.InputPointerUp}, box.X+box.W/2, y)
 	if got := sel.Text(); got != "" {
 		t.Fatalf("a drag over the badge copied %q, want nothing", got)
 	}
