@@ -633,6 +633,54 @@ func TestCopyOnSelectWritesWhenTheReleaseLeavesTheFlow(t *testing.T) {
 	}
 }
 
+// Turning Copy on select on after a selection was made while it was off does
+// not copy that selection: the drag left nothing armed behind it.
+func TestCopyOnSelectDoesNotWriteASelectionMadeWhileOff(t *testing.T) {
+	_, term := newProbeTerm(t, "PS> ", false)
+	store := copyOnSelectOutputStore(t)
+	var scroll ui.ScrollState
+	var follow Follow
+	sel := &transcript.Selection{}
+	on := false
+	var writes []string
+	tester := ui.NewTester(func(c *ui.Context) {
+		Pane(c, store, nil, term, Size{Cols: 40, Rows: 6}, nil, &scroll, &follow,
+			nil, Bell{Col: -1, Row: -1}, Tail{PromptRowKnown: true}, Cursor{}, nil,
+			Hooks{Key: "copy-on-select", Focus: true, Transcript: sel, CopyOnSelect: on},
+			func(text string) { writes = append(writes, text) })
+	}, 900, 500)
+	tester.Frame()
+	tester.Frame()
+
+	row, ok := tester.Find("hello world")
+	if !ok {
+		t.Fatalf("output row not drawn: %q", tester.Texts())
+	}
+	cellW, _ := CellSize()
+	y := row.Y + row.H/2
+	tester.Press(row.X+cellW/2, y)
+	tester.Move(row.X+4.5*cellW, y)
+	tester.Release(row.X+4.5*cellW, y)
+	tester.Frame()
+	if len(writes) != 0 {
+		t.Fatalf("off wrote %q", writes)
+	}
+
+	// The setting turns on afterwards: the settled drag must not resurface.
+	// Rebuilding the Pane with the new value is what the app does each frame.
+	tester2 := ui.NewTester(func(c *ui.Context) {
+		Pane(c, store, nil, term, Size{Cols: 40, Rows: 6}, nil, &scroll, &follow,
+			nil, Bell{Col: -1, Row: -1}, Tail{PromptRowKnown: true}, Cursor{}, nil,
+			Hooks{Key: "copy-on-select", Focus: true, Transcript: sel, CopyOnSelect: true},
+			func(text string) { writes = append(writes, text) })
+	}, 900, 500)
+	tester2.Frame()
+	tester2.Frame()
+	if len(writes) != 0 {
+		t.Fatalf("turning the setting on copied a selection made while it was off: %q", writes)
+	}
+}
+
 func TestCopyOnSelectWritesACrossBlockDragOnRelease(t *testing.T) {
 	_, term := newProbeTerm(t, "PS> ", false)
 	store := model.NewStore(nil)

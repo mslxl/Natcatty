@@ -582,11 +582,13 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// name them (a cleared buffer, a block removed, a shifted replay).
 	if hooks.Transcript != nil {
 		hooks.Transcript.Commit()
-		// Copy on select writes once, on the frame that first finds the drag
-		// over. Asking the selection, rather than the release, is what lets a
+		// The frame that first finds the drag over settles it, whether or not
+		// the setting is on: settling disarms the drag, so turning Copy on
+		// select later cannot write a selection the user made while it was
+		// off. Asking the selection, rather than the release, is what lets a
 		// release outside the flow — which no handler here sees — still copy.
-		if hooks.CopyOnSelect && onCopy != nil {
-			if text, ended := hooks.Transcript.Settle(); ended && text != "" {
+		if text, ended := hooks.Transcript.Settle(); ended {
+			if hooks.CopyOnSelect && onCopy != nil && text != "" {
 				onCopy(text)
 			}
 		}
