@@ -16,6 +16,64 @@ func modelOf(t *testing.T, src string, i int) *Model {
 	return m
 }
 
+// TestPlainCodeMapsRunesToItsOwnSource checks the model a code block gets:
+// the text is its source, so a selection over it copies the code itself and
+// every rune maps to its own byte.
+func TestPlainCodeMapsRunesToItsOwnSource(t *testing.T) {
+	const src = "func main() {\n\tprintln(\"hi\")\n}"
+	m := Plain(src)
+	if m == nil {
+		t.Fatal("Plain returned no model")
+	}
+	if got := string(m.Runes); got != src {
+		t.Fatalf("runes are %q, want %q", got, src)
+	}
+	if got := m.Slice(0, len(m.Runes)); got != src {
+		t.Fatalf("selecting the code copies %q, want %q", got, src)
+	}
+	if got, want := m.Slice(0, 3), "fun"; got != want {
+		t.Errorf("a substring copies %q, want %q", got, want)
+	}
+	if got, want := m.Slice(15, 20), "print"; got != want {
+		t.Errorf("a substring after the newline copies %q, want %q", got, want)
+	}
+	offset := 0
+	for r, want := range []rune(src) {
+		if got := m.SourceAt(r, false); got != offset {
+			t.Fatalf("SourceAt(%d, false) = %d, want %d", r, got, offset)
+		}
+		if got := m.SourceAt(r, true); got != offset {
+			t.Fatalf("SourceAt(%d, true) = %d, want %d", r, got, offset)
+		}
+		offset += len(string(want))
+	}
+	if got := m.SourceAt(len(m.Runes), false); got != len(src) {
+		t.Errorf("the end maps to %d, want %d", got, len(src))
+	}
+	for _, mk := range m.Marks {
+		if !mk.Exact {
+			t.Fatalf("mark at rune %d is not exact, though the source is its text", mk.Rune)
+		}
+	}
+	if len(m.Runs) != 1 || m.Runs[0].From != 0 || m.Runs[0].To != len(m.Runes) {
+		t.Fatalf("runs are %+v, want the whole text in one unstyled run", m.Runs)
+	}
+}
+
+// TestPlainEmpty has no runes and no source to copy.
+func TestPlainEmpty(t *testing.T) {
+	m := Plain("")
+	if m == nil {
+		t.Fatal("Plain returned no model")
+	}
+	if len(m.Runes) != 0 || len(m.Marks) != 0 || len(m.Runs) != 0 {
+		t.Fatalf("an empty text has %d runes, %d marks, %d runs", len(m.Runes), len(m.Marks), len(m.Runs))
+	}
+	if got := m.Slice(0, 0); got != "" {
+		t.Fatalf("an empty text copies %q", got)
+	}
+}
+
 // TestPlainParagraph checks that a paragraph without syntax maps rune for
 // rune, and that both ends of a selection land on the rune's byte.
 func TestPlainParagraph(t *testing.T) {

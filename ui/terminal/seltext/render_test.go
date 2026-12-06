@@ -138,3 +138,58 @@ func TestRenderEmptySelectionLeavesRunsWhole(t *testing.T) {
 		}
 	}
 }
+
+// TestPaintSplitsTokenSpans checks that a selection over spans built by a
+// highlighter keeps every token's colour and weight, and changes only the
+// background of the pieces it covers.
+func TestPaintSplitsTokenSpans(t *testing.T) {
+	spans := []ui.Span{
+		{Text: "alpha", Color: ui.RGB(1, 2, 3)},
+		{Text: "\n", Color: ui.RGB(4, 5, 6)},
+		{Text: "beta", Color: ui.RGB(7, 8, 9), Weight: 600},
+	}
+	got := Paint(spans, 3, 8, red()) // "ha\nbe"
+	if text := spanTexts(got); text != "alpha\nbeta" {
+		t.Fatalf("paint holds %q, want the whole text", text)
+	}
+	if len(got) != 5 {
+		t.Fatalf("paint made %d spans, want 5: %q", len(got), spanTexts(got))
+	}
+	for i, want := range []string{"alp", "ha", "\n", "be", "ta"} {
+		if got[i].Text != want {
+			t.Errorf("span %d is %q, want %q", i, got[i].Text, want)
+		}
+	}
+	for _, i := range []int{1, 2, 3} {
+		if got[i].Background != red() {
+			t.Errorf("span %q is not highlighted: %v", got[i].Text, got[i].Background)
+		}
+	}
+	for _, i := range []int{0, 4} {
+		if got[i].Background.A != 0 {
+			t.Errorf("span %q is highlighted: %v", got[i].Text, got[i].Background)
+		}
+	}
+	if got[0].Color != spans[0].Color || got[2].Color != spans[1].Color || got[3].Color != spans[2].Color {
+		t.Error("paint changed a token's colour")
+	}
+	if got[3].Weight != 600 || got[4].Weight != 600 {
+		t.Errorf("paint changed a token's weight: %+v, %+v", got[3], got[4])
+	}
+	if spans[1].Background.A != 0 {
+		t.Error("paint changed its input")
+	}
+}
+
+// TestPaintEmptySelectionLeavesSpansWhole checks that no selection copies the
+// spans as they came.
+func TestPaintEmptySelectionLeavesSpansWhole(t *testing.T) {
+	spans := []ui.Span{{Text: "alpha", Color: ui.RGB(1, 2, 3)}}
+	got := Paint(spans, 2, 2, red())
+	if len(got) != 1 || got[0] != spans[0] {
+		t.Fatalf("paint with an empty selection = %+v, want %+v", got, spans)
+	}
+	if len(Paint(nil, 0, 3, red())) != 0 {
+		t.Fatal("paint of no spans made spans")
+	}
+}

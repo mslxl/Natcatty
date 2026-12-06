@@ -99,6 +99,21 @@ func Faithful(d *parser.Document, i int) bool {
 	return true
 }
 
+// Plain builds the model of text that is its own source, as a code block's
+// lines are: every rune maps to the same byte, the whole text is one exact
+// mark, and the text is one unstyled run. A selection over it copies the code
+// itself, with no Markdown syntax the view would not show.
+func Plain(text string) *Model {
+	m := &Model{src: text, suffix: len(text)}
+	if text == "" {
+		return m
+	}
+	m.Runes = []rune(text)
+	m.Marks = []Mark{{Rune: 0, Src: 0, End: len(text), Exact: true}}
+	m.Runs = []Run{{From: 0, To: len(m.Runes)}}
+	return m
+}
+
 // FromMarkdown builds the model of block i of d. Block i may be a paragraph, a
 // heading or a table cell; for another block, as the root, a list, a quote or
 // a table, the first block of its subtree that holds inline text is used, in

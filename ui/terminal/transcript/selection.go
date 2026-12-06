@@ -20,6 +20,7 @@
 package transcript
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -149,6 +150,11 @@ type Selection struct {
 	// committed and the building frame: a table cell it could not draw as
 	// native text, whose row keeps its canonical band.
 	fallbacks, nextFallbacks []ui.Rect
+	// covered and nextCovered are the boxes the view draws that a canonical
+	// fallback band must not name, in the committed and the building frame: a
+	// code block's own chrome, whose code a native row names and whose fence
+	// lines paint no glyphs.
+	covered, nextCovered []ui.Rect
 }
 
 // Reset begins a frame: the rows registered after it are the transcript as it
@@ -162,6 +168,7 @@ func (s *Selection) Reset(cellWidth float32) {
 	s.nextCellWidth = cellWidth
 	s.nextRows = s.nextRows[:0]
 	s.nextFallbacks = s.nextFallbacks[:0]
+	s.nextCovered = s.nextCovered[:0]
 	if s.nextIndex == nil {
 		s.nextIndex = make(map[Key]int)
 	}
@@ -296,6 +303,72 @@ func (s *Selection) FallbackBoxes() []ui.Rect {
 	return s.fallbacks
 }
 
+// AddCovered registers where a surface drew content a canonical fallback band
+// must not name, as a code block's chrome: the block's code is a native row of
+// its own, and the fence lines around it paint no glyphs. A fallback band that
+// crosses the box is dropped, while an exact band stays: the surface placed
+// that one from its own layout.
+func (s *Selection) AddCovered(e ui.Element) {
+	if s == nil {
+		return
+	}
+	if rect := windowBox(e); rect.W > 0 && rect.H > 0 {
+		s.nextCovered = append(s.nextCovered, rect)
+	}
+}
+
+// CoveredBoxes returns the boxes the surface covered in the committed frame,
+// in registration order.
+func (s *Selection) CoveredBoxes() []ui.Rect {
+	if s == nil {
+		return nil
+	}
+	return s.covered
+}
+
+// RowCount reports how many rows the frame being built has registered.
+func (s *Selection) RowCount() int {
+	if s == nil {
+		return 0
+	}
+	return len(s.nextRows)
+}
+
+// OrderRows orders the rows registered since start by where they were drawn:
+// top to bottom, then left to right. A view registers the text nodes it draws
+// while it builds, and the canonical bands of the lines it does not draw after
+// it, so registration order is not document order. The rows keep their
+// registration order while any of them has no box yet: before a view's first
+// layout there is no geometry to order by.
+func (s *Selection) OrderRows(start int) {
+	if s == nil {
+		return
+	}
+	if start < 0 {
+		start = 0
+	}
+	if start >= len(s.nextRows) {
+		return
+	}
+	tail := s.nextRows[start:]
+	for i := range tail {
+		r := &tail[i]
+		if r.rect.W <= 0 || r.rect.H <= 0 {
+			return
+		}
+	}
+	sort.SliceStable(tail, func(i, j int) bool {
+		a, b := &tail[i], &tail[j]
+		if a.rect.Y != b.rect.Y {
+			return a.rect.Y < b.rect.Y
+		}
+		return a.rect.X < b.rect.X
+	})
+	for i := range tail {
+		s.nextIndex[tail[i].key] = start + i
+	}
+}
+
 // NativeRange returns the runes of a native row the selection covers, for the
 // row's element to highlight, and whether it covers any. The end is inclusive:
 // the rune under the pointer is selected.
@@ -400,6 +473,7 @@ func (s *Selection) Commit() {
 	s.rows, s.nextRows = s.nextRows, s.rows[:0]
 	s.index, s.nextIndex = s.nextIndex, s.index
 	s.fallbacks, s.nextFallbacks = s.nextFallbacks, s.fallbacks[:0]
+	s.covered, s.nextCovered = s.nextCovered, s.covered[:0]
 	s.cellWidth = s.nextCellWidth
 	if s.has {
 		if _, a := s.index[s.anchor.Key]; a {
