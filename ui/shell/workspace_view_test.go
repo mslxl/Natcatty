@@ -581,6 +581,58 @@ func TestMissingHostPaneShowsNoReconnect(t *testing.T) {
 	}
 }
 
+// networkFailureFactory fails every dial with a typed network error, so a
+// test can reach the shell's connection failure handling without a real
+// endpoint.
+type networkFailureFactory struct{}
+
+func (networkFailureFactory) Open(context.Context, appsession.StartSpec) (appsession.Transport, error) {
+	return nil, &appconnection.Error{Kind: appconnection.KindNetwork, Cause: appconnection.ErrNetwork}
+}
+
+// TestShellShowsConnectionFailureAsAToast pins the reported defect's shape: a
+// failed connection is news that expires, not a banner that stays above the
+// Vault forever.
+func TestShellShowsConnectionFailureAsAToast(t *testing.T) {
+	service := appsession.NewService(networkFailureFactory{})
+	t.Cleanup(service.CloseAll)
+	st := state.NewState(state.WithSessions(service, func(*appsession.Session) (state.Surface, error) {
+		return fakeSurface{}, nil
+	}))
+	tt := ui.NewTester(View(st), 900, 600)
+	tt.SetLocale("en")
+
+	if err := st.OpenHost(domainvault.Host{
+		ID: "host-1", Label: "prod", Hostname: "example.com", Port: 22,
+		Username: "root", Protocol: domainvault.ProtocolSSH,
+	}); err != nil {
+		t.Fatalf("OpenHost: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for st.Problem() == "" {
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the connection problem")
+		}
+		st.Flush()
+		time.Sleep(time.Millisecond)
+	}
+	// The reported frame showed the Vault; the failed work Tab covers it.
+	st.ShowHome()
+
+	tt.Frame()
+	problem := locales.In("en").ConnectionErrorNetwork()
+	if !tt.HasText(problem) {
+		t.Fatalf("the shell does not show the failure as a toast, texts %q", tt.Texts())
+	}
+	// A view that re-added the toast every frame would restart its time and
+	// keep it up; the failure is news, so it must expire on its own.
+	tt.Advance(5 * time.Second)
+	tt.Frame()
+	if tt.HasText(problem) {
+		t.Fatalf("the connection failure did not expire as a toast, texts %q", tt.Texts())
+	}
+}
+
 // pendingVNCViewFactory holds a VNC handshake open so a test can observe the
 // connecting Tab, while every other Kind opens at once.
 type pendingVNCViewFactory struct {
