@@ -57,6 +57,7 @@ func followView(s *state.State, wm *workspacePaneMotion, opts ...FollowOption) f
 	focus := &focusEpochTracker{}
 	return func(c *ui.Context) {
 		m, t := shellPreamble(c, s, func() bool { return terminalVisible(s) })
+		connectionToast(c, s, m)
 		// The app marks this route when another route or a hidden Panel
 		// bypassed it. The events recorded in the gap were never on screen, so
 		// the next real frame warps instead of replaying them.
@@ -170,6 +171,7 @@ func topdownView(s *state.State, wm *workspacePaneMotion, opts ...FollowOption) 
 	focus := &focusEpochTracker{}
 	return func(c *ui.Context) {
 		m, t := shellPreamble(c, s, func() bool { return terminalVisible(s) })
+		connectionToast(c, s, m)
 		// A route or hidden Panel that bypassed this view leaves events it never
 		// drew; the next real frame warps both runtimes. It ORs with the
 		// browser placeholder's own notice below.

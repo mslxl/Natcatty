@@ -231,7 +231,13 @@ type paneOutcome struct {
 	// the Session connects. Restores, splits, and duplicates all carry the
 	// source Pane's last known directory.
 	restore bool
-	err     error
+	// report asks Flush to record this outcome as the window's connection
+	// problem, so a failure becomes the pending toast and a success clears
+	// it. Only a user retry or reconnect reports: a restore, split, or
+	// duplicate keeps its failure in its own Pane, so an unrelated success
+	// cannot erase a failure the user has not seen.
+	report bool
+	err    error
 }
 
 // State is the main window's shell state. It is mutated only on the UI thread,
@@ -435,6 +441,10 @@ type State struct {
 	// missing OpenSSH agent from a missed security key deadline, which share
 	// their protocol-level Kind with other failures.
 	problemErr error
+	// problemToast is the last failure no shell renderer has shown yet. The
+	// first renderer to draw takes it and announces it as a toast, so the
+	// failure is news once rather than a banner that outlives its attempt.
+	problemToast error
 
 	// Broadcast and compose input state. The Session input hook runs off the
 	// UI thread and touches only the fields under inputMu; Tabs and surfaces
@@ -907,15 +917,31 @@ func (s *State) Problem() appconnection.Kind { return s.problem }
 // successful attempt.
 func (s *State) ProblemError() error { return s.problemErr }
 
-// setProblem records a failure and its cause, or clears both.
+// setProblem records a failure and its cause, or clears both. A failure also
+// waits to be shown once as a toast; a new attempt clears a toast the window
+// has not shown yet, because the failure it would announce is already stale.
 func (s *State) setProblem(err error) {
 	if err == nil {
 		s.problem = ""
 		s.problemErr = nil
+		s.problemToast = nil
 		return
 	}
 	s.problem = uiconnection.Kind(err)
 	s.problemErr = err
+	s.problemToast = err
+}
+
+// TakeProblemToast consumes the connection failure a shell renderer has not
+// shown yet, so one renderer announces it once instead of every frame. A
+// shown toast cannot be taken back: it expires on its own.
+func (s *State) TakeProblemToast() (error, bool) {
+	err := s.problemToast
+	if err == nil {
+		return nil, false
+	}
+	s.problemToast = nil
+	return err, true
 }
 
 // DesktopNotice identifies a deep-link or command-line target failure the

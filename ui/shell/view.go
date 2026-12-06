@@ -71,6 +71,7 @@ func shellView(owner state.RenderOwner, s *state.State, wm *workspacePaneMotion)
 	focus := &focusEpochTracker{}
 	return func(c *ui.Context) {
 		m, t := shellPreamble(c, s, func() bool { return terminalVisible(s) })
+		connectionToast(c, s, m)
 		// The app draws the neutral placeholder (or no frame at all) while
 		// another route owns the Workspace. A notice from that gap makes this
 		// first restored frame warp every runtime: the events it missed were
@@ -238,14 +239,27 @@ func homeBody(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme) {
 	})
 }
 
-// notices shows the window's desktop and connection problems above the
-// surface.
+// notices shows the window's desktop problems above the surface.
 func notices(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme) {
 	if notice := desktopNoticeText(m, s.DesktopNotice()); notice != "" {
 		kit.Notice(c, icons.TriangleAlert, t.Danger, notice, nil)
 	}
-	if problem := uiconnection.ProblemTextFor(m, s.ProblemError()); problem != "" {
-		kit.Notice(c, icons.CircleX, t.Danger, problem, nil)
+}
+
+// connectionProblemToastID names the connection failure toast, so a later
+// failure updates the toast showing instead of stacking beside it.
+const connectionProblemToastID = "connection-problem"
+
+// connectionToast announces the latest connection failure as this window's
+// toast. It is news, not chrome: it shows once and expires on its own, while
+// the failed Pane keeps its own error and Reconnect.
+func connectionToast(c *ui.Context, s *state.State, m locales.Messages) {
+	err, ok := s.TakeProblemToast()
+	if !ok {
+		return
+	}
+	if problem := uiconnection.ProblemTextFor(m, err); problem != "" {
+		c.AddToast(ui.Toast{ID: connectionProblemToastID, Title: problem, Type: "error"})
 	}
 }
 
