@@ -83,6 +83,11 @@ type Hooks struct {
 	// Focus() only updates MyGo's in-memory focus id; it does not call the
 	// native window focus API.
 	KeepFocus bool
+	// Pressed, when set, is armed by any pointer press inside the Pane, before
+	// the handlers decide what to do with it. The caller reads it on the next
+	// frame: a press that did not land in a text input hands the keyboard back
+	// to the terminal, whichever element took the press.
+	Pressed *bool
 	// TextInput is the terminal's connection to the system's input methods: a
 	// committed composition is text the program reads, and a marked one is
 	// only drawn by the system's candidate window. It must stay the same
@@ -311,6 +316,12 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// it too (see the Settle call at the end of the build).
 	scrollX, scrollY := s.LocalToWindow(0, 0)
 	s.ObserveInput(func(ev ui.InputEvent) {
+		// Every press inside the Pane is reported, including the ones an inner
+		// handler consumes: a press that leaves the keyboard on a control which
+		// takes no text is repaired by the caller on the next frame.
+		if hooks.Pressed != nil && ev.Kind == ui.InputPointerDown {
+			*hooks.Pressed = true
+		}
 		if hooks.Transcript == nil {
 			return
 		}

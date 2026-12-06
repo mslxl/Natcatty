@@ -376,6 +376,10 @@ type Surface struct {
 	// rebuilt every frame. A drag can start in one command's output and end in
 	// another's; Copy reads the same canonical rows.
 	transcriptSelection transcript.Selection
+	// panePressed records a press inside the terminal Pane. The next build
+	// reads it: a press that did not land in a text input hands the keyboard
+	// back to the terminal, whichever element took it.
+	panePressed bool
 	// liveHover is the printed link Command is held over on the live screen.
 	// The Pane writes it, because it draws the grid and owns the pointer
 	// mapping; it lives here for the same reason the selection does.
@@ -1608,6 +1612,12 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 		// the window focus has not settled.  Keep the one-shot request pending
 		// until the terminal confirms focus; once it is confirmed this stops
 		// immediately and steady frames do not reclaim focus.
+		if s.panePressed {
+			s.panePressed = false
+			if !c.FocusTakesText() {
+				s.focusPending = true
+			}
+		}
 		focus := s.focusPending || s.focusRetryFrames > 0 || !s.focusManaged
 		focusRequested := focus
 		if focus {
@@ -1668,6 +1678,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 				Focus:          focus,
 				Refocus:        flowRefocus,
 				KeepFocus:      s.focused,
+			Pressed:        &s.panePressed,
 				// A press on a finished command's row or Lens body must not
 				// leave the keyboard there. The block still selects text and
 				// its Native/Raw switch still works by pointer; the Session
@@ -1790,6 +1801,12 @@ func (s *Surface) withoutFlowView(c *ui.Context) ui.Element {
 	}
 	// The focus bookkeeping is the flow Pane's: one frame's request, then keep
 	// the keyboard while it is already here.
+	if s.panePressed {
+		s.panePressed = false
+		if !c.FocusTakesText() {
+			s.focusPending = true
+		}
+	}
 	focus := s.focusPending || s.focusRetryFrames > 0 || !s.focusManaged
 	focusRequested := focus
 	if focus {
@@ -1824,6 +1841,7 @@ func (s *Surface) withoutFlowView(c *ui.Context) ui.Element {
 			CursorAnimSnap: &s.flowAnim.Snap,
 			Focus:          focus,
 			KeepFocus:      s.focused,
+			Pressed:        &s.panePressed,
 			Focused: func(focused bool) {
 				s.terminalLiveFocused = focused
 			},
