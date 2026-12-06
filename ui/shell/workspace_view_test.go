@@ -633,6 +633,86 @@ func TestShellShowsConnectionFailureAsAToast(t *testing.T) {
 	}
 }
 
+// notifyingTransport is a live fake Session transport that can report runtime
+// notices, so a test can drive the shell's Session notice rendering without a
+// real peer.
+type notifyingTransport struct {
+	*fakeTransport
+	notices chan appsession.Notice
+}
+
+func (t *notifyingTransport) Notices() <-chan appsession.Notice { return t.notices }
+
+// notifyingFactory opens the one transport whose notices the test controls.
+type notifyingFactory struct{ transport appsession.Transport }
+
+func (f notifyingFactory) Open(context.Context, appsession.StartSpec) (appsession.Transport, error) {
+	return f.transport, nil
+}
+
+// TestShellAnnouncesSessionNoticeAsAToast pins the reported defect's shape for
+// the Session notices that shared the connection banner: a one-time outcome is
+// news that expires, not a warning that stays above the terminal for the
+// Session's lifetime.
+func TestShellAnnouncesSessionNoticeAsAToast(t *testing.T) {
+	transport := &notifyingTransport{
+		fakeTransport: newFakeTransport(),
+		notices:       make(chan appsession.Notice, 1),
+	}
+	service := appsession.NewService(notifyingFactory{transport: transport})
+	t.Cleanup(service.CloseAll)
+	st := state.NewState(state.WithSessions(service, func(*appsession.Session) (state.Surface, error) {
+		return fakeSurface{}, nil
+	}))
+	tt := ui.NewTester(View(st), 900, 600)
+	tt.SetLocale("en")
+
+	if err := st.OpenHost(domainvault.Host{
+		ID: "host-1", Label: "prod", Hostname: "example.com", Port: 22,
+		Username: "root", Protocol: domainvault.ProtocolSSH,
+	}); err != nil {
+		t.Fatalf("OpenHost: %v", err)
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		st.Flush()
+		if _, ok := st.ActiveSnapshot(); ok {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the Session")
+		}
+		time.Sleep(time.Millisecond)
+	}
+
+	transport.notices <- appsession.Notice{Code: appsession.NoticeHostAtuinImportFailed}
+	deadline = time.Now().Add(2 * time.Second)
+	for {
+		snapshot, ok := st.ActiveSnapshot()
+		if ok && snapshot.Notice != nil && snapshot.Notice.Code == appsession.NoticeHostAtuinImportFailed {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("timed out waiting for the Session notice")
+		}
+		st.Flush()
+		time.Sleep(time.Millisecond)
+	}
+
+	tt.Frame()
+	notice := locales.In("en").ConnectionHostAtuinImportFailed()
+	if !tt.HasText(notice) {
+		t.Fatalf("the shell does not show the Session notice as a toast, texts %q", tt.Texts())
+	}
+	// A view that re-added the toast every frame would restart its time and
+	// keep it up; the notice is news, so it must expire on its own.
+	tt.Advance(5 * time.Second)
+	tt.Frame()
+	if tt.HasText(notice) {
+		t.Fatalf("the Session notice did not expire as a toast, texts %q", tt.Texts())
+	}
+}
+
 // pendingVNCViewFactory holds a VNC handshake open so a test can observe the
 // connecting Tab, while every other Kind opens at once.
 type pendingVNCViewFactory struct {

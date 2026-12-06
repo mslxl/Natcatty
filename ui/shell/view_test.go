@@ -290,31 +290,51 @@ func TestShellShowsVaultAndSettingsNavigation(t *testing.T) {
 	}
 }
 
-func TestShellShowsDesktopTargetNotice(t *testing.T) {
+func TestShellShowsDesktopTargetNoticeAsAToast(t *testing.T) {
 	shellState := state.NewState()
 	shellState.SetDesktopNotice(state.DesktopNoticeUnsupportedTarget)
 	tt := ui.NewTester(View(shellState), 900, 600)
-	if !tt.HasText(locales.In("en").DeepLinkProblemUnsupported()) {
+	unsupported := locales.In("en").DeepLinkProblemUnsupported()
+	if !tt.HasText(unsupported) {
 		t.Fatalf("the shell does not show the unsupported-target notice: %v", tt.Texts())
+	}
+	// A target failure reports one attempt's outcome; it must expire rather
+	// than stay above the shell until a later target succeeds.
+	tt.Advance(5 * time.Second)
+	tt.Frame()
+	if tt.HasText(unsupported) {
+		t.Fatalf("the target notice did not expire as a toast: %v", tt.Texts())
 	}
 
 	shellState.SetDesktopNotice(state.DesktopNoticeInvalidTarget)
 	tt.Frame()
-	if !tt.HasText(locales.In("en").DeepLinkProblemInvalid()) {
+	invalid := locales.In("en").DeepLinkProblemInvalid()
+	if !tt.HasText(invalid) {
 		t.Fatalf("the shell does not show the invalid-target notice: %v", tt.Texts())
 	}
+	tt.Advance(5 * time.Second)
+	tt.Frame()
+	if tt.HasText(invalid) {
+		t.Fatalf("the invalid-target notice did not expire as a toast: %v", tt.Texts())
+	}
 
+	// The local-shell fallback names a setting still in effect, so it stays a
+	// banner and a successful local Tab clears it.
 	shellState.SetDesktopNotice(state.DesktopNoticeLocalShellFallback)
 	tt.Frame()
 	if !tt.HasText(locales.In("en").CustomShellUnavailable()) {
 		t.Fatalf("the shell does not show the local-shell fallback: %v", tt.Texts())
 	}
+	tt.Advance(5 * time.Second)
+	tt.Frame()
+	if !tt.HasText(locales.In("en").CustomShellUnavailable()) {
+		t.Fatalf("the local-shell fallback expired as if it were news: %v", tt.Texts())
+	}
 
 	shellState.SetDesktopNotice(state.DesktopNoticeNone)
 	tt.Frame()
-	if tt.HasText(locales.In("en").DeepLinkProblemInvalid()) ||
-		tt.HasText(locales.In("en").CustomShellUnavailable()) {
-		t.Fatalf("the notice did not clear: %v", tt.Texts())
+	if tt.HasText(locales.In("en").CustomShellUnavailable()) {
+		t.Fatalf("the fallback notice did not clear: %v", tt.Texts())
 	}
 }
 

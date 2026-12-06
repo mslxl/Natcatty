@@ -34,6 +34,20 @@ func TestOpenHostWithStartupSendsTheExactChunksAfterAttaching(t *testing.T) {
 	}
 }
 
+func TestStartupDeliveryFailureIsAnnouncedAsNews(t *testing.T) {
+	graph := newTestGraph(t)
+	// A Session that is already gone cannot take its startup input; the shell
+	// must treat that like a failed dial instead of losing the failure.
+	graph.state.deliverStartup("missing", StartupInput{Chunks: [][]byte{[]byte("echo hi\r")}})
+	waitFor(t, "the startup delivery failure", func() bool {
+		graph.state.Flush()
+		return graph.state.Problem() != ""
+	})
+	if _, ok := graph.state.TakeProblemToast(); !ok {
+		t.Fatal("the startup delivery failure was not queued as a toast")
+	}
+}
+
 func TestStartupInputEmpty(t *testing.T) {
 	if !(StartupInput{}).Empty() {
 		t.Fatal("an input with no chunks is not empty")
