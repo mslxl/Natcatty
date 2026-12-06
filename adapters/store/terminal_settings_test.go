@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"testing"
 
+	appterminalsettings "github.com/mslxl/natcatty/application/terminalsettings"
 	domainterminal "github.com/mslxl/natcatty/domain/terminal"
 )
 
@@ -25,6 +26,7 @@ func TestTerminalSettingsRoundTrip(t *testing.T) {
 		Encodings:           map[string]domainterminal.Encoding{"host:abc": domainterminal.EncodingShiftJIS},
 		PasteProtection:     true,
 		PasteMinLines:       5,
+		CopyOnSelect:        true,
 		DropAction:          domainterminal.DropUpload,
 
 		AutocompleteEnabled:        false,
@@ -51,6 +53,23 @@ func TestTerminalSettingsRoundTrip(t *testing.T) {
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("loaded = %+v, want %+v", got, want)
+	}
+}
+
+// A saved copy-on-select choice survives a reload through the real store: a
+// second Service over the same file sees it, which a fake store cannot prove.
+func TestTerminalSettingsCopyOnSelectSurvivesAServiceReload(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "terminal-settings.json")
+	first := appterminalsettings.NewService(OpenTerminalSettings(path))
+	if err := first.SetCopyOnSelect(true); err != nil {
+		t.Fatal(err)
+	}
+	second := appterminalsettings.NewService(OpenTerminalSettings(path))
+	if err := second.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if !second.Settings().CopyOnSelect {
+		t.Fatal("a saved copy-on-select choice reloaded as off")
 	}
 }
 

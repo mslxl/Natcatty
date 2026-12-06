@@ -6,9 +6,11 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf16"
 
 	"github.com/egoist/mygo/ui"
 
+	"github.com/mslxl/natcatty/application/lens/lens"
 	"github.com/mslxl/natcatty/application/lens/model"
 	"github.com/mslxl/natcatty/ui/terminal"
 	"github.com/mslxl/natcatty/ui/terminal/transcript"
@@ -341,4 +343,300 @@ func TestDragPastTheFlowEdgeScrollsAndExtendsTheSelection(t *testing.T) {
 		t.Fatalf("the drag did not scroll to a row below the viewport: selected %q", got)
 	}
 	tester.Release(first.X+1, 295)
+}
+
+// copyOnSelectPane builds a Pane over store and counts every text its copy
+// callback writes, so a test can tell the release's write from the Copy
+// chord's.
+func copyOnSelectPane(t *testing.T, store *model.Store, eng *lens.Engine, term *terminal.Terminal, tail Tail, theme *ui.Theme, on bool) (*ui.Tester, *transcript.Selection, *[]string) {
+	t.Helper()
+	var scroll ui.ScrollState
+	var follow Follow
+	sel := &transcript.Selection{}
+	var writes []string
+	tester := ui.NewTester(func(c *ui.Context) {
+		if theme != nil {
+			c.SetTheme(theme)
+		}
+		Pane(c, store, eng, term, Size{Cols: 40, Rows: 6}, nil, &scroll, &follow,
+			nil, Bell{Col: -1, Row: -1}, tail, Cursor{}, nil,
+			Hooks{Key: "copy-on-select", Focus: true, Transcript: sel, CopyOnSelect: on},
+			func(text string) { writes = append(writes, text) })
+	}, 900, 500)
+	tester.Frame()
+	tester.Frame()
+	return tester, sel, &writes
+}
+
+// copyOnSelectOutputStore is one finished command whose output row says
+// "hello world".
+func copyOnSelectOutputStore(t *testing.T) *model.Store {
+	t.Helper()
+	store := model.NewStore(nil)
+	store.Begin(model.Cmd{Line: "echo", Typed: "echo"})
+	store.Append([]byte("hello world\n"))
+	store.End(0)
+	return store
+}
+
+// nativeRuneCenter is the centre of rune i's glyph in a native paragraph, as
+// the view shapes it, so a drag names that rune.
+func nativeRuneCenter(box ui.Rect, layout *ui.TextLayout, text string, i int) (float32, float32) {
+	runes := []rune(text)
+	units := 0
+	for _, r := range runes[:i] {
+		units += utf16.RuneLen(r)
+	}
+	start := layout.Caret(units)
+	end := layout.Caret(units + utf16.RuneLen(runes[i]))
+	return box.X + (start.X+end.X)/2, box.Y + start.Y + start.H/2
+}
+
+// Off is the default: a drag selects but leaves the clipboard untouched, and
+// the Copy chord is what writes it.
+func TestCopyOnSelectOffLeavesTheClipboardToTheCopyChord(t *testing.T) {
+	_, term := newProbeTerm(t, "PS> ", false)
+	store := copyOnSelectOutputStore(t)
+	tester, sel, writes := copyOnSelectPane(t, store, nil, term, Tail{PromptRowKnown: true}, nil, false)
+
+	row, ok := tester.Find("hello world")
+	if !ok {
+		t.Fatalf("output row not drawn: %q", tester.Texts())
+	}
+	cellW, _ := CellSize()
+	y := row.Y + row.H/2
+	tester.SetClipboard("untouched")
+	tester.Press(row.X+cellW/2, y)
+	tester.Move(row.X+4.5*cellW, y)
+	tester.Release(row.X+4.5*cellW, y)
+
+	if len(*writes) != 0 {
+		t.Fatalf("copy on select off wrote %q", *writes)
+	}
+	if got := tester.Clipboard(); got != "untouched" {
+		t.Fatalf("a drag changed the clipboard to %q", got)
+	}
+	if got, want := sel.Text(), "hello"; got != want {
+		t.Fatalf("drag selected %q, want %q", got, want)
+	}
+
+	tester.Frame()
+	tester.Key(transcriptCopyMods(), ui.KeyC)
+	if got, want := tester.Clipboard(), "hello"; got != want {
+		t.Fatalf("Copied %q, want %q", got, want)
+	}
+}
+
+// On writes the selection once, when the pointer goes up: a move before the
+// release writes nothing.
+func TestCopyOnSelectWritesOnceWhenThePointerGoesUp(t *testing.T) {
+	_, term := newProbeTerm(t, "PS> ", false)
+	store := copyOnSelectOutputStore(t)
+	tester, sel, writes := copyOnSelectPane(t, store, nil, term, Tail{PromptRowKnown: true}, nil, true)
+
+	row, ok := tester.Find("hello world")
+	if !ok {
+		t.Fatalf("output row not drawn: %q", tester.Texts())
+	}
+	cellW, _ := CellSize()
+	y := row.Y + row.H/2
+	x0, x1 := row.X+cellW/2, row.X+4.5*cellW
+	tester.Press(x0, y)
+	tester.Move(x1, y)
+	if len(*writes) != 0 {
+		t.Fatalf("copy on select wrote %q before the pointer went up", *writes)
+	}
+	tester.Release(x1, y)
+	if len(*writes) != 1 || (*writes)[0] != "hello" {
+		t.Fatalf("copy on select wrote %q, want one write of %q", *writes, "hello")
+	}
+	if got, want := sel.Text(), "hello"; got != want {
+		t.Fatalf("drag selected %q, want %q", got, want)
+	}
+}
+
+// The live grid is transcript rows like the finished blocks: copy on select
+// applies there too.
+func TestCopyOnSelectCoversTheLiveGrid(t *testing.T) {
+	_, term := newProbeTerm(t, "hello world", false)
+	tester, sel, writes := copyOnSelectPane(t, model.NewStore(nil), nil, term, Tail{}, nil, true)
+
+	row, ok := tester.Find("hello world ")
+	if !ok {
+		t.Fatalf("live row not drawn: %q", tester.Texts())
+	}
+	cellW, _ := CellSize()
+	y := row.Y + row.H/2
+	x0, x1 := row.X+cellW/2, row.X+4.5*cellW
+	tester.Press(x0, y)
+	tester.Move(x1, y)
+	if len(*writes) != 0 {
+		t.Fatalf("copy on select wrote %q before the pointer went up", *writes)
+	}
+	tester.Release(x1, y)
+	if len(*writes) != 1 || (*writes)[0] != "hello" {
+		t.Fatalf("copy on select wrote %q, want one write of %q", *writes, "hello")
+	}
+	if got, want := sel.Text(), "hello"; got != want {
+		t.Fatalf("drag selected %q, want %q", got, want)
+	}
+}
+
+// A native Markdown paragraph selects by rune: a drag over part of it writes
+// the source it covers, once, on the release.
+func TestCopyOnSelectCoversNativeRows(t *testing.T) {
+	const source = "alpha beta gamma"
+	_, term := newProbeTerm(t, "PS> ", false)
+	store := model.NewStore(nil)
+	id := store.Begin(model.Cmd{Line: "cat", Typed: "cat"})
+	store.Append([]byte(source + "\n"))
+	store.End(0)
+	store.SetNative(id, "test", nil, lens.Markdown{Text: source}, nil)
+	eng := lens.NewEngine()
+	eng.Attach(store)
+	theme := ui.LightTheme()
+	theme.FontSize = 14
+	tester, sel, writes := copyOnSelectPane(t, store, eng, term, Tail{PromptRowKnown: true}, theme, true)
+
+	box, ok := tester.Find(source)
+	if !ok {
+		t.Fatalf("native paragraph not drawn: %q", tester.Texts())
+	}
+	layout := ui.ShapeRichText([]ui.Span{{Text: source}},
+		ui.Font{Family: "monospace", Size: 14, LineHeight: 1.5}, box.W)
+	x0, y0 := nativeRuneCenter(box, layout, source, 6)
+	x1, y1 := nativeRuneCenter(box, layout, source, 9)
+	tester.Press(x0, y0)
+	tester.Move(x1, y1)
+	if len(*writes) != 0 {
+		t.Fatalf("copy on select wrote %q before the pointer went up", *writes)
+	}
+	tester.Release(x1, y1)
+	if len(*writes) != 1 || (*writes)[0] != "beta" {
+		t.Fatalf("copy on select wrote %q, want one write of %q", *writes, "beta")
+	}
+	if got, want := sel.Text(), "beta"; got != want {
+		t.Fatalf("drag selected %q, want %q", got, want)
+	}
+}
+
+// A click or an empty selection has nothing to copy: copy on select writes
+// nothing.
+func TestCopyOnSelectIgnoresAClick(t *testing.T) {
+	_, term := newProbeTerm(t, "PS> ", false)
+	store := copyOnSelectOutputStore(t)
+	tester, sel, writes := copyOnSelectPane(t, store, nil, term, Tail{PromptRowKnown: true}, nil, true)
+
+	row, ok := tester.Find("hello world")
+	if !ok {
+		t.Fatalf("output row not drawn: %q", tester.Texts())
+	}
+	cellW, _ := CellSize()
+	tester.ClickAt(row.X+cellW/2, row.Y+row.H/2)
+	if len(*writes) != 0 {
+		t.Fatalf("a click wrote %q", *writes)
+	}
+	if !sel.Empty() {
+		t.Fatalf("a click left %q selected", sel.Text())
+	}
+}
+
+// A program that reports the mouse owns the drag: no selection starts, so
+// copy on select writes nothing.
+func TestCopyOnSelectDoesNotWriteWhenTheProgramReportsTheMouse(t *testing.T) {
+	_, term := newProbeTerm(t, "hello world", true)
+	tester, sel, writes := copyOnSelectPane(t, model.NewStore(nil), nil, term, Tail{}, nil, true)
+
+	row, ok := tester.Find("hello world ")
+	if !ok {
+		t.Fatalf("live row not drawn: %q", tester.Texts())
+	}
+	cellW, _ := CellSize()
+	y := row.Y + row.H/2
+	tester.Press(row.X+cellW/2, y)
+	tester.Move(row.X+4.5*cellW, y)
+	tester.Release(row.X+4.5*cellW, y)
+	if len(*writes) != 0 {
+		t.Fatalf("a drag the program reports wrote %q", *writes)
+	}
+	if !sel.Empty() {
+		t.Fatalf("a drag the program reports selected %q", sel.Text())
+	}
+}
+
+// A triple click selects its row as the gesture's whole: the release writes
+// that row once, like any other drag's end.
+func TestCopyOnSelectWritesATripleClicksRowOnRelease(t *testing.T) {
+	_, term := newProbeTerm(t, "PS> ", false)
+	store := copyOnSelectOutputStore(t)
+	tester, sel, writes := copyOnSelectPane(t, store, nil, term, Tail{PromptRowKnown: true}, nil, true)
+
+	row, ok := tester.Find("hello world")
+	if !ok {
+		t.Fatalf("output row not drawn: %q", tester.Texts())
+	}
+	cellW, _ := CellSize()
+	x, y := row.X+cellW/2, row.Y+row.H/2
+	tester.ClickAt(x, y)
+	tester.ClickAt(x, y)
+	before := len(*writes)
+	tester.Press(x, y)
+	if len(*writes) != before {
+		t.Fatalf("the triple click wrote %q before the pointer went up", (*writes)[before:])
+	}
+	tester.Release(x, y)
+	if got, want := sel.Text(), "hello world"; got != want {
+		t.Fatalf("triple click selected %q, want %q", got, want)
+	}
+	if len(*writes) != before+1 || (*writes)[before] != "hello world" {
+		t.Fatalf("the triple click wrote %q on release, want exactly one write of %q",
+			(*writes)[before:], "hello world")
+	}
+}
+
+// A drag that starts in one command and ends in another is one selection: the
+// release writes the whole span once.
+func TestCopyOnSelectWritesACrossBlockDragOnRelease(t *testing.T) {
+	_, term := newProbeTerm(t, "PS> ", false)
+	store := model.NewStore(nil)
+	for _, out := range []string{"\nalpha1\nalpha2\n", "\nbeta1\n"} {
+		store.Begin(model.Cmd{Line: "cmd", Typed: "cmd"})
+		store.Append([]byte(out))
+		store.End(0)
+	}
+	prompts := func(id int) [][]ui.Span {
+		return [][]ui.Span{{{Text: []string{"$ alpha", "$ beta"}[id], Color: ui.RGBA(255, 255, 255, 1)}}}
+	}
+	var scroll ui.ScrollState
+	var follow Follow
+	sel := &transcript.Selection{}
+	var writes []string
+	tester := ui.NewTester(func(c *ui.Context) {
+		Pane(c, store, nil, term, Size{Cols: 40, Rows: 6}, nil, &scroll, &follow,
+			nil, Bell{Col: -1, Row: -1}, Tail{PromptRowKnown: true}, Cursor{}, nil,
+			Hooks{Key: "copy-on-select-cross", Focus: true, Transcript: sel, CopyOnSelect: true, PromptRows: prompts},
+			func(text string) { writes = append(writes, text) })
+	}, 900, 500)
+	tester.Frame()
+	tester.Frame()
+
+	first, ok := tester.Find("$ alpha")
+	if !ok {
+		t.Fatalf("first prompt row not drawn: %q", tester.Texts())
+	}
+	last, ok := tester.Find("beta1")
+	if !ok {
+		t.Fatalf("second command's output not drawn: %q", tester.Texts())
+	}
+	tester.Press(first.X+1, first.Y+first.H/2)
+	tester.Move(last.X+last.W-1, last.Y+last.H/2)
+	if len(writes) != 0 {
+		t.Fatalf("copy on select wrote %q before the pointer went up", writes)
+	}
+	tester.Release(last.X+last.W-1, last.Y+last.H/2)
+
+	const want = "$ alpha\nalpha1\nalpha2\n$ beta\nbeta1"
+	if len(writes) != 1 || writes[0] != want {
+		t.Fatalf("copy on select wrote %q, want one write of %q", writes, want)
+	}
 }

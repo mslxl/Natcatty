@@ -215,6 +215,10 @@ type Settings struct {
 	// PasteMinLines is the line count at which PasteProtection asks. The
 	// original default is 2.
 	PasteMinLines int
+	// CopyOnSelect writes a pointer selection to the clipboard when the drag
+	// ends. It is off by default, as in the original: a drag leaves the
+	// clipboard alone until Copy.
+	CopyOnSelect bool
 	// DropAction is what dropping files on a terminal does.
 	DropAction DropAction
 	// AutocompleteEnabled shows command suggestions from configured sources.
@@ -309,6 +313,7 @@ func Defaults() Settings {
 		Encodings:           nil,
 		PasteProtection:     false,
 		PasteMinLines:       DefaultPasteMinLines,
+		CopyOnSelect:        false,
 		DropAction:          DropInsert,
 
 		AutocompleteEnabled:        true,

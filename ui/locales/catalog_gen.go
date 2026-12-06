@@ -11242,6 +11242,16 @@ func (msgs Messages) SettingsPasteMinLines() string {
 	return Catalog.Format(msgs.locale, "settingsPasteMinLines", nil)
 }
 
+// SettingsCopyOnSelect says "Copy on select"
+// in the language the app shows.
+func SettingsCopyOnSelect() string { return In(i18n.Locale()).SettingsCopyOnSelect() }
+
+// SettingsCopyOnSelect says "Copy on select"
+// in the language of msgs.
+func (msgs Messages) SettingsCopyOnSelect() string {
+	return Catalog.Format(msgs.locale, "settingsCopyOnSelect", nil)
+}
+
 // SettingsDropAction says "Dropped files"
 // in the language the app shows.
 func SettingsDropAction() string { return In(i18n.Locale()).SettingsDropAction() }

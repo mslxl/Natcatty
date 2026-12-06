@@ -1277,6 +1277,11 @@ func run(options runOptions) error {
 			// override; the controller resolves the Session's own Host.
 			sessionui.WithWallpaper(wallpaperRT),
 			sessionui.WithPastePolicy(terminalService.PasteConfirmation),
+			// Copy on select is read while a Pane renders, so turning it on
+			// applies to open Sessions without reopening them.
+			sessionui.WithCopyOnSelect(func() bool {
+				return terminalService.Settings().CopyOnSelect
+			}),
 			sessionui.WithDropAction(func() domainterminal.DropAction {
 				return terminalService.Settings().DropAction
 			}),

@@ -95,7 +95,7 @@ func TestSearchFiltersAcrossAreasAndKeyboardOnlyOpensTheMatch(t *testing.T) {
 // localized labels and stable English keywords.
 func TestSearchIndexesEveryTerminalSetting(t *testing.T) {
 	hits := SearchIndex(locales.In("en"))
-	for _, query := range []string{"osc", "paste protection", "autocomplete",
+	for _, query := range []string{"osc", "paste protection", "copy on select", "autocomplete",
 		"retention", "encoding", "local exit"} {
 		found := false
 		for _, hit := range FilterHits(hits, query) {

@@ -74,6 +74,10 @@ func (t *fakeTerminal) SetPasteMinLines(lines int) error {
 	return t.update(func(settings *domainterminal.Settings) { settings.PasteMinLines = lines })
 }
 
+func (t *fakeTerminal) SetCopyOnSelect(enabled bool) error {
+	return t.update(func(settings *domainterminal.Settings) { settings.CopyOnSelect = enabled })
+}
+
 func (t *fakeTerminal) SetDropAction(action domainterminal.DropAction) error {
 	return t.update(func(settings *domainterminal.Settings) { settings.DropAction = action })
 }
@@ -174,6 +178,9 @@ func TestTerminalStateSavesEachSettingAndReportsFailure(t *testing.T) {
 	if !state.SetPasteMinLines(4) || fake.settings.PasteMinLines != 4 {
 		t.Fatal("the paste threshold was not stored")
 	}
+	if !state.SetCopyOnSelect(true) || !fake.settings.CopyOnSelect {
+		t.Fatal("copy on select was not stored")
+	}
 	if !state.SetDropAction(domainterminal.DropUpload) ||
 		fake.settings.DropAction != domainterminal.DropUpload {
 		t.Fatal("the drop action was not stored")
@@ -216,7 +223,7 @@ func TestTerminalStateSavesEachSettingAndReportsFailure(t *testing.T) {
 	if !state.SetHistoryCaptureHookEnabled(false) || fake.settings.HistoryCaptureHookEnabled {
 		t.Fatal("the capture hook was not disabled")
 	}
-	if state.Problem() || redraws != 21 {
+	if state.Problem() || redraws != 22 {
 		t.Fatalf("problem = %v, redraws = %d", state.Problem(), redraws)
 	}
 
@@ -595,6 +602,33 @@ func TestTerminalSettingsToggleShiftEnter(t *testing.T) {
 	tester.Frame()
 	if preferences.settings.Appearance.TerminalShiftEnterPlain {
 		t.Fatal("clicking again did not restore the ESC CR default")
+	}
+}
+
+// TestTerminalSettingsToggleCopyOnSelect proves the Terminal area edits the
+// copy-on-select setting: it is off by default, and clicking its switch stores
+// the choice through the terminal settings service.
+func TestTerminalSettingsToggleCopyOnSelect(t *testing.T) {
+	fake := newFakeTerminal()
+	tester := ui.NewTester(viewAt(AreaTerminal, Config{
+		Lock:     NewAppLockState(&fakeAppLock{}),
+		Terminal: NewTerminalState(fake),
+	}), 1100, 2600)
+	tester.SetLocale("en")
+	tester.Frame()
+	m := locales.In("en")
+	if !tester.HasText(m.SettingsCopyOnSelect()) {
+		t.Fatalf("the copy-on-select setting is not rendered: %v", tester.Texts())
+	}
+	if fake.settings.CopyOnSelect {
+		t.Fatal("copy on select is not off by default")
+	}
+	if err := tester.Click(m.SettingsCopyOnSelect()); err != nil {
+		t.Fatal(err)
+	}
+	tester.Frame()
+	if !fake.settings.CopyOnSelect {
+		t.Fatal("the copy-on-select checkbox did not reach the terminal settings service")
 	}
 }
 

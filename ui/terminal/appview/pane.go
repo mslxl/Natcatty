@@ -102,6 +102,11 @@ type Hooks struct {
 	// and Copy reads the same canonical rows. The caller owns it because the
 	// Pane is rebuilt every frame; nil leaves the rows unselectable.
 	Transcript *transcript.Selection
+	// CopyOnSelect writes the transcript's selection through the Pane's
+	// onCopy when a drag ends. It never writes while the drag moves, and a
+	// click or an empty selection writes nothing. Off leaves the clipboard to
+	// the Copy chord and the menus.
+	CopyOnSelect bool
 	// OpenLink is asked to open the link a Command+click names in the live
 	// screen: an OSC 8 hyperlink, a URL printed as text, or a printed file
 	// path. It returns whether it took the link. A URL it declines opens in
@@ -314,6 +319,14 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			x, y := scrollX+ev.X, scrollY+ev.Y
 			hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, x, y)
 			hooks.Transcript.Pointer(ev, x, y)
+			// Every release inside the flow passes this observer before the
+			// block that owns the row sees it, so the drag has one end. Copy
+			// on select writes here, once, and never while the pointer moves.
+			if hooks.CopyOnSelect && onCopy != nil {
+				if text := hooks.Transcript.Text(); text != "" {
+					onCopy(text)
+				}
+			}
 		}
 	})
 	// The flow's scroll is the innermost input handler for the finished
@@ -546,6 +559,26 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			c.After(dragScrollInterval)
 		}
 		hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, wx, wy)
+	}
+	// A bare Pane's cell selection — the phone's only selection, and the
+	// fallback for a live screen with no transcript — is followed the same
+	// way: a pointer held past the flow's edge scrolls a row a frame, and the
+	// caret names the cell that comes under it.
+	if hooks.Transcript == nil && hooks.Selection != nil && hooks.Selection.Dragging() && wave.Cells != nil {
+		px, py, _ := s.PointerPosition()
+		wx, wy := scrollX+px, scrollY+py
+		r := s.LayoutBounds()
+		view := ui.Rect{W: r.W, H: r.H}
+		if !pictures {
+			view.Y, view.H = flowPadY, r.H-2*flowPadY
+		}
+		if moved := dragAutoscroll(scroll, view, py); moved != 0 {
+			wy += moved
+			c.After(dragScrollInterval)
+		}
+		if row, col, ok := wave.Cells(wx, wy); ok {
+			hooks.Selection.Drag(row, col)
+		}
 	}
 	// The rows are all registered: drop a selection whose endpoints no longer
 	// name them (a cleared buffer, a block removed, a shifted replay).
@@ -844,17 +877,23 @@ var paneWave = func(r *effects.Ripple, now time.Time, origin ui.Point) ui.Effect
 	return r.Effect(now, origin)
 }
 
-// PaneWave is one frame's ripple as Live reports it: the live grid's box, the
-// wave's centre in that box's coordinates, whether the distortion draws, and how
-// much of the bell's ring shows. The Pane draws both across its whole scroll —
-// the wave starts at the cursor and runs over every block and the flow's padding
-// — so the box is what the origin is moved out of.
+// PaneWave is one frame's live grid as Live reports it: the grid's box, the
+// ripple's centre in that box's coordinates, whether the distortion draws, how
+// much of the bell's ring shows, and a mapping from a window point to the cell
+// under it. The Pane draws the wave across its whole scroll — the wave starts at
+// the cursor and runs over every block and the flow's padding — so the box is
+// what the origin is moved out of.
 type PaneWave struct {
 	Box     ui.Rect   // the live grid's border box, in window coordinates
 	Origin  ui.Point  // the wave's centre, in DIPs from Box's corner
 	Running bool      // the distortion draws this frame
 	Flash   float32   // the bell's ring, 1 down to 0
 	Now     time.Time // the frame the ripple was read at
+	// Cells maps a point in window coordinates to the live cell under it in
+	// this frame's replay, after the frame's layout. A bare selection drag
+	// uses it to keep its caret under a pointer held past the flow's edge;
+	// nil when the live grid did not draw (the terminal's own view did).
+	Cells func(x, y float32) (row, col int, ok bool)
 }
 
 // paneWaveOrigin moves a wave's origin from the live grid's box to the pane's:
@@ -1250,7 +1289,7 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 		// blocks are inserted before this node; without its own key, that sibling
 		// insertion changes the node identity and drops keyboard focus even though
 		// the live container itself is stable.
-		box := ui.Column(c.Key("terminal-input")).Gap(0).FillWidth().FillHeight().Focusable()
+		box := ui.Column(c.Key("terminal-input")).Gap(0).FillWidth().FillHeight().Focusable().Label("Terminal")
 		// The box's place in the window from the last laid-out frame: pointer
 		// events are in the box's coordinates, the transcript's rows in the
 		// window's. An Element is only usable in the pass that built it, so
@@ -1546,6 +1585,11 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	// rows are built: the bell's cell centre is the one they were laid out at,
 	// and a drop may have started above, from the pointer's own point.
 	wave := PaneWave{Flash: flash, Now: now}
+	wave.Cells = func(x, y float32) (int, int, bool) {
+		ox, oy := outer.LocalToWindow(0, 0)
+		col, row, ok := pointerCell(lines, x-ox-livePad, y-oy-livePad, size.Cols)
+		return from + row, col, ok
+	}
 	if ripple != nil && !reduced && ripple.Running(now) {
 		origin, exact := ripple.Origin()
 		if !exact {

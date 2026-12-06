@@ -1991,6 +1991,7 @@
   "settingsTerminalEncoding": "Terminal encoding",
   "settingsPasteProtection": "Confirm multi-line paste",
   "settingsPasteMinLines": "Confirm at line count",
+  "settingsCopyOnSelect": "Copy on select",
   "settingsDropAction": "Dropped files",
   "settingsDropInsert": "Insert quoted paths",
   "settingsDropUpload": "Upload",

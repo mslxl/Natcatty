@@ -1341,6 +1341,7 @@
   "settingsTerminalEncoding": "Кодировка терминала",
   "settingsPasteProtection": "Подтверждать многострочную вставку",
   "settingsPasteMinLines": "Подтверждать начиная со строк",
+  "settingsCopyOnSelect": "Копировать при выделении",
   "settingsDropAction": "Перетащенные файлы",
   "settingsDropInsert": "Вставлять пути в кавычках",
   "settingsDropUpload": "Загружать",

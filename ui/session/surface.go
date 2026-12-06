@@ -47,6 +47,9 @@ type Options struct {
 	Redraw  func()
 	// PastePolicy reads the live multiline paste setting.
 	PastePolicy func() (protection bool, minLines int)
+	// CopyOnSelect reads the live copy-on-select setting. It is read while
+	// rendering, so a change applies to open Sessions.
+	CopyOnSelect func() bool
 	// DropAction reads what a file drop should do.
 	DropAction func() domainterminal.DropAction
 	// Upload is the seam for a future SFTP/ZMODEM engine. Nil reports that
@@ -211,6 +214,11 @@ func WithPastePolicy(fn func() (bool, int)) Option {
 	return func(options *Options) { options.PastePolicy = fn }
 }
 
+// WithCopyOnSelect supplies the live copy-on-select setting.
+func WithCopyOnSelect(fn func() bool) Option {
+	return func(options *Options) { options.CopyOnSelect = fn }
+}
+
 // WithDropAction supplies the live drop action setting.
 func WithDropAction(fn func() domainterminal.DropAction) Option {
 	return func(options *Options) { options.DropAction = fn }
@@ -338,11 +346,25 @@ const terminalScrollback = 256 << 10
 
 // Surface is one Tab's terminal view.
 type Surface struct {
-	session   *appsession.Session
-	terminal  *terminal.Terminal
-	flow      *terminalFlow
-	options   Options
-	closeOnce sync.Once
+	session  *appsession.Session
+	terminal *terminal.Terminal
+	flow     *terminalFlow
+	// plainStore is the empty block flow a live terminal without a flow draws
+	// through the shared Pane: no blocks, so the Pane's live grid is the whole
+	// screen. A Surface built by New always has a flow; this is the fallback
+	// for one that does not.
+	plainStore lensmodel.Store
+	// observerStore and observerSelection are the empty flow and the selection
+	// of the read-only observer Pane. They live with the Surface because the
+	// Pane is rebuilt every frame.
+	observerStore     lensmodel.Store
+	observerSelection appview.Selection
+	observerScroll    ui.ScrollState
+	observerFollow    appview.Follow
+	observerRipple    terminaleffects.Ripple
+	observerViewport  appview.Viewport
+	options           Options
+	closeOnce         sync.Once
 
 	// liveSelection is the text selected by dragging over the live screen. It
 	// lives here because the Pane is rebuilt every frame; see
@@ -1537,6 +1559,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 		if raw {
 			promptRow, promptRowKnown = 0, false
 		}
+		copyOnSelect := s.options.CopyOnSelect != nil && s.options.CopyOnSelect()
 		tail := appview.Tail{
 			PromptRow:          promptRow,
 			PromptRowKnown:     promptRowKnown,
@@ -1614,6 +1637,9 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 				TextInput:  s.textInputClient(),
 				Selection:  &s.liveSelection,
 				Transcript: &s.transcriptSelection,
+				// A drag over the scrollback puts its selection on the
+				// clipboard as it ends, when the user asked for that.
+				CopyOnSelect: copyOnSelect,
 				// The pane draws the live screen itself, so it resolves and
 				// opens links too, with the same policy the plugin's view
 				// gets from Options.OpenLink: an archive name fills its
@@ -1669,15 +1695,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 				// finished blocks, raw cells and Lens bodies. Each surface
 				// passes the commands its selection offers; a native Lens body
 				// copies its block's canonical output.
-				Menu: func(m *ui.Menu, acts appview.MenuActions) {
-					model, actions := s.chrome(c, s.session.Snapshot())
-					dir := s.Dir()
-					var copyDir func()
-					if dir != "" {
-						copyDir = func() { c.Services().WriteClipboard(dir) }
-					}
-					buildTerminalMenu(m, model, locales.In(c.Locale()), acts, actions, copyDir)
-				},
+				Menu: s.terminalMenu(c),
 				OwnView: func(pictures, alt bool) {
 					// The alternate screen and the program's own view are seen
 					// here, inside the Pane build, so this is where their
@@ -1717,37 +1735,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 					}
 				},
 				Images: s.flow.hasPictures(),
-				Input: func(ev ui.InputEvent) bool {
-					if ev.Kind == ui.InputCommand && ev.Text == "paste" {
-						// The Edit menu's Paste reaches an input handler, outside
-						// any frame. Context.ReadClipboard is frame-gated and
-						// returns "" there, so the window's clipboard is read
-						// through Services, which works at any time. requestPaste
-						// (not Terminal.Paste) keeps this path on the same
-						// multiline policy and line-ending normalization as the
-						// Session menu and the plugin's own view.
-						if text := c.Services().ReadClipboard(); text != "" {
-							s.requestPaste(text)
-						}
-						return true
-					}
-					if ev.Kind == ui.InputKeyDown {
-						// The drawn grid bypasses the terminal plugin's view,
-						// so its paste chords (Ctrl+Shift+V, Shift+Insert, or a
-						// user binding) are taken here; otherwise they reach
-						// the shell as raw control bytes.
-						if s.handlePasteChord(c, ev.Mods, ev.Key) {
-							return true
-						}
-						// The pane builds the bytes the program reads, so the
-						// same key hook the plugin's own view calls (OnKey)
-						// runs before the pane's encoder. Shift+Enter's newline
-						// and the autocomplete popup are taken here; every other
-						// key falls through to the pane.
-						return s.handleTerminalKey(ev.Mods, ev.Key)
-					}
-					return false
-				},
+				Input:  func(ev ui.InputEvent) bool { return s.paneInput(c, ev) },
 				Drag: func(over bool) {
 					if over != s.dropOver {
 						s.dropOver = over
@@ -1780,46 +1768,140 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 		}
 		return pane
 	}
-	// Key the terminal so its node keeps the same identity when chrome
-	// inserts or removes a row above it (statistics and banners). MyGo derives
-	// unkeyed node ids from the child position, so an
-	// inserted row above the terminal would move the keyboard focus to the new
-	// row and the user's next keystroke would go nowhere. The key carries the
-	// Session's identity so two Tabs never reuse one terminal node's state.
-	//
-	// The key must be set on the build context, before terminal.View reads the
-	// focus state. Element.Key rekeys only after the terminal has built, so
-	// the terminal would build against the unkeyed node every frame and never
-	// see the focus it was given: its cursor would draw hollow and never blink,
-	// even though input reached the keyed element.
-	termView := terminal.View(c.Key(s.terminalKey), s.terminal).Grow(1)
-	// AutoFocus fires only in the frame the terminal node appears: a new Tab,
-	// a Tab shown again after a switch, and Resume after Hibernate. A Pane
-	// that gains focus while its terminal is already shown needs the one-shot
-	// Focus instead. Neither runs on a steady frame, so the keyboard the user
-	// gave Compose or another control is not taken back.
-	if s.focused {
-		termView.AutoFocus()
-		if s.focusPending {
-			termView.Focus()
+	return s.withoutFlowView(c)
+}
+
+// withoutFlowView draws a live terminal whose flow was never built through the
+// same shared Pane: an empty block store, no lens engine, and the raw tail.
+// The Pane's cell grid is the whole screen, and the Pane's own selection is the
+// one selection it offers, so a fresh terminal selects and copies like any
+// other.
+func (s *Surface) withoutFlowView(c *ui.Context) ui.Element {
+	if !s.session.ScreenSizeFromRemote() {
+		s.resizeTerminalToGrid()
+	}
+	cols, rows := s.terminal.Size()
+	s.flowAnim.Prepare(c, s.terminal, cols, rows, s.terminalLiveFocused)
+	terminalTheme := s.terminalTheme()
+	cursorColor := ui.Color{}
+	if terminalTheme != nil {
+		cursorColor = terminalTheme.Cursor
+	}
+	// The focus bookkeeping is the flow Pane's: one frame's request, then keep
+	// the keyboard while it is already here.
+	focus := s.focusPending || s.focusRetryFrames > 0 || !s.focusManaged
+	focusRequested := focus
+	if focus {
+		s.focusRequests++
+	}
+	pane := appview.Pane(
+		c,
+		&s.plainStore,
+		nil,
+		s.terminal,
+		appview.Size{Cols: cols, Rows: rows},
+		nil,
+		&s.flowScroll,
+		&s.flowFollow,
+		&s.flowRipple,
+		appview.Bell{Col: -1, Row: -1},
+		appview.Tail{},
+		appview.Cursor{
+			Style:      s.flowCursor,
+			Color:      cursorColor,
+			Blink:      s.flowBlink,
+			BlinkStart: &s.flowAnim.BlinkStart,
+			Focused:    s.terminalLiveFocused,
+		},
+		terminalTheme,
+		appview.Hooks{
+			Key:            s.terminalKey + "-" + strconv.FormatUint(s.focusEpoch, 10),
+			TextInput:      s.textInputClient(),
+			Selection:      &s.liveSelection,
+			Viewport:       s.noteViewport,
+			CursorAnim:     s.flowAnim.State,
+			CursorAnimSnap: &s.flowAnim.Snap,
+			Focus:          focus,
+			KeepFocus:      s.focused,
+			Focused: func(focused bool) {
+				s.terminalLiveFocused = focused
+			},
+			Click: func() {
+				s.liveSelection.Clear()
+				if s.focused {
+					s.focusPending = true
+					s.redraw()
+				}
+			},
+			Menu:  s.terminalMenu(c),
+			Input: func(ev ui.InputEvent) bool { return s.paneInput(c, ev) },
+			Drag: func(over bool) {
+				if over != s.dropOver {
+					s.dropOver = over
+					s.redraw()
+				}
+			},
+			Drop: func(files []string) {
+				s.dropOver = false
+				s.drops.Drop(files, s.windowsShell())
+				s.redraw()
+			},
+		},
+		func(text string) { c.Services().WriteClipboard(text) },
+	).Grow(1)
+	s.flowAnim.Snap = false
+	if focusRequested && s.focusRetryFrames > 0 {
+		s.focusRetryFrames--
+		s.focusPending = true
+	} else {
+		s.focusPending = false
+	}
+	return pane
+}
+
+// terminalMenu builds the one terminal menu the Pane's surfaces open. Menu
+// actions are read when it opens, not when the frame builds.
+func (s *Surface) terminalMenu(c *ui.Context) func(*ui.Menu, appview.MenuActions) {
+	return func(m *ui.Menu, acts appview.MenuActions) {
+		model, actions := s.chrome(c, s.session.Snapshot())
+		dir := s.Dir()
+		var copyDir func()
+		if dir != "" {
+			copyDir = func() { c.Services().WriteClipboard(dir) }
 		}
+		buildTerminalMenu(m, model, locales.In(c.Locale()), acts, actions, copyDir)
 	}
-	s.focusPending = false
-	// File drag/drop belongs to the terminal element. Reading it here marks
-	// the terminal as the drop target and consumes a completed drop once; the
-	// resulting banner appears on the next frame.
-	if over := appview.FileDragOver(termView); over != s.dropOver {
-		s.dropOver = over
-		// Both entering and leaving change the banner, so redraw either way;
-		// otherwise the drop hint would stay after the pointer left.
-		s.redraw()
+}
+
+// paneInput is the Pane's input hook: the Edit menu's Paste, the app's paste
+// chords and the terminal's own key hook, before the Pane encodes the key.
+func (s *Surface) paneInput(c *ui.Context, ev ui.InputEvent) bool {
+	if ev.Kind == ui.InputCommand && ev.Text == "paste" {
+		// The Edit menu's Paste reaches an input handler, outside any frame.
+		// Context.ReadClipboard is frame-gated and returns "" there, so the
+		// window's clipboard is read through Services, which works at any
+		// time. requestPaste (not Terminal.Paste) keeps this path on the same
+		// multiline policy and line-ending normalization as the Session menu
+		// and the plugin's own view.
+		if text := c.Services().ReadClipboard(); text != "" {
+			s.requestPaste(text)
+		}
+		return true
 	}
-	if files := appview.DroppedFiles(termView); len(files) > 0 {
-		s.dropOver = false
-		s.drops.Drop(files, s.windowsShell())
-		s.redraw()
+	if ev.Kind == ui.InputKeyDown {
+		// The drawn grid bypasses the terminal plugin's view, so its paste
+		// chords (Ctrl+Shift+V, Shift+Insert, or a user binding) are taken
+		// here; otherwise they reach the shell as raw control bytes.
+		if s.handlePasteChord(c, ev.Mods, ev.Key) {
+			return true
+		}
+		// The pane builds the bytes the program reads, so the same key hook
+		// the plugin's own view calls (OnKey) runs before the pane's encoder.
+		// Shift+Enter's newline and the autocomplete popup are taken here;
+		// every other key falls through to the pane.
+		return s.handleTerminalKey(ev.Mods, ev.Key)
 	}
-	return termView
+	return false
 }
 
 // hibernatedView replaces the live screen with the Session's resumable state.
@@ -1857,8 +1939,89 @@ func (s *Surface) observerView(c *ui.Context, m locales.Messages, t *ui.Theme) {
 				s.CloseObserver()
 			}
 		})
-		terminal.View(c, s.observer).Grow(1).Key("session-observer")
+		s.observerPane(c).Grow(1)
 	})
+}
+
+// observerPane draws the read-only shadow terminal through the same Pane as
+// the live screen: an empty block flow, no lens engine, and the Pane's own
+// selection. The observer is read-only, so only the selection commands reach
+// its input; a drag, Copy and Select All work as they do on the live screen.
+func (s *Surface) observerPane(c *ui.Context) ui.Element {
+	if s.observer == nil {
+		return ui.Column(c).Fill()
+	}
+	// The observer reflows at the room its pane gives it, as the native view
+	// did. The report is the previous frame's layout, so a changed box asks
+	// for the frame that sizes the terminal to it.
+	if grid, ok := appview.GridFor(s.observerViewport); ok {
+		if cols, rows := s.observer.Size(); cols > 0 && rows > 0 &&
+			(cols != grid.Cols || rows != grid.Rows) {
+			s.observer.Resize(grid.Cols, grid.Rows)
+		}
+	}
+	cols, rows := s.observer.Size()
+	terminalTheme := s.terminalTheme()
+	cursorColor := ui.Color{}
+	if terminalTheme != nil {
+		cursorColor = terminalTheme.Cursor
+	}
+	return appview.Pane(
+		c,
+		&s.observerStore,
+		nil,
+		s.observer,
+		appview.Size{Cols: cols, Rows: rows},
+		nil,
+		&s.observerScroll,
+		&s.observerFollow,
+		&s.observerRipple,
+		appview.Bell{Col: -1, Row: -1},
+		appview.Tail{},
+		appview.Cursor{Style: s.flowCursor, Color: cursorColor, Blink: false},
+		terminalTheme,
+		appview.Hooks{
+			Key:       "session-observer",
+			Selection: &s.observerSelection,
+			// The Pane reports the room the observer was laid out in; a
+			// changed room asks for the frame that reflows the terminal.
+			Viewport: func(w, h float32) {
+				if w <= 0 || h <= 0 {
+					return
+				}
+				next := appview.Viewport{W: w, H: h}
+				if next == s.observerViewport {
+					return
+				}
+				s.observerViewport = next
+				c.Invalidate()
+			},
+			// The observer never accepts input. Pointer events still reach
+			// the Pane's selection; Copy and Select All pass through.
+			Input: func(ev ui.InputEvent) bool {
+				switch ev.Kind {
+				case ui.InputPointerDown, ui.InputPointerMove, ui.InputPointerUp, ui.InputScroll:
+					return false
+				}
+				return !appview.CopyKey(ev) && !appview.SelectAllKey(ev)
+			},
+			// Only the selection belongs to the observer. The Session's
+			// terminal menu would paste into, clear, or log the owning live
+			// Session, which a read-only snapshot must never touch.
+			Menu: func(m *ui.Menu, acts appview.MenuActions) {
+				tx := locales.In(c.Locale())
+				copyItem := m.Item(tx.TerminalCopy()).Disabled(acts.Copy == nil)
+				if copyItem.Chosen() && acts.Copy != nil {
+					acts.Copy()
+				}
+				allItem := m.Item(tx.TerminalSelectAll()).Disabled(acts.SelectAll == nil)
+				if allItem.Chosen() && acts.SelectAll != nil {
+					acts.SelectAll()
+				}
+			},
+		},
+		func(text string) { c.Services().WriteClipboard(text) },
+	)
 }
 
 // renameDialog collects the Pane title. The shell owns the Tab that actually
@@ -2112,6 +2275,12 @@ func (s *Surface) releaseObserver() {
 		_ = s.observation.Close()
 		s.observation = nil
 	}
+	// The selection names rows of the terminal that was showing, and the
+	// scroll and grid belong to its box; the next observer starts fresh.
+	s.observerSelection.Clear()
+	s.observerScroll = ui.ScrollState{}
+	s.observerFollow = appview.Follow{}
+	s.observerViewport = appview.Viewport{}
 	s.observing = false
 }
 

@@ -206,6 +206,7 @@ func SearchIndex(m locales.Messages, sources ...ShortcutSource) []SearchHit {
 	add(AreaTerminal, "", m.SettingsTerminalEncoding(), "encoding utf8 charset")
 	add(AreaTerminal, "", m.SettingsPasteProtection(), "paste protection multiline warning")
 	add(AreaTerminal, "", m.SettingsPasteMinLines(), "paste protection threshold lines")
+	add(AreaTerminal, "", m.SettingsCopyOnSelect(), "copy selection clipboard drag release")
 	add(AreaTerminal, "", m.SettingsDropAction(), "drag drop file insert upload")
 	add(AreaTerminal, "", m.SettingsLegacyAlgorithmsTitle(),
 		"legacy algorithms ssh unsaved host ciphers key exchange host key")
