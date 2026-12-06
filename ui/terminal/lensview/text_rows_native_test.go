@@ -32,9 +32,9 @@ func nativeLensAt(t *testing.T, theme *ui.Theme, n lens.Node, w, h int) (*ui.Tes
 	render := func(c *ui.Context) {
 		c.SetTheme(theme)
 		sel.Reset(1)
-		bands := &LineBands{Text: &TextRows{Selection: sel, Owner: 1, Color: theme.Selection}}
+		rows := &TextRows{Selection: sel, Owner: 1, Color: theme.Selection}
 		ui.Column(c).FillWidth().Children(func() {
-			RenderIntoMenuBands(c, n, "lens-native-test", nil, nil, bands)
+			RenderIntoMenuText(c, n, "lens-native-test", nil, nil, rows)
 		})
 		sel.Commit()
 	}
@@ -63,7 +63,7 @@ func plainLensAt(t *testing.T, n lens.Node, w, h int) *ui.Tester {
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.SetTheme(theme)
 		ui.Column(c).FillWidth().Children(func() {
-			RenderIntoMenuBands(c, n, "lens-native-test", nil, nil, nil)
+			RenderIntoMenu(c, n, "lens-native-test", nil, nil)
 		})
 	}, w, h)
 	tester.Frame()

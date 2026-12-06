@@ -20,7 +20,6 @@
 package transcript
 
 import (
-	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf16"
@@ -73,18 +72,11 @@ type row struct {
 	rect  ui.Rect // the row's window box in the last committed frame
 	// textRow marks a row drawn as terminal text with a font of its own.
 	textRow bool
-	// whole marks a row a projecting surface draws itself. The surface's layout
-	// does not line its glyphs up with the canonical line's cells, so the row
-	// is selected as a unit: any hit names it, and a covered row copies its
-	// whole line.
+	// whole marks a row a projecting surface draws as one canonical line. The
+	// surface's layout does not line its glyphs up with the canonical line's
+	// cells, so the row is selected as a unit: any hit names column 0, and a
+	// covered row copies its whole line.
 	whole bool
-	// exact marks a region the surface placed from its own layout (see
-	// AddRegionExact), rather than a fallback split of its box. A fallback band
-	// can cross a row the view does draw (a line the projection folds away has
-	// no place of its own, so the split divides the view evenly), and a hit
-	// prefers an exact band: a press on a drawn row must name the line that row
-	// shows.
-	exact bool
 	// native is the text node a projecting surface draws as this row, when it
 	// draws one (see AddNative). Col is then a rune offset in the node's model,
 	// and a hit is placed through the node's own shaping.
@@ -95,12 +87,15 @@ type row struct {
 // runes and where each came from (see seltext.Model), the spans it is drawn
 // with, and the font and direction those spans are laid out in. Spans carry
 // the selection as their backgrounds, so the node paints it behind its own
-// glyphs.
+// glyphs. Whole registers a canonical line a surface draws itself (a code
+// line, an ANSI row, a set of table cells): the row selects as one unit, and
+// the surface paints its background instead of the node's spans.
 type NativeText struct {
 	Model *seltext.Model
 	Spans []ui.Span
 	Font  ui.Font
 	Dir   ui.Direction
+	Whole bool
 }
 
 // nativeLayout is a row's shaped spans, kept so a drag over a paragraph does
@@ -118,9 +113,9 @@ type Selection struct {
 	has           bool
 	dragging      bool
 	// moved records that the pointer moved after the press that started the
-	// selection. A whole row selects as a unit, so its anchor and caret are the
-	// same point however far the drag went: without this a drag inside one
-	// native line would read as a bare click and copy nothing.
+	// selection. A multi-click's word can be one rune, so its anchor and caret
+	// are the same point however far the drag went: without this it would read
+	// as a bare click and copy nothing.
 	moved bool
 	// fixed records that the press in hand was a multi-click: its word or row
 	// is the whole gesture, so the pointer moves of that same press — the Pane
@@ -146,15 +141,6 @@ type Selection struct {
 	// nativeLayouts caches the shaped text of the native rows, keyed by the row
 	// and the width it painted at.
 	nativeLayouts map[Key]nativeLayout
-	// fallbacks and nextFallbacks are the boxes the view drew itself in the
-	// committed and the building frame: a table cell it could not draw as
-	// native text, whose row keeps its canonical band.
-	fallbacks, nextFallbacks []ui.Rect
-	// covered and nextCovered are the boxes the view draws that a canonical
-	// fallback band must not name, in the committed and the building frame: a
-	// code block's own chrome, whose code a native row names and whose fence
-	// lines paint no glyphs.
-	covered, nextCovered []ui.Rect
 }
 
 // Reset begins a frame: the rows registered after it are the transcript as it
@@ -167,8 +153,6 @@ func (s *Selection) Reset(cellWidth float32) {
 	}
 	s.nextCellWidth = cellWidth
 	s.nextRows = s.nextRows[:0]
-	s.nextFallbacks = s.nextFallbacks[:0]
-	s.nextCovered = s.nextCovered[:0]
 	if s.nextIndex == nil {
 		s.nextIndex = make(map[Key]int)
 	}
@@ -182,9 +166,9 @@ func (s *Selection) AddCell(key Key, text string, e ui.Element) {
 	s.add(key, text, ui.Font{}, ui.LeftToRight, e, false)
 }
 
-// AddText registers a row drawn as one paragraph of terminal text, as a
-// command's captured output lines are. font and dir are the ones the paragraph
-// is drawn with, so a hit test lands on the rune under the pointer.
+// AddText registers a row drawn as one paragraph of terminal text, as the
+// leading blank rows a native view draws are. font and dir are the ones the
+// paragraph is drawn with, so a hit test lands on the rune under the pointer.
 func (s *Selection) AddText(key Key, text string, font ui.Font, dir ui.Direction, e ui.Element) {
 	s.add(key, text, font, dir, e, true)
 }
@@ -202,46 +186,20 @@ func (s *Selection) AddCells(key Key, text string, width int, rect ui.Rect) {
 	s.put(row{key: key, text: text, cells: max(cellWidthOf(text), width), rect: rect})
 }
 
-// AddRegion registers a row drawn by a surface that paints itself, as a lens's
-// native view does. There is no paragraph element to ask for the row's box, so
-// rect is its place in the window from the last committed frame, and the
-// caller paints the selection over it. text is still the canonical line the row
-// copies, and its cells are counted as terminal cells. The surface's own layout
-// does not put a glyph on each of those cells, so the row is selected whole:
-// a hit names the line, and a selected line is copied entire.
-func (s *Selection) AddRegion(key Key, text string, rect ui.Rect) {
-	s.addRegion(key, text, rect, false)
-}
-
-// AddRegionExact registers a region whose rect the surface placed from its own
-// layout: a node that names its source lines, or a line-based widget's own line
-// boxes. It is AddRegion in every way but a hit: when bands overlap, an exact
-// one wins, so a press on a row the view draws names the line that row shows
-// instead of a fallback band of a line the view folded away.
-func (s *Selection) AddRegionExact(key Key, text string, rect ui.Rect) {
-	s.addRegion(key, text, rect, true)
-}
-
-func (s *Selection) addRegion(key Key, text string, rect ui.Rect, exact bool) {
-	if s == nil {
-		return
-	}
-	s.put(row{key: key, text: text, cells: cellWidthOf(text), rect: rect, whole: true, exact: exact})
-}
-
 // AddNative registers a row drawn as a text node of a projecting surface, as a
 // native Markdown paragraph is. Col is a rune offset in text.Model, so a
 // selection copies the model's source between the two offsets rather than the
 // canonical line: the markers an emphasis or a code span paints no glyphs for
 // are part of the slice. e is the element that paints it; its committed box is
 // where a pointer hits it, and the node refines that box with SetNativeRect as
-// it paints.
+// it paints. A Whole native row is a canonical line the surface draws itself:
+// a hit names column 0, and Copy takes the model's whole text.
 func (s *Selection) AddNative(key Key, text NativeText, e ui.Element) {
 	if s == nil || text.Model == nil {
 		return
 	}
 	n := len(text.Model.Runes)
-	s.put(row{key: key, text: string(text.Model.Runes), cells: n, font: text.Font, dir: text.Dir, rect: windowBox(e), native: &text})
+	s.put(row{key: key, text: string(text.Model.Runes), cells: n, font: text.Font, dir: text.Dir, rect: windowBox(e), whole: text.Whole, native: &text})
 }
 
 // SetNativeRect records where a native row painted in the frame being drawn.
@@ -258,114 +216,6 @@ func (s *Selection) SetNativeRect(key Key, rect ui.Rect) {
 	}
 	if r := &s.rows[i]; r.native != nil {
 		r.rect = rect
-	}
-}
-
-// NativeBoxes returns the painted boxes of the native text rows in the
-// committed frame, in row order. A surface's fallback band is dropped where
-// these boxes cross it and no fallback box does: the text nodes are what the
-// pointer sees there, and they select by rune rather than by the canonical
-// line the fallback split names.
-func (s *Selection) NativeBoxes() []ui.Rect {
-	if s == nil {
-		return nil
-	}
-	var boxes []ui.Rect
-	for i := range s.rows {
-		r := &s.rows[i]
-		if r.native != nil && r.rect.W > 0 && r.rect.H > 0 {
-			boxes = append(boxes, r.rect)
-		}
-	}
-	return boxes
-}
-
-// AddFallback registers where a surface drew a block itself, as a table cell
-// it could not draw as native text: the cell's own element. The canonical band
-// of the row the cell belongs to is kept where it crosses one, because the
-// view draws part of that row and a press there must name the line, not a
-// native cell on it.
-func (s *Selection) AddFallback(e ui.Element) {
-	if s == nil {
-		return
-	}
-	if rect := windowBox(e); rect.W > 0 && rect.H > 0 {
-		s.nextFallbacks = append(s.nextFallbacks, rect)
-	}
-}
-
-// FallbackBoxes returns the boxes the surface drew itself in the committed
-// frame, in registration order.
-func (s *Selection) FallbackBoxes() []ui.Rect {
-	if s == nil {
-		return nil
-	}
-	return s.fallbacks
-}
-
-// AddCovered registers where a surface drew content a canonical fallback band
-// must not name, as a code block's chrome: the block's code is a native row of
-// its own, and the fence lines around it paint no glyphs. A fallback band that
-// crosses the box is dropped, while an exact band stays: the surface placed
-// that one from its own layout.
-func (s *Selection) AddCovered(e ui.Element) {
-	if s == nil {
-		return
-	}
-	if rect := windowBox(e); rect.W > 0 && rect.H > 0 {
-		s.nextCovered = append(s.nextCovered, rect)
-	}
-}
-
-// CoveredBoxes returns the boxes the surface covered in the committed frame,
-// in registration order.
-func (s *Selection) CoveredBoxes() []ui.Rect {
-	if s == nil {
-		return nil
-	}
-	return s.covered
-}
-
-// RowCount reports how many rows the frame being built has registered.
-func (s *Selection) RowCount() int {
-	if s == nil {
-		return 0
-	}
-	return len(s.nextRows)
-}
-
-// OrderRows orders the rows registered since start by where they were drawn:
-// top to bottom, then left to right. A view registers the text nodes it draws
-// while it builds, and the canonical bands of the lines it does not draw after
-// it, so registration order is not document order. The rows keep their
-// registration order while any of them has no box yet: before a view's first
-// layout there is no geometry to order by.
-func (s *Selection) OrderRows(start int) {
-	if s == nil {
-		return
-	}
-	if start < 0 {
-		start = 0
-	}
-	if start >= len(s.nextRows) {
-		return
-	}
-	tail := s.nextRows[start:]
-	for i := range tail {
-		r := &tail[i]
-		if r.rect.W <= 0 || r.rect.H <= 0 {
-			return
-		}
-	}
-	sort.SliceStable(tail, func(i, j int) bool {
-		a, b := &tail[i], &tail[j]
-		if a.rect.Y != b.rect.Y {
-			return a.rect.Y < b.rect.Y
-		}
-		return a.rect.X < b.rect.X
-	})
-	for i := range tail {
-		s.nextIndex[tail[i].key] = start + i
 	}
 }
 
@@ -419,16 +269,6 @@ func (s *Selection) put(r row) {
 	s.nextRows = append(s.nextRows, r)
 }
 
-// CellWidth is the width of one terminal cell in the committed frame. A
-// surface painting a cell-counted selection over rows it draws itself uses it
-// to place the highlight.
-func (s *Selection) CellWidth() float32 {
-	if s == nil {
-		return 0
-	}
-	return s.cellWidth
-}
-
 // windowBox is the element's box in window coordinates from the committed
 // frame: the geometry the user is looking at when the next pointer event
 // arrives. A row built for the first time has none until the next frame.
@@ -472,8 +312,6 @@ func (s *Selection) Commit() {
 	}
 	s.rows, s.nextRows = s.nextRows, s.rows[:0]
 	s.index, s.nextIndex = s.nextIndex, s.index
-	s.fallbacks, s.nextFallbacks = s.nextFallbacks, s.fallbacks[:0]
-	s.covered, s.nextCovered = s.nextCovered, s.covered[:0]
 	s.cellWidth = s.nextCellWidth
 	if s.has {
 		if _, a := s.index[s.anchor.Key]; a {
@@ -642,7 +480,7 @@ func (s *Selection) Pointer(ev ui.InputEvent, x, y float32) bool {
 			s.caret = p
 			// A move within one cell selects nothing, as a click there does.
 			// A whole row is one unit, so any move inside it selects it.
-			if s.caret != prev || s.wholeRow(s.caret.Key) {
+			if s.caret != prev || s.rowWhole(s.caret.Key) {
 				s.moved = true
 			}
 		}
@@ -658,18 +496,18 @@ func (s *Selection) Pointer(ev ui.InputEvent, x, y float32) bool {
 }
 
 // hit finds the row under the window point, or the nearest one when the point
-// is in a gap between bands, and names the cell under it. A row the point lies
+// is in a gap between rows, and names the cell under it. A row the point lies
 // in across is preferred to one that only shares its line, and rows that share
 // a line — the cells of one table row — are told apart by their horizontal
 // distance to the point, so a press lands in the cell it is over.
 func (s *Selection) hit(x, y float32) (Point, bool) {
 	best := -1
 	nearest := float32(0)
-	// contained says a band already holds the point. From then on a band the
+	// contained says a row already holds the point. From then on a row the
 	// surface placed more precisely can replace it — a text node the view
-	// draws itself is the most precise — but a band that only shares the point's
-	// line is never preferred to one the point lies in across. The nearest-band
-	// fallback only applies while no band holds the point.
+	// draws itself is the most precise — but a row that only shares the point's
+	// line is never preferred to one the point lies in across. The nearest-row
+	// fallback only applies while no row holds the point.
 	contained, bestRank, bestInX := false, -1, false
 	bestDist := float32(0)
 	for i := range s.rows {
@@ -681,10 +519,9 @@ func (s *Selection) hit(x, y float32) (Point, bool) {
 			rank := rowRank(r)
 			dist := distanceX(r.rect, x)
 			inX := dist == 0
-			// A row the point lies in across owns it, whatever its rank: a
-			// fallback band of a table row spans the row, while a native cell
-			// only spans its own column, so a press beside the cell must name
-			// the band and not the cell on the same line.
+			// A row the point lies in across owns it, whatever its rank: the
+			// cells of one table row share a line, so a press beside a native
+			// cell must not take it over one the pointer is inside.
 			better := inX && !bestInX ||
 				inX == bestInX && (rank > bestRank || rank == bestRank && dist < bestDist)
 			if !contained || better {
@@ -712,15 +549,18 @@ func (s *Selection) hit(x, y float32) (Point, bool) {
 	}
 	r := &s.rows[best]
 	if r.native != nil {
+		if r.whole {
+			// The surface's layout has no cell under the pointer: the line is
+			// the unit.
+			return Point{Key: r.key}, true
+		}
 		// The rune under the pointer, in the node's own shaping.
 		col := s.nativeRuneAt(r, x, y)
 		col = max(0, min(col, len(r.native.Model.Runes)-1))
 		return Point{Key: r.key, Col: col}, true
 	}
 	col := 0
-	if r.whole {
-		// The surface's layout has no cell under the pointer: the line is the unit.
-	} else if r.textRow {
+	if r.textRow {
 		col = s.textCellAt(r, x, y)
 	} else if s.cellWidth > 0 {
 		col = int((x - r.rect.X) / s.cellWidth)
@@ -742,13 +582,10 @@ func distanceX(r ui.Rect, x float32) float32 {
 }
 
 // rowRank orders the rows a point can fall in: a native text node is the one
-// the user sees drawn there, over an exact band and a fallback split.
+// the user sees drawn there, over a cell-painted row.
 func rowRank(r *row) int {
-	switch {
-	case r.native != nil:
+	if r.native != nil {
 		return 2
-	case r.exact:
-		return 1
 	}
 	return 0
 }
@@ -825,7 +662,7 @@ func (s *Selection) textCellAt(r *row, x, y float32) int {
 // double click on blank space stays a click.
 func (s *Selection) selectWord(p Point) {
 	r := s.rowAt(p.Key)
-	if r == nil || r.whole {
+	if r == nil {
 		s.selectRow(p)
 		return
 	}
@@ -873,6 +710,12 @@ func (s *Selection) selectRow(p Point) {
 		return
 	}
 	if r.native != nil {
+		if r.whole {
+			s.anchor = Point{Key: p.Key}
+			s.caret = Point{Key: p.Key, Col: max(r.cells-1, 0)}
+			s.has, s.moved = true, true
+			return
+		}
 		from, to := nativeSourceLine(r.native.Model, p.Col)
 		s.anchor = Point{Key: p.Key, Col: from}
 		s.caret = Point{Key: p.Key, Col: to}
@@ -892,21 +735,15 @@ func (s *Selection) rowAt(key Key) *row {
 	return &s.rows[i]
 }
 
-// wholeRow reports whether key names a row a projecting surface draws as a
-// unit.
-func (s *Selection) wholeRow(key Key) bool {
+// rowWhole reports whether key names a row a projecting surface draws as one
+// canonical line.
+func (s *Selection) rowWhole(key Key) bool {
 	r := s.rowAt(key)
 	return r != nil && r.whole
 }
 
-// WholeRow reports whether key names a row a projecting surface draws as a
-// unit. Its highlight spans the surface's width, not the canonical line's
-// cells, which the surface's layout does not line up with.
-func (s *Selection) WholeRow(key Key) bool { return s != nil && s.wholeRow(key) }
-
 // RowRect is where row key was drawn in the committed frame, in window
-// coordinates: the band a surface reported for it. It is the geometry a
-// pointer hit test reads, and what an overlay drawn at a row starts from.
+// coordinates. It is the geometry a pointer hit test reads.
 func (s *Selection) RowRect(key Key) (ui.Rect, bool) {
 	r := s.rowAt(key)
 	if r == nil || r.rect.W <= 0 || r.rect.H <= 0 {
@@ -950,6 +787,13 @@ func (s *Selection) textNow() string {
 		if i > lo {
 			out.WriteByte('\n')
 		}
+		if r.whole {
+			// A projecting surface's row is one unit: a selection that reaches
+			// it takes the whole canonical line, whatever cells the pointer was
+			// over.
+			out.WriteString(r.text)
+			continue
+		}
 		if r.native != nil {
 			// The source between the two endpoints, not the runes the view
 			// draws: an emphasis's markers and a code span's backticks paint no
@@ -974,13 +818,6 @@ func (s *Selection) textNow() string {
 				from = to
 			}
 			out.WriteString(r.native.Model.Slice(from, to))
-			continue
-		}
-		if r.whole {
-			// A projecting surface's row is one unit: a selection that reaches
-			// it takes the whole canonical line, whatever cells the pointer was
-			// over.
-			out.WriteString(r.text)
 			continue
 		}
 		from, to := 0, max(r.cells-1, 0)
@@ -1009,9 +846,6 @@ func (s *Selection) Cover(key Key) (from, to int, ok bool) {
 	if !ok || i < lo || i > hi {
 		return 0, 0, false
 	}
-	if s.rows[i].whole {
-		return 0, max(1, s.rows[i].cells) - 1, true
-	}
 	from, to = 0, max(1, s.rows[i].cells)-1
 	if i == lo {
 		from = fromCol
@@ -1039,36 +873,6 @@ func (s *Selection) bounds() (lo, hi, fromCol, toCol int, ok bool) {
 		fromCol, toCol = toCol, fromCol
 	}
 	return lo, hi, fromCol, toCol, true
-}
-
-// DrawText paints the selection over a text row. The element is the paragraph
-// the row was drawn as; spans are its rich text, so a selection rect follows
-// the runes' own shaping.
-func (s *Selection) DrawText(e ui.Element, key Key, spans []ui.Span, font ui.Font, dir ui.Direction, color ui.Color) {
-	if s == nil {
-		return
-	}
-	from, to, ok := s.Cover(key)
-	if !ok {
-		return
-	}
-	text := spansText(spans)
-	start, end := cellRangeUnits(text, from, to)
-	if start == end {
-		return
-	}
-	e.Draw(func(p *ui.Painter, r ui.Rect) {
-		layout := ui.ShapeRichTextWith(spans, font, ui.TextShape{Width: r.W, Direction: dir})
-		for _, rect := range layout.SelectionRects(ui.TextInputRange{Start: start, End: end}) {
-			rect.X += r.X
-			rect.Y += r.Y
-			rect.W = min(rect.W, r.X+r.W-rect.X)
-			rect.H = min(rect.H, r.Y+r.H-rect.Y)
-			if rect.W > 0 && rect.H > 0 {
-				p.Fill(rect, color, 0)
-			}
-		}
-	})
 }
 
 // CellHighlight is the cells a cell-painted row selects, for gridRow.

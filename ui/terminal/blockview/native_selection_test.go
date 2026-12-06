@@ -570,10 +570,11 @@ func TestNativeMarkdownMixedDocumentOrder(t *testing.T) {
 	})
 }
 
-// A rich paragraph MyGo still draws registers its canonical rows after the
-// native rows the view drew; the rows are ordered by where they were drawn, so
-// a drag keeps the paragraph before the text below it. HEAD copied
-// "see [label](...)\n\ntail paragraph"; the empty row between them belongs to
+// A rich paragraph MyGo still draws is one whole row of the selection, and
+// the paragraph after it is another. The view registers the rich paragraph's
+// row as it builds, before the paragraph below it, so a drag from the rich
+// paragraph to the text below keeps the paragraph first. HEAD copied
+// "see [label](...)\n\ntail paragraph"; the empty line between them belongs to
 // neither node, so the native document joins them with one newline.
 func TestNativeMarkdownOrdersCanonicalRowsByDrawOrder(t *testing.T) {
 	const src = "see [label](https://example.com) here\n\ntail paragraph"
@@ -597,7 +598,7 @@ func TestNativeMarkdownOrdersCanonicalRowsByDrawOrder(t *testing.T) {
 // link and its click target, as it draws the paragraph at HEAD.
 func TestNativeMarkdownKeepsLinkParagraphs(t *testing.T) {
 	const src = "see [label](https://example.com) here"
-	tester, _ := nativeMarkdown(t, nil, src)
+	tester, sel := nativeMarkdown(t, nil, src)
 
 	link, ok := tester.Find("label")
 	if !ok {
@@ -623,6 +624,16 @@ func TestNativeMarkdownKeepsLinkParagraphs(t *testing.T) {
 	tester.ClickAt(link.X+link.W/2, link.Y+link.H/2)
 	if got := tester.OpenedURLs(); len(got) != 1 || got[0] != "https://example.com" {
 		t.Fatalf("clicking the link opened %v, want https://example.com", got)
+	}
+
+	// The block still selects as one whole canonical row: a drag from the
+	// text before the link to the text after it copies the source line.
+	tester.Advance(time.Second)
+	tester.Press(link.X-20, link.Y+link.H/2)
+	tester.Move(link.X+link.W+20, link.Y+link.H/2)
+	tester.Release(link.X+link.W+20, link.Y+link.H/2)
+	if got := sel.Text(); got != src {
+		t.Fatalf("a drag over the rich paragraph copied %q, want %q", got, src)
 	}
 }
 
@@ -700,7 +711,7 @@ func TestNativeHeadingMatchesMyGoFrame(t *testing.T) {
 	}
 }
 
-// A table row with a rich cell keeps its canonical band: the cell renders
+// A table row with a rich cell keeps a whole canonical row: the cell renders
 // through MyGo, but a press in it copies the row's source line, as HEAD did,
 // rather than the word of the native cell on the same line.
 func TestNativeFallbackTableCellPressCopiesItsRow(t *testing.T) {

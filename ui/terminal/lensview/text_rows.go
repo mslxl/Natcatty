@@ -29,7 +29,14 @@ type TextRows struct {
 	Selection *transcript.Selection
 	Owner     int
 	Color     ui.Color // zero takes the window theme's selection colour
-	next      int
+	// Lines are the block's canonical output lines, and Blanks is the number
+	// of leading empty rows the view does not draw. A whole line a widget
+	// draws copies Lines[Blanks+index] when that line exists, so a projection
+	// that filters or reorders its lines still copies the canonical line at
+	// the same band; a line past the canonical output keeps the drawn text.
+	Lines  []string
+	Blanks int
+	next   int
 }
 
 // key names the next text node in document order.
@@ -90,13 +97,119 @@ func (rs *renderState) nativeString(c *ui.Context, s string, font ui.Font, width
 	return rs.nativeText(c, []lens.Span{{Text: s}}, font, width)
 }
 
+// wholeRows registers each of texts as a whole canonical row of the Pane's
+// transcript selection and returns a box whose Draw paints their highlight.
+// With build set, the box wraps the element build creates, so the fill is
+// painted before it; with build nil, the box is an absolute underlay painted
+// below the element MyGo builds after the caller's block hook returns. Each
+// row copies its canonical line entire, and a hit names column 0. rects maps
+// the box's window rect to each row's box (a code editor's wrapped lines);
+// nil makes the box the row's. A zero Color takes the window theme's
+// selection colour.
+func (t *TextRows) wholeRows(c *ui.Context, build func() ui.Element, font ui.Font, dir ui.Direction, texts []string, rects func(ui.Rect) []ui.Rect) ui.Element {
+	var box, el ui.Element
+	if build == nil {
+		box = ui.Box(c).Absolute().Fill().ZIndex(-1)
+		el = box
+	} else {
+		box = ui.Box(c)
+		box.Children(func() { el = build() })
+	}
+	if t == nil || t.Selection == nil || len(texts) == 0 {
+		return box
+	}
+	keys := make([]transcript.Key, len(texts))
+	for i, text := range texts {
+		keys[i] = t.key()
+		t.Selection.AddNative(keys[i], transcript.NativeText{
+			Model: seltext.Plain(text), Font: font, Dir: dir, Whole: true,
+		}, el)
+	}
+	color := t.Color
+	if color.A == 0 {
+		color = c.Theme().Selection
+	}
+	box.Draw(func(p *ui.Painter, r ui.Rect) {
+		boxes := []ui.Rect{r}
+		if rects != nil {
+			boxes = rects(r)
+		}
+		for i, key := range keys {
+			if i >= len(boxes) {
+				break
+			}
+			t.Selection.SetNativeRect(key, boxes[i])
+			if _, _, ok := t.Selection.Cover(key); ok {
+				p.Fill(boxes[i], color, 0)
+			}
+		}
+	})
+	return box
+}
+
+// canonicalRows is wholeRows for a surface whose lines are the block's
+// canonical output: drawn line i copies Lines[Blanks+from+i] when that line
+// exists, and the text the surface drew otherwise. The surface may filter,
+// reorder or rewrite its lines (a code view, a tab-expanded ANSI row); the
+// canonical line at the same band is what the row copies, as at HEAD. from is
+// the band of the first drawn line, so a surface that draws one row at a time
+// names its own place instead of reading the block's first line every time.
+func (t *TextRows) canonicalRows(c *ui.Context, build func() ui.Element, font ui.Font, dir ui.Direction, from int, drawn []string, rects func(ui.Rect) []ui.Rect) ui.Element {
+	if t == nil || len(t.Lines) == 0 {
+		return t.wholeRows(c, build, font, dir, drawn, rects)
+	}
+	texts := make([]string, len(drawn))
+	for i, text := range drawn {
+		texts[i] = text
+		if j := t.Blanks + from + i; j >= 0 && j < len(t.Lines) {
+			texts[i] = t.Lines[j]
+		}
+	}
+	return t.wholeRows(c, build, font, dir, texts, rects)
+}
+
+// fallbackBlock registers a Markdown paragraph or heading MyGo must render
+// itself — one with a link, an image, inline HTML, a strikethrough, a soft
+// break, math or a footnote — as one whole canonical row of the Pane's
+// selection. Its underlay is filled behind MyGo's element, so the block's
+// look and click targets stay and a drag over it copies its source lines.
+func (t *TextRows) fallbackBlock(c *ui.Context, d *parser.Document, i int, md *markdown.Theme) {
+	if t == nil || t.Selection == nil {
+		return
+	}
+	line := sourceLines(d, i)
+	if line == "" {
+		return
+	}
+	t.wholeRows(c, nil, blockTextFont(c, md), c.Direction(), []string{line}, nil)
+}
+
+// sourceLines is the source of the lines block i occupies, with the container
+// markers the canonical output carries (a quote's >, a list item's -) and
+// without the final line break. A table row's block ends at its last cell, so
+// the rest of the line — the closing pipe and any trailing cells — is taken
+// too, with or without a final newline in the source.
+func sourceLines(d *parser.Document, i int) string {
+	src := d.Source()
+	b := d.Block(i)
+	at := min(max(b.Start, 0), len(src))
+	start := strings.LastIndexByte(src[:at], '\n') + 1
+	end := min(max(b.End, start), len(src))
+	if k := strings.IndexByte(src[end:], '\n'); k >= 0 {
+		end += k
+	} else {
+		end = len(src)
+	}
+	return strings.TrimSuffix(src[start:end], "\r")
+}
+
 // rows is the view's text-row sink, or nil when the caller asked for no
 // selection.
 func (rs *renderState) rows() *TextRows {
-	if rs == nil || rs.bands == nil {
+	if rs == nil {
 		return nil
 	}
-	return rs.bands.Text
+	return rs.text
 }
 
 // applyFont dresses el in the font its row's hit test shapes it in.
@@ -133,10 +246,10 @@ func hasLink(spans []lens.Span) bool {
 // paragraph draws block i of d as a RichText whose spans carry the selection
 // as their background, and registers it as a row. It reports false when the
 // block has no text to select, or when seltext cannot draw it as MyGo does
-// (see seltext.Faithful), so MyGo's renderer keeps the block and its canonical
-// bands. A paragraph inside a footnote definition takes the body style too:
-// its source slice starts after the definition's [^label]: marker, and MyGo's
-// smaller footnote base is not applied, as at HEAD.
+// (see seltext.Faithful), so MyGo's renderer keeps the block. A paragraph
+// inside a footnote definition takes the body style too: its source slice
+// starts after the definition's [^label]: marker, and MyGo's smaller footnote
+// base is not applied, as at HEAD.
 func (t *TextRows) paragraph(c *ui.Context, d *parser.Document, i int, md *markdown.Theme) bool {
 	if t == nil || t.Selection == nil || !seltext.Faithful(d, i) {
 		return false
@@ -225,22 +338,13 @@ type textBlockStyle struct {
 	surface     ui.Color
 }
 
-// fallback records the element a table drew itself for a cell it could not
-// draw as native text, so the canonical band of the cell's row stays for a
-// press on it.
-func (t *TextRows) fallback(e ui.Element) {
-	if t != nil && t.Selection != nil {
-		t.Selection.AddFallback(e)
-	}
-}
-
 // codeBlock draws a fenced code block as native text: its code, without the
 // fences, is one text node whose runes map to the block's own text, so a drag
 // selects the code and Copy returns it. The editor's tokens keep the colours
 // the Markdown view gives them, and the selection is a span background before
 // the glyphs. The block's chrome — the language head and the copy button — is
 // MyGo's. It reports false when the block has no code to select or no theme to
-// highlight it, so MyGo draws the block and its canonical rows as before.
+// highlight it, so MyGo draws the block as before.
 func (t *TextRows) codeBlock(c *ui.Context, b *markdown.CodeBlockView, md *markdown.Theme) bool {
 	if t == nil || t.Selection == nil || b == nil || md == nil {
 		return false
@@ -292,7 +396,6 @@ func (t *TextRows) codeBlock(c *ui.Context, b *markdown.CodeBlockView, md *markd
 				})
 			})
 	})
-	t.Selection.AddCovered(box)
 	return true
 }
 

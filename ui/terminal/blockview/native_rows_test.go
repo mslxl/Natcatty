@@ -12,10 +12,10 @@ import (
 )
 
 // A code view soft-wraps its lines, so the view's height is not split equally
-// among the canonical lines: a line that takes several rows owns its own band.
-// The block asks the editor for its line layout (LineBands) and registers those
-// bands, so a pointer over the wrapped line names that line and not the one an
-// equal division would put there.
+// among the canonical lines: a line that takes several rows owns its own row.
+// The block asks the editor for its line layout and registers those rows, so a
+// pointer over the wrapped line names that line and not the one an equal
+// division would put there.
 func TestNativeCodeRowsFollowTheWidgetsWrappedLines(t *testing.T) {
 	store := model.NewStore(nil)
 	store.Begin(model.Cmd{Line: "cat", Typed: "cat"})
@@ -46,7 +46,7 @@ func TestNativeCodeRowsFollowTheWidgetsWrappedLines(t *testing.T) {
 	}
 
 	key := func(i int) transcript.Key {
-		return transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: i}
+		return transcript.Key{Kind: transcript.Native, Owner: b.ID, Index: i}
 	}
 	r0, ok0 := sel.RowRect(key(0))
 	r1, ok1 := sel.RowRect(key(1))
@@ -55,13 +55,13 @@ func TestNativeCodeRowsFollowTheWidgetsWrappedLines(t *testing.T) {
 		t.Fatalf("native rows not registered: %v %v %v", ok0, ok1, ok2)
 	}
 	if r0.H <= r1.H*2 {
-		t.Fatalf("wrapped line band %+v is not taller than the one-line band %+v: the view's own layout was not used", r0, r1)
+		t.Fatalf("wrapped line row %+v is not taller than the one-line row %+v: the view's own layout was not used", r0, r1)
 	}
 	if d := r1.Y - (r0.Y + r0.H); d < -0.5 || d > 0.5 {
-		t.Fatalf("bands are not contiguous: line 1 starts at %v, line 0 ends at %v", r1.Y, r0.Y+r0.H)
+		t.Fatalf("rows are not contiguous: line 1 starts at %v, line 0 ends at %v", r1.Y, r0.Y+r0.H)
 	}
 	if d := r1.H - r2.H; d < -0.5 || d > 0.5 {
-		t.Fatalf("one-line bands differ: target %v, tail %v", r1.H, r2.H)
+		t.Fatalf("one-line rows differ: target %v, tail %v", r1.H, r2.H)
 	}
 
 	// A drag over the code view is the transcript's selection, not the

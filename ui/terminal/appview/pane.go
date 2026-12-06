@@ -533,13 +533,13 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			p.Stroke(r, ink, 4, 1.5)
 		})
 	}
-	// A drag that starts on a surface taking no press of its own — a native
-	// lens view's canonical rows are projections, and the view's own click
-	// targets keep the press — is followed here, after every row of the frame
-	// is registered: the transcript moves its free end to the pointer, as the
-	// handler of a raw row does itself. PointerPosition asks for a frame on
-	// every move while the drag lasts; a pointer held past the flow's edge
-	// scrolls it a row a frame instead (see dragAutoscroll).
+	// A drag that starts on a surface whose rows take no press of their own —
+	// a native lens view's text rows are registered by the elements it draws,
+	// and the view's own click targets keep the press — is followed here, after
+	// every row of the frame is registered: the transcript moves its free end
+	// to the pointer, as the handler of a raw row does itself. PointerPosition
+	// asks for a frame on every move while the drag lasts; a pointer held past
+	// the flow's edge scrolls it a row a frame instead (see dragAutoscroll).
 	if hooks.Transcript != nil && hooks.Transcript.Dragging() {
 		px, py, _ := s.PointerPosition()
 		wx, wy := scrollX+px, scrollY+py
