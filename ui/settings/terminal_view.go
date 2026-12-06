@@ -137,6 +137,12 @@ func terminalSection(c *ui.Context, state *TerminalState, prefs *PreferencesStat
 			}
 		})
 
+		copyOnSelect := settings.CopyOnSelect
+		if ui.Checkbox(c, &copyOnSelect, m.SettingsCopyOnSelect()).Changed() {
+			state.SetCopyOnSelect(copyOnSelect)
+			c.Invalidate()
+		}
+
 		dropLabels := []string{m.SettingsDropInsert(), m.SettingsDropUpload()}
 		dropActions := []domainterminal.DropAction{domainterminal.DropInsert, domainterminal.DropUpload}
 		dropLabel := dropLabels[0]

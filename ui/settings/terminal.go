@@ -20,6 +20,7 @@ type Terminal interface {
 	SetEncoding(domainterminal.Encoding) error
 	SetPasteProtection(bool) error
 	SetPasteMinLines(int) error
+	SetCopyOnSelect(bool) error
 	SetDropAction(domainterminal.DropAction) error
 	SetAutocompleteEnabled(bool) error
 	SetAutocompleteGhostText(bool) error
@@ -196,6 +197,12 @@ func (s *TerminalState) SetPasteProtection(enabled bool) bool {
 // SetPasteMinLines stores the line count at which the guard asks.
 func (s *TerminalState) SetPasteMinLines(lines int) bool {
 	return s.apply(func() error { return s.terminal.SetPasteMinLines(lines) })
+}
+
+// SetCopyOnSelect stores whether a drag puts its selection on the clipboard
+// when the pointer goes up.
+func (s *TerminalState) SetCopyOnSelect(enabled bool) bool {
+	return s.apply(func() error { return s.terminal.SetCopyOnSelect(enabled) })
 }
 
 // SetDropAction stores what dropping files on a terminal does.

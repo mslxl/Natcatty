@@ -10,6 +10,8 @@ import (
 	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/mslxl/natcatty/application/lens/lens"
+	lensmodel "github.com/mslxl/natcatty/application/lens/model"
 	domainterminal "github.com/mslxl/natcatty/domain/terminal"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
@@ -69,8 +71,6 @@ func newTerminalScreen(conn io.ReadWriteCloser, appearance TerminalAppearance) (
 		Cursor:       appearance.Cursor,
 		NoBlink:      !appearance.Blink,
 		Keybinds:     appearance.Keybinds,
-		OnKey:        screen.onKey,
-		OnPaste:      screen.onPaste,
 		// The native view draws a full-screen program that placed pictures;
 		// it animates the cursor with the same phone settings as the flow.
 		CursorAnimation: cursorAnim,
@@ -97,21 +97,26 @@ func newTerminalScreen(conn io.ReadWriteCloser, appearance TerminalAppearance) (
 	return screen, nil
 }
 
-// ghosttyScreen adapts the libghostty-vt terminal to the screen seam. In the
-// global Lens terminal mode it draws the shared appview flow: finished
-// commands and the live screen in one scroll space. With the global raw mode
-// on, it draws the terminal's own view instead, exactly as before.
+// ghosttyScreen adapts the libghostty-vt terminal to the screen seam. Both the
+// global Lens mode and the raw mode draw the shared appview flow: finished
+// commands and the live screen in one scroll space, with the flow's one
+// selection. Raw mode only clears the prompt boundary so the live area is the
+// terminal's whole replay.
 type ghosttyScreen struct {
 	term       *terminal.Terminal
 	appearance TerminalAppearance
 	flow       *phoneLensFlow
+	// plainStore is the empty block flow a screen without a lens flow draws
+	// through the shared Pane. With no blocks the Pane's live grid is the
+	// whole screen, selected with the same selection the lens flow uses.
+	plainStore lensmodel.Store
 	// lensMode follows the shared terminal settings' RawTerminalMode inverse.
 	// Only the UI thread reads or writes it.
 	lensMode     bool
 	remoteScreen bool
 	// viewConn is the Session view the screen reads. With a peer-owned screen
-	// it is told the grid the phone has room for, as terminal.View reports the
-	// size it fits; the screen itself keeps the peer's size.
+	// it is told the grid the phone has room for, as the Pane reports it; the
+	// screen itself keeps the peer's size.
 	viewConn     io.ReadWriteCloser
 	viewSizeCh   chan appview.Size
 	viewSizeQuit chan struct{}
@@ -182,17 +187,13 @@ type ghosttyScreen struct {
 
 // View draws the screen for this frame. The appview flow needs a frame after
 // output arrives; the Context's invalidate is safe from the reader goroutine.
+// Raw mode and Lens mode draw the same Pane, so they select and copy the same
+// way; only the tail flags differ (see lensPane).
 func (s *ghosttyScreen) View(c *ui.Context) ui.Element {
 	s.services = c.Services()
 	s.runPendingTap(c)
 	s.flow.setRedraw(c.Invalidate)
 	return terminalWallpaperBase(c, s.appearance.Theme, func() ui.Element {
-		if !s.lensMode {
-			// The native view draws the cursor itself: drop the flow's state so
-			// a move or its particles cannot resume when the Lens returns.
-			s.flowAnim.Hide(c)
-			return terminal.View(c, s.term).Fill()
-		}
 		return s.lensView(c)
 	})
 }
@@ -232,8 +233,8 @@ func (s *ghosttyScreen) SetLensMode(on bool) {
 
 // lensView lays the shared flow into the space the phone gives the screen. It
 // is the same one-scroll layout the desktop uses (ADR-0022), with the tap
-// path added for a finger: a clean tap on a printed link opens it, and a drag
-// stays a selection.
+// path added for a finger: a clean tap on a printed link opens it in Lens
+// mode, and a drag stays a selection.
 func (s *ghosttyScreen) lensView(c *ui.Context) ui.Element {
 	if !s.remoteScreen {
 		// The pane sizes the terminal to the room it has; the peer-owned
@@ -263,14 +264,23 @@ func (s *ghosttyScreen) lensPane(c *ui.Context) ui.Element {
 	size := appview.Size{Cols: cols, Rows: rows}
 	s.flow.setSize(cols, rows)
 	s.flowAnim.Prepare(c, s.term, cols, rows, true)
-	blocks := s.flow.store.Snapshot()
-	tail := appview.Tail{
-		ScreenCleared:  s.flow.screenCleared(),
-		HideScrollback: s.flow.store.Epoch() != 0,
+	store, engine := &s.plainStore, (*lens.Engine)(nil)
+	if s.flow != nil {
+		store, engine = s.flow.store, s.flow.engine
 	}
-	if row, known := s.flow.promptBoundary(); known {
-		tail.PromptRow, tail.PromptRowKnown = row, true
-		tail.PromptAfterCommand = s.flow.promptFollowsCommand()
+	blocks := store.Snapshot()
+	// Raw mode draws the terminal as one screen: no prompt boundary, and no
+	// cleared-history crop, exactly as the desktop's raw mode does
+	// (Surface.terminalView). Lens mode keeps the shell's prompt boundary and
+	// lets the flow hide history above it.
+	raw := !s.lensMode
+	tail := appview.Tail{ScreenCleared: s.flow.screenCleared()}
+	if !raw {
+		tail.HideScrollback = store.Epoch() != 0
+		if row, known := s.flow.promptBoundary(); known {
+			tail.PromptRow, tail.PromptRowKnown = row, true
+			tail.PromptAfterCommand = s.flow.promptFollowsCommand()
+		}
 	}
 	for _, block := range blocks {
 		if block.Exited {
@@ -289,8 +299,8 @@ func (s *ghosttyScreen) lensPane(c *ui.Context) ui.Element {
 	s.focusNext = false
 	pane := appview.Pane(
 		c,
-		s.flow.store,
-		s.flow.engine,
+		store,
+		engine,
 		s.term,
 		size,
 		nil,
@@ -311,7 +321,7 @@ func (s *ghosttyScreen) lensPane(c *ui.Context) ui.Element {
 		s.appearance.Theme,
 		appview.Hooks{
 			Key:       s.term,
-			TextInput: s.input,
+			TextInput: s.textInputClient(),
 			// The Pane advances this screen's one cursor animation and reads
 			// the one-shot snap prepared for this frame.
 			CursorAnim:     s.flowAnim.State,
@@ -388,10 +398,26 @@ func (s *ghosttyScreen) lensPane(c *ui.Context) ui.Element {
 	return element
 }
 
+// textInputClient is the live screen's one input client, made on first use.
+// It sends committed input-method text to the terminal the screen holds now.
+// newTerminalScreen sets it before the first frame; a screen built without one
+// (a test) still needs a non-nil client, because the Pane asks it about the
+// marked range every frame.
+func (s *ghosttyScreen) textInputClient() ui.TextInputClient {
+	if s.input == nil {
+		s.input = appview.NewInputClient(func(p []byte) {
+			if s.term != nil {
+				s.term.Send(p)
+			}
+		})
+	}
+	return s.input
+}
+
 // reportViewSize tells a peer-owned Session the grid the phone has room for.
-// terminal.View reports the size it fits from its paint; the Lens flow draws
-// through appview instead, so it reports the same thing itself while keeping
-// the screen at the peer's size, which the peer has authority over.
+// The Pane draws both modes and reports the room its live screen got, so the
+// screen reports the same grid itself while keeping the screen at the peer's
+// size, which the peer has authority over.
 func (s *ghosttyScreen) reportViewSize() {
 	if !s.remoteScreen || s.viewSizeCh == nil {
 		return
@@ -635,26 +661,6 @@ func (s *ghosttyScreen) handleInput(ev ui.InputEvent) bool {
 	}
 }
 
-// onKey is the raw terminal view's hook, which runs before the terminal's
-// keybinds and before it encodes the key. The Lens flow does not use it: its
-// Pane calls handleInput, which sees the event's text as well.
-func (s *ghosttyScreen) onKey(mods ui.Modifiers, key ui.Key) bool {
-	if s.isPasteChord(mods, key) {
-		return s.pasteFromClipboard()
-	}
-	return s.keyboard.run(mods, key)
-}
-
-// onPaste is the raw view's paste hook: a Paste menu command, a secondary
-// click with RightClickPaste, and any paste key the terminal resolves itself
-// all arrive here. Taking every one of them keeps the view from falling back to
-// its own unfiltered read when the phone can paste none of the formats, and
-// sends what it can through the one paste path.
-func (s *ghosttyScreen) onPaste(transfer.Data) bool {
-	s.pasteFromClipboard()
-	return true
-}
-
 // isPasteChord reports whether the terminal's own key table binds the chord to
 // paste, so this screen can route it through the shared confirmation.
 func (s *ghosttyScreen) isPasteChord(mods ui.Modifiers, key ui.Key) bool {
@@ -707,13 +713,10 @@ func phonePasteKeys(binds []terminal.Keybind) map[phoneChordKey]bool {
 	return keys
 }
 
-// SelectionText reads the selection the long press and drag made. The raw
-// view keeps the terminal's own selection; the Lens flow selects replay rows
-// with the shared Pane selection, so its text comes from the same replay.
+// SelectionText reads the selection the long press and drag made. Both modes
+// select replay rows with the shared Pane selection, so the text comes from
+// the same replay.
 func (s *ghosttyScreen) SelectionText() (string, bool) {
-	if !s.lensMode {
-		return s.term.SelectionText()
-	}
 	if s.selection.Empty() {
 		return "", false
 	}
@@ -769,12 +772,9 @@ func phoneCursorAnimation(a TerminalAppearance) terminal.CursorAnimation {
 	}
 }
 
-// InScrollback reports whether the viewport is above the live screen. The
-// Lens flow scrolls its own flow; the raw view uses the terminal's viewport.
+// InScrollback reports whether the viewport is above the live screen. Both
+// modes scroll the Pane's own flow.
 func (s *ghosttyScreen) InScrollback() bool {
-	if !s.lensMode {
-		return s.term.ScrolledBack()
-	}
 	return s.scroll.Y < s.scroll.MaxY-1
 }
 
@@ -783,17 +783,13 @@ func (s *ghosttyScreen) InScrollback() bool {
 // left off, exactly as the desktop does.
 func (s *ghosttyScreen) Dir() string { return s.term.Dir() }
 
-// ToggleScrollback uses the terminal's own viewport API rather than a MyGo
-// scroll widget. The scrollback lives in libghostty-vt and reflows with the
-// grid, so a scroll container around the view could not show the rows above
-// it without duplicating the screen, and a finger drag there would claim the
-// gesture the grid needs for selection and mouse reporting. A button the
-// thumb reaches asks for neither and works whether a program takes the mouse.
+// ToggleScrollback uses the flow's scroll rather than a MyGo scroll widget.
+// The scrollback lives in libghostty-vt and reflows with the grid, so a scroll
+// container around the view could not show the rows above it without
+// duplicating the screen, and a finger drag there would claim the gesture the
+// grid needs for selection and mouse reporting. A button the thumb reaches
+// asks for neither and works whether a program takes the mouse.
 func (s *ghosttyScreen) ToggleScrollback() {
-	if !s.lensMode {
-		s.term.ToggleScrollback()
-		return
-	}
 	if s.InScrollback() {
 		// Back to the end: Follow sees the flow at its end and pins again.
 		s.scroll.Y = s.scroll.MaxY

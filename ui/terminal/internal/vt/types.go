@@ -144,14 +144,6 @@ type mouseEncoderSize struct {
 // mousePosition is a GhosttyMousePosition.
 type mousePosition struct{ x, y float32 }
 
-// gestureGeometry is a GhosttySelectionGestureGeometry.
-type gestureGeometry struct {
-	columns, cellWidth, paddingLeft, screenHeight uint32
-}
-
-// surfacePosition is a GhosttySurfacePosition.
-type surfacePosition struct{ x, y float64 }
-
 // sizeReport is a GhosttySizeReportSize.
 type sizeReport struct {
 	rows, columns         uint16
@@ -319,10 +311,8 @@ func layouts() map[string]layout {
 			"viewport_col": unsafe.Offsetof(ri.viewportCol), "viewport_visible": unsafe.Offsetof(ri.viewportVisible),
 			"source_x": unsafe.Offsetof(ri.sourceX), "source_height": unsafe.Offsetof(ri.sourceH),
 		}},
-		"GhosttySysImage":                 {unsafe.Sizeof(si), map[string]uintptr{"width": 0, "height": 4, "data": unsafe.Offsetof(si.data), "data_len": unsafe.Offsetof(si.dataLen)}},
-		"GhosttySelectionGestureGeometry": {unsafe.Sizeof(gestureGeometry{}), map[string]uintptr{"columns": 0, "cell_width": 4, "padding_left": 8, "screen_height": 12}},
-		"GhosttySurfacePosition":          {unsafe.Sizeof(surfacePosition{}), map[string]uintptr{"x": 0, "y": 8}},
-		"GhosttySizeReportSize":           {unsafe.Sizeof(sizeReport{}), map[string]uintptr{"rows": 0, "columns": 2, "cell_width": 4, "cell_height": 8}},
+		"GhosttySysImage":       {unsafe.Sizeof(si), map[string]uintptr{"width": 0, "height": 4, "data": unsafe.Offsetof(si.data), "data_len": unsafe.Offsetof(si.dataLen)}},
+		"GhosttySizeReportSize": {unsafe.Sizeof(sizeReport{}), map[string]uintptr{"rows": 0, "columns": 2, "cell_width": 4, "cell_height": 8}},
 		"GhosttyClipboardWrite": {unsafe.Sizeof(cw), map[string]uintptr{
 			"location": unsafe.Offsetof(cw.location), "contents": unsafe.Offsetof(cw.contents), "contents_len": unsafe.Offsetof(cw.contentsLen),
 			"name": unsafe.Offsetof(cw.name), "granted": unsafe.Offsetof(cw.granted), "ctx": unsafe.Offsetof(cw.ctx), "reply": unsafe.Offsetof(cw.reply),

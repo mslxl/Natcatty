@@ -38,7 +38,7 @@ func newControlTerminal(t *testing.T, output string) (*terminal.Terminal, *ghost
 		t.Skipf("libghostty-vt unavailable: %v", err)
 	}
 	t.Cleanup(func() { _ = term.Close() })
-	screen := &ghosttyScreen{term: term}
+	screen := &ghosttyScreen{term: term, focusNext: true}
 	acc := &accessoryState{}
 	tt := ui.NewTester(func(c *ui.Context) {
 		ui.Column(c).Fill().Children(func() {
@@ -60,13 +60,13 @@ func newControlTerminal(t *testing.T, output string) (*terminal.Terminal, *ghost
 }
 
 func TestPhoneAccessoryCopiesTheTerminalSelection(t *testing.T) {
-	term, _, tt, _ := newControlTerminal(t, "hello world\r\nsecond line\r\n")
-	// Focus the grid and select it all with the terminal's own selection API,
-	// as a mouse or long press would.
+	_, screen, tt, _ := newControlTerminal(t, "hello world\r\nsecond line\r\n")
+	// Focus the grid and select it all through the Pane's selection, as a
+	// mouse or long press would.
 	tt.ClickAt(20, 200)
 	tt.Command("selectAll")
 	tt.Frame()
-	if text, ok := term.SelectionText(); !ok || !strings.Contains(text, "hello world") {
+	if text, ok := screen.SelectionText(); !ok || !strings.Contains(text, "hello world") {
 		t.Fatalf("the terminal has no selection: %q (%v)", text, ok)
 	}
 

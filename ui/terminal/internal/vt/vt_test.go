@@ -210,52 +210,6 @@ func TestEncoders(t *testing.T) {
 	}
 }
 
-func TestSelection(t *testing.T) {
-	loadLib(t)
-	term, _ := NewTerminal(20, 3, Effects{})
-	defer term.Free()
-	term.Write([]byte("hello world\r\nsecond"))
-	g, err := NewGesture(500e6, 5)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer g.Free(term)
-	geo := Geometry{Columns: 20, CellWidth: 10, Height: 60}
-	a, _ := term.CellAt(0, 0)
-	g.Press(term, a, 2, 5, 1)
-	b, _ := term.CellAt(4, 0)
-	s, ok := g.Drag(term, b, 46, 5, geo, false)
-	if !ok {
-		t.Fatal("no selection")
-	}
-	term.SetSelection(&s)
-	g.Release(term, &b)
-	if text, ok := term.SelectionText(); !ok || text != "hello" {
-		t.Errorf("selection = %q, %v", text, ok)
-	}
-	// A double click selects the word.
-	c, _ := term.CellAt(7, 0)
-	g.Press(term, c, 72, 5, 600e6)
-	g.Release(term, &c)
-	s, ok = g.Press(term, c, 72, 5, 700e6)
-	if !ok {
-		t.Fatal("double click selected nothing")
-	}
-	term.SetSelection(&s)
-	if text, _ := term.SelectionText(); text != "world" {
-		t.Errorf("word = %q", text)
-	}
-	all, _ := term.SelectAll()
-	term.SetSelection(&all)
-	if text, _ := term.SelectionText(); text != "hello world\nsecond" {
-		t.Errorf("all = %q", text)
-	}
-	term.SetSelection(nil)
-	if _, ok := term.SelectionText(); ok {
-		t.Error("selection after clearing it")
-	}
-}
-
 func TestScrollback(t *testing.T) {
 	loadLib(t)
 	term, _ := NewTerminal(10, 3, Effects{})

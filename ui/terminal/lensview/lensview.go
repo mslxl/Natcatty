@@ -67,6 +67,7 @@ import (
 
 	"github.com/mslxl/natcatty/application/lens/lens"
 	"github.com/mslxl/natcatty/application/lens/lens/parse"
+	"github.com/mslxl/natcatty/ui/terminal/seltext"
 	"github.com/mslxl/natcatty/ui/terminal/surface"
 	"github.com/mslxl/natcatty/ui/terminal/theme"
 )
@@ -106,22 +107,19 @@ func RenderInto(c *ui.Context, n lens.Node, scope string, sink Sink) {
 // items only (Copy reads the block's canonical raw output from the caller's
 // menu), never MyGo's paragraph editing items. Nil keeps MyGo's default menu.
 func RenderIntoMenu(c *ui.Context, n lens.Node, scope string, sink Sink, menu func(*ui.Menu)) {
-	RenderIntoMenuBands(c, n, scope, sink, menu, nil)
+	RenderIntoMenuText(c, n, scope, sink, menu, nil)
 }
 
-// RenderIntoMenuBands is RenderIntoMenu, and also records how the view's
-// line-based surface laid its lines out in bands: either one widget holding
-// every line, or one element per line. A caller that knows the canonical lines
-// behind the view uses it to register the exact row under the pointer (see
-// LineBands). bands may be nil.
-func RenderIntoMenuBands(c *ui.Context, n lens.Node, scope string, sink Sink, menu func(*ui.Menu), bands *LineBands) {
-	renderProjection(c, n, &renderState{scope: scope, sink: sink, bands: bands}, menu)
+// RenderIntoMenuText is RenderIntoMenu, and also registers the view's own text
+// nodes as rows of rows.Selection (see TextRows). rows may be nil.
+func RenderIntoMenuText(c *ui.Context, n lens.Node, scope string, sink Sink, menu func(*ui.Menu), rows *TextRows) {
+	renderProjection(c, n, &renderState{scope: scope, sink: sink, text: rows}, menu)
 }
 
 // renderProjection wraps the tree in an unselectable container: a lens view is
 // a projection of the command's raw output, not a text document of its own.
-// The pane's selection and Copy read the canonical raw rows (see blockview);
-// letting the rendered paragraphs own a second selection made Copy mean
+// Its text nodes register as rows of the pane's one transcript selection (see
+// RenderIntoMenuText); letting the view own a second selection made Copy mean
 // different bytes depending on where the drag started. A widget that needs a
 // local selection (an editor, a nested Markdown document) can still opt in
 // under its own scope; the pane never consults it.
@@ -134,6 +132,10 @@ func renderProjection(c *ui.Context, n lens.Node, rs *renderState, menu func(*ui
 	if family == "" {
 		family = "monospace" // the terminal plugin's default when unset
 	}
+	if size <= 0 {
+		size = c.Theme().FontSize
+	}
+	rs.font = ui.Font{Family: family, Size: size}
 	col := ui.Column(c).Unselectable().Font(family)
 	if size > 0 {
 		col = col.FontSize(size)
@@ -154,123 +156,14 @@ type renderState struct {
 	scope string
 	sink  Sink
 	seen  map[string]int
-	// bands collects the line layout of the view's one line-based widget, for
-	// the caller that registers the canonical rows the projection was built
-	// from (see LineBands). Nil when the caller does not need it.
-	bands *LineBands
-}
-
-// LineBands is where a projection's line-based surface laid its lines out.
-// Two surfaces fill it: a single widget that lays its lines out inside itself
-// (the code editor records each line's band relative to its top, see LineBand),
-// and a surface that draws each line as its own element (the ANSI screen
-// records the elements, see RowBand). A caller that owns the canonical lines
-// the surface was built from uses the bands to register exact rows instead of
-// splitting the whole view's height by line count, which is wrong when a line
-// wraps, a view hides lines, or the surface has padding of its own. Only one
-// surface can be described: a second line-based surface in the same view makes
-// the bands ambiguous, and they are cleared.
-type LineBands struct {
-	// Element and Lines describe the one widget that holds all the lines.
-	Element ui.Element
-	Lines   []LineBand
-	// Rows describe a surface that draws each line as a separate element, in
-	// order; each element's placed box is its line's band.
-	Rows []RowBand
-	// SourceRows are the elements the view drew for nodes whose lens named
-	// their output lines (a list item, a table row, a tree node, a Markdown
-	// document). Each names its own canonical lines, so these are independent
-	// of the line surface and never ambiguous: the caller registers the
-	// element's box for the range's lines, dividing the box when the range is
-	// longer than the one row the element draws.
-	SourceRows []SourceRow
-	// set says a surface has filled the bands. A second surface clears them and
-	// sets ambiguous, so one surface's geometry never names another's rows.
-	set       bool
-	ambiguous bool
-}
-
-// SourceRow is one element drawn for a node that named the output lines it was
-// built from.
-type SourceRow struct {
-	Src     lens.Src
-	Element ui.Element
-}
-
-// LineBand is one line's place in a line-based widget: its text (so the caller
-// can match the widget's line to its own canonical line) and its top and height
-// relative to the widget's top.
-type LineBand struct {
-	Text string
-	Top  float64
-	H    float64
-}
-
-// RowBand is one line a surface drew as its own element: its text, matched
-// against the caller's canonical line the same way LineBand.Text is, and the
-// element whose box is the line's band in the view.
-type RowBand struct {
-	Text    string
-	Element ui.Element
-}
-
-// claim starts filling b for one surface, or clears it when another surface
-// already did: the caller cannot tell which lines belong to which, and the
-// fallback mapping is safer than a guess.
-func (b *LineBands) claim() bool {
-	if b == nil || b.ambiguous {
-		return false
-	}
-	if b.set {
-		b.Element, b.Lines, b.Rows = ui.Element{}, nil, nil
-		b.set, b.ambiguous = false, true
-		return false
-	}
-	b.set = true
-	return true
-}
-
-// record fills b from an editor laid out at e.
-func (b *LineBands) record(e ui.Element, buf *editor.Buffer, st *editor.State) {
-	if b == nil || b.ambiguous {
-		return
-	}
-	n := buf.LineCount()
-	if n <= 0 {
-		return
-	}
-	if !b.claim() {
-		return
-	}
-	b.Element = e
-	b.Lines = make([]LineBand, n)
-	for i := 0; i < n; i++ {
-		b.Lines[i] = LineBand{
-			Text: buf.Line(i),
-			Top:  st.LineTop(i),
-			H:    st.LineTop(i+1) - st.LineTop(i),
-		}
-	}
-}
-
-// recordRows fills b with the lines a surface drew as separate elements, in
-// order.
-func (b *LineBands) recordRows(rows []RowBand) {
-	if b == nil || len(rows) == 0 {
-		return
-	}
-	if !b.claim() {
-		return
-	}
-	b.Rows = rows
-}
-
-// recordSource notes the element drawn for a node that named its source lines.
-func (b *LineBands) recordSource(src lens.Src, e ui.Element) {
-	if b == nil || !src.Known() {
-		return
-	}
-	b.SourceRows = append(b.SourceRows, SourceRow{Src: src, Element: e})
+	// font is the projection's own font: the terminal's family and size, which
+	// every text node inherits unless it overrides them. The native text rows
+	// shape their hit tests in it, so a pointer names the rune the view drew.
+	font ui.Font
+	// text is where the view's own text nodes register as rows of the Pane's
+	// transcript selection (see TextRows). Nil when the caller does not need
+	// them.
+	text *TextRows
 }
 
 func (rs *renderState) key(kind, content string) string {
@@ -420,7 +313,7 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 	}
 	switch n := n.(type) {
 	case lens.Text:
-		outputText(c, n.Spans, false)
+		rs.nativeText(c, n.Spans, rs.font, 0)
 	case lens.Column:
 		col := ui.Column(c)
 		if n.Gap > 0 {
@@ -456,9 +349,9 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 	case lens.Section:
 		renderSection(c, n, rs)
 	case lens.KV:
-		renderKV(c, n)
+		renderKV(c, n, rs)
 	case lens.Badge:
-		renderBadge(c, n)
+		renderBadge(c, n, rs)
 	case lens.Table:
 		renderTable(c, n, rs)
 	case lens.Tree:
@@ -486,25 +379,34 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 		// long lines, and markdownBlock wraps a table's cells and display math,
 		// instead of giving the document a sideways scroll of its own
 		// (ADR-0022).
-		// ShareSelection: the document is a projection of the block's canonical
-		// lines, so it has no selection of its own. A drag over it names the
-		// canonical rows of the Pane's one transcript, and Copy takes their raw
-		// text, not the rendered Markdown.
+		// ShareSelection: the document is not a second selection. Its text
+		// blocks are rows of the Pane's one transcript selection, and a rich
+		// block MyGo still draws renders as it does without one.
 		opts := &markdown.Options{Theme: md, WrapCode: true, ShareSelection: true}
-		opts.Block = markdownBlock
-		rs.bands.recordSource(n.Src, markdown.View(c, n.Text, opts))
+		text := rs.text
+		opts.Block = func(c *ui.Context, d *parser.Document, i int) bool {
+			return markdownBlock(c, d, i, md, text)
+		}
+		if text != nil {
+			opts.CodeBlock = func(c *ui.Context, b *markdown.CodeBlockView) {
+				if !text.codeBlock(c, b, md) {
+					markdown.DefaultCodeBlock(c, b)
+				}
+			}
+		}
+		markdown.View(c, n.Text, opts)
 	case lens.Meter:
-		renderMeter(c, n)
+		renderMeter(c, n, rs)
 	case lens.Progress:
-		renderProgress(c, n)
+		renderProgress(c, n, rs)
 	case lens.Bars:
 		renderBars(c, n)
 	case lens.Spark:
 		renderSpark(c, n)
 	case lens.TestSummary:
-		renderTestSummary(c, n)
+		renderTestSummary(c, n, rs)
 	case lens.Overflow:
-		renderOverflow(c, n)
+		renderOverflow(c, n, rs)
 	case lens.Diagnostic:
 		renderDiagnostic(c, n, rs)
 	case lens.ANSI:
@@ -514,22 +416,17 @@ func renderWith(c *ui.Context, n lens.Node, rs *renderState) {
 	default:
 		// A node kind this build does not know: show its Go type so a lens
 		// adding one is visible instead of silently empty.
-		ui.Text(c, fmt.Sprintf("(unsupported lens node %T)", n)).TextColor(c.Theme().TextMuted)
+		rs.nativeString(c, fmt.Sprintf("(unsupported lens node %T)", n), rs.font, 0).
+			TextColor(c.Theme().TextMuted)
 	}
 }
 
 // ---------------------------------------------------------------------------
 // Text and spans
 
-// outputText renders spans as display text. It is not selectable: a block's
-// Copy reads its canonical raw rows, and a rendered paragraph cannot supply
-// those bytes. singleLine is the row shape the caller is about to apply; the
-// text itself is laid out by that call.
-func outputText(c *ui.Context, spans []lens.Span, singleLine bool) ui.Element {
-	return text(c, spans)
-}
-
-// text renders spans as plain text, rich text, or links.
+// text renders spans as plain text, rich text, or links. A view with a
+// selection sink draws most runs through nativeText instead, which registers
+// them as rows of the Pane's transcript selection.
 func text(c *ui.Context, spans []lens.Span) ui.Element {
 	if len(spans) == 0 {
 		return ui.Text(c, "")
@@ -754,11 +651,13 @@ func renderCard(c *ui.Context, n lens.Card, rs *renderState) {
 					ui.Icon(c, svg).Width(12).Height(12).TextColor(s.T3)
 				}
 			}
-			text(c, n.Head)
+			rs.nativeText(c, n.Head, rs.font, 0)
 			// Terminal's CardProps.meta is dim text after the head text.
 			if len(n.Meta) > 0 {
 				ui.Text(c, "·").FontSize(s.SmallSize).TextColor(s.T4)
-				text(c, n.Meta).FontSize(s.SmallSize).TextColor(s.T3)
+				meta := rs.font
+				meta.Size = s.SmallSize
+				rs.nativeText(c, n.Meta, meta, 0).TextColor(s.T3)
 			}
 			// Terminal's CardProps.end names a child drawn at the head's end instead of
 			// the body. Our nodes carry ids only where the shape has one (el/node/button).
@@ -836,7 +735,7 @@ func renderSection(c *ui.Context, n lens.Section, rs *renderState) {
 		if hovered {
 			col = s.T1
 		}
-		text(c, n.Head).TextColor(col)
+		rs.nativeText(c, n.Head, rs.font, 0).TextColor(col)
 	})
 	collapseSet(key, open)
 	if !open || len(n.Children) == 0 {
@@ -851,7 +750,7 @@ func renderSection(c *ui.Context, n lens.Section, rs *renderState) {
 	})
 }
 
-func renderKV(c *ui.Context, n lens.KV) {
+func renderKV(c *ui.Context, n lens.KV, rs *renderState) {
 	s := styleFor(c)
 	keyWidth := kvKeyWidth(n)
 	col := ui.Column(c).Gap(s.KVRowGap)
@@ -862,9 +761,9 @@ func renderKV(c *ui.Context, n lens.KV) {
 				// Keys are the muted step of the ramp and never wrap; values take
 				// the rest of the line, as `.sf-kv-k` / `.sf-kv-v` do.
 				ui.Box(c).Width(keyWidth).Children(func() {
-					text(c, item[0]).TextColor(s.T3).SingleLine()
+					rs.nativeText(c, item[0], rs.font, keyWidth).TextColor(s.T3).SingleLine()
 				})
-				text(c, item[1]).Grow(1)
+				rs.nativeText(c, item[1], rs.font, 0).Grow(1)
 			})
 		}
 	})
@@ -898,14 +797,48 @@ func kvKeyWidth(n lens.KV) float32 {
 // Small status widgets
 
 // toneBadge is Terminal's .sf-badge for a semantic tone: the tone's text on its 10% fill
-// inside a 22% ring, 18 DIP tall, 11px.
-func toneBadge(c *ui.Context, text string, tone ui.Color) {
-	ui.Badge(c, text).MinHeight(18).Padding(0, 7).Radius(999).FontSize(11).
-		TextColor(tone).Background(withAlpha(tone, 0.10)).
-		InsetShadow(0, 0, 1, 0, withAlpha(tone, 0.22))
+// inside a 22% ring, 18 DIP tall. The label takes the size ui.Badge gives it,
+// two DIP under the window's, whatever size the pill asks for.
+func toneBadge(c *ui.Context, label string, tone ui.Color, rs *renderState) {
+	size := c.Theme().FontSize - 2
+	badgeLabel(c, label, badgeFont(rs, size, 0), tone, withAlpha(tone, 0.10), withAlpha(tone, 0.22), rs)
 }
 
-func renderBadge(c *ui.Context, n lens.Badge) {
+// badgeFont is the font a pill's label is drawn in: the view's family at the
+// size ui.Badge gives its text and the weight the pill carries.
+func badgeFont(rs *renderState, size float32, weight int) ui.Font {
+	font := rs.font
+	font.Size, font.Weight = size, weight
+	return font
+}
+
+// badgeLabel draws the pill ui.Badge draws — 18 DIP tall, 7 DIP of side
+// padding, a full radius — with its label as a native text row, so the label
+// selects by rune while the pill keeps its shape. ring is drawn as the pill's
+// inset hairline when it has any.
+func badgeLabel(c *ui.Context, label string, font ui.Font, fg, bg, ring ui.Color, rs *renderState) {
+	pill(c, label, font, fg, bg, ring, 18, 7, rs)
+}
+
+// pill is badgeLabel with the metrics of the badge it stands for, for a chip
+// whose own padding and height differ from the lens's badge.
+func pill(c *ui.Context, label string, font ui.Font, fg, bg, ring ui.Color, minHeight, padX float32, rs *renderState) {
+	box := ui.Box(c).Shrink(0).MinHeight(minHeight).Padding(0, padX).Radius(999).
+		FontSize(font.Size).TextColor(fg).Background(bg)
+	if font.Weight > 0 {
+		box = box.FontWeight(font.Weight)
+	}
+	if ring.A > 0 {
+		box = box.InsetShadow(0, 0, 1, 0, ring)
+	}
+	box.Children(func() {
+		// A badge is chrome: its label is drawn with the pill and takes no
+		// part in a selection, as a button's or an icon's does not.
+		applyFont(text(c, []lens.Span{{Text: label}}), font).SingleLine()
+	})
+}
+
+func renderBadge(c *ui.Context, n lens.Badge, rs *renderState) {
 	s := styleFor(c)
 	// Terminal's badge is a pill: 18 DIP tall, 7 DIP side padding, 11 px medium sans,
 	// tone text on a 10% tone fill inside a 22% tone ring.
@@ -917,13 +850,12 @@ func renderBadge(c *ui.Context, n lens.Badge) {
 	// stretched to the block's width, and the 10% tone fill became a full-width band
 	// across the block (the ping view's "0% loss" was one).
 	ui.Row(c).Children(func() {
-		ui.Badge(c, n.Text).MinHeight(18).Padding(0, 7).Radius(999).
-			FontSize(s.SmallSize).FontWeight(500).
-			TextColor(fg).Background(bg).InsetShadow(0, 0, 1, 0, ring)
+		size := c.Theme().FontSize - 2
+		badgeLabel(c, n.Text, badgeFont(rs, size, 500), fg, bg, ring, rs)
 	})
 }
 
-func renderMeter(c *ui.Context, n lens.Meter) {
+func renderMeter(c *ui.Context, n lens.Meter, rs *renderState) {
 	t := c.Theme()
 	var levels *ui.MeterLevels
 	if n.Thresholds != nil {
@@ -943,7 +875,7 @@ func renderMeter(c *ui.Context, n lens.Meter) {
 			meterBar(c, v, levels).Grow(1).MinWidth(120)
 		}
 		if len(n.Label) > 0 {
-			text(c, n.Label)
+			rs.nativeText(c, n.Label, rs.font, 0)
 		}
 	})
 	_ = t
@@ -1011,7 +943,7 @@ func renderMeterParts(c *ui.Context, parts []lens.MeterPart) {
 
 func t2Surface(c *ui.Context) ui.Color { return c.Theme().Surface }
 
-func renderProgress(c *ui.Context, n lens.Progress) {
+func renderProgress(c *ui.Context, n lens.Progress, rs *renderState) {
 	v := n.Value
 	if !n.Known {
 		v = -1 // ui.Progress's indeterminate bar
@@ -1020,31 +952,33 @@ func renderProgress(c *ui.Context, n lens.Progress) {
 	row.Children(func() {
 		ui.Progress(c, v).Grow(1).MinWidth(120)
 		if len(n.Label) > 0 {
-			text(c, n.Label)
+			rs.nativeText(c, n.Label, rs.font, 0)
 		}
 	})
 }
 
-func renderTestSummary(c *ui.Context, n lens.TestSummary) {
+func renderTestSummary(c *ui.Context, n lens.TestSummary, rs *renderState) {
 	t := c.Theme()
 	row := ui.Row(c).Gap(8)
 	row.Children(func() {
 		if n.Passed > 0 {
-			toneBadge(c, fmt.Sprintf("✓ %d", n.Passed), styleFor(c).Success)
+			toneBadge(c, fmt.Sprintf("✓ %d", n.Passed), styleFor(c).Success, rs)
 		}
 		if n.Failed > 0 {
-			toneBadge(c, fmt.Sprintf("✗ %d", n.Failed), styleFor(c).Danger)
+			toneBadge(c, fmt.Sprintf("✗ %d", n.Failed), styleFor(c).Danger, rs)
 		}
 		if n.Skipped > 0 {
-			toneBadge(c, fmt.Sprintf("⋯ %d", n.Skipped), styleFor(c).T3)
+			toneBadge(c, fmt.Sprintf("⋯ %d", n.Skipped), styleFor(c).T3, rs)
 		}
 		if n.Took != "" {
-			ui.Text(c, n.Took).TextColor(t.TextMuted).FontFeatures("tnum")
+			took := rs.font
+			took.Features = "tnum"
+			rs.nativeString(c, n.Took, took, 0).TextColor(t.TextMuted)
 		}
 	})
 }
 
-func renderOverflow(c *ui.Context, n lens.Overflow) {
+func renderOverflow(c *ui.Context, n lens.Overflow, rs *renderState) {
 	if n.Hidden <= 0 {
 		return
 	}
@@ -1056,9 +990,10 @@ func renderOverflow(c *ui.Context, n lens.Overflow) {
 	if n.Hidden == 1 {
 		unit = "line"
 	}
-	ui.Text(c, fmt.Sprintf("%d %s over this command's output limit are taken out here · click for the whole output",
-		n.Hidden, unit)).
-		TextColor(t.TextMuted).FontSize(t.FontSize - 1)
+	small := rs.font
+	small.Size = t.FontSize - 1
+	rs.nativeString(c, fmt.Sprintf("%d %s over this command's output limit are taken out here · click for the whole output",
+		n.Hidden, unit), small, 0).TextColor(t.TextMuted)
 }
 
 // renderDiagnostic draws one diagnostic the way Terminal's `flow.ui.diagnostic`
@@ -1072,35 +1007,39 @@ func renderDiagnostic(c *ui.Context, d lens.Diagnostic, rs *renderState) {
 		sev = lens.SeverityError
 	}
 	tone := diagnosticTone(sev)
+	body := rs.font
+	body.Size = t.FontSize
+	small := body
+	small.Size = t.FontSize - 1
 	ui.Column(c).Gap(3).Children(func() {
 		ui.Row(c).Gap(8).Children(func() {
 			if col, ok := toneColor(c, tone); ok {
 				ui.Text(c, diagnosticIcon(sev)).TextColor(col).FontSize(t.FontSize)
 			}
-			ui.Text(c, sev).TextColor(t.TextMuted).FontSize(t.FontSize - 1)
+			rs.nativeString(c, sev, small, 0).TextColor(t.TextMuted)
 			if d.Code != "" {
-				b := ui.Badge(c, d.Code)
 				if col, ok := toneColor(c, tone); ok {
-					b = b.Background(col).TextColor(t.Background)
+					pill(c, d.Code, badgeFont(rs, t.FontSize-2, 0), t.Background, col,
+						ui.Color{}, 0, t.Space(1.5), rs)
 				}
 			}
 			if loc := diagnosticLocation(d); loc != "" {
-				ui.Text(c, loc).TextColor(t.TextMuted).FontSize(t.FontSize - 1)
+				rs.nativeString(c, loc, small, 0).TextColor(t.TextMuted)
 				ui.Link(c, "open", diagnosticHref(d))
 			}
 		})
 		if d.Message != "" {
-			ui.Text(c, d.Message).FontSize(t.FontSize)
+			rs.nativeString(c, d.Message, body, 0)
 		}
 		if d.Snippet != "" {
 			renderCode(c, lens.Code{Text: d.Snippet, Start: d.SnippetFirst, Clamp: 24}, rs)
 		}
 		for _, note := range d.Notes {
-			ui.Text(c, note).TextColor(t.TextMuted).FontSize(t.FontSize - 1)
+			rs.nativeString(c, note, small, 0).TextColor(t.TextMuted)
 		}
 		for _, s := range d.Suggestions {
 			if s.Message != "" {
-				ui.Text(c, "suggestion: "+s.Message).TextColor(t.TextMuted).FontSize(t.FontSize - 1)
+				rs.nativeString(c, "suggestion: "+s.Message, small, 0).TextColor(t.TextMuted)
 			}
 			if s.Code != "" {
 				renderCode(c, lens.Code{Text: s.Code, Start: s.FirstLine, Clamp: 12}, rs)
@@ -1240,11 +1179,13 @@ func renderTable(c *ui.Context, n lens.Table, rs *renderState) {
 		bar = 6
 	}
 	lastGripInset := s.CellPadX + bar + 1
+	headFont := rs.font
+	headFont.Size, headFont.Weight = s.SmallSize, 500
 	headerCell := func(i int, w float32, inset float32) {
 		col := n.Cols[i]
 		box := columnBox(w).Role(ui.RoleColumnHeader).Label(col.Head)
 		box.Children(func() {
-			ui.Text(c, col.Head).FontSize(s.SmallSize).FontWeight(500).
+			rs.nativeString(c, col.Head, headFont, max(w-2*s.CellPadX, 1)).
 				TextColor(s.T3).SingleLine()
 			// The grip resizes the column; the header still shows its title.
 			headerEdge(c, cols[i].key, w, cols[i].Min, inset)
@@ -1261,13 +1202,14 @@ func renderTable(c *ui.Context, n lens.Table, rs *renderState) {
 				headerCell(i, widths[k], inset)
 			}
 		})
-		rs.bands.recordSource(n.HeadSrc, head)
 		ui.Box(c).FillWidth().Height(1).Background(s.L2).Margin(0, -s.CellPadX, 0, -s.CellPadX)
 		if len(n.Rows) == 0 {
 			// Terminal's TableOpts.empty: shown muted and centred when there are no rows.
 			if len(n.Opts.Empty) > 0 {
+				emptyFont := rs.font
+				emptyFont.Size = s.SmallSize
 				ui.Row(c).FillWidth().Height(s.RowH * 2).Center().Children(func() {
-					text(c, n.Opts.Empty).FontSize(s.SmallSize).TextColor(s.T3)
+					rs.nativeText(c, n.Opts.Empty, emptyFont, 0).TextColor(s.T3)
 				})
 			}
 			return
@@ -1323,7 +1265,8 @@ func renderTable(c *ui.Context, n lens.Table, rs *renderState) {
 				for k, i := range kept {
 					col := n.Cols[i]
 					columnBox(widths[k]).Children(func() {
-						renderCellNode(c, n.Rows[r][i], col, limits[k], n.ID, rowID, rs)
+						renderCellNode(c, n.Rows[r][i], col, limits[k],
+							max(widths[k]-2*s.CellPadX, 1), n.ID, rowID, rs)
 					})
 				}
 				// Terminal's TableRow.menu is a right-click menu; the ui layer has no context
@@ -1340,9 +1283,6 @@ func renderTable(c *ui.Context, n lens.Table, rs *renderState) {
 					}
 				}
 			})
-			if r < len(n.RowSrc) {
-				rs.bands.recordSource(n.RowSrc[r], row)
-			}
 		}
 	})
 }
@@ -1705,21 +1645,27 @@ func renderMeterCell(c *ui.Context, m lens.MeterCell) {
 }
 
 // renderCellNode draws one table cell, as Terminal's Cell union: spans, a meter,
-// text after a mark, a badge, a button or a sparkline.
-func renderCellNode(c *ui.Context, cell lens.Cell, col lens.Col, limit int, tableID, rowID string, rs *renderState) {
+// text after a mark, a badge, a button or a sparkline. width is the room the
+// cell's content has: the text of a cell is one native row cut to it, so Copy
+// reads the cell's own text and never a neighbour's.
+func renderCellNode(c *ui.Context, cell lens.Cell, col lens.Col, limit int, width float32, tableID, rowID string, rs *renderState) {
 	switch {
 	case cell.Meter != nil:
 		renderMeterCell(c, *cell.Meter)
 	case cell.Text != nil:
 		s := styleFor(c)
 		ui.Row(c).Gap(4).Children(func() {
+			// The mark and the dot are decoration, not text: they take no room
+			// from the text's budget and never join a selection.
+			mark := float32(0)
 			if cell.Text.Icon != "" && cell.Text.Dot == "" {
 				iconTone := s.T3
 				if cc, ok := toneColor(c, cell.Text.Tone); ok {
 					iconTone = cc
 				}
 				if svg, ok := surface.Icon(cell.Text.Icon); ok {
-					ui.Icon(c, svg).Width(12).Height(12).TextColor(iconTone)
+					ui.Icon(c, svg).Width(12).Height(12).TextColor(iconTone).Shrink(0)
+					mark = 12
 				}
 			}
 			if cell.Text.Dot != "" {
@@ -1727,18 +1673,23 @@ func renderCellNode(c *ui.Context, cell lens.Cell, col lens.Col, limit int, tabl
 				if cc, ok := toneColor(c, cell.Text.Dot); ok {
 					dot = cc
 				}
-				ui.Box(c).Width(6).Height(6).Radius(999).Background(dot)
+				ui.Box(c).Width(6).Height(6).Radius(999).Background(dot).Shrink(0)
+				mark = 6
 			}
 			if len(cell.Text.Text) > 0 {
 				sp := cell.Text.Text
 				if limit > 0 {
 					sp = truncateSpans(sp, limit, col.Truncate)
 				}
-				outputText(c, sp, true).SingleLine().Ellipsis("…")
+				textWidth := width
+				if mark > 0 {
+					textWidth = max(textWidth-mark-4, 1)
+				}
+				rs.nativeText(c, sp, rs.font, textWidth).SingleLine().Ellipsis("…")
 			}
 		})
 	case cell.Badge != nil:
-		renderBadge(c, lens.Badge{Text: cell.Badge.Text, Tone: cell.Badge.Tone})
+		renderBadge(c, lens.Badge{Text: cell.Badge.Text, Tone: cell.Badge.Tone}, rs)
 	case cell.Button != nil:
 		bc := cell.Button
 		renderButtonWith(c, lens.Button{
@@ -1756,16 +1707,16 @@ func renderCellNode(c *ui.Context, cell lens.Cell, col lens.Col, limit int, tabl
 		case lens.AlignEnd:
 			ui.Row(c).Grow(1).Children(func() {
 				ui.Spacer(c)
-				outputText(c, spans, true).SingleLine().Ellipsis("…")
+				rs.nativeText(c, spans, rs.font, width).SingleLine().Ellipsis("…")
 			})
 		case lens.AlignCenter:
 			ui.Row(c).Grow(1).Children(func() {
 				ui.Spacer(c)
-				outputText(c, spans, true).SingleLine().Ellipsis("…")
+				rs.nativeText(c, spans, rs.font, width).SingleLine().Ellipsis("…")
 				ui.Spacer(c)
 			})
 		default:
-			outputText(c, spans, true).SingleLine().Ellipsis("…").FillWidth()
+			rs.nativeText(c, spans, rs.font, width).SingleLine().Ellipsis("…").FillWidth()
 		}
 	}
 }
@@ -1814,27 +1765,87 @@ func renderSparkCell(c *ui.Context, sp lens.SparkCell) {
 // ---------------------------------------------------------------------------
 // Tree and list
 
+// renderTree draws a tree through MyGo's tree skeleton, but each item's label
+// is a native text row, so a drag selects it by rune. The disclosure arrow and
+// a node's icon stay the tree's own glyphs and never join a selection. A label
+// is one line: the room it has is the tree's own width less the row's padding,
+// its arrow and the gap, measured from the tree's last box so the cut matches
+// the label widget's.
 func renderTree(c *ui.Context, n lens.Tree, rs *renderState) {
+	t := c.Theme()
+	tree := ui.TreeBase(c)
+	width := tree.Root.LayoutBounds().W
+	if width <= 0 {
+		width, _ = c.Size()
+	}
 	var build func(nodes []lens.TreeNode)
 	build = func(nodes []lens.TreeNode) {
 		for i := range nodes {
 			nd := nodes[i]
-			open := nd.Open // frame-local: see the package comment on gaps
-			var kids func()
+			var open *bool
 			if len(nd.Children) > 0 {
-				kids = func() { build(nd.Children) }
+				v := nd.Open // frame-local: see the package comment on gaps
+				open = &v
 			}
-			// ui.TreeItem takes a plain label and has no icon slot, so an icon
-			// name becomes a leading glyph in the label.
-			label := plain(nd.Label)
-			if g, _ := iconGlyph(nd.Icon); g != "" {
-				label = g + " " + label
+			item := tree.Item(open)
+			depth := float32(item.Depth())
+			row := item.Row.Height(t.Space(7)).Gap(t.Space(0.5)).AlignItems(ui.Center).
+				Padding(0, t.Space(2)).PaddingStart(t.Space(1 + 4*depth))
+			row.Radius(t.Radius)
+			if row.Hovered() {
+				row.Background(t.SurfaceHover)
 			}
-			item := ui.TreeItem(c, label, &open, kids)
-			rs.bands.recordSource(nd.Src, item)
+			// The arrow, the icon and the gaps around them take their room
+			// first; the label is what is left, cut to it on one line.
+			room := width - t.Space(1+4*depth) - t.Space(2) - t.Space(4) - t.Space(0.5)
+			icon, _ := iconGlyph(nd.Icon)
+			if icon != "" {
+				icon += " " // the space the label string carried before
+				room -= textAdvance(c, rs.font, icon)
+			}
+			room = max(room, 1)
+			row.Children(func() {
+				arrow := ui.Box(c).Size(t.Space(4), t.Space(4)).Shrink(0).Role(ui.RoleNone)
+				if open != nil {
+					if arrow.Clicked() {
+						*open = !*open
+						c.Invalidate()
+					}
+					expanded := *open
+					rtl := c.Direction() == ui.RightToLeft
+					arrow.Draw(func(p *ui.Painter, r ui.Rect) {
+						var path ui.Path
+						switch {
+						case expanded:
+							path.MoveTo(r.X+r.W/4, r.Y+r.H*3/8).LineTo(r.X+r.W/2, r.Y+r.H*5/8).LineTo(r.X+r.W*3/4, r.Y+r.H*3/8)
+						case rtl:
+							path.MoveTo(r.X+r.W*5/8, r.Y+r.H/4).LineTo(r.X+r.W*3/8, r.Y+r.H/2).LineTo(r.X+r.W*5/8, r.Y+r.H*3/4)
+						default:
+							path.MoveTo(r.X+r.W*3/8, r.Y+r.H/4).LineTo(r.X+r.W*5/8, r.Y+r.H/2).LineTo(r.X+r.W*3/8, r.Y+r.H*3/4)
+						}
+						p.StrokePath(&path, 1.5, t.TextMuted)
+					})
+				}
+				// ui.TreeItem takes a plain label and has no icon slot, so an
+				// icon name is a glyph beside the label, in the label's own
+				// flow but not in its text row: a drag over the icon copies
+				// nothing.
+				ui.Row(c).Gap(0).AlignItems(ui.Center).Children(func() {
+					if icon != "" {
+						// The glyph takes the item's inherited colour, as it did
+						// when it was the label's first runes; an icon name's tone
+						// tints listing rows, not tree nodes.
+						ui.Text(c, icon).Font(rs.font.Family).Shrink(0).PreserveSpaces()
+					}
+					rs.nativeString(c, plain(nd.Label), rs.font, room).SingleLine()
+				})
+			})
+			if open != nil {
+				item.Group(func() { build(nd.Children) })
+			}
 		}
 	}
-	ui.Tree(c, func() { build(n.Nodes) })
+	tree.Root.Children(func() { build(n.Nodes) })
 }
 
 func renderList(c *ui.Context, n lens.List, rs *renderState) {
@@ -1865,7 +1876,9 @@ func renderList(c *ui.Context, n lens.List, rs *renderState) {
 			items = filterItems(n.Items, q)
 		}
 		if len(items) == 0 && len(n.Items) > 0 {
-			ui.Text(c, "No matches").TextColor(s.T3).FontSize(s.SmallSize).Padding(2, 10)
+			small := rs.font
+			small.Size = s.SmallSize
+			rs.nativeString(c, "No matches", small, 0).TextColor(s.T3).Padding(2, 10)
 			return
 		}
 	}
@@ -1920,17 +1933,16 @@ func renderList(c *ui.Context, n lens.List, rs *renderState) {
 						st = st.TextColor(col)
 					}
 				}
-				text(c, it.Label)
+				rs.nativeText(c, it.Label, rs.font, 0)
 				if len(it.Detail) > 0 {
 					ui.Spacer(c)
-					ui.Text(c, plain(it.Detail)).TextColor(t.TextMuted)
+					rs.nativeString(c, plain(it.Detail), rs.font, 0).TextColor(t.TextMuted)
 				}
 				if len(it.Value) > 0 {
 					ui.Spacer(c)
-					text(c, it.Value)
+					rs.nativeText(c, it.Value, rs.font, 0)
 				}
 			})
-			rs.bands.recordSource(it.Src, row)
 		}
 	})
 }
@@ -1941,60 +1953,97 @@ func renderList(c *ui.Context, n lens.List, rs *renderState) {
 // markdownBlock takes the blocks MyGo's markdown view builds inside a
 // ui.ScrollHorizontal and draws them in the flow instead (ADR-0022): a table
 // wraps its cells at column widths that fit the view, and display math wraps
-// its TeX. markdown.Options has no hook for either, so Options.Block takes
-// them over; every other block renders as MyGo renders it.
-func markdownBlock(c *ui.Context, d *parser.Document, i int) bool {
+// its TeX. A block seltext can draw as MyGo does — a paragraph, a heading, or
+// one of a quote's, a list item's or a footnote definition's paragraphs — is a
+// text node of the Pane's transcript selection (text), so its element paints
+// the selection behind its glyphs; a rich block, and any block without a
+// selection sink, renders as MyGo renders it, and a rich block is one whole
+// canonical row of the selection behind MyGo's element. MyGo builds a list
+// item, a block quote and a footnote definition itself and asks this hook for
+// the paragraphs they hold, so an item's marker, a quote's bar and a
+// footnote's number stay its own glyphs while their text selects by rune.
+// markdown.Options has no hook for any of these, so Options.Block takes them
+// over.
+func markdownBlock(c *ui.Context, d *parser.Document, i int, md *markdown.Theme, text *TextRows) bool {
 	switch d.Block(i).Kind {
 	case parser.Table:
-		renderMarkdownTable(c, d, i)
+		renderMarkdownTable(c, d, i, md, text)
 		return true
 	case parser.MathBlock:
 		tex := strings.TrimRight(d.Lines(i), "\n")
 		ui.Text(c, tex).Font(monoFamily()).TextColor(c.Theme().TextMuted).
 			FillWidth().TextAlign(ui.Center)
 		return true
+	case parser.Paragraph:
+		if text.paragraph(c, d, i, md) {
+			return true
+		}
+		text.fallbackBlock(c, d, i, md)
+		return false
+	case parser.Heading:
+		if text.heading(c, d, i, md) {
+			return true
+		}
+		text.fallbackBlock(c, d, i, md)
+		return false
 	}
 	return false
+}
+
+// markdownCell is one of a Markdown table's cells: the block holding its
+// inlines, and the spans the table draws it with when it cannot be a native
+// text node.
+type markdownCell struct {
+	block int
+	spans []lens.Span
 }
 
 // renderMarkdownTable draws a Markdown table as a header over a hairline and
 // rows of wrapping cells. The columns are as wide as their widest cell, up to
 // a readable cap, and share the view's width when they do not fit, so a wide
-// table wraps instead of panning sideways inside the document.
-func renderMarkdownTable(c *ui.Context, d *parser.Document, i int) {
+// table wraps instead of panning sideways inside the document. A cell seltext
+// can draw as the table does is a native text node of the transcript
+// selection; one with a link, an image or another rich inline keeps the span
+// drawing it had. The native rows register as the cells are painted, row by
+// row, so their order in the selection is the table's draw order.
+func renderMarkdownTable(c *ui.Context, d *parser.Document, i int, md *markdown.Theme, tr *TextRows) {
 	tbl := d.Block(i)
 	n := len(tbl.Align)
 	if n == 0 {
 		return
 	}
-	var head [][]lens.Span
-	var rows [][][]lens.Span
+	var head []markdownCell
+	var rows [][]markdownCell
+	var rowBlocks []int
+	headBlock := -1
 	for r := i + 1; r < tbl.Next; r = d.Block(r).Next {
 		line := d.Block(r)
-		cells := make([][]lens.Span, 0, n)
+		cells := make([]markdownCell, 0, n)
 		for cell := r + 1; cell < line.Next && len(cells) < n; cell = d.Block(cell).Next {
-			cells = append(cells, markdownCellSpans(d, cell))
+			cells = append(cells, markdownCell{block: cell, spans: markdownCellSpans(d, cell)})
 		}
 		for len(cells) < n {
-			cells = append(cells, nil)
+			cells = append(cells, markdownCell{block: -1})
 		}
 		if line.Header && head == nil {
 			head = cells
+			headBlock = r
 			continue
 		}
 		rows = append(rows, cells)
+		rowBlocks = append(rowBlocks, r)
 	}
 	if head == nil {
-		head = make([][]lens.Span, n)
+		head = make([]markdownCell, n)
 	}
 	s := styleFor(c)
 	width, _ := c.Size()
 	widths := markdownColWidths(s, width, head, rows)
 	ui.Column(c).Children(func() {
-		markdownTableRow(c, s, head, tbl.Align, widths, true)
+		markdownTableRow(c, d, s, md, tr, headBlock, head, tbl.Align, widths, true)
 		ui.Box(c).FillWidth().Height(1).Background(s.L2)
 		for r := range rows {
-			row := markdownTableRow(c, s, rows[r], tbl.Align, widths, false)
+			row := markdownTableRow(c, d, s, md, tr, rowBlocks[r], rows[r], tbl.Align, widths, false)
 			if r < len(rows)-1 {
 				row.InsetShadow(0, -1, 0, 0, s.L1)
 			}
@@ -2004,14 +2053,14 @@ func renderMarkdownTable(c *ui.Context, d *parser.Document, i int) {
 
 // markdownColWidths sizes a table's columns: their content's width in cells,
 // capped, sharing the view's width when the sum is too wide.
-func markdownColWidths(s style, width float32, head [][]lens.Span, rows [][][]lens.Span) []float32 {
+func markdownColWidths(s style, width float32, head []markdownCell, rows [][]markdownCell) []float32 {
 	n := len(head)
 	natural := make([]int, n)
 	for k := 0; k < n; k++ {
-		natural[k] = max(displayWidth(plain(head[k])), 4)
+		natural[k] = max(displayWidth(plain(head[k].spans)), 4)
 		for r := range rows {
 			if k < len(rows[r]) {
-				natural[k] = max(natural[k], displayWidth(plain(rows[r][k])))
+				natural[k] = max(natural[k], displayWidth(plain(rows[r][k].spans)))
 			}
 		}
 		natural[k] = min(natural[k], 40)
@@ -2041,27 +2090,57 @@ func markdownColWidths(s style, width float32, head [][]lens.Span, rows [][][]le
 }
 
 // markdownTableRow draws one row of a Markdown table. A header row is muted,
-// strong and small; every cell wraps at its column's width.
-func markdownTableRow(c *ui.Context, s style, cells [][]lens.Span, aligns []parser.Align, widths []float32, header bool) ui.Element {
-	row := ui.Row(c).Gap(0).AlignItems(ui.Start)
-	row.Children(func() {
-		for k := range widths {
-			var spans []lens.Span
-			if k < len(cells) {
-				spans = cells[k]
-			}
-			if header {
-				spans = markdownHeaderSpans(spans)
-			}
-			ui.Box(c).Width(widths[k]).Padding(2, s.CellPadX).ClipX().Children(func() {
-				el := text(c, spans).TextAlign(markdownAlign(aligns[k]))
-				if header {
-					el = el.FontSize(s.SmallSize)
+// strong and small; every cell wraps at its column's width. A cell seltext can
+// draw as the table does is a native text row of the Pane's selection; another
+// keeps the spans it had, and the row it belongs to is one whole canonical row
+// of the selection, painted behind every cell.
+func markdownTableRow(c *ui.Context, d *parser.Document, s style, md *markdown.Theme, tr *TextRows, rowBlock int, cells []markdownCell, aligns []parser.Align, widths []float32, header bool) ui.Element {
+	build := func() ui.Element {
+		row := ui.Row(c).Gap(0).AlignItems(ui.Start)
+		row.Children(func() {
+			for k := range widths {
+				var cell *markdownCell
+				if k < len(cells) && cells[k].block >= 0 {
+					cell = &cells[k]
 				}
-			})
+				ui.Box(c).Width(widths[k]).Padding(2, s.CellPadX).ClipX().Children(func() {
+					var el ui.Element
+					ok := false
+					if cell != nil && tr != nil {
+						el, ok = tr.tableCell(c, d, cell.block, md, s, header)
+					}
+					if !ok {
+						var spans []lens.Span
+						if cell != nil {
+							spans = cell.spans
+						}
+						if header {
+							spans = markdownHeaderSpans(spans)
+						}
+						el = text(c, spans)
+						if header {
+							el = el.FontSize(s.SmallSize)
+						}
+					}
+					el = el.TextAlign(markdownAlign(aligns[k]))
+				})
+			}
+		})
+		return row
+	}
+	rich := false
+	if tr != nil && rowBlock >= 0 {
+		for k := range widths {
+			if k < len(cells) && cells[k].block >= 0 && !seltext.Faithful(d, cells[k].block) {
+				rich = true
+				break
+			}
 		}
-	})
-	return row
+	}
+	if !rich {
+		return build()
+	}
+	return tr.wholeRows(c, build, blockTextFont(c, md), c.Direction(), []string{sourceLines(d, rowBlock)}, nil)
 }
 
 // markdownHeaderSpans makes a header cell strong and muted, as a Markdown
@@ -2177,38 +2256,69 @@ func renderCode(c *ui.Context, n lens.Code, rs *renderState) {
 			// The entry is reused while the text is unchanged and replaced when
 			// it changes.
 			_, st := codeBufferFor(key, text, n.Lang)
-			// The editor knows each line's band through LineTop (soft wraps and
-			// folds included); record it for the caller registering the
-			// canonical rows, so a pointer in the view names the line it is
-			// really over rather than an equal slice of the view's height.
 			show := func() ui.Element {
 				// A lens code block is a projection, not an editor: the press,
-				// the wheel and the focus belong to the pane and its one
-				// transcript selection. The text still shows and reads to
-				// assistive technology, but the widget never takes the pointer,
-				// never focuses, and so never draws a caret of its own next to
-				// the terminal's.
-				e := editor.View(c, st).FillWidth().IgnoreInput(true)
-				rs.bands.record(e, st.Buffer, st)
-				return e
-			}
-			if n.Start > 1 {
-				// The editor's gutter numbers from 1, with no offset; a snippet
-				// that starts elsewhere gets the numbers drawn beside it, one
-				// box per line, as high as the rows the line takes. Folding is
-				// off: numbers are drawn for every line, and a fold would hide
-				// lines the gutter still counts.
-				st.LineNumbers = editor.LineNumbersOff
-				st.NoFolding = true
-				ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-					renderGutter(c, st, text, n.Start)
-					ui.Box(c).Grow(1).Children(func() {
-						show()
-					})
+				// the wheel and the focus belong to the pane. The text still
+				// shows and reads to assistive technology, but the widget never
+				// takes the pointer, never focuses, and so never draws a caret
+				// of its own next to the terminal's.
+				//
+				// The editor fills its box with the theme's background, which
+				// would cover the row selection painted behind it. A transparent
+				// one leaves the block's own code surface in place and the
+				// selection visible under the glyphs.
+				th := *c.Theme()
+				th.Background = ui.Color{}
+				themed := ui.Themed(c, &th)
+				themed.Children(func() {
+					editor.View(c, st).FillWidth().IgnoreInput(true)
 				})
+				return themed
+			}
+			build := func() ui.Element {
+				if n.Start > 1 {
+					// The editor's gutter numbers from 1, with no offset; a
+					// snippet that starts elsewhere gets the numbers drawn
+					// beside it, one box per line, as high as the rows the
+					// line takes. Folding is off: numbers are drawn for every
+					// line, and a fold would hide lines the gutter still
+					// counts.
+					st.LineNumbers = editor.LineNumbersOff
+					st.NoFolding = true
+					var row ui.Element
+					row = ui.Row(c).Gap(8).AlignItems(ui.Start)
+					row.Children(func() {
+						renderGutter(c, st, text, n.Start)
+						ui.Box(c).Grow(1).Children(func() {
+							show()
+						})
+					})
+					return row
+				}
+				return show()
+			}
+			if rs.text == nil {
+				build()
 				return
 			}
-			show()
+			// Every line the editor draws is one whole canonical row, placed at
+			// the widget's own line layout so a soft-wrapped line owns the rows
+			// it takes.
+			lines := make([]string, st.Buffer.LineCount())
+			for i := range lines {
+				lines[i] = st.Buffer.Line(i)
+			}
+			rs.text.canonicalRows(c, build, rs.font, ui.LeftToRight, 0, lines, func(r ui.Rect) []ui.Rect {
+				boxes := make([]ui.Rect, len(lines))
+				for i := range lines {
+					top := float32(st.LineTop(i))
+					boxes[i] = ui.Rect{
+						X: r.X, Y: r.Y + top, W: r.W,
+						H: float32(st.LineTop(i+1)) - top,
+					}
+				}
+				return boxes
+			})
 		})
 	})
 	if hidden > 0 {
@@ -3143,23 +3253,24 @@ func renderANSI(c *ui.Context, n lens.ANSI, rs *renderState) {
 	box.Children(func() {
 		col := ui.Column(c).Gap(0)
 		col.Children(func() {
-			// Each screen row is its own element, so the surface reports the
-			// row's placed box as the line's band (LineBands.Rows): the caller
-			// maps the canonical line the row was built from to the box the
-			// row really drew in, padding and all, instead of an equal slice
-			// of the whole view.
-			screen := scr.lines()
-			rows := make([]RowBand, 0, len(screen))
-			for _, spans := range screen {
-				if len(spans) == 0 {
-					e := ui.Text(c, " ")
-					rows = append(rows, RowBand{Element: e})
+			// Each screen row is its own element: the screen's own layout keeps
+			// the rows' padding rather than an equal slice of the whole view.
+			// The row is a whole canonical line of the selection, drawn as the
+			// ANSI screen shows it.
+			for row, spans := range scr.lines() {
+				text := spanText(spans)
+				build := func() ui.Element {
+					if len(spans) == 0 {
+						return ui.Text(c, " ")
+					}
+					return ui.RichText(c, spans...).Font(monoFamily())
+				}
+				if rs == nil || rs.text == nil {
+					build()
 					continue
 				}
-				e := ui.RichText(c, spans...).Font(monoFamily())
-				rows = append(rows, RowBand{Text: spanText(spans), Element: e})
+				rs.text.canonicalRows(c, build, rs.font, c.Direction(), row, []string{text}, nil)
 			}
-			rs.bands.recordRows(rows)
 		})
 	})
 }
@@ -3509,9 +3620,11 @@ func renderEl(c *ui.Context, n lens.El, rs *renderState) {
 		})
 	default:
 		s := styleFor(c)
+		small := rs.font
+		small.Size = s.SmallSize
 		ui.Column(c).Gap(2).Children(func() {
 			if n.Text != "" {
-				ui.Text(c, n.Text).FontSize(s.SmallSize).TextColor(s.T1)
+				rs.nativeString(c, n.Text, small, 0).TextColor(s.T1)
 			}
 			for _, ch := range n.Children {
 				renderWith(c, ch, rs)

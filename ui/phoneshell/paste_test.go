@@ -212,18 +212,14 @@ func TestPhonePasteKeysFollowTheTerminalKeyTable(t *testing.T) {
 	}
 }
 
-// newPasteTerminal builds a real terminal in the raw view with both the key and
-// paste hooks, and the accessory bar above it, as the session page draws them.
+// newPasteTerminal builds a real terminal in the raw view with the screen's
+// input hook and the accessory bar above it, as the session page draws them.
 // It returns the shared latch state so a test can see a held paste.
 func newPasteTerminal(t *testing.T, output string, guard func(string) bool) (*ghosttyScreen, *accessoryState, *ui.Tester, *fakeHandle) {
 	t.Helper()
 	handle := newFakeHandle(output)
-	screen := &ghosttyScreen{}
-	term, err := terminal.New(terminal.Options{
-		Conn:    handle,
-		OnKey:   screen.onKey,
-		OnPaste: screen.onPaste,
-	})
+	screen := &ghosttyScreen{focusNext: true}
+	term, err := terminal.New(terminal.Options{Conn: handle})
 	if err != nil {
 		t.Skipf("libghostty-vt unavailable: %v", err)
 	}

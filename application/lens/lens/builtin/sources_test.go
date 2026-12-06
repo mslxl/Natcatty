@@ -8,16 +8,16 @@ import (
 	"github.com/mslxl/natcatty/application/lens/model"
 )
 
-// The path tree groups output lines by directory, so a leaf names the line it
-// was printed on and a directory names every line under it.
-func TestGitStatusTreeNamesEachEntrysLine(t *testing.T) {
+// The path tree groups output lines by directory: a file is a leaf, and a
+// directory node holds the files printed under it.
+func TestGitStatusTreeGroupsEntriesByDirectory(t *testing.T) {
 	l := lens.ByID("git.status")
 	state, err := l.Open(model.Cmd{Program: "git", Args: []string{"status", "--short"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, line := range []string{" M a.go", "?? dir/b.txt"} {
-		if err := l.Line(state, model.Line{Text: line, Index: i}); err != nil {
+	for _, line := range []string{" M a.go", "?? dir/b.txt"} {
+		if err := l.Line(state, model.Line{Text: line}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -40,28 +40,28 @@ func TestGitStatusTreeNamesEachEntrysLine(t *testing.T) {
 	if len(tree.Nodes) != 2 {
 		t.Fatalf("tree nodes = %d, want the file and the directory", len(tree.Nodes))
 	}
-	if file := tree.Nodes[0]; file.Label[0].Text != "a.go" || file.Src != lens.LineSrc(0) {
-		t.Fatalf("file node = %q %+v, want a.go on line 0", spanText(file.Label), file.Src)
+	if file := tree.Nodes[0]; file.Label[0].Text != "a.go" {
+		t.Fatalf("file node = %q, want a.go", spanText(file.Label))
 	}
 	dir := tree.Nodes[1]
-	if dir.Label[0].Text != "dir" || dir.Src != lens.LineSrc(1) {
-		t.Fatalf("directory node = %q %+v, want dir on line 1", spanText(dir.Label), dir.Src)
+	if dir.Label[0].Text != "dir" {
+		t.Fatalf("directory node = %q, want dir", spanText(dir.Label))
 	}
-	if len(dir.Children) != 1 || dir.Children[0].Src != lens.LineSrc(1) {
-		t.Fatalf("directory child = %+v, want b.txt on line 1", dir.Children)
+	if len(dir.Children) != 1 || dir.Children[0].Label[0].Text != "b.txt" {
+		t.Fatalf("directory child = %+v, want b.txt", dir.Children)
 	}
 }
 
 // The count table is sorted by path while grep prints its files in the order
-// given, so each row must name its own output line rather than its position.
-func TestGrepCountRowsKeepTheirOutputLines(t *testing.T) {
+// given.
+func TestGrepCountRowsSortedByPath(t *testing.T) {
 	l := lens.ByID("search.grep")
 	state, err := l.Open(model.Cmd{Program: "grep", Args: []string{"-c", "foo", "b.txt", "a.txt"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, line := range []string{"b.txt:2", "a.txt:1"} {
-		if err := l.Line(state, model.Line{Text: line, Index: i}); err != nil {
+	for _, line := range []string{"b.txt:2", "a.txt:1"} {
+		if err := l.Line(state, model.Line{Text: line}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -80,34 +80,30 @@ func TestGrepCountRowsKeepTheirOutputLines(t *testing.T) {
 	if len(table.Rows) != 2 || spanText(table.Rows[0][0].Spans) != "a.txt" {
 		t.Fatalf("rows = %+v, want a.txt first (sorted)", table.Rows)
 	}
-	want := []lens.Src{lens.LineSrc(1), lens.LineSrc(0)}
-	if len(table.RowSrc) != len(want) {
-		t.Fatalf("row sources = %d, want %d", len(table.RowSrc), len(want))
+	if got := spanText(table.Rows[0][1].Spans); got != "1" {
+		t.Fatalf("a.txt count = %q, want 1", got)
 	}
-	for i := range want {
-		if table.RowSrc[i] != want[i] {
-			t.Fatalf("row %d source = %+v, want %+v", i, table.RowSrc[i], want[i])
-		}
+	if got := spanText(table.Rows[1][1].Spans); got != "2" {
+		t.Fatalf("b.txt count = %q, want 2", got)
 	}
 }
 
 // A table view draws one row per output line, but a rule or a footer is not a
-// row: the head names the header's line and each row the line it was printed
-// on, so a pointer on the table maps back to the raw output exactly.
-func TestViewTableRowsKeepTheirOutputLines(t *testing.T) {
+// row.
+func TestViewTableSkipsRulesAndFooters(t *testing.T) {
 	l := lens.ByID("view.table")
 	state, err := l.Open(model.Cmd{Program: "column", Args: []string{"-t"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, line := range []string{
+	for _, line := range []string{
 		"id | name",
 		"---+------",
 		" 1 | a",
 		" 2 | b",
 		"(2 rows)",
 	} {
-		if err := l.Line(state, model.Line{Text: line, Index: i}); err != nil {
+		if err := l.Line(state, model.Line{Text: line}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -122,23 +118,16 @@ func TestViewTableRowsKeepTheirOutputLines(t *testing.T) {
 	if len(table.Rows) != 2 {
 		t.Fatalf("rows = %d, want the rule and footer skipped", len(table.Rows))
 	}
-	if table.HeadSrc != lens.LineSrc(0) {
-		t.Fatalf("head source = %+v, want line 0", table.HeadSrc)
+	if got, want := spanText(table.Rows[0][0].Spans), "1"; got != want {
+		t.Fatalf("first row id = %q, want %q", got, want)
 	}
-	want := []lens.Src{lens.LineSrc(2), lens.LineSrc(3)}
-	if len(table.RowSrc) != len(want) {
-		t.Fatalf("row sources = %d, want %d", len(table.RowSrc), len(want))
-	}
-	for i := range want {
-		if table.RowSrc[i] != want[i] {
-			t.Fatalf("row %d source = %+v, want %+v", i, table.RowSrc[i], want[i])
-		}
+	if got, want := spanText(table.Rows[1][1].Spans), "b"; got != want {
+		t.Fatalf("second row name = %q, want %q", got, want)
 	}
 }
 
-// docker's ps table draws one row per container, so each row names the output
-// line it was printed on and the head names the header line.
-func TestDockerTableRowsKeepTheirOutputLines(t *testing.T) {
+// docker's ps table draws one row per container from the captured columns.
+func TestDockerTableParsesPSRows(t *testing.T) {
 	l := lens.ByID("docker.table")
 	state, err := l.Open(model.Cmd{Program: "docker", Args: []string{"ps"}}, nil)
 	if err != nil {
@@ -150,8 +139,8 @@ func TestDockerTableRowsKeepTheirOutputLines(t *testing.T) {
 	for i, v := range []string{"abc123", "nginx", `"nginx"`, "1h ago", "Up 1h", "80/tcp", "web"} {
 		copy(row[starts[i]:], v)
 	}
-	for i, line := range []string{header, string(row)} {
-		if err := l.Line(state, model.Line{Text: line, Index: i}); err != nil {
+	for _, line := range []string{header, string(row)} {
+		if err := l.Line(state, model.Line{Text: line}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -163,27 +152,29 @@ func TestDockerTableRowsKeepTheirOutputLines(t *testing.T) {
 	if !ok {
 		t.Fatalf("view = %T, want lens.Table", node)
 	}
-	if len(table.Rows) != 1 || table.HeadSrc != lens.LineSrc(0) {
-		t.Fatalf("rows = %d head = %+v, want one row under line 0", len(table.Rows), table.HeadSrc)
+	if len(table.Rows) != 1 {
+		t.Fatalf("rows = %d, want one container", len(table.Rows))
 	}
-	if len(table.RowSrc) != 1 || table.RowSrc[0] != lens.LineSrc(1) {
-		t.Fatalf("row sources = %+v, want line 1", table.RowSrc)
+	if got := spanText(table.Rows[0][0].Spans); got != "abc123" {
+		t.Fatalf("container id = %q, want abc123", got)
+	}
+	if got := spanText(table.Rows[0][6].Spans); got != "web" {
+		t.Fatalf("container name = %q, want web", got)
 	}
 }
 
-// ps draws one row per process, so each row names the output line it came
-// from and the head names ps's header line.
-func TestSysPSRowsKeepTheirOutputLines(t *testing.T) {
+// ps's header names the columns and each process line becomes a table row.
+func TestSysPSParsesRows(t *testing.T) {
 	l := lens.ByID("sys.ps")
 	state, err := l.Open(model.Cmd{Program: "ps"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, line := range []string{
+	for _, line := range []string{
 		"USER  PID %CPU %MEM STAT COMMAND",
 		"me    123  1.0  0.5 S    zsh",
 	} {
-		if err := l.Line(state, model.Line{Text: line, Index: i}); err != nil {
+		if err := l.Line(state, model.Line{Text: line}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -195,27 +186,29 @@ func TestSysPSRowsKeepTheirOutputLines(t *testing.T) {
 	if !ok {
 		t.Fatalf("view = %T, want lens.Table", node)
 	}
-	if len(table.Rows) != 1 || table.HeadSrc != lens.LineSrc(0) {
-		t.Fatalf("rows = %d head = %+v, want one row under line 0", len(table.Rows), table.HeadSrc)
+	if len(table.Rows) != 1 {
+		t.Fatalf("rows = %d, want one process", len(table.Rows))
 	}
-	if len(table.RowSrc) != 1 || table.RowSrc[0] != lens.LineSrc(1) {
-		t.Fatalf("row sources = %+v, want line 1", table.RowSrc)
+	if got := spanText(table.Rows[0][0].Spans); got != "123" {
+		t.Fatalf("pid = %q, want 123", got)
+	}
+	if got := spanText(table.Rows[0][1].Spans); got != "zsh" {
+		t.Fatalf("command = %q, want zsh", got)
 	}
 }
 
-// df draws one row per filesystem, so each row names the output line it came
-// from and the head names df's header line.
-func TestSysDFRowsKeepTheirOutputLines(t *testing.T) {
+// df's header names the columns and each filesystem line becomes a table row.
+func TestSysDFParsesRows(t *testing.T) {
 	l := lens.ByID("sys.df")
 	state, err := l.Open(model.Cmd{Program: "df"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, line := range []string{
+	for _, line := range []string{
 		"Filesystem  Size  Used Avail Capacity  Mounted on",
 		"/dev/disk1s1  100G  50G  50G  50%  /",
 	} {
-		if err := l.Line(state, model.Line{Text: line, Index: i}); err != nil {
+		if err := l.Line(state, model.Line{Text: line}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -227,24 +220,26 @@ func TestSysDFRowsKeepTheirOutputLines(t *testing.T) {
 	if !ok {
 		t.Fatalf("view = %T, want lens.Table", node)
 	}
-	if len(table.Rows) != 1 || table.HeadSrc != lens.LineSrc(0) {
-		t.Fatalf("rows = %d head = %+v, want one row under line 0", len(table.Rows), table.HeadSrc)
+	if len(table.Rows) != 1 {
+		t.Fatalf("rows = %d, want one filesystem", len(table.Rows))
 	}
-	if len(table.RowSrc) != 1 || table.RowSrc[0] != lens.LineSrc(1) {
-		t.Fatalf("row sources = %+v, want line 1", table.RowSrc)
+	if got := spanText(table.Rows[0][0].Spans); got != "/dev/disk1s1" {
+		t.Fatalf("filesystem = %q, want /dev/disk1s1", got)
+	}
+	if got := spanText(table.Rows[0][6].Spans); got != "/" {
+		t.Fatalf("mount = %q, want /", got)
 	}
 }
 
-// git branch draws one row per branch, so each row names the output line it
-// was printed on.
-func TestGitBranchRowsKeepTheirOutputLines(t *testing.T) {
+// git branch draws one row per branch.
+func TestGitBranchParsesRows(t *testing.T) {
 	l := lens.ByID("git.branch")
 	state, err := l.Open(model.Cmd{Program: "git", Args: []string{"branch", "-v"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, line := range []string{"* main  abc1234 msg", "  dev   def5678 msg"} {
-		if err := l.Line(state, model.Line{Text: line, Index: i}); err != nil {
+	for _, line := range []string{"* main  abc1234 msg", "  dev   def5678 msg"} {
+		if err := l.Line(state, model.Line{Text: line}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -256,30 +251,29 @@ func TestGitBranchRowsKeepTheirOutputLines(t *testing.T) {
 	if !ok {
 		t.Fatalf("view = %T, want lens.Table", node)
 	}
-	want := []lens.Src{lens.LineSrc(0), lens.LineSrc(1)}
-	if len(table.Rows) != len(want) || len(table.RowSrc) != len(want) {
-		t.Fatalf("rows = %d sources = %d, want %d", len(table.Rows), len(table.RowSrc), len(want))
+	if len(table.Rows) != 2 {
+		t.Fatalf("rows = %d, want two branches", len(table.Rows))
 	}
-	for i := range want {
-		if table.RowSrc[i] != want[i] {
-			t.Fatalf("row %d source = %+v, want %+v", i, table.RowSrc[i], want[i])
-		}
+	if got := spanText(table.Rows[0][0].Spans); got != "* main" {
+		t.Fatalf("current branch = %q, want * main", got)
+	}
+	if got := spanText(table.Rows[1][0].Spans); got != "dev" {
+		t.Fatalf("branch = %q, want dev", got)
 	}
 }
 
-// git remote draws one row per remote (or per fetch/push URL), so each row
-// names the output line it was printed on.
-func TestGitRemoteRowsKeepTheirOutputLines(t *testing.T) {
+// git remote draws one row per remote (or per fetch/push URL).
+func TestGitRemoteParsesRows(t *testing.T) {
 	l := lens.ByID("git.remote")
 	state, err := l.Open(model.Cmd{Program: "git", Args: []string{"remote", "-v"}}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	for i, line := range []string{
+	for _, line := range []string{
 		"origin\thttps://example.com/repo.git (fetch)",
 		"origin\thttps://example.com/repo.git (push)",
 	} {
-		if err := l.Line(state, model.Line{Text: line, Index: i}); err != nil {
+		if err := l.Line(state, model.Line{Text: line}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -291,13 +285,16 @@ func TestGitRemoteRowsKeepTheirOutputLines(t *testing.T) {
 	if !ok {
 		t.Fatalf("view = %T, want lens.Table", node)
 	}
-	want := []lens.Src{lens.LineSrc(0), lens.LineSrc(1)}
-	if len(table.Rows) != len(want) || len(table.RowSrc) != len(want) {
-		t.Fatalf("rows = %d sources = %d, want %d", len(table.Rows), len(table.RowSrc), len(want))
+	if len(table.Rows) != 2 {
+		t.Fatalf("rows = %d, want the fetch and push URLs", len(table.Rows))
 	}
-	for i := range want {
-		if table.RowSrc[i] != want[i] {
-			t.Fatalf("row %d source = %+v, want %+v", i, table.RowSrc[i], want[i])
-		}
+	if got := spanText(table.Rows[0][0].Spans); got != "origin" {
+		t.Fatalf("remote name = %q, want origin", got)
+	}
+	if got := spanText(table.Rows[0][1].Spans); got != "https://example.com/repo.git" {
+		t.Fatalf("remote url = %q, want https://example.com/repo.git", got)
+	}
+	if got := spanText(table.Rows[1][2].Spans); got != "(push)" {
+		t.Fatalf("remote kind = %q, want (push)", got)
 	}
 }

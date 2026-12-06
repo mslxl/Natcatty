@@ -659,15 +659,16 @@ func TestSelectionTextKeepsWideRunesWhole(t *testing.T) {
 }
 
 // The word and line gestures take cells, not drawn text: a word is the run of
-// non-blank cells under the pointer with a wide rune kept whole, and a line is
-// the whole row. A double click on blank space stays a click.
+// letters, digits and underscores under the pointer with a wide rune kept
+// whole, and a line is the whole row. A double click on blank space stays a
+// click.
 func TestSelectWordAndLine(t *testing.T) {
 	sc := parseScreen([]byte("hello,  world  你好"), 24, 4, false)
 	var sel Selection
 	sel.SelectWord(sc, 0, 0)
 	a, b := sel.Bounds()
-	if a.Row != 0 || a.Col != 0 || b.Row != 0 || b.Col != 5 {
-		t.Fatalf("double click on hello selected %+v..%+v, want columns 0..5", a, b)
+	if a.Row != 0 || a.Col != 0 || b.Row != 0 || b.Col != 4 {
+		t.Fatalf("double click on hello selected %+v..%+v, want the word 0..4", a, b)
 	}
 	sel.SelectWord(sc, 0, 10)
 	a, b = sel.Bounds()
@@ -796,6 +797,57 @@ func TestDoubleClickSelectsAWord(t *testing.T) {
 	tester.ClickAt(x, y)
 	if a, b := sel.Bounds(); a.Col != 0 || b.Col != 39 {
 		t.Fatalf("a triple click selected columns %d..%d, want the whole row 0..39", a.Col, b.Col)
+	}
+}
+
+// The live grid's own double click uses the scrollback's word rule: letters,
+// digits and underscores, so punctuation splits a word and an underscore joins
+// one. The old non-blank rule took "foo-bar" and "hello,world" whole.
+func TestLiveDoubleClickUsesTheWordRule(t *testing.T) {
+	conn := newNopConn()
+	term, err := terminal.New(terminal.Options{Conn: conn, Scrollback: -1})
+	if err != nil {
+		t.Skipf("the terminal plugin is unavailable here: %v", err)
+	}
+	defer func() { _ = term.Close() }()
+	term.Resize(40, 8)
+	term.Feed([]byte("foo-bar\r\nhello,world\r\nfoo_bar"))
+
+	store := model.NewStore(nil)
+	var scroll ui.ScrollState
+	var follow Follow
+	var sel Selection
+	tester := ui.NewTester(func(c *ui.Context) {
+		Pane(c, store, nil, term, Size{Cols: 40, Rows: 8}, nil, &scroll, &follow,
+			nil, Bell{Col: -1, Row: -1}, Tail{}, Cursor{}, nil,
+			Hooks{Key: "live-word-rule", Focus: true, Selection: &sel}, func(string) {})
+	}, 900, 300)
+	tester.Frame()
+
+	cases := []struct {
+		line     string
+		col      int
+		wantFrom int
+		wantTo   int
+	}{
+		{"foo-bar", 1, 0, 2},
+		{"hello,world", 7, 6, 10},
+		{"foo_bar", 3, 0, 6},
+	}
+	for _, c := range cases {
+		r, ok := findTextPrefix(tester, c.line)
+		if !ok {
+			t.Fatalf("live row %q not found: %q", c.line, tester.Texts())
+		}
+		cellW, _ := CellSize()
+		x, y := r.X+(float32(c.col)+0.5)*cellW, r.Y+r.H/2
+		tester.ClickAt(x, y)
+		tester.ClickAt(x, y)
+		a, b := sel.Bounds()
+		if a.Row != b.Row || a.Col != c.wantFrom || b.Col != c.wantTo {
+			t.Fatalf("double click on %q selected %d..%d, want columns %d..%d",
+				c.line, a.Col, b.Col, c.wantFrom, c.wantTo)
+		}
 	}
 }
 

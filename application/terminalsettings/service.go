@@ -243,6 +243,14 @@ func (s *Service) SetPasteMinLines(lines int) error {
 	})
 }
 
+// SetCopyOnSelect writes a pointer selection to the clipboard when the drag
+// ends.
+func (s *Service) SetCopyOnSelect(enabled bool) error {
+	return s.Update(func(settings *domainterminal.Settings) {
+		settings.CopyOnSelect = enabled
+	})
+}
+
 // SetHistoryCaptureHookEnabled installs or skips the session-scoped shell
 // hook. It applies to Sessions opened after the change.
 func (s *Service) SetHistoryCaptureHookEnabled(enabled bool) error {

@@ -1341,6 +1341,7 @@
   "settingsTerminalEncoding": "Codificación del terminal",
   "settingsPasteProtection": "Confirmar pegado de varias líneas",
   "settingsPasteMinLines": "Confirmar a partir de cuántas líneas",
+  "settingsCopyOnSelect": "Copiar al seleccionar",
   "settingsDropAction": "Archivos soltados",
   "settingsDropInsert": "Insertar rutas entre comillas",
   "settingsDropUpload": "Subir",

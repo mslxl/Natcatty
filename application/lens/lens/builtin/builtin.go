@@ -56,14 +56,10 @@ func styleForCode(code string) string { return "strong " + toneForCode(code) }
 type treeEntry struct {
 	path string
 	code string
-	// src names the output line(s) the entry was printed on.
-	src lens.Src
 }
 
 // buildTree groups entries by directory, as Terminal's path tree does: one node
-// per path segment, a leaf per file. Every node names the source lines of the
-// entries under it, so a pointer on a directory selects the lines of the files
-// it groups.
+// per path segment, a leaf per file.
 func buildTree(entries []treeEntry) lens.Tree {
 	root := &dirNode{children: map[string]*dirNode{}}
 	for _, e := range entries {
@@ -74,7 +70,6 @@ func buildTree(entries []treeEntry) lens.Tree {
 				continue
 			}
 			c := cur.child(p)
-			c.src = c.src.Union(e.src)
 			if i == len(parts)-1 {
 				c.code = e.code
 			}
@@ -87,7 +82,6 @@ func buildTree(entries []treeEntry) lens.Tree {
 type dirNode struct {
 	name     string
 	code     string
-	src      lens.Src
 	children map[string]*dirNode
 	order    []string
 }
@@ -110,7 +104,7 @@ func (d *dirNode) nodes() []lens.TreeNode {
 		if c.code != "" {
 			label = append(label, lens.Span{Text: " " + c.code, Style: styleForCode(c.code)})
 		}
-		n := lens.TreeNode{Label: label, Open: true, Children: c.nodes(), Src: c.src}
+		n := lens.TreeNode{Label: label, Open: true, Children: c.nodes()}
 		if len(c.children) > 0 {
 			n.Icon = "folder"
 		}

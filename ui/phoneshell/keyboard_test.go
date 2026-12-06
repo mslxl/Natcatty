@@ -357,7 +357,7 @@ func TestRawTerminalKeepsReservedKeysAndDispatchesBindings(t *testing.T) {
 	tt.Key(ui.Ctrl, ui.KeyC)
 	waitWritten(t, handle, "\x03", "Ctrl+C")
 
-	tt.Key(0, ui.KeyX)
+	tt.TypeKey(0, ui.KeyX, "x")
 	waitWritten(t, handle, "x", "an unbound letter")
 }
 
@@ -415,13 +415,13 @@ func TestWithKeyboardShortcutsInstallsTheDocument(t *testing.T) {
 	}
 }
 
-// newRawKeyboardTerminal builds a real libghostty-vt terminal in the raw view
-// with the screen's own OnKey hook, the seam the phone installs in production.
+// newRawKeyboardTerminal builds a real libghostty-vt terminal in the raw view,
+// where the Pane's input hook is the seam the phone installs in production.
 func newRawKeyboardTerminal(t *testing.T) (*terminal.Terminal, *ghosttyScreen, *ui.Tester, *fakeHandle) {
 	t.Helper()
 	handle := newFakeHandle("")
-	screen := &ghosttyScreen{}
-	term, err := terminal.New(terminal.Options{Conn: handle, OnKey: screen.onKey})
+	screen := &ghosttyScreen{focusNext: true}
+	term, err := terminal.New(terminal.Options{Conn: handle})
 	if err != nil {
 		t.Skipf("libghostty-vt unavailable: %v", err)
 	}
@@ -557,6 +557,6 @@ func TestPunctuationChordsReachTheDispatcher(t *testing.T) {
 func TestRawTerminalTypesPunctuation(t *testing.T) {
 	_, screen, tt, handle := newRawKeyboardTerminal(t)
 	screen.SetKeyboard(&phoneKeyboard{})
-	tt.Key(0, ui.KeyComma)
+	tt.TypeKey(0, ui.KeyComma, ",")
 	waitWritten(t, handle, ",", "a plain comma")
 }

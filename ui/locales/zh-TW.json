@@ -1341,6 +1341,7 @@
   "settingsTerminalEncoding": "終端機編碼",
   "settingsPasteProtection": "確認多行貼上",
   "settingsPasteMinLines": "達到此行數時確認",
+  "settingsCopyOnSelect": "選取時複製",
   "settingsDropAction": "拖放的檔案",
   "settingsDropInsert": "插入加上引號的路徑",
   "settingsDropUpload": "上傳",

@@ -55,13 +55,11 @@ type Hooks struct {
 	// element's focus when the flow inserts a finished command block.
 	Key any
 	// Click is called when the pointer goes down on a finished command's row
-	// or block. A Lens body (selection, a section toggle, the Native/Raw
-	// switch) must not own the keyboard: Terminal's flow is still the shell's
-	// input surface, so the Session requests the terminal's focus again.
+	// or block. A Lens body is a projection, not a text scope, and MyGo clears
+	// its focus id on a press that no control takes; Terminal's flow is still
+	// the shell's input surface, so the Session requests the terminal's focus
+	// again. The block still selects text and its buttons still work.
 	Click func()
-	// RestoreFocus returns typing to the shell without clearing the terminal
-	// selection, which Copy may still need.
-	RestoreFocus func()
 	// Menu adds the application's items to every context menu the Pane opens:
 	// the live screen, blank space, finished blocks, raw cells and Lens
 	// bodies. acts holds the selection commands for the surface the menu was
@@ -85,6 +83,11 @@ type Hooks struct {
 	// Focus() only updates MyGo's in-memory focus id; it does not call the
 	// native window focus API.
 	KeepFocus bool
+	// Pressed, when set, is armed by any pointer press inside the Pane, before
+	// the handlers decide what to do with it. The caller reads it on the next
+	// frame: a press that did not land in a text input hands the keyboard back
+	// to the terminal, whichever element took the press.
+	Pressed *bool
 	// TextInput is the terminal's connection to the system's input methods: a
 	// committed composition is text the program reads, and a marked one is
 	// only drawn by the system's candidate window. It must stay the same
@@ -104,6 +107,11 @@ type Hooks struct {
 	// and Copy reads the same canonical rows. The caller owns it because the
 	// Pane is rebuilt every frame; nil leaves the rows unselectable.
 	Transcript *transcript.Selection
+	// CopyOnSelect writes the transcript's selection through the Pane's
+	// onCopy when a drag ends. It never writes while the drag moves, and a
+	// click or an empty selection writes nothing. Off leaves the clipboard to
+	// the Copy chord and the menus.
+	CopyOnSelect bool
 	// OpenLink is asked to open the link a Command+click names in the live
 	// screen: an OSC 8 hyperlink, a URL printed as text, or a printed file
 	// path. It returns whether it took the link. A URL it declines opens in
@@ -296,23 +304,37 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	if scroll != nil {
 		s = s.TrackScroll(scroll)
 	}
-	// A left press anywhere in the flow ends the scrollback's selection. An
-	// observer runs outermost first, before the nearest handler: a press on a
-	// transcript row clears the old selection and then starts the new one,
-	// while a press on a Lens projection or on blank space leaves none behind.
+	// A left press without Shift anywhere in the flow ends the scrollback's
+	// selection. An observer runs outermost first, before the nearest handler:
+	// a press on a transcript row clears the old selection and then starts the
+	// new one, while a press on a Lens projection or on blank space leaves none
+	// behind. Shift extends the selection in hand instead, as it does in the
+	// live grid's own handler.
 	// A release ends a drag the flow followed itself (see the pointer poll
-	// below), wherever inside the flow it lands.
+	// below), wherever inside the flow it lands. Copy on select is not written
+	// here: the frame settles the ended drag, so a release no handler saw ends
+	// it too (see the Settle call at the end of the build).
 	scrollX, scrollY := s.LocalToWindow(0, 0)
 	s.ObserveInput(func(ev ui.InputEvent) {
+		// Every press inside the Pane is reported, including the ones an inner
+		// handler consumes: a press that leaves the keyboard on a control which
+		// takes no text is repaired by the caller on the next frame.
+		if hooks.Pressed != nil && ev.Kind == ui.InputPointerDown {
+			*hooks.Pressed = true
+		}
 		if hooks.Transcript == nil {
 			return
 		}
 		switch {
-		case ev.Kind == ui.InputPointerDown && ev.Button == 0 && !hooks.Transcript.Dragging():
+		case ev.Kind == ui.InputPointerDown && ev.Button == 0 && ev.Mods&ui.Shift == 0 && !hooks.Transcript.Dragging():
 			hooks.Transcript.Clear()
 		case ev.Kind == ui.InputPointerUp && ev.Button == 0 && hooks.Transcript.Dragging():
 			x, y := scrollX+ev.X, scrollY+ev.Y
-			hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, x, y)
+			// The release ends the drag where the last move left the caret.
+			// It does not move the caret itself: a release the window clamps
+			// to the edge would otherwise snap the selection to the nearest
+			// row — one the user never pointed at — and a release outside the
+			// flow must leave the text the user saw standing.
 			hooks.Transcript.Pointer(ev, x, y)
 		}
 	})
@@ -320,23 +342,11 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// command rows (the live box below has its own handler), so a press on a
 	// block reaches this before the widget asks about its click. Report it
 	// and leave the event alone: the block still selects and its buttons still
-	// work, and the Session gives the keyboard back to the shell. The
-	// secondary button reports too: opening the text menu focuses the
-	// read-only paragraph under the pointer, and the shell must get the
-	// keyboard back as well.
-	if hooks.Click != nil || hooks.RestoreFocus != nil {
+	// work, and the Session gives the keyboard back to the shell.
+	if hooks.Click != nil {
 		s.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown {
-				switch ev.Button {
-				case 0:
-					if hooks.Click != nil {
-						hooks.Click()
-					}
-				case 1:
-					if hooks.RestoreFocus != nil {
-						hooks.RestoreFocus()
-					}
-				}
+			if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
+				hooks.Click()
 			}
 			return false
 		})
@@ -437,20 +447,8 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 				// A body or row that handles its own input is nearer in the hit
 				// chain than the flow's handler, so the flow never hears the
 				// press. Report it here: a left press asks for the terminal's
-				// keyboard back, a right press opens a menu on the terminal's
-				// keys, exactly as a press on blank flow space does.
-				Press: func(button int) {
-					switch button {
-					case 0:
-						if hooks.Click != nil {
-							hooks.Click()
-						}
-					case 1:
-						if hooks.RestoreFocus != nil {
-							hooks.RestoreFocus()
-						}
-					}
-				},
+				// keyboard back.
+				Press: hooks.Click,
 			}
 			if startupEnd > 0 {
 				renderStartup(c, frame, startupEnd, theme, hooks)
@@ -544,22 +542,99 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			p.Stroke(r, ink, 4, 1.5)
 		})
 	}
-	// A drag that starts on a surface taking no press of its own — a native
-	// lens view's canonical rows are projections, and the view's own click
-	// targets keep the press — is followed here, after every row of the frame
-	// is registered: the transcript moves its free end to the pointer, as the
-	// handler of a raw row does itself. PointerPosition asks for a frame on
-	// every move while the drag lasts.
+	// A drag that starts on a surface whose rows take no press of their own —
+	// a native lens view's text rows are registered by the elements it draws,
+	// and the view's own click targets keep the press — is followed here, after
+	// every row of the frame is registered: the transcript moves its free end
+	// to the pointer, as the handler of a raw row does itself. PointerPosition
+	// asks for a frame on every move while the drag lasts; a pointer held past
+	// the flow's edge scrolls it a row a frame instead (see dragAutoscroll).
 	if hooks.Transcript != nil && hooks.Transcript.Dragging() {
 		px, py, _ := s.PointerPosition()
-		hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, scrollX+px, scrollY+py)
+		wx, wy := scrollX+px, scrollY+py
+		// The flow's content box in the scroll element's own coordinates:
+		// the pointer comes in those, so a transformed window does not move
+		// the edge from under it.
+		r := s.LayoutBounds()
+		view := ui.Rect{W: r.W, H: r.H}
+		if !pictures {
+			view.Y, view.H = flowPadY, r.H-2*flowPadY
+		}
+		if moved := dragAutoscroll(scroll, view, py); moved != 0 {
+			// The rows were laid out before the scroll this frame adopts, so
+			// the hit moves with it: the caret names the row coming under the
+			// pointer, not the one that was there.
+			wy += moved
+			c.After(dragScrollInterval)
+		}
+		hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, wx, wy)
+	}
+	// A bare Pane's cell selection — the phone's only selection, and the
+	// fallback for a live screen with no transcript — is followed the same
+	// way: a pointer held past the flow's edge scrolls a row a frame, and the
+	// caret names the cell that comes under it.
+	if hooks.Transcript == nil && hooks.Selection != nil && hooks.Selection.Dragging() && wave.Cells != nil {
+		px, py, _ := s.PointerPosition()
+		wx, wy := scrollX+px, scrollY+py
+		r := s.LayoutBounds()
+		view := ui.Rect{W: r.W, H: r.H}
+		if !pictures {
+			view.Y, view.H = flowPadY, r.H-2*flowPadY
+		}
+		if moved := dragAutoscroll(scroll, view, py); moved != 0 {
+			wy += moved
+			c.After(dragScrollInterval)
+		}
+		if row, col, ok := wave.Cells(wx, wy); ok {
+			hooks.Selection.Drag(row, col)
+		}
 	}
 	// The rows are all registered: drop a selection whose endpoints no longer
 	// name them (a cleared buffer, a block removed, a shifted replay).
 	if hooks.Transcript != nil {
 		hooks.Transcript.Commit()
+		// The frame that first finds the drag over settles it, whether or not
+		// the setting is on: settling disarms the drag, so turning Copy on
+		// select later cannot write a selection the user made while it was
+		// off. Asking the selection, rather than the release, is what lets a
+		// release outside the flow — which no handler here sees — still copy.
+		if text, ended := hooks.Transcript.Settle(); ended {
+			if hooks.CopyOnSelect && onCopy != nil && text != "" {
+				onCopy(text)
+			}
+		}
 	}
 	return s.Label("Terminal")
+}
+
+// dragScrollInterval is how often a drag held past the flow's edge advances.
+const dragScrollInterval = 40 * time.Millisecond
+
+// dragAutoscroll scrolls the flow one row towards a pointer dragged past the
+// flow viewport's top or bottom, and reports how far the content moved.
+// viewport is the flow's content box in the scroll element's coordinates, and
+// py the pointer's own y in them. The transcript's drag calls it once per
+// frame: a pointer held out keeps scrolling a row a frame rather than one per
+// pointer event, and a pointer back inside the viewport moves nothing, so the
+// frames stop.
+func dragAutoscroll(scroll *ui.ScrollState, viewport ui.Rect, py float32) float32 {
+	if scroll == nil || scroll.MaxY <= 0 || viewport.W <= 0 || viewport.H <= 0 {
+		return 0
+	}
+	dir := 0
+	switch {
+	case py < viewport.Y:
+		dir = -1
+	case py >= viewport.Y+viewport.H:
+		dir = 1
+	}
+	if dir == 0 {
+		return 0
+	}
+	step := max(cellHeight, 1)
+	before := scroll.Y
+	scroll.Y = max(0, min(before+float32(dir)*step, scroll.MaxY))
+	return scroll.Y - before
 }
 
 // reportViewport tells the caller the room this Pane's live screen got. An
@@ -617,9 +692,6 @@ func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, h
 		}
 		ox, oy := grid.LocalToWindow(0, 0)
 		grid.HandleInput(func(ev ui.InputEvent) bool {
-			if ev.Kind == ui.InputPointerDown && (ev.Button == 0 || ev.Button == 1) && hooks.RestoreFocus != nil {
-				hooks.RestoreFocus()
-			}
 			col, row, ok := pointerCell(rows, ev.X, ev.Y, frame.sc.cols)
 			row = min(row, end-1)
 			if ok && ev.Kind == ui.InputPointerDown && ev.Button == 0 && ev.Mods&ui.Cmd != 0 {
@@ -824,17 +896,23 @@ var paneWave = func(r *effects.Ripple, now time.Time, origin ui.Point) ui.Effect
 	return r.Effect(now, origin)
 }
 
-// PaneWave is one frame's ripple as Live reports it: the live grid's box, the
-// wave's centre in that box's coordinates, whether the distortion draws, and how
-// much of the bell's ring shows. The Pane draws both across its whole scroll —
-// the wave starts at the cursor and runs over every block and the flow's padding
-// — so the box is what the origin is moved out of.
+// PaneWave is one frame's live grid as Live reports it: the grid's box, the
+// ripple's centre in that box's coordinates, whether the distortion draws, how
+// much of the bell's ring shows, and a mapping from a window point to the cell
+// under it. The Pane draws the wave across its whole scroll — the wave starts at
+// the cursor and runs over every block and the flow's padding — so the box is
+// what the origin is moved out of.
 type PaneWave struct {
 	Box     ui.Rect   // the live grid's border box, in window coordinates
 	Origin  ui.Point  // the wave's centre, in DIPs from Box's corner
 	Running bool      // the distortion draws this frame
 	Flash   float32   // the bell's ring, 1 down to 0
 	Now     time.Time // the frame the ripple was read at
+	// Cells maps a point in window coordinates to the live cell under it in
+	// this frame's replay, after the frame's layout. A bare selection drag
+	// uses it to keep its caret under a pointer held past the flow's edge;
+	// nil when the live grid did not draw (the terminal's own view did).
+	Cells func(x, y float32) (row, col int, ok bool)
 }
 
 // paneWaveOrigin moves a wave's origin from the live grid's box to the pane's:
@@ -894,10 +972,10 @@ func liveMenuActions(c *ui.Context, frame Frame, hooks Hooks) MenuActions {
 }
 
 // nativeMenuActions returns the commands a context menu opened over a native
-// Lens body offers. The body is a projection, not a text document: Copy names
-// the block's canonical raw output, the same bytes as the block's Copy button,
-// and there is no rendered-text selection to copy or extend. The item stays
-// disabled while the block has no output.
+// Lens body offers when nothing is selected. Copy names the block's canonical
+// raw output, the same bytes as the block's Copy button; a drag over the body's
+// own text nodes has already made a transcript selection, whose menu replaces
+// this one. The item stays disabled while the block has no output.
 func nativeMenuActions(c *ui.Context, store *model.Store, b *model.Block) MenuActions {
 	raw := store.RawText(b.ID)
 	acts := MenuActions{Live: true, HasSelection: raw != ""}
@@ -1230,7 +1308,7 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 		// blocks are inserted before this node; without its own key, that sibling
 		// insertion changes the node identity and drops keyboard focus even though
 		// the live container itself is stable.
-		box := ui.Column(c.Key("terminal-input")).Gap(0).FillWidth().FillHeight().Focusable()
+		box := ui.Column(c.Key("terminal-input")).Gap(0).FillWidth().FillHeight().Focusable().Label("Terminal")
 		// The box's place in the window from the last laid-out frame: pointer
 		// events are in the box's coordinates, the transcript's rows in the
 		// window's. An Element is only usable in the pass that built it, so
@@ -1281,8 +1359,8 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			if CopyKey(ev) {
 				// The transcript's selection is the scrollback's: it wins over
 				// the live screen's cells, which a press elsewhere has already
-				// replaced. A native Lens projection has no selection of its
-				// own; its Copy is the block menu's raw action.
+				// replaced. A native Lens projection's paragraphs are rows of
+				// it too, so a drag there copies the text it draws.
 				text := ""
 				if hooks.Transcript != nil {
 					text = hooks.Transcript.Text()
@@ -1526,6 +1604,11 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	// rows are built: the bell's cell centre is the one they were laid out at,
 	// and a drop may have started above, from the pointer's own point.
 	wave := PaneWave{Flash: flash, Now: now}
+	wave.Cells = func(x, y float32) (int, int, bool) {
+		ox, oy := outer.LocalToWindow(0, 0)
+		col, row, ok := pointerCell(lines, x-ox-livePad, y-oy-livePad, size.Cols)
+		return from + row, col, ok
+	}
 	if ripple != nil && !reduced && ripple.Running(now) {
 		origin, exact := ripple.Origin()
 		if !exact {

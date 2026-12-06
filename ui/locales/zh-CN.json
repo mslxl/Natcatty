@@ -1341,6 +1341,7 @@
   "settingsTerminalEncoding": "终端编码",
   "settingsPasteProtection": "确认多行粘贴",
   "settingsPasteMinLines": "达到此行数时确认",
+  "settingsCopyOnSelect": "选中时复制",
   "settingsDropAction": "拖放的文件",
   "settingsDropInsert": "插入带引号的路径",
   "settingsDropUpload": "上传",

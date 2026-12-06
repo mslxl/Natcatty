@@ -149,9 +149,6 @@ func (v *view) paint(p *ui.Painter, r ui.Rect, useCurrentGrid bool) {
 	v.baseline = v.fontBaseline - (v.fontCellH-v.cellH)/2
 	v.snapshotGeometry()
 	t.viewResize(gridSize{v.cols, v.rows, v.cellW, v.cellH})
-	if v.ticking && v.gesture != nil {
-		v.autoscroll()
-	}
 	t.rmu.Lock()
 	defer t.rmu.Unlock()
 	// A synchronized update shows when it ends, or after a second.

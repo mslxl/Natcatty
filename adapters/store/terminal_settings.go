@@ -35,6 +35,7 @@ type terminalSettingsRecord struct {
 	Encodings           map[string]domainterminal.Encoding `json:"encodings,omitempty"`
 	PasteProtection     bool                               `json:"pasteProtection"`
 	PasteMinLines       int                                `json:"pasteMinLines"`
+	CopyOnSelect        bool                               `json:"copyOnSelect"`
 	DropAction          domainterminal.DropAction          `json:"dropAction"`
 
 	AutocompleteEnabled        bool                                    `json:"autocompleteEnabled"`
@@ -63,11 +64,12 @@ type terminalSettingsRecord struct {
 // tab title mode; version 5 files lack the history capture hook switch, whose
 // default is on; version 7 removed the Host Atuin preference; version 8 adds
 // the Unsaved Host legacy-algorithm opt-in, whose default is off; version 9
-// adds the local close-on-exit switch, whose default is on. Older documents
+// adds the local close-on-exit switch, whose default is on; version 10 adds
+// the copy-on-select switch, whose default is off. Older documents
 // may still carry removed keys, which encoding/json ignores. Zero values for a
 // missing group are replaced by the defaults on load. Older history retention
 // fields are accepted and ignored.
-const terminalSettingsVersion = 9
+const terminalSettingsVersion = 10
 
 // Load returns the stored settings. A missing file is the original defaults,
 // not an error.
@@ -94,6 +96,9 @@ func (s *TerminalSettingsStore) Load(context.Context) (domainterminal.Settings, 
 	settings.Encodings = record.Encodings
 	settings.PasteProtection = record.PasteProtection
 	settings.PasteMinLines = record.PasteMinLines
+	if record.Version >= 10 {
+		settings.CopyOnSelect = record.CopyOnSelect
+	}
 	settings.DropAction = record.DropAction
 	if record.Version >= 3 {
 		// Version 2 files have no power-UX group. Leaving the defaults in
@@ -145,6 +150,7 @@ func (s *TerminalSettingsStore) Save(_ context.Context, settings domainterminal.
 		Encodings:           settings.Encodings,
 		PasteProtection:     settings.PasteProtection,
 		PasteMinLines:       settings.PasteMinLines,
+		CopyOnSelect:        settings.CopyOnSelect,
 		DropAction:          settings.DropAction,
 
 		AutocompleteEnabled:        settings.AutocompleteEnabled,

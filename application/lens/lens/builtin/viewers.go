@@ -33,9 +33,7 @@ func init() {
 }
 
 // textView is a viewer that only needs the command and its output lines: the
-// builder turns them into the node tree, and nil leaves the block raw. The
-// lines keep the index the lens model gave them so a view that draws one row
-// per line (a table) can name each row's source line.
+// builder turns them into the node tree, and nil leaves the block raw.
 type textView struct {
 	id     string
 	match  func(model.Cmd) bool
@@ -69,7 +67,7 @@ func (v *textView) Line(st any, ln model.Line) error {
 		limit = maxFileLines
 	}
 	if len(s.lines) < limit {
-		s.lines = append(s.lines, model.Line{Text: ln.Text, Index: ln.Index})
+		s.lines = append(s.lines, model.Line{Text: ln.Text})
 		return nil
 	}
 	s.hidden++
@@ -264,9 +262,6 @@ func buildTable(_ model.Cmd, lines []model.Line) lens.Node {
 	if len(t.Rows) > maxTableRows {
 		hidden := len(t.Rows) - maxTableRows
 		t.Rows = t.Rows[:maxTableRows]
-		if len(t.RowSrc) > maxTableRows {
-			t.RowSrc = t.RowSrc[:maxTableRows]
-		}
 		return lens.Cols(t, lens.Overflow{Hidden: hidden})
 	}
 	return t
@@ -303,9 +298,6 @@ var spaceCols = regexp.MustCompile(`\s{2,}`)
 
 func tableFrom(lines []model.Line) (lens.Table, bool) {
 	rows := make([][]string, 0, len(lines))
-	// srcs is each row's output line, parallel to rows: a rule, a blank line or
-	// the footer is not a row, so the row's position is not its line.
-	srcs := make([]lens.Src, 0, len(lines))
 	headerAt := -1
 	for _, ln := range lines {
 		t := strings.TrimSpace(ln.Text)
@@ -334,21 +326,17 @@ func tableFrom(lines []model.Line) (lens.Table, bool) {
 			return lens.Table{}, false
 		}
 		rows = append(rows, cells)
-		srcs = append(srcs, lens.LineSrc(ln.Index))
 	}
 	if len(rows) < 2 {
 		return lens.Table{}, false
 	}
 	body := rows
-	bodySrc := srcs
 	if headerAt < 0 && looksLikeHeader(rows[0]) {
 		headerAt = 0
 	}
 	var head []string
-	var headSrc lens.Src
 	if headerAt >= 0 {
 		head, body = rows[headerAt], rows[headerAt+1:]
-		headSrc, bodySrc = srcs[headerAt], srcs[headerAt+1:]
 	}
 	if len(body) == 0 {
 		return lens.Table{}, false
@@ -370,7 +358,7 @@ func tableFrom(lines []model.Line) (lens.Table, bool) {
 			cols[i].Align = lens.AlignEnd
 		}
 	}
-	t := lens.Table{Cols: cols, RowSrc: bodySrc, HeadSrc: headSrc}
+	t := lens.Table{Cols: cols}
 	for _, r := range body {
 		cells := make([]lens.Cell, width)
 		for i := range cells {

@@ -23,16 +23,18 @@ import (
 	"github.com/mslxl/natcatty/application/lens/lens"
 	"github.com/mslxl/natcatty/application/lens/model"
 	"github.com/mslxl/natcatty/ui/terminal/lensview"
+	"github.com/mslxl/natcatty/ui/terminal/seltext"
 	"github.com/mslxl/natcatty/ui/terminal/surface"
 	"github.com/mslxl/natcatty/ui/terminal/transcript"
 )
 
 // Selection is the text selection a block's body reports to. The raw and cell
-// views are rows of the Pane's one transcript selection, and so are the
-// canonical lines a native lens view projects: Menu is the terminal menu the
-// selection opens, carrying Copy and Select All for the rows the drag made.
-// With no selection, a native body opens NativeMenu instead, whose Copy reads
-// the block's canonical raw output rather than the rendered view.
+// views are rows of the Pane's one transcript selection, and so are the text
+// nodes a native lens view draws and the canonical lines it draws itself (a
+// code line, an ANSI row, a rich Markdown block): Menu is the terminal menu
+// the selection opens, carrying Copy and Select All for the rows the drag
+// made. With no selection, a native body opens NativeMenu instead, whose Copy
+// reads the block's canonical raw output rather than the rendered view.
 type Selection struct {
 	Transcript *transcript.Selection
 	Menu       func(*ui.Menu)
@@ -45,11 +47,11 @@ type Selection struct {
 	// starts: the Pane drops the live screen's selection, which the press
 	// replaces.
 	Begin func()
-	// Press reports a pointer press that starts on a transcript row, whatever
-	// the button. A body with a handler of its own is nearest in the hit chain,
-	// so the flow's own handler is never asked; this carries the same report
-	// (the terminal takes the keyboard back) through the body.
-	Press func(button int)
+	// Press reports a left pointer press that starts on a transcript row. A
+	// body with a handler of its own is nearest in the hit chain, so the
+	// flow's own handler is never asked; this carries the same report (the
+	// terminal takes the keyboard back) through the body.
+	Press func()
 }
 
 // Render draws every finished block in the store, in order. The prompt and
@@ -400,13 +402,12 @@ func renderActions(c *ui.Context, store *model.Store, b *model.Block, card ui.El
 			renderSegmented(c, store, b, hasNative, bc)
 		}
 
-		// .sf-block-copy: a 22x20 icon button, the muted step.
-		cp := ui.Row(c).Width(22).Height(20).Radius(5).Center().Focusable()
+		// .sf-block-copy: a 22x20 icon button, the muted step. It is pointer
+		// and assistive-technology only: no keyboard focus, because it edits no
+		// text, and the terminal keeps the keys.
+		cp := ui.Row(c).Width(22).Height(20).Radius(5).Center().
+			Label("Copy the raw output").Role(ui.RoleButton)
 		cp.Tooltip("Copy the raw output")
-		if cp.FocusVisible() {
-			cp.InsetShadow(0, 0, 0, 1, bc.Accent).
-				Shadow(0, 0, 0, 3, withAlpha(bc.Accent, 0.18))
-		}
 		cp.OnClick(func() {
 			// One canonical text for every copy path: the block's raw text at
 			// its capture width, without the prompt's break or trailing blank
@@ -441,7 +442,12 @@ func renderSegmented(c *ui.Context, store *model.Store, b *model.Block, hasNativ
 	seg := ui.Row(c).Height(20).Radius(6).Padding(1).Gap(1).Background(bc.L1)
 	seg.Children(func() {
 		opt := func(label string, on bool, set func()) {
-			e := ui.Row(c).Height(18).Padding(0, 7).Radius(5).Center()
+			// An option is pointer and assistive-technology only: it takes no
+			// keyboard focus, because it edits no text, and the terminal keeps
+			// the keys. The radio role and the checked state tell a screen
+			// reader which view the block shows.
+			e := ui.Row(c).Height(18).Padding(0, 7).Radius(5).Center().
+				Label(label).Role(ui.RoleRadio).AccessSelected(on)
 			col := bc.T3
 			if e.Hovered() || on {
 				col = bc.T1 // .sf-block-opt:hover { color: var(--t1) }
@@ -450,15 +456,8 @@ func renderSegmented(c *ui.Context, store *model.Store, b *model.Block, hasNativ
 			if on {
 				e.Background(bc.Chip).InsetShadow(0, 0, 0, 1, bc.L2)
 			}
-			e.Focusable()
 			if e.Pressed() {
 				e.Scale(0.97, 0.97) // .sf-block-opt:active
-			}
-			if e.FocusVisible() {
-				// .sf-block-opt:focus-visible { box-shadow: 0 0 0 1px var(--accent),
-				// 0 0 0 3px rgb(from var(--accent) r g b/18%) }
-				e.InsetShadow(0, 0, 0, 1, bc.Accent).
-					Shadow(0, 0, 0, 3, withAlpha(bc.Accent, 0.18))
 			}
 			e.OnClick(func() {
 				set()
@@ -490,12 +489,12 @@ func renderBody(c *ui.Context, store *model.Store, b *model.Block, native lens.N
 	renderRaw(c, store, b, menu, selection)
 }
 
-// renderNative draws a lens's own view of a block. The view is a projection of
-// the block's canonical output, but the canonical lines stay rows of the Pane's
-// one transcript selection: the view's box is split into one band per line, so
-// a drag can start here, end in another command and copy the canonical lines
-// the projection was built from. The view's own controls still take their
-// presses; a press the view leaves alone feeds the transcript (nativePointer).
+// renderNative draws a lens's own view of a block. The view's text nodes and
+// the canonical lines it draws itself (a code line, an ANSI row, a rich
+// Markdown block) are rows of the Pane's one transcript selection, registered
+// while the view builds, so a drag can start here and end in another command.
+// The view's own controls still take their presses; a press the view leaves
+// alone feeds the transcript (nativePointer).
 func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens.Node, engine *lens.Engine, menu func(*ui.Menu), selection *Selection) {
 	family, size := terminalTextFont(c)
 	font, dir := ui.Font{Family: family, Size: size}, c.Direction()
@@ -509,11 +508,17 @@ func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens
 	if tr != nil {
 		body = nativePointer(c, body, selection)
 	}
-	var view ui.Element
-	// The view reports where its line-based widget (the code editor) laid out
-	// each line it drew; nativeBands uses that geometry for the canonical lines
-	// the widget shows instead of splitting the whole view's height by count.
-	var bands lensview.LineBands
+	// The view registers its own text nodes — a Markdown paragraph, a card's
+	// body — as rows of the same selection, so they select by rune.
+	var rows *lensview.TextRows
+	if tr != nil && selection != nil {
+		rows = &lensview.TextRows{
+			Selection: tr, Owner: b.ID, Color: selection.Color,
+			// A code line or an ANSI row copies the canonical line at its band,
+			// even when the view filtered, reordered or rewrote it.
+			Lines: lines, Blanks: blanks,
+		}
+	}
 	body.Children(func() {
 		// Empty lines the program printed first stay rows: the live grid showed
 		// them, so without them the body jumps up when the command ends. The raw
@@ -534,16 +539,14 @@ func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens
 			}
 		}
 		// The view is nested so its committed box says where the projection
-		// starts and how tall it is: the canonical lines are mapped onto that
-		// box, and the highlight is painted over it.
-		view = ui.Column(c).FillWidth()
-		view.Children(func() {
+		// starts and how tall it is.
+		ui.Column(c).FillWidth().Children(func() {
 			// The scope keeps a section's collapse state across frames; the lens
 			// rebuilds its tree every frame, so a bare bool would be forgotten. A
 			// click a row reports goes back to the lens, which decides what it
 			// selects and rebuilds its view.
 			//
-			// The menu follows the selection: a drag over the canonical rows
+			// The menu follows the selection: a drag over the view's text rows
 			// opens the transcript's Copy and Select All; with no selection the
 			// body keeps its own menu, whose Copy is the block's raw output.
 			lensMenu := menu
@@ -562,240 +565,14 @@ func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens
 					}
 				}
 			}
-			lensview.RenderIntoMenuBands(c, native, lensScope(store, b), func(ev lens.Event) {
+			lensview.RenderIntoMenuText(c, native, lensScope(store, b), func(ev lens.Event) {
 				if engine != nil {
 					engine.Event(b.ID, ev)
 				}
 				c.Invalidate()
-			}, lensMenu, &bands)
+			}, lensMenu, rows)
 		})
-		if tr != nil {
-			nativeRows(tr, b, lines, blanks, view, body, &bands)
-		}
 	})
-	if tr != nil && selection != nil && selection.Color.A != 0 {
-		nativeHighlight(body, tr, b, lines, blanks, view, &bands, selection.Color)
-	}
-}
-
-// nativeRow is one canonical line's band in a native view, relative to the
-// body's top, so the highlight follows the body when the flow scrolls.
-type nativeRow struct {
-	key    transcript.Key
-	top    float32
-	height float32
-}
-
-// nativeRows registers the canonical output lines a native view draws as
-// transcript rows, one band per line over the view's committed box. The view
-// may fold, shorten or rewrap its rendering; a line-based widget reports its
-// own bands (LineBands), and those are used where its text is the canonical
-// line. The text a selection copies is the canonical line either way, so copy
-// never depends on how the lens chose to draw it. The leading blank rows are
-// already registered by their own elements, and their band is the space above
-// the view.
-func nativeRows(tr *transcript.Selection, b *model.Block, lines []string, blanks int, view, body ui.Element, bands *lensview.LineBands) {
-	rows := nativeBands(b, lines, blanks, view, body, bands)
-	if len(rows) == 0 {
-		return
-	}
-	box := view.LayoutBounds()
-	if box.W <= 0 {
-		return
-	}
-	x, _ := view.LocalToWindow(0, 0)
-	_, bodyY := body.LocalToWindow(0, 0)
-	for _, row := range rows {
-		if row.key.Index < blanks || row.height <= 0 {
-			// The leading blank lines are registered by their own elements.
-			continue
-		}
-		tr.AddRegion(row.key, lines[row.key.Index], ui.Rect{
-			X: x, Y: bodyY + row.top, W: box.W, H: row.height,
-		})
-	}
-}
-
-// nativeHighlight paints the selection over a native view, as one band per
-// canonical line that the selection covers, in the same bands nativeRows
-// registered. The view paints itself, so the selection is an overlay; the
-// leading blank rows are included through the space above the view.
-func nativeHighlight(body ui.Element, tr *transcript.Selection, b *model.Block, lines []string, blanks int, view ui.Element, bands *lensview.LineBands, color ui.Color) {
-	rows := nativeBands(b, lines, blanks, view, body, bands)
-	if len(rows) == 0 {
-		return
-	}
-	cell := tr.CellWidth()
-	body.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		for _, row := range rows {
-			from, to, ok := tr.Cover(row.key)
-			if !ok {
-				continue
-			}
-			x, w := r.X, r.W
-			if cell > 0 && !tr.WholeRow(row.key) {
-				x = r.X + float32(from)*cell
-				w = float32(to-from+1) * cell
-			}
-			right := min(x+w, r.X+r.W)
-			x = max(x, r.X)
-			if right <= x || row.height <= 0 {
-				continue
-			}
-			p.Fill(ui.Rect{X: x, Y: r.Y + row.top, W: right - x, H: row.height}, color, 0)
-		}
-	})
-}
-
-// nativeBands is every line's place in the body: the blank rows above the view
-// share that space, and the view's own lines split its height.
-func nativeBands(b *model.Block, lines []string, blanks int, view, body ui.Element, bands *lensview.LineBands) []nativeRow {
-	bodyBox := body.LayoutBounds()
-	viewBox := view.LayoutBounds()
-	if bodyBox.W <= 0 || bodyBox.H <= 0 || viewBox.W <= 0 || viewBox.H <= 0 {
-		return nil
-	}
-	_, bodyY := body.LocalToWindow(0, 0)
-	_, viewY := view.LocalToWindow(0, 0)
-	top := max(viewY-bodyY, 0)
-	rows := make([]nativeRow, 0, len(lines))
-	if blanks > 0 && top > 0 {
-		blankH := top / float32(blanks)
-		for i := 0; i < blanks; i++ {
-			rows = append(rows, nativeRow{
-				key:    transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: i},
-				top:    float32(i) * blankH,
-				height: blankH,
-			})
-		}
-	}
-	n := len(lines) - blanks
-	if n <= 0 {
-		return rows
-	}
-	pitch := viewBox.H / float32(n)
-	for i := 0; i < n; i++ {
-		rows = append(rows, nativeRow{
-			key:    transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: blanks + i},
-			top:    top + float32(i)*pitch,
-			height: pitch,
-		})
-	}
-	nativeExact(rows, b, lines, blanks, bands, body)
-	return rows
-}
-
-// nativeExact replaces the fallback bands of the canonical lines the view can
-// place more exactly. Two kinds of evidence are used: the source ranges the
-// lens named on its nodes (a list item, a table row, a tree node; see
-// lens.Src), whose element is the band of the lines it was built from, and the
-// layout of a line-based surface (a widget holding every line, or a surface
-// drawing each line as its own element). The surface's line i is the canonical
-// line blanks+i; it only moves when the surface's text is that line, so a
-// projection built from other text, or a view that clamped lines away, keeps
-// the band it was given instead of claiming a row it does not draw. The
-// surface wins over a source range, being the later and more precise evidence
-// for the lines it draws.
-func nativeExact(rows []nativeRow, b *model.Block, lines []string, blanks int, bands *lensview.LineBands, body ui.Element) {
-	if bands == nil || len(rows) == 0 || body.LayoutBounds().H <= 0 {
-		return
-	}
-	pos := make(map[transcript.Key]int, len(rows))
-	for i := range rows {
-		pos[rows[i].key] = i
-	}
-	_, bodyTop := body.LocalToWindow(0, 0)
-	nativeSources(rows, pos, b, lines, bands, bodyTop)
-	if len(bands.Rows) > 0 {
-		for i, line := range bands.Rows {
-			idx := blanks + i
-			if idx >= len(lines) || !sameRowText(lines[idx], line.Text) {
-				continue
-			}
-			box := line.Element.LayoutBounds()
-			if box.H <= 0 {
-				continue
-			}
-			key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: idx}
-			j, ok := pos[key]
-			if !ok {
-				continue
-			}
-			_, y := line.Element.LocalToWindow(0, 0)
-			rows[j].top = y - bodyTop
-			rows[j].height = box.H
-		}
-		return
-	}
-	if len(bands.Lines) == 0 || bands.Element.LayoutBounds().H <= 0 {
-		return
-	}
-	_, editorY := bands.Element.LocalToWindow(0, 0)
-	top := editorY - bodyTop
-	for i, line := range bands.Lines {
-		idx := blanks + i
-		if idx >= len(lines) || line.H <= 0 || !sameRowText(lines[idx], line.Text) {
-			continue
-		}
-		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: idx}
-		j, ok := pos[key]
-		if !ok {
-			continue
-		}
-		rows[j].top = top + float32(line.Top)
-		rows[j].height = float32(line.H)
-	}
-}
-
-// nativeSources replaces the fallback bands of the canonical lines a lens node
-// named its source range for: the element the view drew for the node is the
-// band of the lines the node was built from. A range of one line is the
-// element's own box. A longer range divides the box evenly, because the view
-// folded those lines into one element and its own geometry says nothing more.
-// When several elements name one line (a directory row unioning its entries,
-// or a view drawing a line twice) their bands are merged, so the line is
-// covered wherever any of its elements is drawn.
-func nativeSources(rows []nativeRow, pos map[transcript.Key]int, b *model.Block, lines []string, bands *lensview.LineBands, bodyTop float32) {
-	if len(bands.SourceRows) == 0 {
-		return
-	}
-	claimed := make(map[int]bool, len(bands.SourceRows))
-	for _, src := range bands.SourceRows {
-		from, to := max(src.Src.From, 0), min(src.Src.To, len(lines))
-		if from >= to {
-			continue
-		}
-		box := src.Element.LayoutBounds()
-		if box.H <= 0 {
-			continue
-		}
-		_, y := src.Element.LocalToWindow(0, 0)
-		top := y - bodyTop
-		pitch := box.H / float32(to-from)
-		for idx := from; idx < to; idx++ {
-			j, ok := pos[transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: idx}]
-			if !ok {
-				continue
-			}
-			bandTop := top + float32(idx-from)*pitch
-			bandBottom := bandTop + pitch
-			if claimed[j] {
-				rows[j].top = min(rows[j].top, bandTop)
-				rows[j].height = max(rows[j].top+rows[j].height, bandBottom) - rows[j].top
-				continue
-			}
-			claimed[j] = true
-			rows[j].top = bandTop
-			rows[j].height = pitch
-		}
-	}
-}
-
-// sameRowText compares a canonical line with the text a projection drew for
-// it. The blank cells past a line's text belong to no row, so trailing spaces
-// do not make them different lines.
-func sameRowText(canonical, drawn string) bool {
-	return strings.TrimRight(canonical, " ") == strings.TrimRight(drawn, " ")
 }
 
 // nativePointer gives a native view the transcript's pointer handling. The
@@ -811,8 +588,8 @@ func nativePointer(c *ui.Context, body ui.Element, selection *Selection) ui.Elem
 	return body.HandleInput(func(ev ui.InputEvent) bool {
 		switch ev.Kind {
 		case ui.InputPointerDown:
-			if selection.Press != nil {
-				selection.Press(ev.Button)
+			if ev.Button == 0 && selection.Press != nil {
+				selection.Press()
 			}
 			if ev.Button != 0 {
 				return false
@@ -824,7 +601,16 @@ func nativePointer(c *ui.Context, body ui.Element, selection *Selection) ui.Elem
 				c.Invalidate()
 			}
 			return false
-		case ui.InputPointerMove, ui.InputPointerUp:
+		case ui.InputPointerMove:
+			// A pointer far above the block is not a drag over it: the window
+			// clamps such a point onto the nearest row, which would snap the
+			// selection to text the user never pointed at. The Pane follows a
+			// drag of its own every frame, so staying quiet here loses nothing.
+			if ev.Y < -20 {
+				return false
+			}
+			return tr.Pointer(ev, ox+ev.X, oy+ev.Y)
+		case ui.InputPointerUp:
 			return tr.Pointer(ev, ox+ev.X, oy+ev.Y)
 		}
 		return false
@@ -876,7 +662,7 @@ func renderRaw(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui.
 	// here and end in another command.
 	col := ui.Column(c.Key("raw:" + rawKey(store, b))).FillWidth()
 	col = transcriptColumn(col, selection)
-	col.Children(func() { outputRows(c, b, lines, selection, false) })
+	col.Children(func() { outputRows(c, b, lines, selection) })
 }
 
 // renderCell is a command no lens claimed: Terminal leaves it as terminal cells, so
@@ -891,7 +677,7 @@ func renderCell(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui
 	// flow without truncation, and the flow's scroll reaches its end.
 	col := ui.Column(c.Key("cell:" + rawKey(store, b)))
 	col = transcriptColumn(col, selection)
-	col.Children(func() { outputRows(c, b, lines, selection, true) })
+	col.Children(func() { outputRows(c, b, lines, selection) })
 }
 
 // transcriptColumn gives a body of output rows the terminal's context menu and
@@ -907,13 +693,16 @@ func transcriptColumn(col ui.Element, selection *Selection) ui.Element {
 	}
 	ox, oy := col.LocalToWindow(0, 0)
 	col.HandleInput(func(ev ui.InputEvent) bool {
-		if ev.Kind == ui.InputPointerDown {
+		if ev.Kind == ui.InputPointerDown && ev.Button == 0 {
 			if selection.Press != nil {
-				selection.Press(ev.Button)
+				selection.Press()
 			}
-			if ev.Button == 0 && selection.Begin != nil {
+			if selection.Begin != nil {
 				selection.Begin()
 			}
+		}
+		if ev.Kind == ui.InputPointerMove && ev.Y < -20 {
+			return false
 		}
 		return selection.Transcript.Pointer(ev, ox+ev.X, oy+ev.Y)
 	})
@@ -973,34 +762,53 @@ func terminalTextFont(c *ui.Context) (family string, size float32) {
 }
 
 // outputRows uses the grid's row pitch so a command ending does not move the
-// output or the prompt below it. Each line is one transcript row: the drag's
-// selection picks it up, and the Copy chord reads the canonical line rather
-// than the drawn one (a blank line is a space so the flow keeps its height).
-func outputRows(c *ui.Context, b *model.Block, lines []string, selection *Selection, plain bool) {
+// output or the prompt below it. Each line is one transcript row drawn as a
+// native text node, so the selection is a span background behind the glyphs:
+// the drag's selection picks it up, and the Copy chord reads the canonical line
+// rather than the drawn one (a blank line is a space so the flow keeps its
+// height).
+func outputRows(c *ui.Context, b *model.Block, lines []string, selection *Selection) {
 	family, size := terminalTextFont(c)
 	font := ui.Font{Family: family, Size: size}
 	dir := c.Direction()
+	var tr *transcript.Selection
+	if selection != nil {
+		tr = selection.Transcript
+	}
 	for i, line := range lines {
 		txt := " "
 		if line != "" {
 			txt = line
 		}
-		e := ui.Text(c, txt).Font(family).FontSize(size)
+		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: i}
+		// A line's source is the canonical line without the blank cells past
+		// its text, as the cell rows trim them; an inner blank line stays an
+		// empty line.
+		m := seltext.Plain(strings.TrimRight(line, " "))
+		spans := []ui.Span{{Text: txt}}
+		if tr != nil {
+			if from, to, ok := tr.NativeRange(key); ok {
+				spans = seltext.Paint(spans, from, to+1, selection.Color)
+			} else if len(m.Runes) == 0 {
+				// A blank line draws one space but has no rune to name; the
+				// space is the whole row, so it takes the background when the
+				// selection covers the row.
+				if _, _, ok := tr.Cover(key); ok {
+					spans = seltext.Paint(spans, 0, 1, selection.Color)
+				}
+			}
+		}
+		e := ui.RichText(c, spans...).Font(family).FontSize(size)
 		if CellRowHeight > 0 {
 			e = e.FixedLineHeight(CellRowHeight)
 		}
-		singleLine := plain && line == ""
-		if singleLine {
-			e.SingleLine()
-		}
-		if selection == nil || selection.Transcript == nil {
+		if tr == nil {
 			continue
 		}
-		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: i}
-		selection.Transcript.AddText(key, line, font, dir, e)
-		if selection.Color.A != 0 {
-			selection.Transcript.DrawText(e, key, []ui.Span{{Text: txt}}, font, dir, selection.Color)
-		}
+		tr.AddNative(key, transcript.NativeText{Model: m, Spans: spans, Font: font, Dir: dir}, e)
+		// The row's box in the frame it paints is where the next pointer
+		// event hits it, not where it sat before a scroll.
+		e.Draw(func(_ *ui.Painter, r ui.Rect) { tr.SetNativeRect(key, r) })
 	}
 }
 

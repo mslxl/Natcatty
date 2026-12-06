@@ -15,9 +15,10 @@
 // paste, focus reports, synchronized output, hyperlinks (OSC 8), titles,
 // the working directory (OSC 7) and the clipboard (OSC 52, OSC 5522),
 // which programs write through by default and read as Options.ClipboardRead
-// allows. Selecting with the pointer copies as Ghostty does: a drag selects
-// cells, a double click words and a triple click lines; Option (macOS) or
-// Alt drags a rectangle.
+// allows. A terminal shown by a Pane draws its grid there and owns the
+// selection (see ui/terminal/appview): a drag selects cells, a double click
+// words and a triple click lines. This package's own View paints a bare
+// terminal and leaves selection to its caller.
 //
 // libghostty-vt is a native library loaded at run time, with no cgo. On
 // desktop, `mygo build` and `mygo dev` put the build this package binds
@@ -1159,7 +1160,6 @@ func (t *Terminal) SendKey(key ui.Key, mods ui.Modifiers) {
 	}
 	t.in.push(append([]byte(nil), b...))
 	t.term.ScrollToBottom()
-	t.term.SetSelection(nil)
 }
 
 // Feed shows data as if the program wrote it: text and escape sequences.
@@ -1178,7 +1178,6 @@ func (t *Terminal) ClearScreen() bool {
 		t.mu.Unlock()
 		return false
 	}
-	t.term.SetSelection(nil)
 	t.term.ScrollToBottom()
 	x, y := t.term.Cursor()
 	seq := "\x1b[3J"
@@ -1193,17 +1192,6 @@ func (t *Terminal) ClearScreen() bool {
 	t.mu.Unlock()
 	t.redraw()
 	return true
-}
-
-// SelectionText returns the text the pointer or a touch selected, and
-// whether there is a selection: what Copy puts on the clipboard.
-func (t *Terminal) SelectionText() (string, bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.term == nil {
-		return "", false
-	}
-	return t.term.SelectionText()
 }
 
 // ScrolledBack reports whether the viewport shows the scrollback rather than

@@ -95,6 +95,19 @@ func TestSetRawTerminalMode(t *testing.T) {
 	}
 }
 
+func TestSetCopyOnSelect(t *testing.T) {
+	service := NewService(&fakeStore{})
+	if service.Settings().CopyOnSelect {
+		t.Fatal("copy on select is enabled by default")
+	}
+	if err := service.SetCopyOnSelect(true); err != nil {
+		t.Fatal(err)
+	}
+	if !service.Settings().CopyOnSelect {
+		t.Fatal("copy on select was not enabled")
+	}
+}
+
 func TestFailedSaveKeepsThePreviousValue(t *testing.T) {
 	store := &fakeStore{}
 	service := NewService(store)
