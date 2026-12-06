@@ -175,31 +175,3 @@ func TestCopyOnSelectWritesWhenTheReleaseLandsAboveTheFlow(t *testing.T) {
 		t.Fatalf("a release above the flow wrote %q, want %q", got, want)
 	}
 }
-
-// The surface ends a drag the flow never saw end: a release recorded while the
-// selection was still dragging closes it on the next build, so the Pane can
-// settle it and Copy on select writes once.
-func TestSurfaceEndsADragItsFlowDidNotSeeEnd(t *testing.T) {
-	surface, transport, tester := newSelectionSurface(t)
-	emitPlainCommand(t, surface, transport, tester, 1, "cat NOTES.md", "A **bold** word\r\n")
-
-	row, ok := tester.Find("A bold word")
-	if !ok {
-		t.Fatalf("the rendered paragraph is not drawn: %q", tester.Texts())
-	}
-	tester.Press(row.X+1, row.Y+row.H/2)
-	tester.Move(row.X+row.W-1, row.Y+row.H/2)
-	if !surface.transcriptSelection.Dragging() {
-		t.Fatal("the press did not start a drag")
-	}
-	// The window delivered the release somewhere the flow does not reach.
-	surface.dragRelease = true
-	tester.Frame()
-
-	if surface.transcriptSelection.Dragging() {
-		t.Fatal("the surface left the drag open")
-	}
-	if got, want := surface.transcriptSelection.Text(), "A **bold** word"; got != want {
-		t.Fatalf("the drag selected %q, want %q", got, want)
-	}
-}

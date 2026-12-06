@@ -376,11 +376,6 @@ type Surface struct {
 	// rebuilt every frame. A drag can start in one command's output and end in
 	// another's; Copy reads the same canonical rows.
 	transcriptSelection transcript.Selection
-	// dragRelease records a pointer release the surface saw while the
-	// transcript was still dragging. The flow only receives releases inside
-	// itself, so one on the chrome would otherwise leave the drag open: the
-	// next build ends it before the Pane settles it.
-	dragRelease bool
 	// liveHover is the printed link Command is held over on the live screen.
 	// The Pane writes it, because it draws the grid and owns the pointer
 	// mapping; it lives here for the same reason the selection does.
@@ -1088,17 +1083,6 @@ func (s *Surface) view(c *ui.Context, focused, explicitFocus bool) ui.Element {
 	// above it. The flow then laid out below the window, where neither follow
 	// nor the wheel could reach it. MinHeight(0) lets the Pane's header take
 	// its row out of the surface, as bodyRow does for the window's body.
-	// A drag over the terminal ends wherever the button comes up, including on
-	// the chrome above the flow: the flow only sees releases inside itself, so
-	// the surface notes any release while the selection is still dragging and
-	// ends it before this frame builds. The next build's Copy on select then
-	// writes once, as it does for a release the flow saw itself.
-	if s.dragRelease {
-		s.dragRelease = false
-		if s.transcriptSelection.Dragging() {
-			s.transcriptSelection.Pointer(ui.InputEvent{Kind: ui.InputPointerUp}, 0, 0)
-		}
-	}
 	root := ui.Column(c).Fill().MinHeight(0).Children(func() {
 		if s.browserErr != nil {
 			ui.Row(c).FillWidth().Padding(6, 8).Gap(8).AlignItems(ui.Center).
@@ -1148,11 +1132,7 @@ func (s *Surface) view(c *ui.Context, focused, explicitFocus bool) ui.Element {
 			s.renameDialog(c, m, t)
 		}
 	})
-	return root.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind == ui.InputPointerUp && ev.Button == 0 && s.transcriptSelection.Dragging() {
-			s.dragRelease = true
-		}
-	})
+	return root
 }
 
 // chrome builds what the Session's chrome and its Pane toolbar show from one
