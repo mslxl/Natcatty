@@ -86,6 +86,12 @@ type pane struct {
 	agent        bool
 	titleSeen    string
 	titleSession *appsession.Session
+	// noticeSession and noticeToast remember the notice this Pane's current
+	// Session already announced as a toast, so a renderer shows it once rather
+	// than every frame. The zero Notice means nothing was announced; a new
+	// Session or a cleared notice forgets the record.
+	noticeSession *appsession.Session
+	noticeToast   appsession.Notice
 }
 
 // TabOptions seeds a new Tab.
@@ -761,6 +767,36 @@ func (s *State) ActiveSnapshot() (appsession.Snapshot, bool) {
 		return appsession.Snapshot{}, false
 	}
 	return value.session.Snapshot(), true
+}
+
+// TakeNoticeToast reports whether the notice in snapshot is news a shell
+// renderer has not announced yet, and records it as announced. The caller
+// passes the snapshot it is drawing, so this costs no second snapshot. A
+// renderer shows the notice once instead of once per frame; a cleared notice,
+// or a replacement Session in the same Pane, forgets the record so the same
+// notice later is news again.
+func (s *State) TakeNoticeToast(snapshot appsession.Snapshot) bool {
+	tab, _ := s.activeTab()
+	if tab == nil {
+		return false
+	}
+	value, _ := tab.focusedPane()
+	if value == nil || value.session == nil {
+		return false
+	}
+	if value.noticeSession != value.session {
+		value.noticeSession = value.session
+		value.noticeToast = appsession.Notice{}
+	}
+	if snapshot.Notice == nil {
+		value.noticeToast = appsession.Notice{}
+		return false
+	}
+	if value.noticeToast == *snapshot.Notice {
+		return false
+	}
+	value.noticeToast = *snapshot.Notice
+	return true
 }
 
 // TabSnapshot returns the Session snapshot of the focused Pane in the Tab at

@@ -239,16 +239,35 @@ func homeBody(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme) {
 	})
 }
 
-// notices shows the window's desktop problems above the surface.
+// notices shows the window's desktop problems above the surface. A target
+// failure is news that expires as a toast; the local-shell fallback stays a
+// banner because it names a setting that is still in effect.
 func notices(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme) {
-	if notice := desktopNoticeText(m, s.DesktopNotice()); notice != "" {
-		kit.Notice(c, icons.TriangleAlert, t.Danger, notice, nil)
+	if notice, ok := s.TakeDesktopTargetToast(); ok {
+		if text := desktopNoticeText(m, notice); text != "" {
+			c.AddToast(ui.Toast{ID: desktopTargetProblemToastID, Title: text, Type: "error"})
+		}
+	}
+	if s.DesktopNotice() == state.DesktopNoticeLocalShellFallback {
+		if notice := desktopNoticeText(m, s.DesktopNotice()); notice != "" {
+			kit.Notice(c, icons.TriangleAlert, t.Danger, notice, nil)
+		}
 	}
 }
 
 // connectionProblemToastID names the connection failure toast, so a later
 // failure updates the toast showing instead of stacking beside it.
 const connectionProblemToastID = "connection-problem"
+
+// desktopTargetProblemToastID names the deep-link or command-line target
+// failure toast, so a later failure updates the toast showing instead of
+// stacking beside it.
+const desktopTargetProblemToastID = "desktop-target-problem"
+
+// sessionNoticeToastID prefixes a Session notice toast with the Session it
+// belongs to, so a notice from another Session queues beside it instead of
+// updating it.
+const sessionNoticeToastID = "session-notice-"
 
 // connectionToast announces the latest connection failure as this window's
 // toast. It is news, not chrome: it shows once and expires on its own, while
@@ -423,10 +442,19 @@ func activeTabBody(c *ui.Context, s *state.State, m locales.Messages, t *ui.Them
 		notices(c, s, m, t)
 		terminalPanels(c, s, m, t)
 		if snapshot, ok := s.ActiveSnapshot(); ok {
+			fresh := s.TakeNoticeToast(snapshot)
 			if notice := noticeText(m, snapshot.Notice); notice != "" {
-				ui.Box(c).FillWidth().Padding(0, 0, 6, 0).Children(func() {
-					kit.Notice(c, icons.TriangleAlert, t.Warning, notice, nil)
-				})
+				if sessionNoticeIsBanner(snapshot.Notice.Code) {
+					ui.Box(c).FillWidth().Padding(0, 0, 6, 0).Children(func() {
+						kit.Notice(c, icons.TriangleAlert, t.Warning, notice, nil)
+					})
+				} else if fresh {
+					c.AddToast(ui.Toast{
+						ID:    sessionNoticeToastID + string(snapshot.ID),
+						Title: notice,
+						Type:  "warning",
+					})
+				}
 			}
 		}
 	}}
@@ -649,6 +677,16 @@ func desktopNoticeText(m locales.Messages, notice state.DesktopNotice) string {
 		return m.CustomShellUnavailable()
 	}
 	return ""
+}
+
+// sessionNoticeIsBanner reports whether a Session notice stays above the
+// terminal for the Session's lifetime instead of announcing itself once. Only
+// the VNC plaintext warning names a condition the Session lives with, which a
+// toast would hide after a few seconds; every other notice reports an outcome
+// of opening or running the Session — a failure, a fallback, or a one-time
+// import marker — and is news.
+func sessionNoticeIsBanner(code appsession.NoticeCode) bool {
+	return code == appsession.NoticeVNCPlaintext
 }
 
 // noticeText localizes a non-fatal Session notice. Unknown codes render

@@ -137,8 +137,13 @@ type State struct {
 	// filter. Both are transient and never persist.
 	pickerOpen  bool
 	pickerQuery string
-	// problem is the last failed open, for the view to explain.
+	// problem is the last failed open.
 	problem error
+	// problemToast is the last failed open no renderer has announced yet. The
+	// first renderer to draw takes it and shows its cause as a toast, so the
+	// failure is news once rather than an empty-state message that outlives
+	// the attempt.
+	problemToast error
 	// mu guards the pending Host opens handed over by connection goroutines.
 	// The rest of the state stays UI-thread-only.
 	mu sync.Mutex
@@ -332,9 +337,9 @@ func (s *State) AddHostTab(host domainvault.Host) error {
 		return ErrNoSessions
 	}
 	// Choosing a Host dismisses the picker even when the open fails, so the
-	// error is visible in the body instead of behind the flyout.
+	// failure is announced instead of hidden behind the flyout.
 	s.ClosePicker()
-	s.problem = nil
+	s.setProblem(nil)
 	label := hostTabLabel(host)
 	go func() {
 		session, err := s.opener.OpenHost(host)
@@ -380,13 +385,13 @@ func (s *State) Flush() {
 			continue
 		}
 		if outcome.err != nil {
-			s.problem = outcome.err
+			s.setProblem(outcome.err)
 			continue
 		}
 		surface, err := s.surfaces(outcome.session)
 		if err != nil {
 			_ = outcome.session.Close()
-			s.problem = err
+			s.setProblem(err)
 			continue
 		}
 		tab := Tab{
@@ -399,7 +404,7 @@ func (s *State) Flush() {
 		s.tabs = append(s.tabs, tab)
 		s.nextNumber++
 		s.active = len(s.tabs) - 1
-		s.problem = nil
+		s.setProblem(nil)
 		s.recordMotion(motion.Event{Kind: motion.TabOpen, TabID: quakeTabID(tab.Number)})
 	}
 	// Apply bells after the Host opens, so a bell that raced a just-finished
@@ -449,27 +454,27 @@ func (s *State) applyBell(id model.SessionID) {
 
 // openTab is the local Tab-opening path: it resolves the Session through open,
 // builds its surface, appends the Tab, and makes it active. A failed open
-// records the problem for the view and leaves the Tab list unchanged. Host
-// opens cannot use it because their connection must not block the UI thread;
-// see AddHostTab and Flush.
+// records the problem (and its toast) for the view and leaves the Tab list
+// unchanged. Host opens cannot use it because their connection must not block
+// the UI thread; see AddHostTab and Flush.
 func (s *State) openTab(label string, hostID model.HostID, open func() (*appsession.Session, error)) error {
 	if s.surfaces == nil {
 		return ErrNoSessions
 	}
 	// Choosing an entry dismisses the picker even when the open fails, so the
-	// error is visible in the body instead of behind the flyout.
+	// failure is announced instead of hidden behind the flyout.
 	s.ClosePicker()
-	s.problem = nil
+	s.setProblem(nil)
 	session, err := open()
 	if err != nil {
-		s.problem = err
+		s.setProblem(err)
 		s.requestRedraw()
 		return err
 	}
 	surface, err := s.surfaces(session)
 	if err != nil {
 		_ = session.Close()
-		s.problem = err
+		s.setProblem(err)
 		s.requestRedraw()
 		return err
 	}
@@ -777,6 +782,30 @@ func (s *State) CloseTab(index int) bool {
 
 // Problem returns the last failed open, or nil after a successful one.
 func (s *State) Problem() error { return s.problem }
+
+// setProblem records a failed open, or clears it after a successful one. A
+// failure also waits to be announced once as a toast; a new attempt clears a
+// toast the Panel has not shown yet, because the failure it would announce is
+// already stale.
+func (s *State) setProblem(err error) {
+	s.problem = err
+	if err == nil {
+		s.problemToast = nil
+		return
+	}
+	s.problemToast = err
+}
+
+// TakeProblemToast consumes the failed open a renderer has not announced yet,
+// so one renderer shows its cause once instead of every frame.
+func (s *State) TakeProblemToast() (error, bool) {
+	err := s.problemToast
+	if err == nil {
+		return nil, false
+	}
+	s.problemToast = nil
+	return err, true
+}
 
 // Shutdown closes every Tab's Surface and Session without hiding the Panel.
 // The app calls it on quit, after the Panel has been hidden or destroyed. A

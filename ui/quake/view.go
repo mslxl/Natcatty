@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	domainvault "github.com/mslxl/natcatty/domain/vault"
+	uiconnection "github.com/mslxl/natcatty/ui/connection"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
@@ -241,10 +242,28 @@ func filterHosts(hosts []domainvault.Host, query string) []domainvault.Host {
 	return matched
 }
 
+// connectionProblemToastID names the open-failure toast, so a later failure
+// updates the toast showing instead of stacking beside it.
+const connectionProblemToastID = "quake-connection-problem"
+
+// connectionProblemToast announces the latest failed open with its cause as
+// the Panel's toast. It is news, not chrome: it shows once and expires on its
+// own, while the Tab list stays as it was.
+func connectionProblemToast(c *ui.Context, s *State) {
+	err, ok := s.TakeProblemToast()
+	if !ok {
+		return
+	}
+	if problem := uiconnection.ProblemTextFor(locales.In(c.Locale()), err); problem != "" {
+		c.AddToast(ui.Toast{ID: connectionProblemToastID, Title: problem, Type: "error"})
+	}
+}
+
 // View draws the active Quake Tab's terminal in the Panel's remaining body.
 // The active Surface is rendered every frame through FocusedSurface so the
 // keyboard follows a Tab switch after MyGo pruned the previous subtree. A
-// failed first show explains itself instead of leaving an empty Panel.
+// failed open announces its cause as a toast instead of leaving an empty
+// Panel or a message that outlives the attempt.
 func View(s *State) func(*ui.Context) {
 	// The body runtime belongs to this mounted view. It consumes the same
 	// event sequence as the bar independently: a strip-only event never moves
@@ -259,6 +278,7 @@ func viewWithBody(s *State, body *quakeBodyMotion) func(*ui.Context) {
 		// Apply completed Host opens before drawing the active Tab. The bar also
 		// flushes; the second call in one frame is a no-op.
 		s.Flush()
+		connectionProblemToast(c, s)
 		// The app marks the body when another route (or a hidden Panel) drew
 		// none of it. This first frame back warps the gap's events; a later
 		// visible event still animates normally.
@@ -267,13 +287,8 @@ func viewWithBody(s *State, body *quakeBodyMotion) func(*ui.Context) {
 		}
 		body.beginFrame(c, s)
 		if _, ok := s.Active(); !ok && body.phase == quakeBodyIdle {
-			// No Tab and no closing body to draw: keep the Panel's empty state
-			// instead of an empty body container.
-			if s.Problem() != nil {
-				ui.Column(c).Fill().Justify(ui.Center).Children(func() {
-					kit.EmptyState(c, icons.TriangleAlert, locales.In(c.Locale()).PaneOpenFailed(), "", nil)
-				})
-			}
+			// No Tab and no closing body to draw: leave the body empty instead
+			// of an empty container. A failed open announced itself as a toast.
 			return
 		}
 		body.view(c, s)

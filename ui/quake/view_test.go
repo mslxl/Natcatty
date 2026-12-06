@@ -1,13 +1,13 @@
 package quake
 
 import (
-	"errors"
 	"fmt"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	appconnection "github.com/mslxl/natcatty/application/connection"
 	appsession "github.com/mslxl/natcatty/application/session"
 	"github.com/mslxl/natcatty/ui/dropdown"
 	"github.com/mslxl/natcatty/ui/locales"
@@ -280,10 +280,13 @@ func TestActiveTerminalFillsThePanelBodyAndFollowsResize(t *testing.T) {
 	}
 }
 
-// TestViewShowsAProblemWhenTheShellCannotOpen keeps a failed first show
-// explainable instead of blank.
-func TestViewShowsAProblemWhenTheShellCannotOpen(t *testing.T) {
-	opener := &testOpener{err: errors.New("no local shell")}
+// TestViewAnnouncesAFailedOpenWithItsCause proves a failed first show reports
+// the actual failure as a toast instead of a generic empty state that stays
+// until a later open.
+func TestViewAnnouncesAFailedOpenWithItsCause(t *testing.T) {
+	opener := &testOpener{err: &appconnection.Error{
+		Kind: appconnection.KindNetwork, Cause: appconnection.ErrNetwork,
+	}}
 	state := NewState(opener, func(*appsession.Session) (Surface, error) {
 		return &viewSurface{name: "unused"}, nil
 	})
@@ -292,8 +295,19 @@ func TestViewShowsAProblemWhenTheShellCannotOpen(t *testing.T) {
 		t.Fatal("Activate hid a failed local Shell")
 	}
 	tester := renderPanel(t, state, 800, 400)
-	if !tester.HasText(locales.In("en").PaneOpenFailed()) {
-		t.Fatalf("the panel did not explain the failed local Shell: %v", tester.Texts())
+	m := locales.In("en")
+	if !tester.HasText(m.ConnectionErrorNetwork()) {
+		t.Fatalf("the panel did not announce the failed local Shell: %v", tester.Texts())
+	}
+	if tester.HasText(m.PaneOpenFailed()) {
+		t.Fatalf("the panel kept the generic open-failure message: %v", tester.Texts())
+	}
+	// A view that re-added the toast every frame would restart its time and
+	// keep it up; the failure is news, so it must expire on its own.
+	tester.Advance(5 * time.Second)
+	tester.Frame()
+	if tester.HasText(m.ConnectionErrorNetwork()) {
+		t.Fatalf("the failure toast did not expire: %v", tester.Texts())
 	}
 }
 

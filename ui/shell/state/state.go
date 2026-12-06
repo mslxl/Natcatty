@@ -501,6 +501,9 @@ type State struct {
 	// desktopNotice is a non-blocking message for a deep-link or command-line
 	// target the app could not open. It is set and read on the UI thread.
 	desktopNotice DesktopNotice
+	// desktopToast is the target failure no shell renderer has announced yet;
+	// the first renderer to draw takes it and shows it as a toast.
+	desktopToast DesktopNotice
 
 	// quickConnect is the tab bar's quick-connect dialog. It opens an Unsaved
 	// Host Session and never writes to the Vault.
@@ -917,6 +920,12 @@ func (s *State) Problem() appconnection.Kind { return s.problem }
 // successful attempt.
 func (s *State) ProblemError() error { return s.problemErr }
 
+// errStartupUndelivered reports that a new Session's startup input never
+// reached it, for example because the Session ended first or a file-transfer
+// gate consumed it. It is a window-level failure like a dial failure, so it is
+// recorded and announced the same way.
+var errStartupUndelivered = errors.New("shell: startup input was not delivered")
+
 // setProblem records a failure and its cause, or clears both. A failure also
 // waits to be shown once as a toast; a new attempt clears a toast the window
 // has not shown yet, because the failure it would announce is already stale.
@@ -945,8 +954,8 @@ func (s *State) TakeProblemToast() (error, bool) {
 }
 
 // DesktopNotice identifies a deep-link or command-line target failure the
-// shell shows as a non-blocking banner. It holds a code, not user-visible
-// text: the view localizes it.
+// shell reports. It holds a code, not user-visible text: the view localizes
+// it.
 type DesktopNotice string
 
 const (
@@ -956,11 +965,33 @@ const (
 	DesktopNoticeLocalShellFallback DesktopNotice = "local_shell_fallback"
 )
 
-// SetDesktopNotice records the banner code. Passing DesktopNoticeNone clears
-// it, which a successful target open does.
-func (s *State) SetDesktopNotice(notice DesktopNotice) { s.desktopNotice = notice }
+// SetDesktopNotice records the notice code. Passing DesktopNoticeNone clears
+// it, which a successful target open does. A target failure also waits to be
+// announced once as a toast: it reports an attempt's outcome, whose banner
+// would outlive the attempt. The local-shell fallback stays a banner because
+// it names a setting that is still in effect.
+func (s *State) SetDesktopNotice(notice DesktopNotice) {
+	s.desktopNotice = notice
+	switch notice {
+	case DesktopNoticeInvalidTarget, DesktopNoticeUnsupportedTarget:
+		s.desktopToast = notice
+	default:
+		s.desktopToast = DesktopNoticeNone
+	}
+}
 
-// DesktopNotice returns the current banner code.
+// TakeDesktopTargetToast consumes a target failure a shell renderer has not
+// announced yet, so one renderer shows it once instead of every frame.
+func (s *State) TakeDesktopTargetToast() (DesktopNotice, bool) {
+	notice := s.desktopToast
+	if notice == DesktopNoticeNone {
+		return DesktopNoticeNone, false
+	}
+	s.desktopToast = DesktopNoticeNone
+	return notice, true
+}
+
+// DesktopNotice returns the current notice code.
 func (s *State) DesktopNotice() DesktopNotice { return s.desktopNotice }
 
 // PendingConnections returns the labels of Hosts whose initial dial has not
@@ -1680,9 +1711,10 @@ func (s *State) Flush() {
 	// Startup delivery failures belong to Sessions opened in earlier frames.
 	// Apply them after the open outcomes, whose success path clears problem,
 	// so one failed delivery stays visible even when another Tab attached.
+	// setProblem also queues the toast, so the failure is announced rather
+	// than only recorded.
 	if startupFailures > 0 {
-		s.problem = appconnection.KindInternal
-		s.problemErr = nil
+		s.setProblem(errStartupUndelivered)
 	}
 	// A tmux detach ends the local wrapper cleanly while the remote session
 	// keeps running, and an ordinary local shell exit may close its Tab by
