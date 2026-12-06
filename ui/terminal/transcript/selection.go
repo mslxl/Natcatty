@@ -123,6 +123,11 @@ type Selection struct {
 	// move just before the release — must not move the caret back onto the
 	// clicked cell. A new press clears it.
 	fixed bool
+	// dragLive records a drag that has not been settled: the frame that finds
+	// the button up reports it once, so Copy on select writes the selection
+	// whichever handler saw the release, or none did (a release outside the
+	// view). A press arms it; Settle disarms it.
+	dragLive bool
 	// cellWidth, rows and index are the last committed frame: the transcript
 	// the user is looking at when a pointer event or a menu action reads it.
 	// nextCellWidth, nextRows and nextIndex collect the frame being built, so
@@ -407,13 +412,29 @@ func (s *Selection) Clear() {
 		return
 	}
 	s.anchor, s.caret = Point{}, Point{}
-	s.has, s.dragging, s.moved, s.fixed = false, false, false, false
+	s.has, s.dragging, s.moved, s.fixed, s.dragLive = false, false, false, false, false
 	s.snap, s.snapOK = "", false
 	s.nativeLayouts = nil
 }
 
 // Dragging reports whether the pointer is still choosing the free end.
 func (s *Selection) Dragging() bool { return s != nil && s.dragging }
+
+// Settle reports a drag that has ended since it was last asked, with the text
+// it left, once. The Pane asks every frame: a release the flow saw ends the
+// drag before the frame builds, and one it never saw — outside the view, or on
+// another element — still leaves a drag that has to be closed. Copy on select
+// writes what this returns, so a drag writes once however it ended.
+func (s *Selection) Settle() (string, bool) {
+	if s == nil || !s.dragLive {
+		return "", false
+	}
+	if s.dragging {
+		return "", false
+	}
+	s.dragLive = false
+	return s.Text(), true
+}
 
 // Empty reports whether the selection holds nothing: no selection, or a press
 // that never moved.
@@ -464,7 +485,7 @@ func (s *Selection) Pointer(ev ui.InputEvent, x, y float32) bool {
 		default:
 			s.anchor, s.caret, s.has = p, p, true
 		}
-		s.dragging = true
+		s.dragging, s.dragLive = true, true
 		return true
 	case ui.InputPointerMove:
 		if !s.dragging {

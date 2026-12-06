@@ -601,7 +601,16 @@ func nativePointer(c *ui.Context, body ui.Element, selection *Selection) ui.Elem
 				c.Invalidate()
 			}
 			return false
-		case ui.InputPointerMove, ui.InputPointerUp:
+		case ui.InputPointerMove:
+			// A pointer far above the block is not a drag over it: the window
+			// clamps such a point onto the nearest row, which would snap the
+			// selection to text the user never pointed at. The Pane follows a
+			// drag of its own every frame, so staying quiet here loses nothing.
+			if ev.Y < -20 {
+				return false
+			}
+			return tr.Pointer(ev, ox+ev.X, oy+ev.Y)
+		case ui.InputPointerUp:
 			return tr.Pointer(ev, ox+ev.X, oy+ev.Y)
 		}
 		return false
@@ -691,6 +700,9 @@ func transcriptColumn(col ui.Element, selection *Selection) ui.Element {
 			if selection.Begin != nil {
 				selection.Begin()
 			}
+		}
+		if ev.Kind == ui.InputPointerMove && ev.Y < -20 {
+			return false
 		}
 		return selection.Transcript.Pointer(ev, ox+ev.X, oy+ev.Y)
 	})

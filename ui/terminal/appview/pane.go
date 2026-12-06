@@ -306,7 +306,9 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// behind. Shift extends the selection in hand instead, as it does in the
 	// live grid's own handler.
 	// A release ends a drag the flow followed itself (see the pointer poll
-	// below), wherever inside the flow it lands.
+	// below), wherever inside the flow it lands. Copy on select is not written
+	// here: the frame settles the ended drag, so a release no handler saw ends
+	// it too (see the Settle call at the end of the build).
 	scrollX, scrollY := s.LocalToWindow(0, 0)
 	s.ObserveInput(func(ev ui.InputEvent) {
 		if hooks.Transcript == nil {
@@ -317,16 +319,12 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			hooks.Transcript.Clear()
 		case ev.Kind == ui.InputPointerUp && ev.Button == 0 && hooks.Transcript.Dragging():
 			x, y := scrollX+ev.X, scrollY+ev.Y
-			hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, x, y)
+			// The release ends the drag where the last move left the caret.
+			// It does not move the caret itself: a release the window clamps
+			// to the edge would otherwise snap the selection to the nearest
+			// row — one the user never pointed at — and a release outside the
+			// flow must leave the text the user saw standing.
 			hooks.Transcript.Pointer(ev, x, y)
-			// Every release inside the flow passes this observer before the
-			// block that owns the row sees it, so the drag has one end. Copy
-			// on select writes here, once, and never while the pointer moves.
-			if hooks.CopyOnSelect && onCopy != nil {
-				if text := hooks.Transcript.Text(); text != "" {
-					onCopy(text)
-				}
-			}
 		}
 	})
 	// The flow's scroll is the innermost input handler for the finished
@@ -584,6 +582,14 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// name them (a cleared buffer, a block removed, a shifted replay).
 	if hooks.Transcript != nil {
 		hooks.Transcript.Commit()
+		// Copy on select writes once, on the frame that first finds the drag
+		// over. Asking the selection, rather than the release, is what lets a
+		// release outside the flow — which no handler here sees — still copy.
+		if hooks.CopyOnSelect && onCopy != nil {
+			if text, ended := hooks.Transcript.Settle(); ended && text != "" {
+				onCopy(text)
+			}
+		}
 	}
 	return s.Label("Terminal")
 }

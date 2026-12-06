@@ -832,7 +832,9 @@ func pill(c *ui.Context, label string, font ui.Font, fg, bg, ring ui.Color, minH
 		box = box.InsetShadow(0, 0, 1, 0, ring)
 	}
 	box.Children(func() {
-		rs.nativeString(c, label, font, 0).SingleLine()
+		// A badge is chrome: its label is drawn with the pill and takes no
+		// part in a selection, as a button's or an icon's does not.
+		applyFont(text(c, []lens.Span{{Text: label}}), font).SingleLine()
 	})
 }
 

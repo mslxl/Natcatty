@@ -169,26 +169,36 @@ func TestNativeLensTextDragCopiesShownText(t *testing.T) {
 			},
 			text: "alpha", from: 1, to: 3, want: "lph",
 		},
-		{
-			name: "badge label",
-			node: lens.Badge{Text: "passed", Tone: "success"},
-			text: "passed", from: 0, to: 2, want: "pas",
-		},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
 			tester, sel := nativeLens(t, theme, tc.node)
 			font := lensFont(14, 0)
-			if _, ok := tc.node.(lens.Badge); ok {
-				// A badge's label is drawn at the size ui.Badge gives it.
-				font = lensFont(theme.FontSize-2, 500)
-			}
 			p := textOf(t, tester, tc.text, font)
 			drag(sel, p, tc.from, tc.to)
 			if got := sel.Text(); got != tc.want {
 				t.Fatalf("drag over %q copied %q, want %q", p.text, got, tc.want)
 			}
 		})
+	}
+}
+
+// A badge is chrome: its label never becomes a row of the selection, so a
+// drag over one copies nothing, as over a button or an icon.
+func TestNativeLensBadgeLabelTakesNoPartInSelection(t *testing.T) {
+	theme := ui.LightTheme()
+	theme.FontSize = 14
+	tester, sel := nativeLens(t, theme, lens.Badge{Text: "passed", Tone: "success"})
+	box, ok := tester.Find("passed")
+	if !ok {
+		t.Fatalf("the badge's label is not drawn: %q", tester.Texts())
+	}
+	tester.Press(box.X+1, box.Y+box.H/2)
+	tester.Move(box.X+box.W/2, box.Y+box.H/2)
+	tester.Release(box.X+box.W/2, box.Y+box.H/2)
+	tester.Frame()
+	if got := sel.Text(); got != "" {
+		t.Fatalf("a drag over the badge copied %q, want nothing", got)
 	}
 }
 

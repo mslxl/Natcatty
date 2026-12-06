@@ -408,7 +408,16 @@ func TestCopyOnSelectOffLeavesTheClipboardToTheCopyChord(t *testing.T) {
 	tester.SetClipboard("untouched")
 	tester.Press(row.X+cellW/2, y)
 	tester.Move(row.X+4.5*cellW, y)
+	// Off means untouched while the button is down too, not only after it.
+	tester.Frame()
+	if got := tester.Clipboard(); got != "untouched" {
+		t.Fatalf("a drag in progress changed the clipboard to %q", got)
+	}
 	tester.Release(row.X+4.5*cellW, y)
+	tester.Frame()
+	if got := tester.Clipboard(); got != "untouched" {
+		t.Fatalf("a released drag changed the clipboard to %q", got)
+	}
 
 	if len(*writes) != 0 {
 		t.Fatalf("copy on select off wrote %q", *writes)
@@ -596,6 +605,34 @@ func TestCopyOnSelectWritesATripleClicksRowOnRelease(t *testing.T) {
 
 // A drag that starts in one command and ends in another is one selection: the
 // release writes the whole span once.
+// On writes the selection even when the release lands outside the flow, on
+// the terminal's own bar: the frame that finds the drag over closes it, so no
+// release handler has to see it.
+func TestCopyOnSelectWritesWhenTheReleaseLeavesTheFlow(t *testing.T) {
+	_, term := newProbeTerm(t, "PS> ", false)
+	store := copyOnSelectOutputStore(t)
+	tester, sel, writes := copyOnSelectPane(t, store, nil, term, Tail{PromptRowKnown: true}, nil, true)
+
+	row, ok := tester.Find("hello world")
+	if !ok {
+		t.Fatalf("output row not drawn: %q", tester.Texts())
+	}
+	cellW, _ := CellSize()
+	y := row.Y + row.H/2
+	tester.Press(row.X+cellW/2, y)
+	tester.Move(row.X+4.5*cellW, y)
+	tester.Release(row.X+4.5*cellW, -40)
+	tester.Frame()
+	tester.Frame()
+
+	if got, want := sel.Text(), "hello"; got != want {
+		t.Fatalf("the drag selected %q, want %q", got, want)
+	}
+	if len(*writes) != 1 || (*writes)[0] != "hello" {
+		t.Fatalf("a release outside the flow wrote %q, want one write of %q", *writes, "hello")
+	}
+}
+
 func TestCopyOnSelectWritesACrossBlockDragOnRelease(t *testing.T) {
 	_, term := newProbeTerm(t, "PS> ", false)
 	store := model.NewStore(nil)
