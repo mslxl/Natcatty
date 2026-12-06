@@ -18,7 +18,7 @@ func TestCellWidthLiveGrid(t *testing.T) {
 	}
 	conn := newPipe()
 	font := Font{Family: "MyGo Cell Width Mono", Size: 14}
-	term, err := New(Options{Conn: conn, Font: font, CopyOnSelect: CopyOnSelectClipboard, NoBlink: true})
+	term, err := New(Options{Conn: conn, Font: font, NoBlink: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -50,26 +50,15 @@ func TestCellWidthLiveGrid(t *testing.T) {
 		if got := conn.take(term); got != want {
 			t.Fatalf("width %g: cell and mixed-width cursor queries = %q, want %q", width, got, want)
 		}
-		tt.SetClipboard("")
-		x, y := cellCenter(term, 0, 0)
-		tt.Press(x-2, y)
-		x, y = cellCenter(term, 4, 0)
-		tt.Move(x+2, y)
-		tt.Release(x+2, y)
-		if got := tt.Clipboard(); got != "A中文" {
-			t.Fatalf("width %g: mixed-width selection = %q", width, got)
-		}
 		term.Feed([]byte("\x1b[?1000h\x1b[?1006h"))
 		tt.Frame()
-		x, y = cellCenter(term, 12, 2)
+		x, y := cellCenter(term, 12, 2)
 		tt.ClickAt(x, y)
 		if got := conn.take(term); !strings.Contains(got, "\x1b[<0;13;3M") {
 			t.Fatalf("width %g: click in column 13, row 3 reported %q", width, got)
 		}
 		term.Feed([]byte("\x1b[?1000l\x1b[?1006l"))
 		tt.Frame()
-		// Move the selection gesture's last click away from the next drag.
-		tt.ClickAt(x, y)
 	}
 }
 

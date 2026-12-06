@@ -222,9 +222,8 @@ type view struct {
 	// placeholder cells show.
 	virtual map[uint32][]virtualImage
 
-	keys    *vt.KeyEncoder
-	mouse   *vt.MouseEncoder
-	gesture *vt.Gesture
+	keys  *vt.KeyEncoder
+	mouse *vt.MouseEncoder
 
 	// pending is a key that types text, until the text comes; preedit
 	// is an input method's composition and its caret.
@@ -253,16 +252,14 @@ type view struct {
 	// place, not from the snapped-to origin of its hidden frames.
 	animVisible    bool
 	animVisibleSet bool
-	// selecting tells that the primary button selects; reporting that a
-	// press went to the program, which gets the release too.
-	selecting, reporting bool
-	// touch is the finger on a touchscreen: held still it begins a selection
-	// (long press), which dragging extends, where the program does not take
-	// the mouse. A finger that pans or taps selects nothing.
-	touch touchState
-	// extending keeps a Shift-click drag anchored to the existing selection.
-	extending bool
-	pointer   [2]float32
+	// reporting tells that a press went to the program, which gets the
+	// release too.
+	reporting bool
+	// touch is the finger on a touchscreen whose moves and release are
+	// reported to the program that takes the mouse. The Pane, not this view,
+	// owns selection.
+	touch   touchState
+	pointer [2]float32
 	// barHeld tells that the primary button drags the scroll bar, held
 	// barGrab DIPs below the thumb's top; overBar that the pointer is over
 	// the bar, as of its last move, and barHover as of the last build;
@@ -293,15 +290,12 @@ type view struct {
 	// does not open.
 	opening     string
 	openingPath bool
-	// copying is the selection a release ended with Options.CopyOnSelect,
-	// and rightClick what a secondary click does, done once t.mu is
-	// released, as opening is.
-	copying    string
+	// rightClick what a secondary click does, done once t.mu is released,
+	// as opening is.
 	rightClick RightClickAction
 	scrolled   float32 // scrolling not yet a whole row
 	zoomed     float32 // wheel with the zoom modifier not yet a notch
 	scrollZoom bool    // a touchpad scroll gesture zooms, from how it began
-	ticking    bool    // an autoscroll tick is due
 
 	// reads are the program's reads of the clipboard waiting to be
 	// answered; clipPrompt is the one the terminal's own prompt asks
@@ -406,34 +400,16 @@ func (v *view) snapshotBlink(now time.Time) {
 	v.blinkStart = now
 }
 
-// touchSelectDelay is how long a finger stays still before it begins a
-// selection, as UIKit's and Android's long press timeout. It is MyGo's
-// long-press delay, so a phone's other long presses feel alike.
-const touchSelectDelay = 500 * time.Millisecond
-
-// touchSelectSlop is how far a finger may move, in DIPs, and still count as
-// held still, MyGo's touch slop: past it the finger is panning or dragging,
-// which is no long press.
-const touchSelectSlop = 8
-
-// touchState is the one finger the view follows. A touchscreen terminal
-// selects with a long press rather than a click, because a finger pressing
-// the grid should focus it and show the keyboard, not throw away the text a
-// reader is looking at.
+// touchState is the one finger the view follows where the program takes the
+// mouse. MyGo's touch recognition turns a drag into a pan and swallows the
+// moves, so the view reports them from the touches, and the release too when
+// the recognizer ate it.
 type touchState struct {
 	id   uint64
 	down bool
-	// pressed is set once the long press began the selection; moved is set
-	// once the finger went too far for one.
-	pressed, moved bool
 	// tracking is set where the program takes the mouse: the finger is a
-	// pointer then, reported on the press and release, and its moves are
-	// reported from the touches as the touch recognizer swallows them.
+	// pointer then, reported on the press and release.
 	tracking bool
-	// start is when the finger landed, by the window's clock.
-	start time.Time
-	// x, y is where it is, and x0, y0 where it landed.
-	x, y, x0, y0 float32
 }
 
 type pendingKey struct {
@@ -558,21 +534,13 @@ func (v *view) build(c *ui.Context, e ui.Element) {
 		since := c.Now().Sub(v.blinkStart)
 		c.After(blinkPeriod - since%blinkPeriod)
 	}
-	if v.ticking {
-		c.After(40 * time.Millisecond)
-	}
 }
 
-// fingers runs the view's touch gesture. A finger held still on the grid for
-// touchSelectDelay selects the word under it, as a long press does on a
-// phone, and dragging extends the selection. A finger on a program that takes
-// the mouse is that program's pointer instead: MyGo's touch recognition turns
-// a drag into a pan and swallows the moves, so the view reports them from the
-// touches, and the release too when the recognizer ate it.
-//
-// A tap does what a tap does without a selection: it focuses the terminal,
-// shows the keyboard, and dismisses the selection, and it leaves an input
-// method's composition and the text client alone.
+// fingers runs the view's touch gesture for a program that takes the mouse:
+// MyGo's touch recognition turns a drag into a pan and swallows the moves, so
+// the view reports them from the touches, and the release too when the
+// recognizer ate it. A terminal's selection belongs to the Pane, not to this
+// view.
 func (v *view) fingers(c *ui.Context, e ui.Element) {
 	touches := e.Touches()
 	if len(touches) == 0 {
@@ -589,46 +557,19 @@ func (v *view) fingers(c *ui.Context, e ui.Element) {
 		switch f.Phase {
 		case ui.TouchBegan:
 			if v.touch.down {
-				continue // one finger selects; the others are no gesture of its
+				continue // one finger follows the pointer; the others do not
 			}
-			v.touch = touchState{
-				id: f.ID, down: true, start: c.Now(),
-				x: f.X, y: f.Y, x0: f.StartX, y0: f.StartY, tracking: tracking,
-			}
+			v.touch = touchState{id: f.ID, down: true, tracking: tracking}
 			if tracking {
 				continue // the press went to the program as a pointer press
 			}
-			// A frame at the delay decides the long press even if the
-			// finger does not move again.
-			c.After(touchSelectDelay)
-		case ui.TouchStationary:
-			if !v.touch.down || f.ID != v.touch.id || v.touch.tracking {
-				continue
-			}
-			if !v.touch.pressed && !v.touch.moved && c.Now().Sub(v.touch.start) >= touchSelectDelay {
-				v.beginTouchSelection(v.touch.x, v.touch.y)
-			}
 		case ui.TouchMoved:
-			if !v.touch.down || f.ID != v.touch.id {
+			if !v.touch.down || f.ID != v.touch.id || !v.touch.tracking {
 				continue
 			}
-			v.touch.x, v.touch.y = f.X, f.Y
-			switch {
-			case v.touch.tracking:
-				// The recognizer swallowed the move; the program still
-				// wants its pointer there. Only a press went already.
-				v.reportTouch(ui.InputPointerMove, f.X, f.Y)
-			case v.touch.pressed:
-				v.extendTouchSelection(f.X, f.Y)
-			default:
-				if math.Hypot(float64(f.X-v.touch.x0), float64(f.Y-v.touch.y0)) > touchSelectSlop {
-					v.touch.moved = true // it pans or drags, not a long press
-				}
-				if !v.touch.moved && c.Now().Sub(v.touch.start) >= touchSelectDelay {
-					v.beginTouchSelection(f.X, f.Y)
-					v.extendTouchSelection(f.X, f.Y)
-				}
-			}
+			// The recognizer swallowed the move; the program still wants
+			// its pointer there. Only a press went already.
+			v.reportTouch(ui.InputPointerMove, f.X, f.Y)
 		case ui.TouchEnded, ui.TouchCanceled:
 			if f.ID != v.touch.id {
 				continue
@@ -638,108 +579,9 @@ func (v *view) fingers(c *ui.Context, e ui.Element) {
 			if was.tracking {
 				// A tap's release came as a pointer's; a drag's did not.
 				v.reportTouch(ui.InputPointerUp, f.X, f.Y)
-			} else if was.pressed {
-				v.endTouchSelection()
-			} else if was.down && !was.moved && f.Phase == ui.TouchEnded {
-				// A tap dismisses what was selected, as a click does.
-				v.clearSelectionOnTap()
 			}
 		}
 	}
-}
-
-// beginTouchSelection selects the word under a point, as a long press does.
-// It presses twice with the terminal's own gesture, whose second press within
-// the repeat interval is the double click that selects a word; a terminal
-// with no word there keeps the cell the first press selected.
-func (v *view) beginTouchSelection(x, y float32) {
-	t := v.t
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.term == nil || v.cellW == 0 {
-		return
-	}
-	if v.gesture == nil {
-		g, err := vt.NewGesture(uint64(touchSelectDelay), 5*float64(v.scale))
-		if err != nil {
-			return
-		}
-		v.gesture = g
-	}
-	col, row := v.cellAt(x, y)
-	ref, ok := t.term.CellAt(col, row)
-	if !ok {
-		return
-	}
-	px, py := float64(x*v.scale), float64(y*v.scale)
-	v.gesture.Reset(t.term)
-	ns := uint64(time.Now().UnixNano())
-	first, firstOK := v.gesture.Press(t.term, ref, px, py, ns)
-	if s, ok := v.gesture.Press(t.term, ref, px, py, ns+1); ok {
-		t.term.SetSelection(&s)
-	} else if firstOK {
-		t.term.SetSelection(&first)
-	} else {
-		return
-	}
-	v.touch.pressed = true
-	v.selecting = true
-	v.ticking = false
-	v.services.Invalidate()
-}
-
-// extendTouchSelection drags the selection to a point, scrolling past an
-// edge as the pointer's drag does.
-func (v *view) extendTouchSelection(x, y float32) {
-	t := v.t
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.term == nil || v.gesture == nil {
-		return
-	}
-	col, row := v.cellAt(x, y)
-	ref, ok := t.term.CellAt(col, row)
-	if !ok {
-		return
-	}
-	px, py := float64(x*v.scale), float64(y*v.scale)
-	if s, ok := v.gesture.Drag(t.term, ref, px, py, v.geometry(), false); ok {
-		t.term.SetSelection(&s)
-	}
-	v.pointer = [2]float32{x, y}
-	v.ticking = v.gesture.Autoscroll(t.term) != 0
-	v.services.Invalidate()
-}
-
-// endTouchSelection ends a touch selection, keeping it for Copy, and copies
-// it where the option copies on select.
-func (v *view) endTouchSelection() {
-	t := v.t
-	var copying string
-	t.mu.Lock()
-	v.selecting, v.ticking = false, false
-	if t.term != nil && t.opts.CopyOnSelect == CopyOnSelectClipboard {
-		if text, ok := t.term.SelectionText(); ok {
-			copying = text
-		}
-	}
-	t.mu.Unlock()
-	if copying != "" {
-		v.services.WriteClipboard(copying)
-		v.copied(copying, CopySelect)
-	}
-	v.services.Invalidate()
-}
-
-// clearSelectionOnTap dismisses the selection when a finger taps the grid.
-func (v *view) clearSelectionOnTap() {
-	t := v.t
-	t.mu.Lock()
-	if t.term != nil {
-		t.term.SetSelection(nil)
-	}
-	t.mu.Unlock()
-	v.services.Invalidate()
 }
 
 // reportTouch reports a finger's move or release to a program that takes the
@@ -914,10 +756,6 @@ func (v *view) release() {
 		v.mouse.Free()
 		v.mouse = nil
 	}
-	if v.gesture != nil {
-		v.gesture.Free(nil)
-		v.gesture = nil
-	}
 	v.anim = nil
 }
 
@@ -936,22 +774,14 @@ func (v *view) caret() ui.Rect {
 func (v *view) menu(m *ui.Menu) {
 	t := v.t
 	t.mu.Lock()
-	text, selected, alt := "", false, false
+	alt := false
 	if t.term != nil {
-		text, selected = t.term.SelectionText()
 		alt = t.term.AltScreen()
 	}
 	t.mu.Unlock()
 	tx := locales.In(v.lang)
-	if v.menuItem(m, tx.TerminalCopy(), ActionCopy).Disabled(!selected || text == "").Chosen() {
-		v.services.WriteClipboard(text)
-		v.copied(text, CopyUser)
-	}
 	if v.menuItem(m, tx.TerminalPaste(), ActionPaste).Chosen() {
 		v.paste()
-	}
-	if v.menuItem(m, tx.TerminalSelectAll(), ActionSelectAll).Chosen() {
-		v.selectAll()
 	}
 	m.Separator()
 	// Clear clears as ⌘K does, as Ghostty's: clearing the scrollback
@@ -990,12 +820,8 @@ func (v *view) input(ev ui.InputEvent) bool {
 		return true
 	case ui.InputCommand:
 		switch ev.Text {
-		case "copy":
-			v.copy(false)
 		case "paste":
 			v.paste()
-		case "selectAll":
-			v.selectAll()
 		case "delete":
 			// The Edit menu's Delete, and an input method's delete
 			// backward: within a composition it edits the composition,
@@ -1017,25 +843,12 @@ func (v *view) input(ev ui.InputEvent) bool {
 				v.services.OpenURL(link)
 			}
 		}
-		if text := v.copying; text != "" {
-			// Outside pointerEvent's lock, which the clipboard may hold
-			// up while another program has it.
-			v.copying = ""
-			v.services.WriteClipboard(text)
-			v.copied(text, CopySelect)
-		}
 		if a := v.rightClick; a != RightClickContextMenu {
-			// Outside pointerEvent's lock, which copying and pasting take.
+			// Outside pointerEvent's lock, which pasting takes. This view has
+			// no selection, so "copy or paste" has nothing to copy and pastes.
 			v.rightClick = RightClickContextMenu
 			switch a {
-			case RightClickCopy:
-				v.copy(true)
-			case RightClickCopyOrPaste:
-				if !v.copy(true) {
-					v.paste()
-				}
-			case RightClickPaste:
-				v.clearSelection()
+			case RightClickCopyOrPaste, RightClickPaste:
 				v.paste()
 			}
 		}
@@ -1129,19 +942,14 @@ func (v *view) keyDown(ev ui.InputEvent) bool {
 }
 
 // perform does what a key bound to an action does, and reports whether
-// it did something (Keybind.Performable). A performable copy lets go of
-// the selection, so that the key's next press reaches the program.
+// it did something (Keybind.Performable). This view keeps no selection, so
+// the copy and select-all actions do nothing here.
 func (v *view) perform(a Action, performable bool) bool {
 	switch a {
 	case ActionIgnore:
 		return true
-	case ActionCopy:
-		return v.copy(performable)
 	case ActionPaste:
 		return v.paste()
-	case ActionSelectAll:
-		v.selectAll()
-		return true
 	case ActionClearScreen:
 		return v.clearScreen()
 	case ActionIncreaseFontSize:
@@ -1193,10 +1001,9 @@ func (v *view) scrollBack(a Action) bool {
 }
 
 // clearScreen clears as ActionClearScreen does (Terminal.ClearScreen), or
-// has Options.OnClear clear, letting go of the selection and scrolling to
-// the bottom; it reports whether it cleared. A full-screen program's
-// screen, which this would break, is left alone, as in Ghostty, and
-// OnClear is not asked.
+// has Options.OnClear clear, and scrolls to the bottom; it reports whether it
+// cleared. A full-screen program's screen, which this would break, is left
+// alone, as in Ghostty, and OnClear is not asked.
 func (v *view) clearScreen() bool {
 	t := v.t
 	t.mu.Lock()
@@ -1204,7 +1011,6 @@ func (v *view) clearScreen() bool {
 		t.mu.Unlock()
 		return false
 	}
-	t.term.SetSelection(nil)
 	t.term.ScrollToBottom()
 	t.mu.Unlock()
 	if on := t.opts.OnClear; on != nil && on(ClearScreen) {
@@ -1345,7 +1151,6 @@ func (v *view) encodeKey(k vt.KeyEvent, press bool) bool {
 	t.in.push(append([]byte(nil), b...))
 	if press {
 		t.term.ScrollToBottom()
-		t.term.SetSelection(nil)
 	}
 	return true
 }
@@ -1375,34 +1180,10 @@ func (v *view) sendText(text string) {
 	t.mu.Lock()
 	if t.term != nil {
 		t.term.ScrollToBottom()
-		t.term.SetSelection(nil)
 	}
 	t.mu.Unlock()
 	t.Send([]byte(text))
 	v.blinkStart = time.Now()
-}
-
-// copy copies the selection, letting go of it with clear, and reports
-// whether there was one.
-func (v *view) copy(clear bool) bool {
-	t := v.t
-	t.mu.Lock()
-	text, ok := "", false
-	if t.term != nil {
-		if text, ok = t.term.SelectionText(); ok && text != "" && clear {
-			t.term.SetSelection(nil)
-		}
-	}
-	t.mu.Unlock()
-	if !ok || text == "" {
-		return false
-	}
-	v.services.WriteClipboard(text)
-	v.copied(text, CopyUser)
-	if clear {
-		v.services.Invalidate()
-	}
-	return true
 }
 
 // copied tells Options.OnCopy of text the terminal wrote to the
@@ -1448,39 +1229,6 @@ func (v *view) paste() bool {
 	return true
 }
 
-// clearSelection lets go of the selection.
-func (v *view) clearSelection() {
-	t := v.t
-	t.mu.Lock()
-	if t.term != nil {
-		t.term.SetSelection(nil)
-	}
-	t.mu.Unlock()
-	v.services.Invalidate()
-}
-
-func (v *view) selectAll() {
-	t := v.t
-	t.mu.Lock()
-	text := ""
-	if t.term != nil {
-		if s, ok := t.term.SelectAll(); ok {
-			t.term.SetSelection(&s)
-			if t.opts.CopyOnSelect == CopyOnSelectClipboard {
-				text, _ = t.term.SelectionText()
-			}
-		}
-	}
-	t.mu.Unlock()
-	if text != "" {
-		// Outside the lock, which the clipboard may hold up while
-		// another program has it.
-		v.services.WriteClipboard(text)
-		v.copied(text, CopySelect)
-	}
-	v.services.Invalidate()
-}
-
 // cellAt returns the cell under a point of the element, in DIPs, within
 // the grid.
 func (v *view) cellAt(x, y float32) (col, row int) {
@@ -1524,10 +1272,8 @@ func (v *view) pointerEvent(ev ui.InputEvent) bool {
 	}
 	tracking := t.term.MouseTracking() && ev.Mods&ui.Shift == 0
 	if ev.Pointer == ui.PointerTouch {
-		// A finger selects by a long press, which fingers recognizes, not
-		// by the press a click makes: a tap must focus the grid and show
-		// the keyboard without throwing away what is selected. A program
-		// that takes the mouse gets every finger event, selection or not.
+		// A finger on a program that takes the mouse is its pointer; nothing
+		// else here takes the touch, because this view has no selection.
 		if !tracking {
 			return false
 		}
@@ -1540,18 +1286,10 @@ func (v *view) pointerEvent(ev ui.InputEvent) bool {
 		}
 		return v.report(ev)
 	}
-	if tracking && !v.selecting || v.reporting {
+	if tracking || v.reporting {
 		return v.report(ev)
 	}
-	if v.gesture == nil {
-		g, err := vt.NewGesture(uint64(500*time.Millisecond), 5*float64(v.scale))
-		if err != nil {
-			return false
-		}
-		v.gesture = g
-	}
 	col, row := v.cellAt(ev.X, ev.Y)
-	px, py := float64(ev.X*v.scale), float64(ev.Y*v.scale)
 	switch ev.Kind {
 	case ui.InputPointerDown:
 		if ev.Button == 1 && t.opts.RightClick != RightClickContextMenu {
@@ -1565,59 +1303,6 @@ func (v *view) pointerEvent(ev ui.InputEvent) bool {
 		if ev.Mods&ui.Alt != 0 && v.clickToMove(col, row) {
 			return true
 		}
-		ref, ok := t.term.CellAt(col, row)
-		if !ok {
-			return false
-		}
-		v.selecting = true
-		v.extending = ev.Mods&ui.Shift != 0 && t.term.ExtendSelection(ref)
-		if v.extending {
-			v.gesture.Reset(t.term)
-			return true
-		}
-		if s, ok := v.gesture.Press(t.term, ref, px, py, uint64(time.Now().UnixNano())); ok {
-			t.term.SetSelection(&s)
-		} else {
-			t.term.SetSelection(nil)
-		}
-		return true
-	case ui.InputPointerMove:
-		if !v.selecting {
-			return false
-		}
-		ref, ok := t.term.CellAt(col, row)
-		if !ok {
-			return true
-		}
-		if v.extending {
-			t.term.ExtendSelection(ref)
-			v.ticking = v.selectionScrollDirection() != 0
-			return true
-		}
-		if s, ok := v.gesture.Drag(t.term, ref, px, py, v.geometry(), ev.Mods&ui.Alt != 0); ok {
-			t.term.SetSelection(&s)
-		}
-		v.ticking = v.gesture.Autoscroll(t.term) != 0
-		return true
-	case ui.InputPointerUp:
-		if !v.selecting || ev.Button != 0 {
-			return false
-		}
-		v.selecting, v.ticking = false, false
-		ref, ok := t.term.CellAt(col, row)
-		if v.extending {
-			v.extending = false
-		} else if ok {
-			v.gesture.Release(t.term, &ref)
-		} else {
-			v.gesture.Release(t.term, nil)
-		}
-		if t.opts.CopyOnSelect == CopyOnSelectClipboard {
-			if text, ok := t.term.SelectionText(); ok {
-				v.copying = text
-			}
-		}
-		return true
 	}
 	return false
 }
@@ -1689,7 +1374,7 @@ func (t *Terminal) HoveredLink() (link string, path bool, at ui.Rect) {
 // a file path, and its cells: none without Command, or while the primary
 // button selects or the program has a press; t.mu is held.
 func (v *view) linkUnder(mods ui.Modifiers, x, y float32) (link string, path bool, at linkSpan) {
-	if mods&ui.Cmd == 0 || v.selecting || v.reporting || v.cellW == 0 || v.overScrollbar(x, y) {
+	if mods&ui.Cmd == 0 || v.reporting || v.cellW == 0 || v.overScrollbar(x, y) {
 		return "", false, linkSpan{}
 	}
 	return v.linkAt(v.cellAt(x, y))
@@ -1826,50 +1511,6 @@ func (v *view) hyperlinkAt(col, row int) string {
 		return v.t.term.Hyperlink(ref)
 	}
 	return ""
-}
-
-// geometry is the grid in pixels, for selection gestures.
-func (v *view) geometry() vt.Geometry {
-	return vt.Geometry{Columns: v.cols, CellWidth: v.cellW, PadLeft: v.ox, Height: v.oy + v.rows*v.cellH}
-}
-
-// autoscroll scrolls a selection dragged past the top or the bottom; t.mu
-// is held.
-func (v *view) autoscroll() {
-	t := v.t
-	dir := 0
-	if v.extending {
-		dir = v.selectionScrollDirection()
-	} else {
-		dir = v.gesture.Autoscroll(t.term)
-	}
-	if dir == 0 || !v.selecting {
-		v.ticking = false
-		return
-	}
-	t.term.ScrollBy(dir)
-	col, row := v.cellAt(v.pointer[0], v.pointer[1])
-	if v.extending {
-		if ref, ok := t.term.CellAt(col, row); ok {
-			t.term.ExtendSelection(ref)
-		}
-		return
-	}
-	if s, ok := v.gesture.Tick(t.term, col, row, float64(v.pointer[0]*v.scale), float64(v.pointer[1]*v.scale), v.geometry(), false); ok {
-		t.term.SetSelection(&s)
-	}
-}
-
-// selectionScrollDirection follows a Shift-click drag past either edge.
-func (v *view) selectionScrollDirection() int {
-	y := v.pointer[1] * v.scale
-	if y < float32(v.oy) {
-		return -1
-	}
-	if y >= float32(v.oy+v.rows*v.cellH) {
-		return 1
-	}
-	return 0
 }
 
 // report reports the pointer to the program; t.mu is held.

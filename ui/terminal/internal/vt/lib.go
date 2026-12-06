@@ -42,8 +42,7 @@ var (
 
 	fnFocusEncode, fnPasteEncode, fnPasteIsSafe, fnTerminalPaste, fnFree uintptr
 
-	fnGestureNew, fnGestureFree, fnGestureReset, fnGestureGet, fnGestureEventNew, fnGestureEventFree,
-	fnGestureEventSet, fnGestureEvent, fnSelectAll uintptr
+	fnSelectAll uintptr
 
 	fnGridRefHyperlinkURI, fnGridRefGraphemes, fnGridRefCell, fnGridRefRow, fnRowData, fnTypeJSON, fnFormatterFormatAlloc, fnFormatterFree uintptr
 
@@ -127,10 +126,6 @@ var symbols = []struct {
 	{"ghostty_terminal_paste", &fnTerminalPaste},
 	{"ghostty_paste_is_safe", &fnPasteIsSafe},
 	{"ghostty_free", &fnFree},
-	{"ghostty_selection_gesture_new", &fnGestureNew},
-	{"ghostty_selection_gesture_free", &fnGestureFree},
-	{"ghostty_selection_gesture_reset", &fnGestureReset},
-	{"ghostty_selection_gesture_get", &fnGestureGet},
 	{"ghostty_kitty_graphics_get", &fnKittyGet},
 	{"ghostty_kitty_graphics_image", &fnKittyImage},
 	{"ghostty_kitty_graphics_image_get", &fnKittyImageGet},
@@ -141,10 +136,6 @@ var symbols = []struct {
 	{"ghostty_kitty_graphics_placement_render_info", &fnPlacementRenderInfo},
 	{"ghostty_sys_set", &fnSysSet},
 	{"ghostty_alloc", &fnAlloc},
-	{"ghostty_selection_gesture_event_new", &fnGestureEventNew},
-	{"ghostty_selection_gesture_event_free", &fnGestureEventFree},
-	{"ghostty_selection_gesture_event_set", &fnGestureEventSet},
-	{"ghostty_selection_gesture_event", &fnGestureEvent},
 	{"ghostty_terminal_select_all", &fnSelectAll},
 	{"ghostty_terminal_selection_format_alloc", &fnSelectionFormatAlloc},
 	{"ghostty_grid_ref_hyperlink_uri", &fnGridRefHyperlinkURI},
@@ -374,7 +365,6 @@ var enums = []struct {
 	{"GhosttyTerminalScrollViewportTag", "ROW", 3},
 	{"GhosttyPointTag", "VIEWPORT", 1},
 	{"GhosttyClipboardWriteResult", "UNSUPPORTED", 2},
-	{"GhosttySelectionGestureEventType", "DRAG", gestureDrag},
 	{"GhosttySearchStatus", "COMPLETE", int64(SearchComplete)},
 	{"GhosttySearchOption", "SELECT_PREV", searchOptSelectPrev},
 	{"GhosttySearchData", "VIEWPORT_MATCHES", searchDataViewportMatches},

@@ -7,7 +7,6 @@ import (
 	"math"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"slices"
 	"strings"
@@ -412,52 +411,6 @@ func cellCenter(term *Terminal, col, row int) (float32, float32) {
 	return (float32(v.ox) + (float32(col)+0.5)*float32(v.cellW)) / v.scale, (float32(v.oy) + (float32(row)+0.5)*float32(v.cellH)) / v.scale
 }
 
-func TestSelectAndCopy(t *testing.T) {
-	loadLib(t)
-	conn := newPipe()
-	term, err := New(Options{Conn: conn})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer term.Close()
-	term.Feed([]byte("hello world\r\nsecond line"))
-	tt := ui.NewTester(func(c *ui.Context) { View(c, term).Fill().AutoFocus() }, 400, 200)
-	copyMods := ui.Ctrl | ui.Shift
-	if runtime.GOOS == "darwin" {
-		copyMods = ui.Super
-	}
-	x0, y0 := cellCenter(term, 0, 0)
-	x1, y1 := cellCenter(term, 4, 0)
-	tt.Press(x0-2, y0)
-	tt.Move(x1, y1)
-	tt.Move(x1+2, y1)
-	tt.Release(x1+2, y1)
-	tt.Key(copyMods, ui.KeyC)
-	if got := tt.Clipboard(); got != "hello" {
-		t.Errorf("dragging copied %q", got)
-	}
-	// A double click selects a word, a triple click a line.
-	x, y := cellCenter(term, 8, 0)
-	tt.Press(x, y)
-	tt.Release(x, y)
-	tt.Press(x, y)
-	tt.Release(x, y)
-	tt.Key(copyMods, ui.KeyC)
-	if got := tt.Clipboard(); got != "world" {
-		t.Errorf("double click copied %q", got)
-	}
-	x, y = cellCenter(term, 2, 1)
-	for range 3 {
-		tt.Press(x, y)
-		tt.Release(x, y)
-	}
-	tt.Key(copyMods, ui.KeyC)
-	if got := tt.Clipboard(); got != "second line" {
-		t.Errorf("triple click copied %q", got)
-	}
-	save(t, tt, "selected")
-}
-
 func TestPaste(t *testing.T) {
 	loadLib(t)
 	conn := newPipe()
@@ -622,12 +575,6 @@ func TestMenus(t *testing.T) {
 	defer term.Close()
 	term.Feed([]byte("some text"))
 	tt := ui.NewTester(func(c *ui.Context) { View(c, term).Fill().AutoFocus() }, 400, 200)
-	// The Edit menu's roles.
-	tt.Command("selectAll")
-	tt.Command("copy")
-	if got := tt.Clipboard(); got != "some text" {
-		t.Errorf("Select All and Copy copied %q", got)
-	}
 	tt.SetClipboard("pasted")
 	tt.Command("paste")
 	if got := conn.take(term); got != "pasted" {
@@ -636,7 +583,7 @@ func TestMenus(t *testing.T) {
 	// The context menu.
 	x, y := cellCenter(term, 1, 0)
 	tt.RightClickAt(x, y)
-	if got := strings.Join(tt.Menu(), ","); !strings.Contains(got, "Copy") || !strings.HasSuffix(got, ",-,Clear") {
+	if got := strings.Join(tt.Menu(), ","); !strings.HasPrefix(got, "Paste") || !strings.HasSuffix(got, ",-,Clear") {
 		t.Errorf("context menu = %q", got)
 	}
 	tt.SetClipboard("again")
@@ -649,108 +596,12 @@ func TestMenus(t *testing.T) {
 	// In the window's language.
 	tt.SetLocale("zh-TW")
 	tt.RightClickAt(x, y)
-	if got := strings.Join(tt.Menu(), ","); !strings.Contains(got, "複製") || !strings.HasSuffix(got, ",-,清除") {
+	if got := strings.Join(tt.Menu(), ","); !strings.HasPrefix(got, "貼上") || !strings.HasSuffix(got, ",-,清除") {
 		t.Errorf("context menu in Traditional Chinese = %q", got)
 	}
 }
 
-func TestCopyOnSelect(t *testing.T) {
-	loadLib(t)
-	for _, on := range []CopyOnSelect{CopyOnSelectNone, CopyOnSelectClipboard} {
-		conn := newPipe()
-		term, err := New(Options{Conn: conn, CopyOnSelect: on})
-		if err != nil {
-			t.Fatal(err)
-		}
-		term.Feed([]byte("hello world"))
-		tt := ui.NewTester(func(c *ui.Context) { View(c, term).Fill().AutoFocus() }, 400, 200)
-		x0, y0 := cellCenter(term, 0, 0)
-		x1, y1 := cellCenter(term, 4, 0)
-		tt.Press(x0-2, y0)
-		tt.Move(x1+2, y1)
-		tt.Release(x1+2, y1)
-		want := ""
-		if on == CopyOnSelectClipboard {
-			want = "hello"
-		}
-		if got := tt.Clipboard(); got != want {
-			t.Errorf("CopyOnSelect %v: selecting copied %q, want %q", on, got, want)
-		}
-		tt.Command("selectAll")
-		if on == CopyOnSelectClipboard {
-			want = "hello world"
-		}
-		if got := tt.Clipboard(); got != want {
-			t.Errorf("CopyOnSelect %v: Select All copied %q, want %q", on, got, want)
-		}
-		term.Close()
-	}
-}
-
 // OnCopy tells of each copy, and what made it.
-func TestOnCopy(t *testing.T) {
-	loadLib(t)
-	type copy struct {
-		text string
-		by   CopySource
-	}
-	var got []copy
-	conn := newPipe()
-	term, err := New(Options{Conn: conn, CopyOnSelect: CopyOnSelectClipboard, OnCopy: func(text string, by CopySource) {
-		got = append(got, copy{text, by})
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer term.Close()
-	term.Feed([]byte("hello world"))
-	tt := ui.NewTester(func(c *ui.Context) { View(c, term).Fill().AutoFocus() }, 400, 200)
-	x0, y0 := cellCenter(term, 0, 0)
-	x1, y1 := cellCenter(term, 4, 0)
-	tt.Press(x0-2, y0)
-	tt.Move(x1+2, y1)
-	tt.Release(x1+2, y1)
-	copyMods := ui.Ctrl | ui.Shift
-	if runtime.GOOS == "darwin" {
-		copyMods = ui.Super
-	}
-	tt.Key(copyMods, ui.KeyC)
-	tt.Command("selectAll")
-	want := []copy{{"hello", CopySelect}, {"hello", CopyUser}, {"hello world", CopySelect}}
-	if !reflect.DeepEqual(got, want) {
-		t.Errorf("OnCopy saw %v, want %v", got, want)
-	}
-}
-
-func TestSetCopyOnSelect(t *testing.T) {
-	loadLib(t)
-	conn := newPipe()
-	term, err := New(Options{Conn: conn})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer term.Close()
-	term.Feed([]byte("hello world"))
-	tt := ui.NewTester(func(c *ui.Context) { View(c, term).Fill().AutoFocus() }, 400, 200)
-	sel := func(from, to int) {
-		x0, y0 := cellCenter(term, from, 0)
-		x1, y1 := cellCenter(term, to, 0)
-		tt.Press(x0-2, y0)
-		tt.Move(x1+2, y1)
-		tt.Release(x1+2, y1)
-	}
-	term.SetCopyOnSelect(CopyOnSelectClipboard)
-	sel(0, 4)
-	if got := tt.Clipboard(); got != "hello" {
-		t.Errorf("turned on, selecting copied %q, want %q", got, "hello")
-	}
-	term.SetCopyOnSelect(CopyOnSelectNone)
-	sel(6, 10)
-	if got := tt.Clipboard(); got != "hello" {
-		t.Errorf("turned off, selecting left %q on the clipboard, want %q", got, "hello")
-	}
-}
-
 // TestCopyAndPasteKeys: Windows Terminal's keys, performable Control-C
 // and -V, Control-Insert and Shift-Insert, and a secondary click that
 // copies or pastes.
@@ -760,7 +611,6 @@ func TestCopyAndPasteKeys(t *testing.T) {
 	term, err := New(Options{Conn: conn, RightClick: RightClickCopyOrPaste, Keybinds: []Keybind{
 		{Mods: ui.Ctrl, Key: ui.KeyC, Action: ActionCopy, Performable: true},
 		{Mods: ui.Ctrl, Key: ui.KeyV, Action: ActionPaste, Performable: true},
-		{Mods: ui.Ctrl, Key: ui.KeyInsert, Action: ActionCopy},
 		{Mods: ui.Shift, Key: ui.KeyInsert, Action: ActionPaste},
 	}})
 	if err != nil {
@@ -769,19 +619,10 @@ func TestCopyAndPasteKeys(t *testing.T) {
 	defer term.Close()
 	term.Feed([]byte("some text"))
 	tt := ui.NewTester(func(c *ui.Context) { View(c, term).Fill().AutoFocus() }, 400, 200)
-	// Control-C copies a selection and lets go of it; without one it
-	// interrupts.
-	tt.Command("selectAll")
-	tt.Key(ui.Ctrl, ui.KeyC)
-	if got := tt.Clipboard(); got != "some text" {
-		t.Errorf("Control-C copied %q", got)
-	}
-	if got := conn.take(term); got != "" {
-		t.Errorf("Control-C with a selection sent %q", got)
-	}
+	// This view keeps no selection, so Control-C interrupts the program.
 	tt.Key(ui.Ctrl, ui.KeyC)
 	if got := conn.take(term); got != "\x03" {
-		t.Errorf("Control-C without a selection sent %q", got)
+		t.Errorf("Control-C sent %q", got)
 	}
 	tt.SetClipboard("by V")
 	tt.Key(ui.Ctrl, ui.KeyV)
@@ -794,27 +635,17 @@ func TestCopyAndPasteKeys(t *testing.T) {
 	if got := conn.take(term); got != "\x16" {
 		t.Errorf("Control-V with an empty clipboard sent %q", got)
 	}
-	tt.Command("selectAll")
-	tt.Key(ui.Ctrl, ui.KeyInsert)
-	if got := tt.Clipboard(); got != "some text" {
-		t.Errorf("Control-Insert copied %q", got)
-	}
 	tt.SetClipboard("by Insert")
 	tt.Key(ui.Shift, ui.KeyInsert)
 	if got := conn.take(term); got != "by Insert" {
 		t.Errorf("Shift-Insert sent %q", got)
 	}
-	// A secondary click copies a selection, else pastes, and shows no menu.
+	// A secondary click pastes and shows no menu.
 	x, y := cellCenter(term, 1, 0)
-	tt.SetClipboard("")
-	tt.Command("selectAll")
+	tt.SetClipboard("by click")
 	tt.RightClickAt(x, y)
-	if got := tt.Clipboard(); got != "some text" {
-		t.Errorf("a secondary click over a selection copied %q", got)
-	}
-	tt.RightClickAt(x, y)
-	if got := conn.take(term); got != "some text" {
-		t.Errorf("a secondary click without a selection sent %q", got)
+	if got := conn.take(term); got != "by click" {
+		t.Errorf("a secondary click sent %q", got)
 	}
 	if menu := tt.Menu(); menu != nil {
 		t.Errorf("a secondary click showed the menu %q", menu)
@@ -912,7 +743,6 @@ func TestKeybindActions(t *testing.T) {
 	conn := newPipe()
 	term, err := New(Options{Conn: conn, Keybinds: []Keybind{
 		{Mods: ui.Alt, Key: ui.KeyK, Action: ActionClearScreen, Performable: true},
-		{Mods: ui.Alt, Key: ui.KeyA, Action: ActionSelectAll},
 		{Mods: ui.Alt, Key: ui.KeyX, Action: ActionIgnore},
 	}})
 	if err != nil {
@@ -945,11 +775,6 @@ func TestKeybindActions(t *testing.T) {
 	if got := conn.take(term); got != "" {
 		t.Errorf("an ignored key sent %q", got)
 	}
-	tt.Key(ui.Alt, ui.KeyA)
-	tt.Command("copy")
-	if got := tt.Clipboard(); !strings.HasPrefix(got, "line 000\n") {
-		t.Errorf("Select All copied %.20q", got)
-	}
 	tt.Key(ui.Alt, ui.KeyK)
 	tt.Frame()
 	if got := strings.TrimSpace(term.Text()); got != "$ ls" {
@@ -972,7 +797,7 @@ func TestKeybindActions(t *testing.T) {
 	// The context menu shows the keys.
 	x, y := cellCenter(term, 1, 0)
 	tt.RightClickAt(x, y)
-	if got := strings.Join(tt.Menu(), ","); !strings.Contains(got, "Copy") {
+	if got := strings.Join(tt.Menu(), ","); !strings.Contains(got, "Paste") {
 		t.Errorf("context menu = %q", got)
 	}
 }
@@ -1135,11 +960,6 @@ func TestThemes(t *testing.T) {
 	near("the background", at(200, 190), th.Background)
 	near("the text", cell(0, 1), th.Foreground)
 	near("the text under the cursor", cell(0, 0), th.CursorText)
-	tt.Command("selectAll")
-	tt.Frame()
-	near("the selected text", cell(0, 1), th.SelectionText)
-	near("the selection", cell(2, 1), th.Selection)
-	near("the selected text under the cursor", cell(0, 0), th.CursorText)
 }
 
 func TestFont(t *testing.T) {
@@ -1261,32 +1081,6 @@ func TestCJKPunctuationKeepsItsPlace(t *testing.T) {
 				}
 			}
 		}
-	}
-}
-
-func TestBlurEndsSelecting(t *testing.T) {
-	loadLib(t)
-	term, err := New(Options{Conn: newPipe()})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer term.Close()
-	term.Feed([]byte("hello world"))
-	tt := ui.NewTester(func(c *ui.Context) { View(c, term).Fill().AutoFocus() }, 400, 200)
-	x0, y0 := cellCenter(term, 0, 0)
-	x1, y1 := cellCenter(term, 4, 0)
-	tt.Press(x0-2, y0)
-	tt.Move(x1+2, y1)
-	tt.SetFocused(false)
-	if term.v.selecting {
-		t.Error("still selecting after the window lost the keyboard")
-	}
-	tt.SetFocused(true)
-	x2, _ := cellCenter(term, 9, 0)
-	tt.Move(x2, y1)
-	tt.Command("copy")
-	if got := tt.Clipboard(); got != "hello" {
-		t.Errorf("the selection followed the pointer with no button held: %q", got)
 	}
 }
 
