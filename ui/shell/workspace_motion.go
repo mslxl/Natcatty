@@ -201,6 +201,9 @@ type workspacePaneMotion struct {
 
 	rects  map[model.PaneID]motion.PaneRects
 	region ui.Rect
+	// connectScroll keeps each Pane's dial-history scroll position, so a long
+	// attempt stays on its newest stage across frames until the user scrolls up.
+	connectScroll map[model.PaneID]*ui.ScrollState
 	// panel animates the side panel's open and close. It is separate from the
 	// Pane run: a panel change is a layout change that freezes the Panes'
 	// final grids, but the panel itself is transformed by hand.
@@ -229,6 +232,23 @@ type workspacePaneMotion struct {
 	// magnified Pane) on screen behind its overlay. The view reads it instead
 	// of the state so a zoom in does not rebuild the tree per frame.
 	effectiveMagnified model.PaneID
+}
+
+// connectScrollFor returns a Pane's dial-history scroll position, creating it
+// on first use. It is called on the UI thread while the tree is built.
+func (wm *workspacePaneMotion) connectScrollFor(id model.PaneID) *ui.ScrollState {
+	if wm == nil {
+		return nil
+	}
+	if wm.connectScroll == nil {
+		wm.connectScroll = make(map[model.PaneID]*ui.ScrollState)
+	}
+	scroll := wm.connectScroll[id]
+	if scroll == nil {
+		scroll = &ui.ScrollState{}
+		wm.connectScroll[id] = scroll
+	}
+	return scroll
 }
 
 func newWorkspacePaneMotion(s *state.State, mode paneMotionMode) *workspacePaneMotion {
@@ -2098,7 +2118,10 @@ func (wm *workspacePaneMotion) paneMotionPane(c *ui.Context, ref tabRef, m local
 			row.Children(func() { paneHeader(c, wm.state, m, t, ref, info) })
 		}
 		body := ui.Column(c).Grow(1).FillWidth().MinHeight(0)
-		body.Children(func() { paneMotionBody(c, m, t, info) })
+		// The copy is inert, and the live Pane in the same frame may already
+		// track this Pane's history scroll; binding it again would bind one
+		// state to two controls. The copy lists the newest steps without it.
+		body.Children(func() { paneMotionBody(c, m, t, info, wm.state.Motion().Enabled, nil) })
 	})
 }
 
@@ -2108,7 +2131,8 @@ func (wm *workspacePaneMotion) paneMotionPane(c *ui.Context, ref tabRef, m local
 // terminal, which the real Pane behind the mask already owns. A pending Pane
 // shows its placeholder and swaps to its Session when the outcome arrives,
 // without restarting the run; a failed one keeps the error body.
-func paneMotionBody(c *ui.Context, m locales.Messages, t *ui.Theme, info state.PaneInfo) {
+func paneMotionBody(c *ui.Context, m locales.Messages, t *ui.Theme, info state.PaneInfo, animate bool,
+	connectScroll *ui.ScrollState) {
 	switch {
 	case info.Err != nil:
 		message := m.PaneOpenFailed()
@@ -2133,8 +2157,15 @@ func paneMotionBody(c *ui.Context, m locales.Messages, t *ui.Theme, info state.P
 		}
 	default:
 		ui.Column(c).Fill().Gap(10).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.Lucide(icons.Loader)).Size(22, 22).TextColor(t.TextMuted)
+			spinner := ui.Icon(c, icons.Lucide(icons.Loader)).Size(22, 22).TextColor(t.TextMuted)
+			if animate {
+				spinner.Rotate(spinner.Loop("pane-connecting-spinner", time.Second, ui.Linear) * 360)
+			}
 			ui.Text(c, m.PaneConnecting()).TextColor(t.TextMuted).FontSize(kit.M(c).Font.Callout)
+			if info.Target != "" {
+				ui.Text(c, info.Target).TextColor(t.TextMuted).FontSize(kit.M(c).Font.Footnote).SingleLine()
+			}
+			connectTimeline(c, m, t, info.Connect, connectScroll)
 		})
 	}
 }

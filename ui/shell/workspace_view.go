@@ -2,6 +2,8 @@ package shell
 
 import (
 	"errors"
+	"math"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -404,7 +406,7 @@ func workTabs(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme, re
 			tabInsertionStrip(c, s, t, info.ID, true)
 		}
 		for _, label := range pending {
-			pendingTab(c, m, t, label)
+			pendingTab(c, m, t, label, s.Motion().Enabled)
 		}
 	})
 	// Commit the row this build drew for a later close's clamp prediction: its
@@ -602,10 +604,13 @@ func tabBody(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme, ind
 // pendingTab is a connection still opening, shown after the Tabs. It returns
 // its row so the strip's width bound can be checked against the row this
 // build drew.
-func pendingTab(c *ui.Context, m locales.Messages, t *ui.Theme, label string) ui.Element {
+func pendingTab(c *ui.Context, m locales.Messages, t *ui.Theme, label string, animate bool) ui.Element {
 	return ui.Row(c).Height(tabHeight).Padding(0, 12).Gap(8).Margin(0, 0, 0, 4).Radius(tabRadius, tabRadius, 0, 0).
 		AlignItems(ui.Center).TextColor(t.TextMuted).Children(func() {
-		kit.IconSized(c, icons.Loader, kit.M(c).Icon.Medium).TextColor(t.Warning)
+		loader := kit.IconSized(c, icons.Loader, kit.M(c).Icon.Medium).TextColor(t.Warning)
+		if animate {
+			loader.Rotate(loader.Loop("pending-tab-spinner", time.Second, ui.Linear) * 360)
+		}
 		ui.Text(c, m.ConnectionConnectingTo(label)).FontSize(kit.M(c).Font.Footnote).SingleLine()
 	})
 }
@@ -1050,7 +1055,9 @@ func paneContent(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme,
 	if ref.inert {
 		// A still copy: the Surface paints its retained screen without taking
 		// focus, rebuilding a terminal, or resizing a grid.
-		paneMotionBody(c, m, t, info)
+		// A still copy shares the frame with the live Pane, which owns the
+		// history's scroll state; this copy must not bind it a second time.
+		paneMotionBody(c, m, t, info, s.Motion().Enabled, nil)
 		return
 	}
 	switch {
@@ -1098,14 +1105,81 @@ func paneContent(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme,
 		}
 		info.Surface.View(c)
 	default:
-		// A Pane whose Session is still opening shows the state and the
-		// endpoint, so the Tab is useful while the dial runs.
+		// A Pane whose Session is still opening shows the state, the endpoint,
+		// and the dial's stages so far, so the Tab is useful while the dial
+		// runs.
 		ui.Column(c).Fill().Padding(24).Gap(8).Justify(ui.Center).AlignItems(ui.Center).Children(func() {
-			ui.Icon(c, icons.Lucide(icons.Loader)).Size(22, 22).TextColor(t.Warning)
+			spinner := ui.Icon(c, icons.Lucide(icons.Loader)).Size(22, 22).TextColor(t.Warning)
+			if s.Motion().Enabled {
+				spinner.Rotate(spinner.Loop("pane-connecting-spinner", time.Second, ui.Linear) * 360)
+			}
 			ui.Text(c, m.PaneConnecting()).TextColor(t.TextMuted).FontSize(kit.M(c).Font.Callout)
 			if info.Target != "" {
 				ui.Text(c, info.Target).TextColor(t.TextMuted).FontSize(kit.M(c).Font.Footnote).SingleLine()
 			}
+			connectTimeline(c, m, t, info.Connect, ref.motion.connectScrollFor(info.ID))
 		})
 	}
+}
+
+// connectTimelineShown bounds how many dial stages a Pane without a retained
+// scroll state lists at once.
+const connectTimelineShown = 8
+
+// connectTimelineMaxHeight bounds the dial history's visible height. A long
+// jump chain or a multi-factor login can report dozens of steps; the history
+// scrolls, following the newest stage until the user scrolls up.
+const connectTimelineMaxHeight = 170
+
+// connectTimeline draws a dial's reported stages, oldest first, so a Pane
+// shows how far a multi-hop connection has come rather than only its latest
+// step. Earlier stages are muted history with a check; the newest is the
+// current stage and is highlighted. A nil scroll state (a read-only renderer)
+// falls back to the newest few steps without scrolling.
+func connectTimeline(c *ui.Context, m locales.Messages, t *ui.Theme,
+	progress []appsession.ConnectProgress, scroll *ui.ScrollState) {
+	if len(progress) == 0 {
+		return
+	}
+	if scroll == nil {
+		hidden := len(progress) - connectTimelineShown
+		if hidden < 0 {
+			hidden = 0
+		}
+		connectTimelineLines(c, m, t, progress[hidden:], hidden > 0)
+		return
+	}
+	// Follow the newest stage unless the user scrolled up from the end.
+	if scroll.Y >= scroll.MaxY {
+		scroll.Y = math.MaxFloat32
+	}
+	ui.Scroll(c).MaxHeight(connectTimelineMaxHeight).TrackScroll(scroll).Children(func() {
+		connectTimelineLines(c, m, t, progress, false)
+	})
+}
+
+func connectTimelineLines(c *ui.Context, m locales.Messages, t *ui.Theme,
+	progress []appsession.ConnectProgress, truncated bool) {
+	ui.Column(c).Gap(3).AlignItems(ui.Center).Children(func() {
+		if truncated {
+			ui.Text(c, "…").TextColor(t.TextMuted).FontSize(kit.M(c).Font.Footnote)
+		}
+		for i, step := range progress {
+			text := uiconnection.ConnectStageText(m, step)
+			if text == "" {
+				continue
+			}
+			current := i == len(progress)-1
+			ui.Row(c).Gap(5).AlignItems(ui.Center).Children(func() {
+				if !current {
+					ui.Icon(c, icons.Lucide(icons.CircleCheck)).Size(11, 11).TextColor(t.TextMuted.Alpha(0.7))
+				}
+				color := t.TextMuted
+				if current {
+					color = t.Text
+				}
+				ui.Text(c, text).TextColor(color).FontSize(kit.M(c).Font.Footnote).SingleLine()
+			})
+		}
+	})
 }

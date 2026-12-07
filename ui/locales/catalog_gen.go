@@ -1448,6 +1448,318 @@ func (msgs Messages) ConnectionConnectingTo(host string) string {
 	return Catalog.Format(msgs.locale, "connectionConnectingTo", map[string]any{"host": host})
 }
 
+// ConnectionStageStarting says "Preparing the connection…"
+// in the language the app shows.
+func ConnectionStageStarting() string { return In(i18n.Locale()).ConnectionStageStarting() }
+
+// ConnectionStageStarting says "Preparing the connection…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageStarting() string {
+	return Catalog.Format(msgs.locale, "connectionStageStarting", nil)
+}
+
+// ConnectionStageConnecting says "Connecting to {host}…"
+// in the language the app shows.
+//
+// The dial stage naming the endpoint currently being reached.
+func ConnectionStageConnecting(host string) string {
+	return In(i18n.Locale()).ConnectionStageConnecting(host)
+}
+
+// ConnectionStageConnecting says "Connecting to {host}…"
+// in the language of msgs.
+//
+// The dial stage naming the endpoint currently being reached.
+func (msgs Messages) ConnectionStageConnecting(host string) string {
+	return Catalog.Format(msgs.locale, "connectionStageConnecting", map[string]any{"host": host})
+}
+
+// ConnectionStageTCPConnected says "Network connection established."
+// in the language the app shows.
+func ConnectionStageTCPConnected() string { return In(i18n.Locale()).ConnectionStageTCPConnected() }
+
+// ConnectionStageTCPConnected says "Network connection established."
+// in the language of msgs.
+func (msgs Messages) ConnectionStageTCPConnected() string {
+	return Catalog.Format(msgs.locale, "connectionStageTCPConnected", nil)
+}
+
+// ConnectionStageAuthenticating says "Authenticating…"
+// in the language the app shows.
+func ConnectionStageAuthenticating() string { return In(i18n.Locale()).ConnectionStageAuthenticating() }
+
+// ConnectionStageAuthenticating says "Authenticating…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageAuthenticating() string {
+	return Catalog.Format(msgs.locale, "connectionStageAuthenticating", nil)
+}
+
+// ConnectionStageConnected says "Authenticated."
+// in the language the app shows.
+func ConnectionStageConnected() string { return In(i18n.Locale()).ConnectionStageConnected() }
+
+// ConnectionStageConnected says "Authenticated."
+// in the language of msgs.
+func (msgs Messages) ConnectionStageConnected() string {
+	return Catalog.Format(msgs.locale, "connectionStageConnected", nil)
+}
+
+// ConnectionStageForwarding says "Tunneling through {host}…"
+// in the language the app shows.
+//
+// The dial stage naming the jump Host carrying the connection to the next
+// endpoint.
+func ConnectionStageForwarding(host string) string {
+	return In(i18n.Locale()).ConnectionStageForwarding(host)
+}
+
+// ConnectionStageForwarding says "Tunneling through {host}…"
+// in the language of msgs.
+//
+// The dial stage naming the jump Host carrying the connection to the next
+// endpoint.
+func (msgs Messages) ConnectionStageForwarding(host string) string {
+	return Catalog.Format(msgs.locale, "connectionStageForwarding", map[string]any{"host": host})
+}
+
+// ConnectionStageOpeningSession says "Opening the session…"
+// in the language the app shows.
+func ConnectionStageOpeningSession() string { return In(i18n.Locale()).ConnectionStageOpeningSession() }
+
+// ConnectionStageOpeningSession says "Opening the session…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageOpeningSession() string {
+	return Catalog.Format(msgs.locale, "connectionStageOpeningSession", nil)
+}
+
+// ConnectionStageResolving says "Reading the route…"
+// in the language the app shows.
+func ConnectionStageResolving() string { return In(i18n.Locale()).ConnectionStageResolving() }
+
+// ConnectionStageResolving says "Reading the route…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageResolving() string {
+	return Catalog.Format(msgs.locale, "connectionStageResolving", nil)
+}
+
+// ConnectionStageProviderStarting says "Starting the network provider…"
+// in the language the app shows.
+func ConnectionStageProviderStarting() string {
+	return In(i18n.Locale()).ConnectionStageProviderStarting()
+}
+
+// ConnectionStageProviderStarting says "Starting the network provider…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageProviderStarting() string {
+	return Catalog.Format(msgs.locale, "connectionStageProviderStarting", nil)
+}
+
+// ConnectionStageProviderReady says "Network provider ready."
+// in the language the app shows.
+func ConnectionStageProviderReady() string { return In(i18n.Locale()).ConnectionStageProviderReady() }
+
+// ConnectionStageProviderReady says "Network provider ready."
+// in the language of msgs.
+func (msgs Messages) ConnectionStageProviderReady() string {
+	return Catalog.Format(msgs.locale, "connectionStageProviderReady", nil)
+}
+
+// ConnectionStageProxyConnecting says "Connecting through the {kind} proxy…"
+// in the language the app shows.
+//
+// The dial stage naming the proxy kind carrying the first endpoint.
+func ConnectionStageProxyConnecting(kind string) string {
+	return In(i18n.Locale()).ConnectionStageProxyConnecting(kind)
+}
+
+// ConnectionStageProxyConnecting says "Connecting through the {kind} proxy…"
+// in the language of msgs.
+//
+// The dial stage naming the proxy kind carrying the first endpoint.
+func (msgs Messages) ConnectionStageProxyConnecting(kind string) string {
+	return Catalog.Format(msgs.locale, "connectionStageProxyConnecting", map[string]any{"kind": kind})
+}
+
+// ConnectionStageProxyConnected says "Proxy connected."
+// in the language the app shows.
+func ConnectionStageProxyConnected() string { return In(i18n.Locale()).ConnectionStageProxyConnected() }
+
+// ConnectionStageProxyConnected says "Proxy connected."
+// in the language of msgs.
+func (msgs Messages) ConnectionStageProxyConnected() string {
+	return Catalog.Format(msgs.locale, "connectionStageProxyConnected", nil)
+}
+
+// ConnectionStageHandshake says "Negotiating SSH with {host}…"
+// in the language the app shows.
+//
+// The dial stage naming the endpoint whose SSH handshake is running.
+func ConnectionStageHandshake(host string) string {
+	return In(i18n.Locale()).ConnectionStageHandshake(host)
+}
+
+// ConnectionStageHandshake says "Negotiating SSH with {host}…"
+// in the language of msgs.
+//
+// The dial stage naming the endpoint whose SSH handshake is running.
+func (msgs Messages) ConnectionStageHandshake(host string) string {
+	return Catalog.Format(msgs.locale, "connectionStageHandshake", map[string]any{"host": host})
+}
+
+// ConnectionStageHostKeyVerifying says "Verifying the host key…"
+// in the language the app shows.
+func ConnectionStageHostKeyVerifying() string {
+	return In(i18n.Locale()).ConnectionStageHostKeyVerifying()
+}
+
+// ConnectionStageHostKeyVerifying says "Verifying the host key…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageHostKeyVerifying() string {
+	return Catalog.Format(msgs.locale, "connectionStageHostKeyVerifying", nil)
+}
+
+// ConnectionStageHostKeyVerifyingType says "Verifying the {type} host key…"
+// in the language the app shows.
+//
+// The dial stage naming the host-key algorithm being verified.
+func ConnectionStageHostKeyVerifyingType(type_ string) string {
+	return In(i18n.Locale()).ConnectionStageHostKeyVerifyingType(type_)
+}
+
+// ConnectionStageHostKeyVerifyingType says "Verifying the {type} host key…"
+// in the language of msgs.
+//
+// The dial stage naming the host-key algorithm being verified.
+func (msgs Messages) ConnectionStageHostKeyVerifyingType(type_ string) string {
+	return Catalog.Format(msgs.locale, "connectionStageHostKeyVerifyingType", map[string]any{"type": type_})
+}
+
+// ConnectionStageHostKeyVerified says "Host key verified."
+// in the language the app shows.
+func ConnectionStageHostKeyVerified() string {
+	return In(i18n.Locale()).ConnectionStageHostKeyVerified()
+}
+
+// ConnectionStageHostKeyVerified says "Host key verified."
+// in the language of msgs.
+func (msgs Messages) ConnectionStageHostKeyVerified() string {
+	return Catalog.Format(msgs.locale, "connectionStageHostKeyVerified", nil)
+}
+
+// ConnectionStageHostKeyVerifiedType says "{type} host key verified."
+// in the language the app shows.
+//
+// The dial stage naming the verified host-key algorithm.
+func ConnectionStageHostKeyVerifiedType(type_ string) string {
+	return In(i18n.Locale()).ConnectionStageHostKeyVerifiedType(type_)
+}
+
+// ConnectionStageHostKeyVerifiedType says "{type} host key verified."
+// in the language of msgs.
+//
+// The dial stage naming the verified host-key algorithm.
+func (msgs Messages) ConnectionStageHostKeyVerifiedType(type_ string) string {
+	return Catalog.Format(msgs.locale, "connectionStageHostKeyVerifiedType", map[string]any{"type": type_})
+}
+
+// ConnectionStageAuthMethod says "Trying {method} authentication…"
+// in the language the app shows.
+//
+// The dial stage naming the authentication method being tried.
+func ConnectionStageAuthMethod(method string) string {
+	return In(i18n.Locale()).ConnectionStageAuthMethod(method)
+}
+
+// ConnectionStageAuthMethod says "Trying {method} authentication…"
+// in the language of msgs.
+//
+// The dial stage naming the authentication method being tried.
+func (msgs Messages) ConnectionStageAuthMethod(method string) string {
+	return Catalog.Format(msgs.locale, "connectionStageAuthMethod", map[string]any{"method": method})
+}
+
+// ConnectionStageAuthPrompt says "Waiting for {method} credentials…"
+// in the language the app shows.
+//
+// The dial stage naming the authentication method whose credential is
+// awaited.
+func ConnectionStageAuthPrompt(method string) string {
+	return In(i18n.Locale()).ConnectionStageAuthPrompt(method)
+}
+
+// ConnectionStageAuthPrompt says "Waiting for {method} credentials…"
+// in the language of msgs.
+//
+// The dial stage naming the authentication method whose credential is
+// awaited.
+func (msgs Messages) ConnectionStageAuthPrompt(method string) string {
+	return Catalog.Format(msgs.locale, "connectionStageAuthPrompt", map[string]any{"method": method})
+}
+
+// ConnectionStageAuthFactor says "Authentication factor accepted."
+// in the language the app shows.
+func ConnectionStageAuthFactor() string { return In(i18n.Locale()).ConnectionStageAuthFactor() }
+
+// ConnectionStageAuthFactor says "Authentication factor accepted."
+// in the language of msgs.
+func (msgs Messages) ConnectionStageAuthFactor() string {
+	return Catalog.Format(msgs.locale, "connectionStageAuthFactor", nil)
+}
+
+// ConnectionStageCheckingTmux says "Checking for a tmux session…"
+// in the language the app shows.
+func ConnectionStageCheckingTmux() string { return In(i18n.Locale()).ConnectionStageCheckingTmux() }
+
+// ConnectionStageCheckingTmux says "Checking for a tmux session…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageCheckingTmux() string {
+	return Catalog.Format(msgs.locale, "connectionStageCheckingTmux", nil)
+}
+
+// ConnectionStageDetectingShell says "Detecting the remote shell…"
+// in the language the app shows.
+func ConnectionStageDetectingShell() string { return In(i18n.Locale()).ConnectionStageDetectingShell() }
+
+// ConnectionStageDetectingShell says "Detecting the remote shell…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageDetectingShell() string {
+	return Catalog.Format(msgs.locale, "connectionStageDetectingShell", nil)
+}
+
+// ConnectionStageOpeningShell says "Opening the shell…"
+// in the language the app shows.
+func ConnectionStageOpeningShell() string { return In(i18n.Locale()).ConnectionStageOpeningShell() }
+
+// ConnectionStageOpeningShell says "Opening the shell…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageOpeningShell() string {
+	return Catalog.Format(msgs.locale, "connectionStageOpeningShell", nil)
+}
+
+// ConnectionStageProxyConnectingGeneric says "Connecting through the proxy…"
+// in the language the app shows.
+func ConnectionStageProxyConnectingGeneric() string {
+	return In(i18n.Locale()).ConnectionStageProxyConnectingGeneric()
+}
+
+// ConnectionStageProxyConnectingGeneric says "Connecting through the proxy…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageProxyConnectingGeneric() string {
+	return Catalog.Format(msgs.locale, "connectionStageProxyConnectingGeneric", nil)
+}
+
+// ConnectionStageHandshakeGeneric says "Negotiating the SSH handshake…"
+// in the language the app shows.
+func ConnectionStageHandshakeGeneric() string {
+	return In(i18n.Locale()).ConnectionStageHandshakeGeneric()
+}
+
+// ConnectionStageHandshakeGeneric says "Negotiating the SSH handshake…"
+// in the language of msgs.
+func (msgs Messages) ConnectionStageHandshakeGeneric() string {
+	return Catalog.Format(msgs.locale, "connectionStageHandshakeGeneric", nil)
+}
+
 // CommandFailed says "Could not complete the command"
 // in the language the app shows.
 func CommandFailed() string { return In(i18n.Locale()).CommandFailed() }

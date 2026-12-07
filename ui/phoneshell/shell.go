@@ -1244,6 +1244,7 @@ func (s *Shell) launchPane(tabID, paneID string) {
 	}
 	ctx, cancel := context.WithCancel(withPromptOwner(context.Background(), paneID))
 	s.sessions.attachCancel(tabID, paneID, cancel)
+	progress := s.sessions.progressReporter(tabID, paneID)
 	go func() {
 		var (
 			handle SessionHandle
@@ -1254,7 +1255,9 @@ func (s *Shell) launchPane(tabID, paneID string) {
 			// A Quick Connect Pane's Host has no Vault record. The opener must
 			// take the parsed target and one-shot credential directly; a Vault
 			// lookup of the empty Host ID would fail with a misleading error.
-			if target, ok := opener.(QuickConnectOpener); ok {
+			if target, ok := opener.(QuickConnectProgressOpener); ok {
+				handle, err = target.OpenTargetWithProgress(ctx, host, secret, progress)
+			} else if target, ok := opener.(QuickConnectOpener); ok {
 				handle, err = target.OpenTarget(ctx, host, secret)
 			} else {
 				err = errNoQuickConnectOpener
@@ -1263,7 +1266,9 @@ func (s *Shell) launchPane(tabID, paneID string) {
 			// tmux attach and a Pod terminal type their command once the
 			// Session has a prompt. An opener without the seam reports it,
 			// rather than opening a bare shell the user did not ask for.
-			if command, ok := opener.(CommandOpener); ok {
+			if command, ok := opener.(CommandProgressOpener); ok {
+				handle, err = command.OpenHostWithCommandProgress(ctx, host, startup, progress)
+			} else if command, ok := opener.(CommandOpener); ok {
 				handle, err = command.OpenHostWithCommand(ctx, host, startup)
 			} else {
 				err = errors.New("the Session opener cannot run a startup command")
@@ -1272,13 +1277,19 @@ func (s *Shell) launchPane(tabID, paneID string) {
 			// A restored EternalTerminal Pane passes the locator its descriptor
 			// carried, so the opener reattaches the saved session instead of
 			// starting a fresh one. Every other transport opens the Host normally.
-			if resuming, ok := opener.(ResumeKeyOpener); ok {
+			if resuming, ok := opener.(ResumeProgressOpener); ok {
+				handle, err = resuming.OpenHostWithResumeProgress(ctx, host, resumeKey, progress)
+			} else if resuming, ok := opener.(ResumeKeyOpener); ok {
 				handle, err = resuming.OpenHostWithResume(ctx, host, resumeKey)
 			} else {
 				handle, err = opener.OpenHost(ctx, host)
 			}
 		default:
-			handle, err = opener.OpenHost(ctx, host)
+			if withProgress, ok := opener.(ProgressOpener); ok {
+				handle, err = withProgress.OpenHostWithProgress(ctx, host, progress)
+			} else {
+				handle, err = opener.OpenHost(ctx, host)
+			}
 		}
 		s.sessions.finish(tabID, paneID, handle, err)
 	}()

@@ -380,7 +380,13 @@ func (d *Dialer) Dial(ctx context.Context, req appconnection.DialRequest) (appco
 			err error
 		)
 		if i == 0 {
+			if req.Proxy != nil {
+				reportChainDetail(req, total, i+1, label, appconnection.ChainProxyConnecting, string(req.Proxy.Type), nil)
+			}
 			raw, err = d.openFirst(ctx, req.Proxy, req.Provider, ep)
+			if err == nil && req.Proxy != nil {
+				reportChainDetail(req, total, i+1, label, appconnection.ChainProxyConnected, string(req.Proxy.Type), nil)
+			}
 		} else {
 			previous := endpoints[i-1]
 			previousLabel := previous.label
@@ -398,10 +404,12 @@ func (d *Dialer) Dial(ctx context.Context, req appconnection.DialRequest) (appco
 		}
 		disableNagle(raw)
 		reportChain(req, total, i+1, label, appconnection.ChainTCPConnected, nil)
-		reportChain(req, total, i+1, label, appconnection.ChainAuthenticating, nil)
 
 		versioned := &versionRecorder{Conn: raw}
-		client, remoteVersion, err := d.handshake(ctx, connCtx, versioned, ep)
+		progress := func(status appconnection.ChainStatus, detail string) {
+			reportChainDetail(req, total, i+1, label, status, detail, nil)
+		}
+		client, remoteVersion, err := d.handshake(ctx, connCtx, versioned, ep, progress)
 		if err != nil {
 			_ = raw.Close()
 			closeChain()
@@ -508,7 +516,13 @@ func (d *Dialer) DialStream(ctx context.Context, req appconnection.DialRequest) 
 			err error
 		)
 		if i == 0 {
+			if req.Proxy != nil {
+				reportChainDetail(req, total, i+1, label, appconnection.ChainProxyConnecting, string(req.Proxy.Type), nil)
+			}
 			raw, err = d.openFirst(ctx, req.Proxy, req.Provider, ep)
+			if err == nil && req.Proxy != nil {
+				reportChainDetail(req, total, i+1, label, appconnection.ChainProxyConnected, string(req.Proxy.Type), nil)
+			}
 		} else {
 			previous := endpoints[i-1]
 			previousLabel := previous.label
@@ -533,9 +547,11 @@ func (d *Dialer) DialStream(ctx context.Context, req appconnection.DialRequest) 
 			return &streamConn{Conn: raw, ancestors: clients, cancel: cancelConn}, nil
 		}
 
-		reportChain(req, total, i+1, label, appconnection.ChainAuthenticating, nil)
 		versioned := &versionRecorder{Conn: raw}
-		client, _, err := d.handshake(ctx, connCtx, versioned, ep)
+		progress := func(status appconnection.ChainStatus, detail string) {
+			reportChainDetail(req, total, i+1, label, status, detail, nil)
+		}
+		client, _, err := d.handshake(ctx, connCtx, versioned, ep, progress)
 		if err != nil {
 			_ = raw.Close()
 			closeChain()
@@ -579,11 +595,15 @@ func (s *streamConn) Close() error {
 }
 
 func reportChain(req appconnection.DialRequest, total, index int, label string, status appconnection.ChainStatus, err error) {
+	reportChainDetail(req, total, index, label, status, "", err)
+}
+
+func reportChainDetail(req appconnection.DialRequest, total, index int, label string, status appconnection.ChainStatus, detail string, err error) {
 	if req.OnProgress == nil {
 		return
 	}
 	req.OnProgress(appconnection.ChainProgress{
-		Index: index, Total: total, Label: label, Status: status, Err: err,
+		Index: index, Total: total, Label: label, Status: status, Detail: detail, Err: err,
 	})
 }
 
@@ -632,7 +652,8 @@ func (d *Dialer) openForward(ctx context.Context, previous *xssh.Client, ep endp
 
 // handshake verifies the host key, authenticates, and returns the client. raw
 // is closed by the caller on failure.
-func (d *Dialer) handshake(ctx context.Context, connCtx context.Context, raw net.Conn, ep endpoint) (*xssh.Client, string, error) {
+func (d *Dialer) handshake(ctx context.Context, connCtx context.Context, raw net.Conn, ep endpoint,
+	progress func(appconnection.ChainStatus, string)) (*xssh.Client, string, error) {
 	port := ep.portOr22()
 	address := net.JoinHostPort(ep.hostname, strconv.Itoa(port))
 
@@ -668,7 +689,7 @@ func (d *Dialer) handshake(ctx context.Context, connCtx context.Context, raw net
 			Password: plan.Password,
 		})
 	}
-	machine := newAuthMachine(authCtx, plan, ep.prompter, ep.hostname, d.agentDial, d.securityKeyService())
+	machine := newAuthMachine(authCtx, plan, ep.prompter, ep.hostname, d.agentDial, d.securityKeyService(), progress)
 	if err := machine.Prepare(); err != nil {
 		return nil, "", err
 	}
@@ -691,7 +712,16 @@ func (d *Dialer) handshake(ctx context.Context, connCtx context.Context, raw net
 			if err != nil {
 				return err
 			}
-			return guard.verifyKey(currentVerifyCtx(), blob, ep.verify, described)
+			if progress != nil {
+				progress(appconnection.ChainHostKeyVerifying, key.Type())
+			}
+			if err := guard.verifyKey(currentVerifyCtx(), blob, ep.verify, described); err != nil {
+				return err
+			}
+			if progress != nil {
+				progress(appconnection.ChainHostKeyVerified, key.Type())
+			}
+			return nil
 		},
 		HostKeyAlgorithms: offer.hostKeys,
 		Config: xssh.Config{
@@ -708,6 +738,9 @@ func (d *Dialer) handshake(ctx context.Context, connCtx context.Context, raw net
 		err   error
 	}
 	done := make(chan handshake, 1)
+	if progress != nil {
+		progress(appconnection.ChainHandshake, "")
+	}
 	go func() {
 		serverConn, channels, requests, err := xssh.NewClientConn(raw, address, config)
 		done <- handshake{conn: serverConn, chans: channels, reqs: requests, err: err}

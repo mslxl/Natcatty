@@ -45,7 +45,7 @@ func TestPendingRowWidthBoundCoversLaidOutRows(t *testing.T) {
 				bounds, actuals = bounds[:0], actuals[:0]
 				kit.TabStrip(c, kit.TabWork, kit.TabStripOptions{Height: 36}, func() {
 					for _, label := range labels {
-						row := pendingTab(c, m, c.Theme(), label)
+						row := pendingTab(c, m, c.Theme(), label, false)
 						actuals = append(actuals, row.LayoutBounds().W)
 						bounds = append(bounds, pendingRowWidthBound(c, m, label))
 					}

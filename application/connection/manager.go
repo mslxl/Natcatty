@@ -457,10 +457,12 @@ func (m *Manager) Acquire(ctx context.Context, req Request) (*Lease, error) {
 	// transport is handed out or a dial starts. Doing it here, ahead of the
 	// pool, is what makes reuse fail closed too: a stopped Provider can never
 	// leave a parked transport to be silently used again.
+	reportChainStatus(req.OnProgress, ChainProviderStarting, networkLabel(req.Network), networkKind(req.Network))
 	provider, err := m.acquireProvider(ctx, req.Network)
 	if err != nil {
 		return nil, err
 	}
+	reportChainStatus(req.OnProgress, ChainProviderReady, networkLabel(req.Network), networkKind(req.Network))
 
 	endpoint := endpointFor(req)
 	kind := req.LeaseKind.orShell()
@@ -507,6 +509,29 @@ func (m *Manager) Acquire(ctx context.Context, req Request) (*Lease, error) {
 		return nil, internalError(ErrClosed)
 	}
 	return m.readyLease(lease), nil
+}
+
+// reportChainStatus reports a route-level stage. A nil reporter costs nothing;
+// a route with no Network Profile has no provider stage to report.
+func reportChainStatus(report func(ChainProgress), status ChainStatus, label, detail string) {
+	if report == nil || (label == "" && detail == "") {
+		return
+	}
+	report(ChainProgress{Status: status, Label: label, Detail: detail})
+}
+
+func networkLabel(route *NetworkRoute) string {
+	if route == nil {
+		return ""
+	}
+	return route.Label
+}
+
+func networkKind(route *NetworkRoute) string {
+	if route == nil {
+		return ""
+	}
+	return route.Kind
 }
 
 // acquireProvider opens the live Network Provider for a route's first
@@ -566,10 +591,12 @@ func (m *Manager) DialStream(ctx context.Context, req Request) (net.Conn, error)
 			Cause: errors.New("connection: the dialer cannot open a routed raw stream"),
 		}
 	}
+	reportChainStatus(req.OnProgress, ChainProviderStarting, networkLabel(req.Network), networkKind(req.Network))
 	provider, err := m.acquireProvider(ctx, req.Network)
 	if err != nil {
 		return nil, err
 	}
+	reportChainStatus(req.OnProgress, ChainProviderReady, networkLabel(req.Network), networkKind(req.Network))
 	known, err := m.knownHosts(ctx)
 	if err != nil {
 		return nil, err
