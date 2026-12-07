@@ -173,12 +173,12 @@ func networkDeleteBanner(c *ui.Context, s *vaultstate.State, m locales.Messages,
 	if label != "" {
 		message = m.VaultDeleteConfirm(label)
 	}
-	hosts, groups := s.NetworkProfileUsage(id)
+	hosts := s.NetworkProfileUsage(id)
 	cancelled, confirmed := kit.ConfirmBar(c, message, func() {
 		// Deleting clears soft references, so the affected scope must be
 		// visible before the user confirms.
-		if hosts > 0 || groups > 0 {
-			ui.Text(c, m.VaultNetworkDeleteAffected(hosts, groups)).
+		if hosts > 0 {
+			ui.Text(c, m.VaultNetworkDeleteAffected(hosts)).
 				FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
 		}
 		// Deleting closes the Provider. Say so when a Session or lease is
@@ -200,8 +200,7 @@ func networkDeleteBanner(c *ui.Context, s *vaultstate.State, m locales.Messages,
 }
 
 // hostNetworkProfileField renders the Host editor's Network Profile selector
-// and the line that says whether the effective value is the Host's own or a
-// Host Group default.
+// and marks a value held by the Host itself.
 func hostNetworkProfileField(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme) {
 	form := s.Form()
 	kit.FormRow(c, m.VaultNetworkProfile(), func() {
@@ -212,36 +211,8 @@ func hostNetworkProfileField(c *ui.Context, s *vaultstate.State, m locales.Messa
 			}
 		})
 	}).Description(m.VaultHostNetworkProfileHint())
-	source, path, id := s.HostNetworkProfileSource()
-	switch source {
-	case vaultstate.NetworkProfileSourceRecord:
+	if source, _, _ := s.HostNetworkProfileSource(); source == vaultstate.NetworkProfileSourceRecord {
 		ui.Text(c, m.VaultNetworkProfileSourceHost()).
-			FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-	case vaultstate.NetworkProfileSourceInherited:
-		ui.Text(c, m.VaultNetworkProfileInherited(path, s.NetworkProfileLabel(id))).
-			FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-	}
-}
-
-// groupNetworkProfileField renders the Host Group editor's Network Profile
-// default and says whether it belongs to this group or a parent group.
-func groupNetworkProfileField(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme) {
-	form := s.GroupForm()
-	kit.FormRow(c, m.VaultNetworkProfile(), func() {
-		ui.RadioGroup(c, func() {
-			ui.Radio(c, &form.NetworkProfileID, "", m.VaultNone())
-			for _, profile := range s.NetworkProfiles() {
-				ui.Radio(c, &form.NetworkProfileID, profile.ID, profile.Label)
-			}
-		})
-	}).Description(m.VaultGroupNetworkProfileHint())
-	source, path, id := s.GroupNetworkProfileSource()
-	switch source {
-	case vaultstate.NetworkProfileSourceRecord:
-		ui.Text(c, m.VaultNetworkProfileSourceHostGroup()).
-			FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-	case vaultstate.NetworkProfileSourceInherited:
-		ui.Text(c, m.VaultNetworkProfileInherited(path, s.NetworkProfileLabel(id))).
 			FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
 	}
 }

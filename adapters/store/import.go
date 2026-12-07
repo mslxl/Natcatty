@@ -36,9 +36,7 @@ func (s *Store) SaveImportBatch(ctx context.Context, batch appvault.ImportBatch)
 		for index := range groups {
 			if err := upsertModel(tx, &groups[index], "id",
 				"parent_id", "name",
-				"notes", "username", "port", "protocol", "auth_method", "identity_id", "key_id",
-				"use_ssh_agent", "requires_mfa", "legacy_algorithms", "skip_ecdsa_host_key",
-				"proxy_profile_id", "order_key", "updated_at", "data"); err != nil {
+				"notes", "order_key", "updated_at", "data"); err != nil {
 				return err
 			}
 		}

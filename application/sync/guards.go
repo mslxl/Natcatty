@@ -111,10 +111,9 @@ func detectTombstone(outgoing, reference Payload, viaRemote bool) GuardFinding {
 }
 
 // detectShrink is a direct port of detectSuspiciousShrink, with the original
-// threshold order and the group special case. This build's "groups" family is
-// the closest analogue of the original's groupConfigs: a group holds shared
-// connection defaults, and a hydration race that uploads []groups while other
-// families remain would otherwise fall under the bulk/ratio gates.
+// threshold order and the group special case. A hydration race that uploads
+// []groups while other families remain would otherwise fall under the
+// bulk/ratio gates.
 func detectShrink(outgoing, reference Payload, viaRemote bool) GuardFinding {
 	outgoingCounts := countsByFamily(&outgoing)
 	referenceCounts := countsByFamily(&reference)

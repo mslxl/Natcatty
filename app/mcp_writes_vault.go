@@ -125,15 +125,7 @@ func (e *mcpWriteExecutor) createHosts(ctx context.Context, tool string,
 		}
 		// Probe the same username Create will store, so a root-defaulted Host
 		// still matches the duplicate it was saved as.
-		var defaults domainvault.GroupDefaults
-		if normalized.Username == "" && normalized.Group != "" {
-			groups, groupsErr := e.vault.ListGroups(ctx)
-			if groupsErr != nil {
-				return nil, e.vaultToolError(tool, groupsErr)
-			}
-			defaults = domainvault.ResolveGroupDefaults(groups, normalized.Group)
-		}
-		normalized = domainvault.DefaultUsername(normalized, defaults)
+		normalized = domainvault.DefaultUsername(normalized)
 		probe := domainvault.Host{
 			Label: draft.Label, Hostname: normalized.Hostname, Port: normalized.Port,
 			Username: normalized.Username, Protocol: normalized.Protocol,
@@ -232,8 +224,7 @@ func hostDraftFromHost(host domainvault.Host) domainvault.Draft {
 		AuthMethod: host.AuthMethod, UseSSHAgent: host.UseSSHAgent,
 		RequiresMFA:   host.RequiresMFA,
 		X11Forwarding: host.X11Forwarding, X11WarningAcknowledged: host.X11WarningAcknowledged,
-		X11ForwardingSet: host.X11ForwardingSet || host.X11Forwarding,
-		ProxyProfileID:   host.ProxyProfileID, NetworkProfileID: host.NetworkProfileID,
+		ProxyProfileID: host.ProxyProfileID, NetworkProfileID: host.NetworkProfileID,
 		LegacyAlgorithms: host.LegacyAlgorithms,
 		SkipEcdsaHostKey: host.SkipEcdsaHostKey, Algorithms: host.Algorithms,
 		SFTPFileProtocol: host.SFTPFileProtocol, SFTPSudo: host.SFTPSudo,
@@ -667,29 +658,16 @@ func (e *mcpWriteExecutor) executeGroups(ctx context.Context, tool string,
 		if groupPath == "" {
 			return nil, appmcp.InvalidArgumentError(tool, "path is required.")
 		}
-		defaults, parseErr := parseDefaults(arguments)
-		if parseErr != nil {
-			return nil, appmcp.InvalidArgumentError(tool, parseErr.Error())
-		}
-		draft := domainvault.GroupDraft{Path: groupPath}
-		ignored := applyGroupDefaults(&draft, defaults)
+		draft := domainvault.GroupDraft{Path: groupPath, Notes: stringParam(arguments, "notes")}
 		group, err := e.vault.CreateGroup(ctx, draft)
 		if err != nil {
 			return nil, e.vaultToolError(tool, err)
 		}
-		result := map[string]any{"ok": true, "path": group.Path}
-		if len(ignored) > 0 {
-			result["ignoredFields"] = ignored
-		}
-		return result, nil
+		return map[string]any{"ok": true, "path": group.Path}, nil
 	case "vault_groups_update":
 		groupPath := stringParam(arguments, "path")
 		if groupPath == "" {
 			return nil, appmcp.InvalidArgumentError(tool, "path is required.")
-		}
-		defaults, parseErr := parseDefaults(arguments)
-		if parseErr != nil {
-			return nil, appmcp.InvalidArgumentError(tool, parseErr.Error())
 		}
 		groups, err := e.vault.ListGroups(ctx)
 		if err != nil {
@@ -702,34 +680,23 @@ func (e *mcpWriteExecutor) executeGroups(ctx context.Context, tool string,
 				continue
 			}
 			groupID = group.ID
-			draft = domainvault.GroupDraft{
-				Path: group.Path, Notes: group.Notes, Username: group.Username,
-				Port: group.Port, Protocol: group.Protocol, AuthMethod: group.AuthMethod,
-				IdentityID: group.IdentityID, KeyID: group.KeyID,
-				UseSSHAgent: group.UseSSHAgent, RequiresMFA: group.RequiresMFA,
-				LegacyAlgorithms: group.LegacyAlgorithms,
-				SkipEcdsaHostKey: group.SkipEcdsaHostKey,
-				Algorithms:       group.Algorithms, ProxyProfileID: group.ProxyProfileID,
-				NetworkProfileID: group.NetworkProfileID,
-			}
+			draft = domainvault.GroupDraft{Path: group.Path, Notes: group.Notes}
 			break
 		}
 		if hasArg(arguments, "newPath") {
 			draft.Path = stringParam(arguments, "newPath")
 		}
+		if hasArg(arguments, "notes") {
+			draft.Notes = stringParam(arguments, "notes")
+		}
 		if groupID == "" {
 			return nil, e.vaultToolError(tool, appvault.ErrNotFound)
 		}
-		ignored := applyGroupDefaults(&draft, defaults)
 		group, err := e.vault.UpdateGroup(ctx, groupID, draft)
 		if err != nil {
 			return nil, e.vaultToolError(tool, err)
 		}
-		result := map[string]any{"ok": true, "path": group.Path}
-		if len(ignored) > 0 {
-			result["ignoredFields"] = ignored
-		}
-		return result, nil
+		return map[string]any{"ok": true, "path": group.Path}, nil
 	case "vault_groups_delete":
 		groupPath := stringParam(arguments, "path")
 		if groupPath == "" {
@@ -775,57 +742,6 @@ func (e *mcpWriteExecutor) executeGroups(ctx context.Context, tool string,
 		}, nil
 	}
 	return nil, appmcp.ToolUnavailableError(tool, "Unsupported Group write.")
-}
-
-// parseDefaults accepts the catalog's defaults JSON string or a native object.
-func parseDefaults(arguments map[string]any) (map[string]any, error) {
-	value, present := arguments["defaults"]
-	if !present {
-		return map[string]any{}, nil
-	}
-	if object, ok := value.(map[string]any); ok {
-		return object, nil
-	}
-	text, ok := value.(string)
-	if !ok {
-		return nil, errors.New("defaults must be a JSON object.")
-	}
-	return parseJSONObject(text)
-}
-
-func applyGroupDefaults(draft *domainvault.GroupDraft, defaults map[string]any) []string {
-	ignored := make([]string, 0)
-	for key, value := range defaults {
-		switch key {
-		case "username":
-			draft.Username = anyString(value)
-		case "identityId":
-			draft.IdentityID = model.IdentityID(anyString(value))
-		case "proxyProfileId":
-			draft.ProxyProfileID = anyString(value)
-		case "networkProfileId":
-			draft.NetworkProfileID = anyString(value)
-		case "keyId":
-			draft.KeyID = model.KeyID(anyString(value))
-		case "port":
-			if parsed, ok := anyInt(value); ok {
-				draft.Port = parsed
-			}
-		case "protocol":
-			draft.Protocol = domainvault.Protocol(anyString(value))
-		case "authMethod":
-			draft.AuthMethod = domainvault.HostAuthMethod(anyString(value))
-		case "useSshAgent":
-			draft.UseSSHAgent = anyBool(value)
-		case "requiresMfa":
-			draft.RequiresMFA = anyBool(value)
-		case "jumpHostIds", "startupCommand", "environmentVariables",
-			"moshEnabled", "moshServerPath", "etEnabled", "etPort":
-			ignored = append(ignored, "defaults."+key)
-		}
-	}
-	sortStrings(ignored)
-	return ignored
 }
 
 func (e *mcpWriteExecutor) executeSnippets(ctx context.Context, tool string,

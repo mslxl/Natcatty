@@ -864,8 +864,7 @@ func TestTestConnectionPassesTheNetworkRouteToTheManager(t *testing.T) {
 }
 
 // The route resolver reads Hosts through the Vault's effective view, so a
-// first hop that only inherits a Network Profile from its Host Group must
-// still beat the target's own selection.
+// first hop with its own Network Profile must still beat the target's.
 type routeHostRepo struct {
 	hosts map[model.HostID]domainvault.Host
 }
@@ -894,44 +893,6 @@ func (r *routeHostRepo) Save(_ context.Context, host domainvault.Host) error {
 func (r *routeHostRepo) Delete(_ context.Context, id model.HostID) error {
 	delete(r.hosts, id)
 	return nil
-}
-
-type routeGroupRepo struct {
-	items []domainvault.Group
-}
-
-func (r *routeGroupRepo) ListGroups(context.Context) ([]domainvault.Group, error) {
-	return append([]domainvault.Group(nil), r.items...), nil
-}
-
-func (r *routeGroupRepo) GetGroup(_ context.Context, path string) (domainvault.Group, error) {
-	for _, group := range r.items {
-		if group.Path == path {
-			return group, nil
-		}
-	}
-	return domainvault.Group{}, appvault.ErrNotFound
-}
-
-func (r *routeGroupRepo) SaveGroup(_ context.Context, group domainvault.Group) error {
-	for i, existing := range r.items {
-		if existing.Path == group.Path {
-			r.items[i] = group
-			return nil
-		}
-	}
-	r.items = append(r.items, group)
-	return nil
-}
-
-func (r *routeGroupRepo) DeleteGroup(_ context.Context, path string) error {
-	for i, group := range r.items {
-		if group.Path == path {
-			r.items = append(r.items[:i], r.items[i+1:]...)
-			return nil
-		}
-	}
-	return appvault.ErrNotFound
 }
 
 type routeNetworkRepo struct {
@@ -996,20 +957,17 @@ func (r *routeProxyRepo) DeleteProxyProfile(_ context.Context, id string) error 
 
 // TestVaultRoutesResolveTheProxyPrecedenceThroughTheRealVault exercises the
 // full route source, not just the pure resolver: the app-wide default comes
-// from preferences, Group defaults are merged by the Vault, and the Host's
-// own choice wins over both.
+// from preferences and the Host's own choice wins over it.
 func TestVaultRoutesResolveTheProxyPrecedenceThroughTheRealVault(t *testing.T) {
 	proxies := func() *routeProxyRepo {
 		return &routeProxyRepo{items: map[string]domainvault.ProxyProfile{
 			"host":   {ID: "host", Config: domainvault.ProxyConfig{Type: domainvault.ProxyHTTP, Host: "host.proxy", Port: 1111}},
-			"group":  {ID: "group", Config: domainvault.ProxyConfig{Type: domainvault.ProxySOCKS5, Host: "group.proxy", Port: 2222}},
 			"global": {ID: "global", Config: domainvault.ProxyConfig{Type: domainvault.ProxyHTTP, Host: "global.proxy", Port: 3333}},
 		}}
 	}
-	route := func(t *testing.T, host domainvault.Host, groups []domainvault.Group, global string) appconnection.Route {
+	route := func(t *testing.T, host domainvault.Host, global string) appconnection.Route {
 		t.Helper()
 		service := appvault.NewService(&routeHostRepo{hosts: map[model.HostID]domainvault.Host{"target": host}},
-			appvault.WithGroups(&routeGroupRepo{items: groups}),
 			appvault.WithProxyProfiles(proxies()))
 		resolved, err := (vaultRoutes{
 			vault:       service,
@@ -1022,47 +980,27 @@ func TestVaultRoutesResolveTheProxyPrecedenceThroughTheRealVault(t *testing.T) {
 	}
 	base := domainvault.Host{ID: "target", Label: "target", Hostname: "target.internal", Port: 22, Protocol: domainvault.ProtocolSSH}
 
-	t.Run("the app-wide default applies when the host and group do not choose", func(t *testing.T) {
-		got := route(t, base, nil, "global")
+	t.Run("the app-wide default applies when the host does not choose", func(t *testing.T) {
+		got := route(t, base, "global")
 		if got.Proxy == nil || got.Proxy.Type != appconnection.ProxyHTTP ||
 			got.Proxy.Host != "global.proxy" || got.Proxy.Port != 3333 {
 			t.Fatalf("proxy = %+v, want the app-wide default", got.Proxy)
 		}
 	})
 
-	t.Run("the host profile beats the group and the app-wide default", func(t *testing.T) {
+	t.Run("the host profile beats the app-wide default", func(t *testing.T) {
 		host := base
 		host.ProxyProfileID = "host"
-		host.GroupID = "prod"
-		got := route(t, host, []domainvault.Group{{ID: "prod", Path: "prod", ProxyProfileID: "group"}}, "global")
+		got := route(t, host, "global")
 		if got.Proxy == nil || got.Proxy.Host != "host.proxy" {
 			t.Fatalf("proxy = %+v, want the host profile", got.Proxy)
 		}
 	})
 
-	t.Run("the group profile applies when the host does not choose", func(t *testing.T) {
-		host := base
-		host.GroupID = "prod"
-		got := route(t, host, []domainvault.Group{{ID: "prod", Path: "prod", ProxyProfileID: "group"}}, "global")
-		if got.Proxy == nil || got.Proxy.Type != appconnection.ProxySOCKS5 || got.Proxy.Host != "group.proxy" {
-			t.Fatalf("proxy = %+v, want the group profile", got.Proxy)
-		}
-	})
-
-	t.Run("host direct stops the group and app-wide default", func(t *testing.T) {
+	t.Run("host direct stops the app-wide default", func(t *testing.T) {
 		host := base
 		host.DirectProxy = true
-		host.GroupID = "prod"
-		got := route(t, host, []domainvault.Group{{ID: "prod", Path: "prod", ProxyProfileID: "group"}}, "global")
-		if got.Proxy != nil {
-			t.Fatalf("proxy = %+v, want direct", got.Proxy)
-		}
-	})
-
-	t.Run("group direct stops the app-wide default", func(t *testing.T) {
-		host := base
-		host.GroupID = "prod"
-		got := route(t, host, []domainvault.Group{{ID: "prod", Path: "prod", DirectProxy: true}}, "global")
+		got := route(t, host, "global")
 		if got.Proxy != nil {
 			t.Fatalf("proxy = %+v, want direct", got.Proxy)
 		}
@@ -1071,23 +1009,14 @@ func TestVaultRoutesResolveTheProxyPrecedenceThroughTheRealVault(t *testing.T) {
 	t.Run("a deleted host profile falls through to the app-wide default", func(t *testing.T) {
 		host := base
 		host.ProxyProfileID = "deleted"
-		got := route(t, host, nil, "global")
+		got := route(t, host, "global")
 		if got.Proxy == nil || got.Proxy.Host != "global.proxy" {
 			t.Fatalf("proxy = %+v, want the app-wide default after the dangling Host profile", got.Proxy)
 		}
 	})
 
-	t.Run("a deleted group profile falls through to the app-wide default", func(t *testing.T) {
-		host := base
-		host.GroupID = "prod"
-		got := route(t, host, []domainvault.Group{{ID: "prod", Path: "prod", ProxyProfileID: "deleted"}}, "global")
-		if got.Proxy == nil || got.Proxy.Host != "global.proxy" {
-			t.Fatalf("proxy = %+v, want the app-wide default after the dangling Group profile", got.Proxy)
-		}
-	})
-
 	t.Run("a deleted app-wide default restores a direct connection", func(t *testing.T) {
-		got := route(t, base, nil, "deleted")
+		got := route(t, base, "deleted")
 		if got.Proxy != nil {
 			t.Fatalf("proxy = %+v, want direct", got.Proxy)
 		}
@@ -1139,7 +1068,7 @@ func TestVaultRoutesReadTheLiveDefaultProxyPreference(t *testing.T) {
 	}
 }
 
-func TestVaultRoutesUseTheFirstHopsGroupInheritedNetworkProfile(t *testing.T) {
+func TestVaultRoutesUseTheFirstHopsNetworkProfile(t *testing.T) {
 	service := appvault.NewService(&routeHostRepo{hosts: map[model.HostID]domainvault.Host{
 		"target": {
 			ID: "target", Label: "target", Hostname: "target.internal", Port: 22,
@@ -1148,12 +1077,9 @@ func TestVaultRoutesUseTheFirstHopsGroupInheritedNetworkProfile(t *testing.T) {
 		},
 		"jump-1": {
 			ID: "jump-1", Label: "bastion", Hostname: "bastion.internal", Port: 22,
-			Protocol: domainvault.ProtocolSSH, Group: "prod/bastion",
+			Protocol: domainvault.ProtocolSSH, NetworkProfileID: "net-group",
 		},
-	}}, appvault.WithGroups(&routeGroupRepo{items: []domainvault.Group{
-		{Path: "prod", NetworkProfileID: "net-group"},
-		{Path: "prod/bastion"},
-	}}), appvault.WithNetworkProfiles(&routeNetworkRepo{items: map[string]domainvault.NetworkProfile{
+	}}, appvault.WithNetworkProfiles(&routeNetworkRepo{items: map[string]domainvault.NetworkProfile{
 		"net-group":  {ID: "net-group", Kind: domainvault.NetworkKindWireGuard},
 		"net-target": {ID: "net-target", Kind: domainvault.NetworkKindTailscale},
 	}}))
@@ -1164,7 +1090,7 @@ func TestVaultRoutesUseTheFirstHopsGroupInheritedNetworkProfile(t *testing.T) {
 	}
 	if route.Network == nil || route.Network.ProfileID != "net-group" ||
 		route.Network.Kind != string(domainvault.NetworkKindWireGuard) {
-		t.Fatalf("Network = %+v, want the first hop's inherited net-group", route.Network)
+		t.Fatalf("Network = %+v, want the first hop's net-group", route.Network)
 	}
 }
 

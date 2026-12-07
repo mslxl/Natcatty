@@ -9,15 +9,13 @@ import (
 	"time"
 
 	"github.com/mslxl/natcatty/domain/model"
-	domainprotocol "github.com/mslxl/natcatty/domain/model/protocol"
 )
 
-// Group is one Host Group: a user-defined grouping of Hosts with shared
-// connection defaults. Identity is the stable ID and the tree position is
-// (ParentID, Name); Path is derived from the tree when a list or payload is
-// materialized, so a rename or a move never rewrites a member. Hosts and
-// Snippets reference the group by ID and by path respectively, matching the
-// convergent payload and the portable file format.
+// Group is one Host Group: a user-defined grouping of Hosts. Identity is the
+// stable ID and the tree position is (ParentID, Name); Path is derived from the
+// tree when a list or payload is materialized, so a rename or a move never
+// rewrites a member. Hosts and Snippets reference the group by ID and by path
+// respectively, matching the convergent payload and the portable file format.
 type Group struct {
 	// ID is the sync identity. It is generated once and survives renames and
 	// moves. Path-derived IDs are used only for records written before IDs
@@ -28,67 +26,18 @@ type Group struct {
 	// from it when a payload is materialized.
 	ParentID string `json:"parentId,omitempty"`
 	// Name is the last path segment. It is what a move or rename changes.
-	Name  string `json:"name,omitempty"`
-	Path  string `json:"path"`
-	Notes string `json:"notes,omitempty"`
-	// The fields below are defaults for member Hosts. A zero value means the
-	// group does not set that default. A Host's own value wins.
-	Username         string              `json:"username,omitempty"`
-	Port             int                 `json:"port,omitempty"`
-	Protocol         Protocol            `json:"protocol,omitempty"`
-	AuthMethod       HostAuthMethod      `json:"authMethod,omitempty"`
-	IdentityID       model.IdentityID    `json:"identityId,omitempty"`
-	KeyID            model.KeyID         `json:"keyId,omitempty"`
-	UseSSHAgent      bool                `json:"useSshAgent,omitempty"`
-	RequiresMFA      bool                `json:"requiresMfa,omitempty"`
-	LegacyAlgorithms bool                `json:"legacyAlgorithms,omitempty"`
-	SkipEcdsaHostKey bool                `json:"skipEcdsaHostKey,omitempty"`
-	Algorithms       *AlgorithmOverrides `json:"algorithms,omitempty"`
-	ProxyProfileID   string              `json:"proxyProfileId,omitempty"`
-	// DirectProxy is the group's explicit direct connection. It wins over an
-	// inherited group profile and the app-wide default, but a Host's own proxy
-	// selection still wins.
-	DirectProxy bool `json:"directProxy,omitempty"`
-	// NetworkProfileID is the group's default Network Profile. A member Host's
-	// own reference wins; with neither, the Host has no Network Route.
-	NetworkProfileID string `json:"networkProfileId,omitempty"`
-	// HostChain is the group's default jump chain. A member Host that lists
-	// its own hops wins as a whole; a Host with no chain uses this one.
-	HostChain *HostChain `json:"hostChain,omitempty"`
-	// X11Forwarding and X11WarningAcknowledged are the group's X11 default.
-	// Only SSH Sessions read them; a member Host that owns an X11 preference
-	// (including an explicit off) wins over this pair.
-	X11Forwarding          bool      `json:"x11Forwarding,omitempty"`
-	X11WarningAcknowledged bool      `json:"x11WarningAcknowledged,omitempty"`
-	OrderKey               int64     `json:"orderKey"`
-	CreatedAt              time.Time `json:"createdAt"`
-	UpdatedAt              time.Time `json:"updatedAt"`
+	Name      string    `json:"name,omitempty"`
+	Path      string    `json:"path"`
+	Notes     string    `json:"notes,omitempty"`
+	OrderKey  int64     `json:"orderKey"`
+	CreatedAt time.Time `json:"createdAt"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 // GroupDraft is the editable part of a Host Group.
 type GroupDraft struct {
-	Path             string
-	Notes            string
-	Username         string
-	Port             int
-	Protocol         Protocol
-	AuthMethod       HostAuthMethod
-	IdentityID       model.IdentityID
-	KeyID            model.KeyID
-	UseSSHAgent      bool
-	RequiresMFA      bool
-	LegacyAlgorithms bool
-	SkipEcdsaHostKey bool
-	Algorithms       *AlgorithmOverrides
-	ProxyProfileID   string
-	DirectProxy      bool
-	NetworkProfileID string
-	HostChain        *HostChain
-	// X11Forwarding and X11WarningAcknowledged are the group's X11 default.
-	// A member Host that owns an X11 preference, including an explicit off,
-	// keeps it.
-	X11Forwarding          bool
-	X11WarningAcknowledged bool
+	Path  string
+	Notes string
 }
 
 // NormalizeGroupDraft trims and canonicalizes a Host Group's input and returns
@@ -96,30 +45,6 @@ type GroupDraft struct {
 func NormalizeGroupDraft(draft GroupDraft) (GroupDraft, error) {
 	draft.Path = NormalizeGroup(draft.Path)
 	draft.Notes = strings.TrimSpace(draft.Notes)
-	draft.Username = strings.TrimSpace(draft.Username)
-	draft.Protocol = Protocol(strings.ToLower(strings.TrimSpace(string(draft.Protocol))))
-	draft.AuthMethod = HostAuthMethod(strings.ToLower(strings.TrimSpace(string(draft.AuthMethod))))
-	draft.IdentityID = model.IdentityID(strings.TrimSpace(string(draft.IdentityID)))
-	draft.KeyID = model.KeyID(strings.TrimSpace(string(draft.KeyID)))
-	draft.ProxyProfileID = strings.TrimSpace(draft.ProxyProfileID)
-	if draft.DirectProxy {
-		// Direct and a profile are exclusive; the editor never offers both.
-		draft.ProxyProfileID = ""
-	}
-	draft.NetworkProfileID = strings.TrimSpace(draft.NetworkProfileID)
-	draft.HostChain = normalizeHostChain(draft.HostChain)
-	draft.Algorithms = normalizeAlgorithms(draft.Algorithms)
-	// A blank protocol inherits from the parent group, so only an explicit
-	// non-SSH protocol drops defaults its members would never read.
-	if draft.Protocol != "" && !draft.Protocol.UsesSSHAuth() {
-		draft.IdentityID = ""
-		draft.KeyID = ""
-		draft.AuthMethod = ""
-		draft.UseSSHAgent = false
-		draft.RequiresMFA = false
-		draft.X11Forwarding = false
-		draft.X11WarningAcknowledged = false
-	}
 
 	if draft.Path == "" {
 		return GroupDraft{}, validation(FieldGroup, RuleRequired)
@@ -135,202 +60,7 @@ func NormalizeGroupDraft(draft GroupDraft) (GroupDraft, error) {
 	if len(draft.Notes) > maxNotesLength {
 		return GroupDraft{}, validation(FieldNotes, RuleTooLong)
 	}
-	if err := validateText(FieldUsername, draft.Username, maxUsernameLength, false); err != nil {
-		return GroupDraft{}, err
-	}
-	if !domainprotocol.ValidGroupDefault(domainprotocol.ID(draft.Protocol)) {
-		return GroupDraft{}, validation(FieldProtocol, RuleUnsupported)
-	}
-	switch draft.AuthMethod {
-	case "", HostAuthAuto, HostAuthPassword, HostAuthKey, HostAuthCertificate:
-	default:
-		return GroupDraft{}, validation(FieldAuthMethod, RuleUnsupported)
-	}
-	if draft.Port < 0 || draft.Port > 65535 {
-		return GroupDraft{}, validation(FieldPort, RuleOutOfRange)
-	}
-	if err := validateText(FieldProxy, draft.ProxyProfileID, maxLabelLength, false); err != nil {
-		return GroupDraft{}, err
-	}
-	if err := validateText(FieldNetworkProfile, draft.NetworkProfileID, maxLabelLength, false); err != nil {
-		return GroupDraft{}, err
-	}
-	if err := validateHostChain(draft.HostChain); err != nil {
-		return GroupDraft{}, err
-	}
-	// X11 forwarding builds on SSH, and it can only be turned on for members
-	// that have seen the warning. A group whose protocol is blank inherits the
-	// protocol, so the check is deferred to ApplyGroupDefaults.
-	if draft.X11Forwarding {
-		if draft.Protocol != "" && draft.Protocol != ProtocolSSH {
-			return GroupDraft{}, validation(FieldX11, RuleUnsupported)
-		}
-		if !draft.X11WarningAcknowledged {
-			return GroupDraft{}, validation(FieldX11, RuleAcknowledgementRequired)
-		}
-	}
 	return draft, nil
-}
-
-// Defaults returns the group's own defaults, without inheriting ancestors.
-func (g Group) Defaults() GroupDefaults {
-	return GroupDefaults{
-		Username:         g.Username,
-		Port:             g.Port,
-		Protocol:         g.Protocol,
-		AuthMethod:       g.AuthMethod,
-		IdentityID:       g.IdentityID,
-		KeyID:            g.KeyID,
-		UseSSHAgent:      g.UseSSHAgent,
-		RequiresMFA:      g.RequiresMFA,
-		LegacyAlgorithms: g.LegacyAlgorithms,
-		SkipEcdsaHostKey: g.SkipEcdsaHostKey,
-		Algorithms:       CloneAlgorithms(g.Algorithms),
-		ProxyProfileID:   g.ProxyProfileID,
-		DirectProxy:      g.DirectProxy,
-		NetworkProfileID: g.NetworkProfileID,
-		HostChain:        CloneHostChain(g.HostChain),
-		X11Forwarding:    g.X11Forwarding,
-		// A group cannot turn forwarding on without the acknowledgement, but a
-		// hand-edited payload might; pairing them here keeps the effective value
-		// unusable rather than opening a session the user never accepted.
-		X11WarningAcknowledged: g.X11Forwarding && g.X11WarningAcknowledged,
-	}
-}
-
-// GroupDefaults is the merged, effective default set for one Host Group path.
-// A zero value means the chain of groups does not set that default.
-type GroupDefaults struct {
-	Username         string
-	Port             int
-	Protocol         Protocol
-	AuthMethod       HostAuthMethod
-	IdentityID       model.IdentityID
-	KeyID            model.KeyID
-	UseSSHAgent      bool
-	RequiresMFA      bool
-	LegacyAlgorithms bool
-	SkipEcdsaHostKey bool
-	Algorithms       *AlgorithmOverrides
-	ProxyProfileID   string
-	DirectProxy      bool
-	NetworkProfileID string
-	HostChain        *HostChain
-	// X11Forwarding and X11WarningAcknowledged are effective only when both
-	// are set: forwarding without the acknowledgement is not usable.
-	X11Forwarding          bool
-	X11WarningAcknowledged bool
-}
-
-// X11Enabled reports whether the resolved defaults turn X11 forwarding on.
-func (d GroupDefaults) X11Enabled() bool {
-	return d.X11Forwarding && d.X11WarningAcknowledged
-}
-
-// ResolveGroupDefaults merges the group configs along a Host Group path. The
-// path only locates the group; the chain follows the tree's ParentID links, so
-// a rename or a move never changes which defaults a Host sees. A path with no
-// saved group yields a zero value.
-func ResolveGroupDefaults(groups []Group, path string) GroupDefaults {
-	groups = EnsureGroupIdentities(groups)
-	group, ok := GroupByPath(groups, path)
-	if !ok {
-		return GroupDefaults{}
-	}
-	return ResolveGroupDefaultsByID(groups, group.ID)
-}
-
-// ResolveGroupDefaultsByID merges the defaults of the group and its ancestors,
-// root first, so a child overrides its parent. A list whose records predate
-// stable IDs is upgraded first so the chain still resolves.
-func ResolveGroupDefaultsByID(groups []Group, id string) GroupDefaults {
-	groups = EnsureGroupIdentities(groups)
-	var merged GroupDefaults
-	for _, group := range GroupChainByID(groups, id) {
-		mergeGroupDefaults(&merged, group.Defaults())
-	}
-	return merged
-}
-
-// mergeGroupDefaults layers one group's defaults onto the merged set.
-func mergeGroupDefaults(merged *GroupDefaults, defaults GroupDefaults) {
-	// SSH credentials are one bundle, as in the original Vault: a group
-	// that selects an Identity replaces inherited manual credentials, and
-	// a group that sets manual credentials replaces an inherited Identity.
-	// Mixing an Identity with a lower level's username would resolve a
-	// different method than either group intended.
-	switch {
-	case defaults.IdentityID != "":
-		merged.Username = ""
-		merged.AuthMethod = ""
-		merged.KeyID = ""
-	case defaults.Username != "" || defaults.AuthMethod != "" || defaults.KeyID != "":
-		replacedIdentity := merged.IdentityID != ""
-		merged.IdentityID = ""
-		if replacedIdentity {
-			merged.Username = ""
-			merged.AuthMethod = ""
-			merged.KeyID = ""
-		}
-	}
-	if defaults.Username != "" {
-		merged.Username = defaults.Username
-	}
-	if defaults.Port != 0 {
-		merged.Port = defaults.Port
-	}
-	if defaults.Protocol != "" {
-		merged.Protocol = defaults.Protocol
-	}
-	if defaults.AuthMethod != "" {
-		merged.AuthMethod = defaults.AuthMethod
-	}
-	if defaults.IdentityID != "" {
-		merged.IdentityID = defaults.IdentityID
-	}
-	if defaults.KeyID != "" {
-		merged.KeyID = defaults.KeyID
-	}
-	if defaults.UseSSHAgent {
-		merged.UseSSHAgent = true
-	}
-	if defaults.RequiresMFA {
-		merged.RequiresMFA = true
-	}
-	if defaults.LegacyAlgorithms {
-		merged.LegacyAlgorithms = true
-	}
-	if defaults.SkipEcdsaHostKey {
-		merged.SkipEcdsaHostKey = true
-	}
-	if defaults.Algorithms != nil {
-		merged.Algorithms = CloneAlgorithms(defaults.Algorithms)
-	}
-	if defaults.DirectProxy {
-		// A nearer group that chooses direct replaces an inherited profile.
-		// A nearer group that names a profile replaces inherited direct.
-		merged.DirectProxy = true
-		merged.ProxyProfileID = ""
-	} else if defaults.ProxyProfileID != "" {
-		merged.DirectProxy = false
-		merged.ProxyProfileID = defaults.ProxyProfileID
-	}
-	if defaults.NetworkProfileID != "" {
-		merged.NetworkProfileID = defaults.NetworkProfileID
-	}
-	// A chain is one value: a group that sets hops replaces the inherited
-	// chain whole, so every hop still names a Host the same level chose.
-	if defaults.HostChain != nil {
-		merged.HostChain = CloneHostChain(defaults.HostChain)
-	}
-	// X11 is one preference, so the nearest group that turns it on wins. A
-	// child cannot turn a parent's forwarding off, because a stored false is
-	// indistinguishable from "unset" in the payload; a Host that wants off owns
-	// an explicit off value of its own.
-	if defaults.X11Enabled() {
-		merged.X11Forwarding = true
-		merged.X11WarningAcknowledged = true
-	}
 }
 
 // GroupByID returns one saved group.
@@ -358,32 +88,6 @@ func GroupByPath(groups []Group, path string) (Group, bool) {
 		}
 	}
 	return Group{}, false
-}
-
-// GroupChainByID returns the group and its ancestors, root first. A missing
-// parent or a cycle ends the chain instead of looping.
-func GroupChainByID(groups []Group, id string) []Group {
-	byID := make(map[string]Group, len(groups))
-	for _, group := range groups {
-		if group.ID != "" {
-			byID[group.ID] = group
-		}
-	}
-	chain := make([]Group, 0, len(byID))
-	seen := make(map[string]bool, len(byID))
-	for id != "" && !seen[id] {
-		seen[id] = true
-		group, ok := byID[id]
-		if !ok {
-			break
-		}
-		chain = append(chain, group)
-		id = group.ParentID
-	}
-	for left, right := 0, len(chain)-1; left < right; left, right = left+1, right-1 {
-		chain[left], chain[right] = chain[right], chain[left]
-	}
-	return chain
 }
 
 // MaterializeGroupPaths derives every group's Path from the tree its ID and
@@ -453,100 +157,6 @@ func AssignHostsGroup(hosts []Host, groupID string, at time.Time) ([]Host, error
 		assigned[index] = host
 	}
 	return assigned, nil
-}
-
-// ApplyGroupDefaults fills a Host's unset connection settings from its group's
-// effective defaults. The Host's own value wins, as in the original Vault. A
-// group sets no transport: Mosh and ET stay a per-Host choice.
-func ApplyGroupDefaults(host Host, defaults GroupDefaults) Host {
-	effective := host
-	effective.Tags = append([]string(nil), host.Tags...)
-	effective.HostChain = CloneHostChain(host.HostChain)
-	effective.Proxy = CloneProxy(host.Proxy)
-	effective.Algorithms = CloneAlgorithms(host.Algorithms)
-
-	// A jump chain is one value: the Host's own hops replace the group's
-	// chain whole, and a Host with no chain inherits the group's.
-	if effective.HostChain == nil {
-		effective.HostChain = CloneHostChain(defaults.HostChain)
-	}
-	// A Host that already owns an Identity must not gain another level's
-	// username or key, and a Host that owns manual credentials must not gain
-	// the group's Identity. Either would resolve to a credential bundle the
-	// user did not choose.
-	hostHasManualCredentials := effective.Username != "" || effective.KeyID != "" ||
-		(effective.AuthMethod != "" && effective.AuthMethod != HostAuthAuto)
-	skipCredentialBundle := effective.IdentityID != "" ||
-		(defaults.IdentityID != "" && hostHasManualCredentials)
-	if !skipCredentialBundle {
-		if effective.Username == "" {
-			effective.Username = defaults.Username
-		}
-		if effective.AuthMethod == "" || effective.AuthMethod == HostAuthAuto {
-			if defaults.AuthMethod != "" {
-				effective.AuthMethod = defaults.AuthMethod
-			}
-		}
-		if effective.IdentityID == "" {
-			effective.IdentityID = defaults.IdentityID
-		}
-		if effective.KeyID == "" {
-			effective.KeyID = defaults.KeyID
-		}
-	}
-	if effective.Port == 0 {
-		effective.Port = defaults.Port
-	}
-	if effective.Protocol == "" {
-		effective.Protocol = defaults.Protocol
-	}
-	// X11 is a tri-state preference: a Host that owns one (including an
-	// explicit off) keeps it, and an unset Host inherits the group's. It only
-	// applies to a plain SSH Session, since Mosh, ET, and the other protocols
-	// cannot carry the forwarding channel. An empty protocol is the SSH
-	// default.
-	hostOwnsX11 := effective.X11ForwardingSet || effective.X11Forwarding
-	if (effective.Protocol == ProtocolSSH || effective.Protocol == "") &&
-		effective.Transport == TransportPlain && !hostOwnsX11 && defaults.X11Enabled() {
-		effective.X11Forwarding = true
-		effective.X11WarningAcknowledged = true
-		effective.X11ForwardingSet = true
-	}
-	if !effective.UseSSHAgent {
-		effective.UseSSHAgent = defaults.UseSSHAgent
-	}
-	if !effective.RequiresMFA {
-		effective.RequiresMFA = defaults.RequiresMFA
-	}
-	if !effective.LegacyAlgorithms {
-		effective.LegacyAlgorithms = defaults.LegacyAlgorithms
-	}
-	if !effective.SkipEcdsaHostKey {
-		effective.SkipEcdsaHostKey = defaults.SkipEcdsaHostKey
-	}
-	if effective.Algorithms == nil {
-		effective.Algorithms = CloneAlgorithms(defaults.Algorithms)
-	}
-	switch {
-	case effective.DirectProxy:
-		// An explicit Host direct choice beats its own proxy settings and
-		// every inherited one.
-		effective.Proxy = nil
-		effective.ProxyProfileID = ""
-	case effective.Proxy != nil || effective.ProxyProfileID != "":
-		// The Host owns a proxy; a Group default must not replace it.
-	case defaults.DirectProxy:
-		// The Group connects directly and stops the app-wide default too.
-		effective.DirectProxy = true
-		effective.Proxy = nil
-		effective.ProxyProfileID = ""
-	case defaults.ProxyProfileID != "":
-		effective.ProxyProfileID = defaults.ProxyProfileID
-	}
-	if effective.NetworkProfileID == "" {
-		effective.NetworkProfileID = defaults.NetworkProfileID
-	}
-	return effective
 }
 
 // GroupAncestors returns the path itself and its ancestors, root first:
@@ -724,8 +334,8 @@ func EnsureGroupAncestors(groups []Group, referencedPaths []string) []Group {
 }
 
 // GroupTreeNode is the structural part of a Host Group used to materialize
-// paths. Display text and connection defaults are deliberately absent: only
-// identity, parent, name, and sibling order affect the tree.
+// paths. Display text is deliberately absent: only identity, parent, name, and
+// sibling order affect the tree.
 type GroupTreeNode struct {
 	ID       string
 	ParentID string

@@ -359,14 +359,6 @@ func New(opts ...Option) *Shell {
 	// override applies to the Proxies page and the Host editor alike.
 	s.vault.proxyCommand = s.proxyCommand
 	s.hosts.proxyCommand = s.proxyCommand
-	if groups, ok := s.hosts.store.(GroupProxyStore); ok {
-		s.hosts.groupStore = groups
-	}
-	// The group proxy editor offers the same Proxy Profiles the Proxies page
-	// lists, so a profile created there is immediately selectable.
-	s.hosts.proxyProfiles = func() []domainvault.ProxyProfile {
-		return s.vault.proxyProfiles
-	}
 	// The Transport page's app-wide default Proxy lists the same profiles the
 	// Proxies page and the Host editor show, so a profile created in the Vault
 	// is immediately selectable as the connection default.

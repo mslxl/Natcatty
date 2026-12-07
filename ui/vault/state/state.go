@@ -207,21 +207,14 @@ type Form struct {
 	// and requires X11WarningAcknowledged before the Host validates.
 	X11Forwarding          bool
 	X11WarningAcknowledged bool
-	// X11ForwardingSet records that the editor holds the Host's own X11
-	// choice. While false the checkbox shows the Host Group's effective value
-	// and saving does not turn that inherited value into an explicit choice.
-	// X11Inherited marks that the shown value came from the group.
-	X11ForwardingSet bool
-	X11Inherited     bool
 	// ProxyProfileID selects a saved Proxy Profile. A manually configured
 	// Proxy still wins; an empty reference means no profile is selected.
 	ProxyProfileID string
 	// DirectProxy is an explicit direct connection for this Host. It wins over
-	// the Host Group's proxy and the app-wide default.
+	// the app-wide default.
 	DirectProxy bool
 	// NetworkProfileID selects a saved Network Profile for the route's first
-	// endpoint. An empty value inherits the Host Group's default; the source
-	// helpers tell the editor which of the two applies.
+	// endpoint. An empty value selects no Network Profile.
 	NetworkProfileID string
 	// FileProtocol is the remote-pane transfer protocol: automatic, SFTP, or
 	// SCP. SFTPSudo elevates the SFTP subsystem through sudo.
@@ -532,8 +525,8 @@ func (s *State) Selected() model.HostID { return s.selected }
 
 // Connect opens the SSH Session for one listed Host. It reports false and
 // records a problem when the Host is gone or the shell has no connect action.
-// The action receives the effective Host, so group defaults and a selected
-// Proxy Profile reach the connection exactly as the list shows them.
+// The action receives the effective Host, so a selected Proxy Profile reaches
+// the connection exactly as the list shows it.
 func (s *State) Connect(id model.HostID) bool {
 	host, ok := s.EffectiveHost(id)
 	if !ok {
@@ -580,8 +573,8 @@ func (s *State) CopyCredentials(id model.HostID) (string, bool) {
 	}
 	username := credentials.Username
 	if username == "" {
-		// A Host or group default still names the login even when the
-		// credential source only produces a password.
+		// A Host still names the login even when the credential source only
+		// produces a password.
 		username = host.Username
 	}
 	password := strings.TrimSpace(credentials.Password)
@@ -897,19 +890,16 @@ func (s *State) BeginEdit(id model.HostID) bool {
 		NetworkProfileID:       host.NetworkProfileID,
 		X11Forwarding:          host.X11Forwarding,
 		X11WarningAcknowledged: host.X11WarningAcknowledged,
-		// A stored true is an explicit preference even on records written
-		// before the marker existed; a stored false alone means "unset".
-		X11ForwardingSet: host.X11ForwardingSet || host.X11Forwarding,
-		FileProtocol:     string(domainvault.NormalizeFileProtocol(host.SFTPFileProtocol)),
-		SFTPSudo:         host.SFTPSudo,
-		NetworkDevice:    host.IsNetworkDevice(),
-		AutoAttachTmux:   host.AutoAttachTmux,
-		NewlineMode:      string(host.NewlineMode),
-		BackspaceMode:    string(host.BackspaceMode),
-		LineEditingMode:  string(host.LineEditingMode),
-		MoshServerPath:   host.MoshServerPath,
-		ETPort:           etPortText(host),
-		HasVNCPassword:   host.HasVNCPassword,
+		FileProtocol:           string(domainvault.NormalizeFileProtocol(host.SFTPFileProtocol)),
+		SFTPSudo:               host.SFTPSudo,
+		NetworkDevice:          host.IsNetworkDevice(),
+		AutoAttachTmux:         host.AutoAttachTmux,
+		NewlineMode:            string(host.NewlineMode),
+		BackspaceMode:          string(host.BackspaceMode),
+		LineEditingMode:        string(host.LineEditingMode),
+		MoshServerPath:         host.MoshServerPath,
+		ETPort:                 etPortText(host),
+		HasVNCPassword:         host.HasVNCPassword,
 	}
 	s.applyVNCForm(host)
 	s.hostChain = domainvault.CloneHostChain(host.HostChain)
@@ -920,37 +910,8 @@ func (s *State) BeginEdit(id model.HostID) bool {
 	if s.form.AuthMethod == "" {
 		s.form.AuthMethod = string(domainvault.HostAuthAuto)
 	}
-	s.inheritHostX11(host)
 	s.redraw()
 	return true
-}
-
-// inheritHostX11 fills the editor with the Host Group's X11 default when the
-// Host has no explicit choice of its own. The form shows the effective value
-// so the checkbox matches what a Session would do, while X11ForwardingSet
-// stays false: saving an untouched form must not turn the inheritance into an
-// explicit choice.
-func (s *State) inheritHostX11(host domainvault.Host) {
-	if s.form.X11ForwardingSet {
-		return
-	}
-	defaults := domainvault.ResolveGroupDefaults(s.groupItems, host.Group)
-	protocol := host.Protocol
-	if protocol == "" {
-		protocol = defaults.Protocol
-	}
-	if protocol == "" {
-		protocol = domainvault.ProtocolSSH
-	}
-	// X11 needs a plain SSH connection; Mosh and ET bring their own session
-	// layer and cannot carry it.
-	if protocol != domainvault.ProtocolSSH ||
-		host.Transport != domainvault.TransportPlain || !defaults.X11Enabled() {
-		return
-	}
-	s.form.X11Forwarding = true
-	s.form.X11WarningAcknowledged = true
-	s.form.X11Inherited = true
 }
 
 // HostProxy returns a copy of the editor's inline Proxy transport, or nil when
@@ -998,15 +959,11 @@ func (s *State) BeginDuplicate(id model.HostID, suffix string) bool {
 	return true
 }
 
-// SetX11Forwarding updates the editor's X11 preference. Any call records an
-// explicit Host choice, including an explicit off, so it wins over a Host
-// Group default instead of inheriting it. Turning X11 off clears the security
-// acknowledgement, so re-enabling it requires the user to acknowledge the
-// warning again.
+// SetX11Forwarding updates the editor's X11 preference. Turning X11 off clears
+// the security acknowledgement, so re-enabling it requires the user to
+// acknowledge the warning again.
 func (s *State) SetX11Forwarding(enabled bool) {
 	s.form.X11Forwarding = enabled
-	s.form.X11ForwardingSet = true
-	s.form.X11Inherited = false
 	if !enabled {
 		s.form.X11WarningAcknowledged = false
 	}
@@ -1217,13 +1174,9 @@ func (s *State) clearHostTransportScopedValues() {
 	plainSSH := draft.Protocol == domainvault.ProtocolSSH &&
 		draft.Transport == domainvault.TransportPlain
 	if !capabilities.X11 {
-		// X11 has no control on this transport, so neither a shown value nor
-		// an inherited one may survive Save. Ownership is dropped too: the
-		// preference was never a choice the user could see.
+		// X11 has no control on this transport, so no value may survive Save.
 		s.form.X11Forwarding = false
 		s.form.X11WarningAcknowledged = false
-		s.form.X11ForwardingSet = false
-		s.form.X11Inherited = false
 	}
 	if !capabilities.FileTransfer {
 		s.form.FileProtocol = string(domainvault.FileProtocolAuto)
@@ -1243,41 +1196,12 @@ func (s *State) clearHostTransportScopedValues() {
 	if draft.Transport != domainvault.TransportET {
 		s.form.ETPort = ""
 	}
-	if plainSSH {
-		// X11 becomes visible again with plain SSH. Re-resolve the Host
-		// Group's default so the checkbox shows the value a Session would use
-		// instead of staying at the off the hidden control left behind.
-		s.inheritHostX11(domainvault.Host{
-			Group:    s.form.Group,
-			Protocol: domainvault.ProtocolSSH,
-		})
-	}
 	if !capabilities.SSHAuth {
 		s.form.IdentityID = ""
 		s.form.KeyID = ""
 		s.form.AuthMethod = string(domainvault.HostAuthAuto)
 		s.form.UseSSHAgent = false
 		s.form.RequiresMFA = false
-	}
-}
-
-// SetGroupProtocol records the Host Group editor's protocol. Telnet groups do
-// not authenticate over SSH, so their SSH-only defaults are cleared instead of
-// being inherited silently by member Hosts.
-func (s *State) SetGroupProtocol(protocol string) {
-	s.groupForm.Protocol = protocol
-	if !domainvault.Protocol(protocol).UsesSSHAuth() {
-		s.groupForm.IdentityID = ""
-		s.groupForm.KeyID = ""
-		s.groupForm.AuthMethod = ""
-		s.groupForm.UseSSHAgent = false
-		s.groupForm.RequiresMFA = false
-		// X11 runs over SSH, and its controls are hidden for another protocol.
-		s.groupForm.X11Forwarding = false
-		s.groupForm.X11WarningAcknowledged = false
-		// A jump chain carries an SSH session, so a hidden chain control must
-		// not keep hops Save would persist.
-		s.groupForm.HostChain = nil
 	}
 }
 
@@ -1530,9 +1454,9 @@ func (s *State) find(id model.HostID) (domainvault.Host, bool) {
 	return domainvault.Host{}, false
 }
 
-// hostPortText returns the editor's Port text. A zero Port means the Host
-// inherits its Host Group's port, so it stays blank rather than showing a
-// default that would silently become the Host's own value.
+// hostPortText returns the editor's Port text. A zero Port means the protocol
+// default applies, so it stays blank rather than showing a value that would
+// silently become the Host's own.
 func hostPortText(host domainvault.Host) string {
 	if host.Port == 0 {
 		return ""
@@ -1549,42 +1473,22 @@ func etPortText(host domainvault.Host) string {
 	return strconv.Itoa(host.ETPort)
 }
 
-// HostPortPlaceholder is the Port field's hint: the effective default for the
-// protocol and Host Group currently selected in the editor. A blank field
-// still means "inherit", so the stored value stays empty; the hint shows what
-// a connection would use (a group port when one is set, otherwise 22 for SSH,
-// 23 for Telnet, and 5900 for VNC).
+// HostPortPlaceholder is the Port field's hint: the default for the protocol
+// selected in the editor. A blank field means the protocol default applies, so
+// the stored value stays empty.
 func (s *State) HostPortPlaceholder() string {
-	defaults := domainvault.ResolveGroupDefaults(s.groupItems, s.form.Group)
 	protocol := domainvault.Protocol(s.form.Protocol)
 	if protocol == "" {
 		protocol = domainvault.ProtocolSSH
 	}
 	if protocol == domainvault.ProtocolVNC && s.form.VNCWebSocket {
-		// A WebSocket endpoint is an HTTP port; a group's RFB port default
-		// cannot apply.
+		// A WebSocket endpoint is an HTTP port; the RFB default cannot apply.
 		return strconv.Itoa(domainvault.VNCDefaultWebSocketPort)
 	}
-	return portPlaceholder(protocol, defaults.Port)
+	return portPlaceholder(protocol, 0)
 }
 
-// GroupPortPlaceholder is the Host Group editor's Port hint. A group inherits
-// from its parent groups, so the parent chain supplies the port and protocol
-// before the protocol default applies.
-func (s *State) GroupPortPlaceholder() string {
-	defaults := domainvault.ResolveGroupDefaults(s.groupItems,
-		domainvault.ParentGroupPath(s.groupForm.Path))
-	protocol := domainvault.Protocol(s.groupForm.Protocol)
-	if protocol == "" {
-		protocol = defaults.Protocol
-	}
-	if protocol == "" {
-		protocol = domainvault.ProtocolSSH
-	}
-	return portPlaceholder(protocol, defaults.Port)
-}
-
-// portPlaceholder renders the effective default port a blank field inherits.
+// portPlaceholder renders the default port a blank field uses.
 // A protocol with no TCP port shows no hint.
 func portPlaceholder(protocol domainvault.Protocol, inherited int) string {
 	if port := domainvault.EffectivePort(protocol, inherited); port > 0 {
@@ -1615,7 +1519,6 @@ func draftFromHost(host domainvault.Host, pinned bool) domainvault.Draft {
 		RequiresMFA:            host.RequiresMFA,
 		X11Forwarding:          host.X11Forwarding,
 		X11WarningAcknowledged: host.X11WarningAcknowledged,
-		X11ForwardingSet:       host.X11ForwardingSet || host.X11Forwarding,
 		HostChain:              domainvault.CloneHostChain(host.HostChain),
 		Proxy:                  domainvault.CloneProxy(host.Proxy),
 		ProxyProfileID:         host.ProxyProfileID,
@@ -1719,12 +1622,6 @@ func (s *State) draft() (domainvault.Draft, Problem) {
 		}
 	}
 
-	// An enabled X11 value is an explicit Host choice even when a form was
-	// filled without the ownership flag; only an explicit off needs the
-	// marker to avoid being read as "inherit the group default". A value the
-	// editor only displayed from the group is not saved at all, so the Host
-	// keeps following the group.
-	inheritedX11 := s.form.X11Inherited && !s.form.X11ForwardingSet
 	// A VNC Host never submits the SSH password, even if a value typed before
 	// a protocol switch is still in the hidden field.
 	password := s.form.Password
@@ -1755,9 +1652,8 @@ func (s *State) draft() (domainvault.Draft, Problem) {
 		AuthMethod:             domainvault.HostAuthMethod(s.form.AuthMethod),
 		UseSSHAgent:            s.form.UseSSHAgent,
 		RequiresMFA:            s.form.RequiresMFA,
-		X11Forwarding:          s.form.X11Forwarding && !inheritedX11,
-		X11WarningAcknowledged: s.form.X11WarningAcknowledged && s.form.X11Forwarding && !inheritedX11,
-		X11ForwardingSet:       s.form.X11ForwardingSet || (s.form.X11Forwarding && !inheritedX11),
+		X11Forwarding:          s.form.X11Forwarding,
+		X11WarningAcknowledged: s.form.X11WarningAcknowledged && s.form.X11Forwarding,
 		// The editor does not expose routing yet. Round-trip the saved chain
 		// and proxy so editing another field cannot erase them.
 		HostChain:        domainvault.CloneHostChain(s.hostChain),

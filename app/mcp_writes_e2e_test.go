@@ -300,10 +300,10 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 
 	// Vault Group create, update, delete.
 	e2eToolOK(t, client, "vault_groups_create", map[string]any{
-		"path": "stdio/infra", "defaults": `{"username":"stdio-group"}`,
+		"path": "stdio/infra", "notes": "stdio group",
 	})
 	e2eToolOK(t, client, "vault_groups_update", map[string]any{
-		"path": "stdio/infra", "newPath": "stdio/prod", "defaults": `{"username":"stdio-prod"}`,
+		"path": "stdio/infra", "newPath": "stdio/prod", "notes": "stdio prod",
 	})
 	e2eToolOK(t, client, "vault_groups_delete", map[string]any{
 		"path": "stdio/prod", "deleteHosts": "false",

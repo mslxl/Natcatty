@@ -909,9 +909,9 @@ func (p vaultPasswords) Password(ctx context.Context, id model.HostID) (string, 
 type routeVault interface {
 	Get(ctx context.Context, id model.HostID) (domainvault.Host, error)
 	Secret(ctx context.Context, id model.HostID, field string) (string, error)
-	// NetworkProfile reads the non-secret profile a Host or Host Group
-	// references. The route carries only its identity and Kind; key material
-	// stays in the Vault until a Provider starts.
+	// NetworkProfile reads the non-secret profile a Host references. The route
+	// carries only its identity and Kind; key material stays in the Vault until
+	// a Provider starts.
 	NetworkProfile(ctx context.Context, id string) (domainvault.NetworkProfile, error)
 }
 
@@ -1145,8 +1145,7 @@ func firstSelectsProxy(host domainvault.Host) bool {
 	return host.Proxy != nil || host.ProxyProfileID != "" || host.DirectProxy
 }
 
-// proxySource maps an effective Host onto the resolver's Host level. The Vault
-// has already applied Host Group defaults, so the Group level is empty here.
+// proxySource maps an effective Host onto the resolver's Host level.
 func proxySource(host domainvault.Host) appconnection.ProxySource {
 	switch {
 	case host.DirectProxy:
@@ -1174,18 +1173,17 @@ func proxyTransport(config *domainvault.ProxyConfig) *appconnection.Proxy {
 	}
 }
 
-// resolveProxy applies the Host, Host Group, app-wide default, direct
-// precedence. The Host and Group values are already merged by the Vault, so
-// the Group level stays empty; the app-wide default is read here instead of in
-// the UI so every connection path agrees.
+// resolveProxy applies the Host, app-wide default, direct precedence. The
+// app-wide default is read here instead of in the UI so every connection path
+// agrees.
 func (r vaultRoutes) resolveProxy(ctx context.Context, host domainvault.Host) (*appconnection.Proxy, error) {
 	global := ""
 	if r.preferences != nil {
 		global = r.preferences.Settings().DefaultProxyProfileID()
 	}
-	// A Host or Group may still name a Profile that has since been deleted. The
-	// reference then must not dead-end the route: resolution continues to the
-	// next level, ending at the app-wide default and finally direct.
+	// A Host may still name a Profile that has since been deleted. The reference
+	// then must not dead-end the route: resolution continues to the app-wide
+	// default and finally direct.
 	var lookupErr error
 	profileExists := func(id string) bool {
 		reader, ok := r.vault.(proxyProfileReader)
@@ -1206,7 +1204,7 @@ func (r vaultRoutes) resolveProxy(ctx context.Context, host domainvault.Host) (*
 			return true
 		}
 	}
-	choice := appconnection.ResolveProxy(proxySource(host), appconnection.ProxySource{}, global, profileExists)
+	choice := appconnection.ResolveProxy(proxySource(host), global, profileExists)
 	if lookupErr != nil {
 		return nil, routeError(fmt.Errorf("Proxy Profile %s: %w", choice.ProfileID, lookupErr))
 	}

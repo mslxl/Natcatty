@@ -676,25 +676,7 @@ func (b *mcpReadBridge) groups(ctx context.Context) map[string]any {
 	}
 	records := make([]any, 0, len(groups))
 	for _, group := range groups {
-		defaults := map[string]any{
-			"path":             group.Path,
-			"username":         group.Username,
-			"port":             group.Port,
-			"protocol":         string(group.Protocol),
-			"authMethod":       string(group.AuthMethod),
-			"identityId":       string(group.IdentityID),
-			"keyId":            string(group.KeyID),
-			"useSshAgent":      group.UseSSHAgent,
-			"requiresMfa":      group.RequiresMFA,
-			"legacyAlgorithms": group.LegacyAlgorithms,
-			"skipEcdsaHostKey": group.SkipEcdsaHostKey,
-			"proxyProfileId":   group.ProxyProfileID,
-			"networkProfileId": group.NetworkProfileID,
-		}
-		if group.Algorithms != nil {
-			defaults["algorithms"] = group.Algorithms
-		}
-		records = append(records, map[string]any{"path": group.Path, "defaults": defaults})
+		records = append(records, map[string]any{"path": group.Path, "notes": group.Notes})
 	}
 	return map[string]any{"ok": true, "groups": records}
 }

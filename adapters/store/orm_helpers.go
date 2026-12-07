@@ -153,13 +153,7 @@ func groupModel(group domainvault.Group) (hostGroupSchema, error) {
 	}
 	return hostGroupSchema{
 		ID: group.ID, ParentID: group.ParentID, Name: group.Name,
-		Notes: group.Notes, Username: group.Username, Port: int64(group.Port),
-		Protocol: string(group.Protocol), AuthMethod: string(group.AuthMethod),
-		IdentityID: string(group.IdentityID), KeyID: string(group.KeyID),
-		UseSSHAgent: int64(boolInt(group.UseSSHAgent)), RequiresMFA: int64(boolInt(group.RequiresMFA)),
-		LegacyAlgorithms: int64(boolInt(group.LegacyAlgorithms)),
-		SkipECDSAHostKey: int64(boolInt(group.SkipEcdsaHostKey)),
-		ProxyProfileID:   group.ProxyProfileID, OrderKey: group.OrderKey,
+		Notes: group.Notes, OrderKey: group.OrderKey,
 		CreatedAt: group.CreatedAt.UnixMilli(), UpdatedAt: group.UpdatedAt.UnixMilli(), Data: data,
 	}, nil
 }

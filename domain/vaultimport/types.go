@@ -528,8 +528,8 @@ func parsePort(raw string) (int, bool) {
 	return value, true
 }
 
-// defaultPort returns the protocol default. It is used by parsers that must
-// materialize a port because the source format has no group-default concept.
+// defaultPort returns the protocol default for parsers that must materialize a
+// port because the source format does not store one.
 func defaultPort(protocol string) int {
 	if protocol == "telnet" {
 		return 23

@@ -55,16 +55,13 @@ func (f *effectiveProxies) UpdateProxyProfile(context.Context, string, domainvau
 func (f *effectiveProxies) DeleteProxyProfile(context.Context, string) error { return nil }
 
 // TestConnectAndTestCarryTheEffectiveHost proves both connection actions use
-// the same resolved view the list shows: group defaults fill the stored Host's
-// empty fields and the selected Proxy Profile is materialized, while the
-// stored Host stays unchanged.
+// the same resolved view the list shows: the selected Proxy Profile is
+// materialized, while the stored Host stays unchanged.
 func TestConnectAndTestCarryTheEffectiveHost(t *testing.T) {
 	hosts := &fakeHosts{items: []domainvault.Host{{
 		ID: "host-1", Label: "web", Hostname: "10.0.0.1",
 		Protocol: domainvault.ProtocolSSH, Group: "prod",
-	}}}
-	groups := &effectiveGroups{items: []domainvault.Group{{
-		Path: "prod", Username: "deploy", Port: 2200, ProxyProfileID: "proxy-1",
+		Username: "deploy", Port: 2200, ProxyProfileID: "proxy-1",
 	}}}
 	proxies := &effectiveProxies{items: []domainvault.ProxyProfile{{
 		ID: "proxy-1", Label: "office",
@@ -76,7 +73,6 @@ func TestConnectAndTestCarryTheEffectiveHost(t *testing.T) {
 	var connected domainvault.Host
 	tested := make(chan domainvault.Host, 1)
 	state := NewState(hosts,
-		WithGroups(groups),
 		WithProxyProfiles(proxies),
 		WithConnect(func(host domainvault.Host) { connected = host }),
 		WithConnectionTest(func(_ context.Context, host domainvault.Host) error {
@@ -92,7 +88,8 @@ func TestConnectAndTestCarryTheEffectiveHost(t *testing.T) {
 		t.Fatalf("Connect rejected a listed Host: %v", state.Problem())
 	}
 	assertEffectiveConnectionHost(t, connected)
-	if raw := hosts.items[0]; raw.Username != "" || raw.Port != 0 || raw.Proxy != nil {
+	if raw := hosts.items[0]; raw.Username != "deploy" || raw.Port != 2200 ||
+		raw.ProxyProfileID != "proxy-1" || raw.Proxy != nil {
 		t.Fatalf("the stored Host changed: %+v", raw)
 	}
 
@@ -111,7 +108,7 @@ func TestConnectAndTestCarryTheEffectiveHost(t *testing.T) {
 func assertEffectiveConnectionHost(t *testing.T, host domainvault.Host) {
 	t.Helper()
 	if host.Username != "deploy" || host.Port != 2200 {
-		t.Fatalf("effective Host = %+v, want the group defaults", host)
+		t.Fatalf("effective Host = %+v, want the stored login", host)
 	}
 	if host.Proxy == nil || host.Proxy.Type != domainvault.ProxySOCKS5 ||
 		host.Proxy.Host != "socks.example.com" || host.Proxy.Port != 1080 {
@@ -130,23 +127,22 @@ func (f *fakeKnownHostList) ListKnownHosts(context.Context) ([]domainconn.KnownH
 
 func (f *fakeKnownHostList) DeleteKnownHost(context.Context, string) error { return nil }
 
-func TestEffectiveHostInheritsTheGroupPortAndFallsBackTo22(t *testing.T) {
+func TestEffectiveHostFallsBackToTheProtocolPort(t *testing.T) {
 	hosts := &fakeHosts{items: []domainvault.Host{
-		{ID: "inherited", Label: "inherited", Hostname: "one.example.com",
-			Protocol: domainvault.ProtocolSSH, Group: "prod"},
+		{ID: "blank", Label: "blank", Hostname: "one.example.com",
+			Protocol: domainvault.ProtocolSSH},
 		{ID: "own", Label: "own", Hostname: "two.example.com", Port: 2200,
-			Protocol: domainvault.ProtocolSSH, Group: "prod"},
+			Protocol: domainvault.ProtocolSSH},
 		{ID: "root", Label: "root", Hostname: "three.example.com",
 			Protocol: domainvault.ProtocolSSH},
 	}}
-	groups := &effectiveGroups{items: []domainvault.Group{{Path: "prod", Port: 2222}}}
-	state := NewState(hosts, WithGroups(groups))
+	state := NewState(hosts)
 	if err := state.Reload(); err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
 
-	if inherited, _ := state.EffectiveHost("inherited"); inherited.Port != 2222 {
-		t.Fatalf("inherited Port = %d, want the group's 2222", inherited.Port)
+	if blank, _ := state.EffectiveHost("blank"); blank.Port != 22 {
+		t.Fatalf("blank Port = %d, want 22", blank.Port)
 	}
 	if own, _ := state.EffectiveHost("own"); own.Port != 2200 {
 		t.Fatalf("own Port = %d, want the Host's 2200", own.Port)
@@ -162,24 +158,18 @@ func TestEffectiveHostInheritsTheGroupPortAndFallsBackTo22(t *testing.T) {
 	}
 }
 
-// TestAnEmptyOwnJumpChainIsDirectNotInherited proves display and routing read
-// the chain the same way. ApplyGroupDefaults only fills a nil chain, so an
-// explicit empty chain on a Host means "connect directly"; the editor must not
-// label it with the group's hops or the user would believe a jump chain was in
-// use. The same rule applies to a Host Group's own empty chain.
-func TestAnEmptyOwnJumpChainIsDirectNotInherited(t *testing.T) {
-	hops := []model.HostID{"jump-1", "jump-2"}
+// TestHostJumpChainComesOnlyFromTheHost proves the editor reports a chain the
+// Host owns, and a nil chain means direct.
+func TestHostJumpChainComesOnlyFromTheHost(t *testing.T) {
 	hosts := &fakeHosts{items: []domainvault.Host{
 		{ID: "direct", Label: "direct", Hostname: "direct.example.com",
-			Protocol: domainvault.ProtocolSSH, Group: "prod",
+			Protocol:  domainvault.ProtocolSSH,
 			HostChain: &domainvault.HostChain{}},
-		{ID: "inherited", Label: "inherited", Hostname: "inherited.example.com",
-			Protocol: domainvault.ProtocolSSH, Group: "prod"},
+		{ID: "hop", Label: "hop", Hostname: "hop.example.com",
+			Protocol:  domainvault.ProtocolSSH,
+			HostChain: &domainvault.HostChain{HostIDs: []model.HostID{"jump-1"}}},
 	}}
-	groups := &effectiveGroups{items: []domainvault.Group{{
-		Path: "prod", HostChain: &domainvault.HostChain{HostIDs: hops},
-	}}}
-	state := NewState(hosts, WithGroups(groups))
+	state := NewState(hosts)
 	if err := state.Reload(); err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
@@ -187,38 +177,19 @@ func TestAnEmptyOwnJumpChainIsDirectNotInherited(t *testing.T) {
 	if !state.BeginEdit("direct") {
 		t.Fatal("BeginEdit(direct) failed")
 	}
-	source, owner, ids := state.HostJumpChainSource()
-	if source != InheritedValueSourceRecord {
-		t.Fatalf("an explicit empty chain reported source %q, want the record", source)
-	}
-	if owner != "" || len(ids) != 0 {
-		t.Fatalf("an explicit empty chain reported %q %v, want no owner and no hops", owner, ids)
+	if ids := state.HostJumpChain(); len(ids) != 0 {
+		t.Fatalf("an explicit empty chain reported %v, want no hops", ids)
 	}
 	direct, _ := state.EffectiveHost("direct")
 	if chain := direct.HostChain; chain == nil || len(chain.IDs()) != 0 {
 		t.Fatalf("effective chain = %v, want an explicit direct route", chain)
 	}
 
-	if !state.BeginEdit("inherited") {
-		t.Fatal("BeginEdit(inherited) failed")
+	if !state.BeginEdit("hop") {
+		t.Fatal("BeginEdit(hop) failed")
 	}
-	source, owner, ids = state.HostJumpChainSource()
-	if source != InheritedValueSourceInherited || owner != "prod" {
-		t.Fatalf("a nil chain reported %q from %q, want inherited from prod", source, owner)
-	}
-	if len(ids) != 2 || ids[0] != "jump-1" || ids[1] != "jump-2" {
-		t.Fatalf("inherited hops = %v, want the group chain", ids)
-	}
-	inherited, _ := state.EffectiveHost("inherited")
-	if chain := inherited.HostChain; chain == nil || len(chain.IDs()) != 2 {
-		t.Fatalf("effective chain = %v, want the group's two hops", chain)
-	}
-
-	if !state.BeginEditGroup("prod") {
-		t.Fatal("BeginEditGroup failed")
-	}
-	if source, _, ids := state.GroupJumpChainSource(); source != InheritedValueSourceRecord || len(ids) != 2 {
-		t.Fatalf("a group's own chain reported %q %v, want the record and its hops", source, ids)
+	if ids := state.HostJumpChain(); len(ids) != 1 || ids[0] != "jump-1" {
+		t.Fatalf("own hops = %v, want jump-1", ids)
 	}
 }
 

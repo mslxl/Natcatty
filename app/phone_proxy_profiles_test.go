@@ -141,10 +141,9 @@ func runPhoneProxySync(t *testing.T, ctx context.Context, device *syncDevice, ph
 }
 
 // TestPhoneProxyCommandEditsSyncBackToDesktop is the delivery proof for
-// ticket 20: a command Profile created on the phone, a Host Group switched to
-// it, and a Host edited without touching its inline command all reach the
-// desktop after a real Vault Sync, with the same IDs, command bytes, Host
-// reference, and group inheritance.
+// ticket 20: a command Profile created on the phone and a Host edited without
+// touching its inline command all reach the desktop after a real Vault Sync,
+// with the same IDs, command bytes, and Host reference.
 func TestPhoneProxyCommandEditsSyncBackToDesktop(t *testing.T) {
 	const (
 		desktopCommand = `desktop-relay --target %h:%p  --label "two  words"`
@@ -161,9 +160,8 @@ func TestPhoneProxyCommandEditsSyncBackToDesktop(t *testing.T) {
 	phone, phoneDB := openPhoneProxyDevice(t, ctx, remote, "phone")
 	phoneVault := newPhoneVault(phoneDB, nil)
 
-	// The desktop creates a command Profile, a parent group that uses it, a
-	// nested group that inherits it, an explicit-reference Host, an inheriting
-	// Host, and a Host with an inline command.
+	// The desktop creates a command Profile, a nested Host Group tree, an
+	// explicit-reference Host, and a Host with an inline command.
 	profile, err := desktopVault.CreateProxyProfile(ctx, domainvault.ProxyProfileDraft{
 		Label:  "Desktop command",
 		Config: domainvault.ProxyConfig{Type: domainvault.ProxyCommand, Command: desktopCommand},
@@ -172,7 +170,7 @@ func TestPhoneProxyCommandEditsSyncBackToDesktop(t *testing.T) {
 		t.Fatalf("desktop CreateProxyProfile = %+v, %v", profile, err)
 	}
 	parent, err := desktopVault.CreateGroup(ctx, domainvault.GroupDraft{
-		Path: "Proxy acceptance", ProxyProfileID: profile.ID,
+		Path: "Proxy acceptance",
 	})
 	if err != nil {
 		t.Fatalf("desktop parent group: %v", err)
@@ -183,9 +181,6 @@ func TestPhoneProxyCommandEditsSyncBackToDesktop(t *testing.T) {
 	}
 	explicit := createPhoneProxyHost(t, desktopVault, domainvault.Draft{
 		Label: "explicit", ProxyProfileID: profile.ID,
-	})
-	inherited := createPhoneProxyHost(t, desktopVault, domainvault.Draft{
-		Label: "inherited", Group: child.Path,
 	})
 	inline := createPhoneProxyHost(t, desktopVault, domainvault.Draft{
 		Label: "inline", Proxy: &domainvault.ProxyConfig{
@@ -223,7 +218,7 @@ func TestPhoneProxyCommandEditsSyncBackToDesktop(t *testing.T) {
 	if err := proxies.Click("Label"); err != nil {
 		t.Fatalf("focus Label: %v", err)
 	}
-	proxies.Type("Phone group command")
+	proxies.Type("Phone command")
 	if err := proxies.Click("Command"); err != nil {
 		t.Fatalf("focus Command: %v", err)
 	}
@@ -237,7 +232,7 @@ func TestPhoneProxyCommandEditsSyncBackToDesktop(t *testing.T) {
 	}
 	var phoneProfile domainvault.ProxyProfile
 	for _, candidate := range phoneProfiles {
-		if candidate.Label == "Phone group command" {
+		if candidate.Label == "Phone command" {
 			phoneProfile = candidate
 		}
 	}
@@ -245,8 +240,7 @@ func TestPhoneProxyCommandEditsSyncBackToDesktop(t *testing.T) {
 		t.Fatalf("phone-created Profile = %+v, want command %q", phoneProfile, phoneCommand)
 	}
 
-	// Switch the parent group to the phone-created Profile through the group
-	// proxy editor. The nested group still inherits from the parent.
+	// Return to the Vault root and open the Hosts page for the inline edit.
 	if err := proxies.Click("Back"); err != nil {
 		t.Fatalf("back to Vault root: %v", err)
 	}
@@ -255,24 +249,6 @@ func TestPhoneProxyCommandEditsSyncBackToDesktop(t *testing.T) {
 		t.Fatalf("open Vault Hosts: %v", err)
 	}
 	proxies.Advance(600 * time.Millisecond)
-	if err := proxies.Click("Group " + parent.Path); err != nil {
-		t.Fatalf("open the group proxy editor: %v", err)
-	}
-	if err := proxies.Click("Phone group command"); err != nil {
-		t.Fatalf("select the phone Profile: %v", err)
-	}
-	if err := proxies.Click("Save group proxy"); err != nil {
-		t.Fatalf("save the group proxy: %v", err)
-	}
-	phoneGroups, err := phoneVault.ListGroups(ctx)
-	if err != nil {
-		t.Fatalf("phone list groups: %v", err)
-	}
-	for _, group := range phoneGroups {
-		if group.ID == parent.ID && group.ProxyProfileID != phoneProfile.ID {
-			t.Fatalf("phone parent group after the editor = %+v, want %q", group, phoneProfile.ID)
-		}
-	}
 
 	// Rename the inline Host. Editing another field must keep the command
 	// bytes untouched.
@@ -315,11 +291,11 @@ func TestPhoneProxyCommandEditsSyncBackToDesktop(t *testing.T) {
 	for _, group := range groups {
 		byID[group.ID] = group
 	}
-	if got := byID[parent.ID]; got.ProxyProfileID != phoneProfile.ID {
-		t.Fatalf("desktop parent group = %+v, want the phone Profile %q", got, phoneProfile.ID)
+	if got := byID[parent.ID]; got.Path != parent.Path {
+		t.Fatalf("desktop parent group = %+v, want path %q", got, parent.Path)
 	}
-	if got := byID[child.ID]; got.ProxyProfileID != "" || got.ParentID != parent.ID {
-		t.Fatalf("desktop child group = %+v, want the parent inheritance", got)
+	if got := byID[child.ID]; got.ParentID != parent.ID {
+		t.Fatalf("desktop child group = %+v, want parent %q", got, parent.ID)
 	}
 
 	storedExplicit, err := desktopDB.Get(ctx, explicit.ID)
@@ -338,17 +314,7 @@ func TestPhoneProxyCommandEditsSyncBackToDesktop(t *testing.T) {
 		t.Fatalf("inline command changed through a label edit: %+v", storedInline.Proxy)
 	}
 
-	// The nested Host's effective route is the parent group's phone Profile,
-	// and the explicit-reference Host still names the desktop Profile.
-	effectiveInherited, err := desktopVault.EffectiveHost(ctx, inherited.ID)
-	if err != nil {
-		t.Fatalf("desktop effective inherited Host: %v", err)
-	}
-	if effectiveInherited.Proxy == nil || effectiveInherited.Proxy.ProfileID != phoneProfile.ID ||
-		effectiveInherited.Proxy.Command != phoneCommand {
-		t.Fatalf("inherited Host proxy = %+v, want Profile %q and command %q",
-			effectiveInherited.Proxy, phoneProfile.ID, phoneCommand)
-	}
+	// The explicit-reference Host still names the desktop Profile.
 	effectiveExplicit, err := desktopVault.EffectiveHost(ctx, explicit.ID)
 	if err != nil {
 		t.Fatalf("desktop effective explicit Host: %v", err)

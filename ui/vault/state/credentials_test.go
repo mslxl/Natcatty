@@ -29,7 +29,7 @@ func credentialState(t *testing.T, credentials HostCredentials) *State {
 		Protocol: domainvault.ProtocolSSH, Group: "prod",
 	}}}
 	groups := &effectiveGroups{items: []domainvault.Group{{
-		Path: "prod", Username: "deploy", Port: 2222,
+		Path: "prod",
 	}}}
 	state := NewState(hosts, WithGroups(groups), WithHostCredentials(credentials))
 	if err := state.Reload(); err != nil {

@@ -40,9 +40,9 @@ func (p *settingsPages) transport(c *ui.Context) {
 	})
 	kit.EmptyHint(c, m.SettingsMoshPredictionHint())
 
-	// The default sits below a Host or Host Group proxy choice, exactly as on
-	// the desktop. The profile list is the Vault's shared list, so a profile
-	// created on the Proxies page can be selected here without a reload.
+	// The default sits below a Host proxy choice, exactly as on the desktop.
+	// The profile list is the Vault's shared list, so a profile created on the
+	// Proxies page can be selected here without a reload.
 	defaultProxy := p.service.Preferences().DefaultProxyProfileID()
 	proxyChoices := []choice{
 		pick(m.SettingsDefaultProxyOff(), defaultProxy == "", func() {

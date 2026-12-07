@@ -21,9 +21,7 @@ func TestHostGroupsPersistAndReorder(t *testing.T) {
 	when := time.Unix(1700000000, 0).UTC()
 	groups := []domainvault.Group{
 		{ID: "g-web", ParentID: "g-prod", Name: "web", Path: "prod/web",
-			Username: "deploy", Port: 2222,
-			Protocol: domainvault.ProtocolSSH, AuthMethod: domainvault.HostAuthPassword,
-			UseSSHAgent: true, ProxyProfileID: "proxy-1", OrderKey: 2000,
+			Notes: "web tier", OrderKey: 2000,
 			CreatedAt: when, UpdatedAt: when},
 		{ID: "g-prod", Name: "prod", Path: "prod", Notes: "production", OrderKey: 1000,
 			CreatedAt: when, UpdatedAt: when},
@@ -56,18 +54,16 @@ func TestHostGroupsPersistAndReorder(t *testing.T) {
 	if loaded[1].ID != "g-web" || loaded[1].ParentID != "g-prod" || loaded[1].Name != "web" {
 		t.Fatalf("prod/web identity = %+v", loaded[1])
 	}
-	if loaded[1].Username != "deploy" || loaded[1].Port != 2222 ||
-		loaded[1].AuthMethod != domainvault.HostAuthPassword || !loaded[1].UseSSHAgent ||
-		loaded[1].ProxyProfileID != "proxy-1" {
+	if loaded[1].Notes != "web tier" {
 		t.Fatalf("prod/web = %+v", loaded[1])
 	}
 
-	loaded[1].Username = "ops"
+	loaded[1].Notes = "ops"
 	if err := second.SaveGroup(ctx, loaded[1]); err != nil {
 		t.Fatalf("update SaveGroup: %v", err)
 	}
 	got, err := second.GetGroup(ctx, "g-web")
-	if err != nil || got.Username != "ops" || got.Path != "prod/web" {
+	if err != nil || got.Notes != "ops" || got.Path != "prod/web" {
 		t.Fatalf("GetGroup = %+v, %v", got, err)
 	}
 

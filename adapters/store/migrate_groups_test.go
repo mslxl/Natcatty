@@ -93,8 +93,8 @@ func TestOpeningAPathKeyedDatabaseMigratesMembership(t *testing.T) {
 	if !ok || web.ParentID != parent.ID {
 		t.Fatalf("prod/web parent = %q, want %q", web.ParentID, parent.ID)
 	}
-	if parent.Username != "deploy" || parent.Port != 2222 || parent.Notes != "production" {
-		t.Fatalf("group defaults lost: %+v", parent)
+	if parent.Notes != "production" {
+		t.Fatalf("group notes lost: %+v", parent)
 	}
 	implicit, ok := byPath["implicit/level"]
 	if !ok || implicit.ParentID != byPath["implicit"].ID {
@@ -121,8 +121,13 @@ func TestOpeningAPathKeyedDatabaseMigratesMembership(t *testing.T) {
 		t.Fatalf("host_groups columns: %v", err)
 	}
 	for _, row := range groupColumns.Values {
-		if row[1] == "path" {
+		switch row[1] {
+		case "path":
 			t.Fatal("host_groups still stores a path column")
+		case "username", "port", "protocol", "auth_method", "identity_id", "key_id",
+			"use_ssh_agent", "requires_mfa", "legacy_algorithms", "skip_ecdsa_host_key",
+			"proxy_profile_id":
+			t.Fatalf("host_groups still stores the removed default column %q", row[1])
 		}
 	}
 	hostColumns, err := upgraded.db.Query(ctx, `PRAGMA table_info(hosts)`)

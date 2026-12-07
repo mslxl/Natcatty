@@ -774,8 +774,8 @@ func formatHostname(hostname string) string {
 }
 
 // portText writes the endpoint an imported Host would use. A zero port means
-// the Host inherits its Group's, so the protocol's default (22 SSH and its
-// transports, 23 Telnet, 5900 VNC) is the value that survives a round trip.
+// the protocol default (22 SSH and its transports, 23 Telnet, 5900 VNC) is the
+// value that survives a round trip.
 func portText(host domainvault.Host) string {
 	return strconv.Itoa(domainvault.EffectivePort(host.Protocol, host.Port))
 }

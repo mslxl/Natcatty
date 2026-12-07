@@ -1760,16 +1760,6 @@ func (msgs Messages) VaultGroupFormEditTitle() string {
 	return Catalog.Format(msgs.locale, "vaultGroupFormEditTitle", nil)
 }
 
-// VaultGroupDefaults says "Defaults for member Hosts"
-// in the language the app shows.
-func VaultGroupDefaults() string { return In(i18n.Locale()).VaultGroupDefaults() }
-
-// VaultGroupDefaults says "Defaults for member Hosts"
-// in the language of msgs.
-func (msgs Messages) VaultGroupDefaults() string {
-	return Catalog.Format(msgs.locale, "vaultGroupDefaults", nil)
-}
-
 // VaultGroupDeleteConfirm says "Delete Host Group “{path}”? Its Hosts move to the Vault root and are not deleted."
 // in the language the app shows.
 //
@@ -1816,11 +1806,11 @@ func (msgs Messages) VaultProxyDirect() string {
 	return Catalog.Format(msgs.locale, "vaultProxyDirect", nil)
 }
 
-// VaultProxyDirectHint says "Direct (no proxy) stops inheritance, including the Group and app-wide defaults."
+// VaultProxyDirectHint says "Direct (no proxy) stops the app-wide default."
 // in the language the app shows.
 func VaultProxyDirectHint() string { return In(i18n.Locale()).VaultProxyDirectHint() }
 
-// VaultProxyDirectHint says "Direct (no proxy) stops inheritance, including the Group and app-wide defaults."
+// VaultProxyDirectHint says "Direct (no proxy) stops the app-wide default."
 // in the language of msgs.
 func (msgs Messages) VaultProxyDirectHint() string {
 	return Catalog.Format(msgs.locale, "vaultProxyDirectHint", nil)
@@ -1846,16 +1836,6 @@ func (msgs Messages) VaultHostNetworkProfileHint() string {
 	return Catalog.Format(msgs.locale, "vaultHostNetworkProfileHint", nil)
 }
 
-// VaultGroupNetworkProfileHint says "Member Hosts inherit this unless they select their own. The first jump's profile wins."
-// in the language the app shows.
-func VaultGroupNetworkProfileHint() string { return In(i18n.Locale()).VaultGroupNetworkProfileHint() }
-
-// VaultGroupNetworkProfileHint says "Member Hosts inherit this unless they select their own. The first jump's profile wins."
-// in the language of msgs.
-func (msgs Messages) VaultGroupNetworkProfileHint() string {
-	return Catalog.Format(msgs.locale, "vaultGroupNetworkProfileHint", nil)
-}
-
 // VaultNetworkProfileSourceHost says "Set on this Host"
 // in the language the app shows.
 func VaultNetworkProfileSourceHost() string { return In(i18n.Locale()).VaultNetworkProfileSourceHost() }
@@ -1864,40 +1844,6 @@ func VaultNetworkProfileSourceHost() string { return In(i18n.Locale()).VaultNetw
 // in the language of msgs.
 func (msgs Messages) VaultNetworkProfileSourceHost() string {
 	return Catalog.Format(msgs.locale, "vaultNetworkProfileSourceHost", nil)
-}
-
-// VaultNetworkProfileSourceHostGroup says "Set on this Host Group"
-// in the language the app shows.
-func VaultNetworkProfileSourceHostGroup() string {
-	return In(i18n.Locale()).VaultNetworkProfileSourceHostGroup()
-}
-
-// VaultNetworkProfileSourceHostGroup says "Set on this Host Group"
-// in the language of msgs.
-func (msgs Messages) VaultNetworkProfileSourceHostGroup() string {
-	return Catalog.Format(msgs.locale, "vaultNetworkProfileSourceHostGroup", nil)
-}
-
-// VaultNetworkProfileInherited says "Inherited from {path} ({label})"
-// in the language the app shows.
-func VaultNetworkProfileInherited(path string, label string) string {
-	return In(i18n.Locale()).VaultNetworkProfileInherited(path, label)
-}
-
-// VaultNetworkProfileInherited says "Inherited from {path} ({label})"
-// in the language of msgs.
-func (msgs Messages) VaultNetworkProfileInherited(path string, label string) string {
-	return Catalog.Format(msgs.locale, "vaultNetworkProfileInherited", map[string]any{"path": path, "label": label})
-}
-
-// VaultX11Inherited says "Inherited from {path}"
-// in the language the app shows.
-func VaultX11Inherited(path string) string { return In(i18n.Locale()).VaultX11Inherited(path) }
-
-// VaultX11Inherited says "Inherited from {path}"
-// in the language of msgs.
-func (msgs Messages) VaultX11Inherited(path string) string {
-	return Catalog.Format(msgs.locale, "vaultX11Inherited", map[string]any{"path": path})
 }
 
 // VaultHostJumpHosts says "Jump Hosts"
@@ -1918,16 +1864,6 @@ func VaultHostJumpHostsHint() string { return In(i18n.Locale()).VaultHostJumpHos
 // in the language of msgs.
 func (msgs Messages) VaultHostJumpHostsHint() string {
 	return Catalog.Format(msgs.locale, "vaultHostJumpHostsHint", nil)
-}
-
-// VaultGroupJumpHostsHint says "Member Hosts inherit this chain unless they configure their own. Hops follow the order they were checked."
-// in the language the app shows.
-func VaultGroupJumpHostsHint() string { return In(i18n.Locale()).VaultGroupJumpHostsHint() }
-
-// VaultGroupJumpHostsHint says "Member Hosts inherit this chain unless they configure their own. Hops follow the order they were checked."
-// in the language of msgs.
-func (msgs Messages) VaultGroupJumpHostsHint() string {
-	return Catalog.Format(msgs.locale, "vaultGroupJumpHostsHint", nil)
 }
 
 // VaultProxyListTitle says "Proxy Profiles ({count})"
@@ -2114,22 +2050,22 @@ func (msgs Messages) VaultNetworkEmpty() string {
 	return Catalog.Format(msgs.locale, "vaultNetworkEmpty", nil)
 }
 
-// VaultNetworkDeleteAffected says "Affects {hosts, plural, one {# Host} other {# Hosts}} and {groups, plural, one {# Host Group} other {# Host Groups}}.…"
+// VaultNetworkDeleteAffected says "Affects {hosts, plural, one {# Host} other {# Hosts}}. Deleting this Network Profile clears those selections."
 // in the language the app shows.
 //
-// The scope a Network Profile delete affects, naming the Hosts and Host
-// Groups whose references are cleared.
-func VaultNetworkDeleteAffected(hosts int, groups int) string {
-	return In(i18n.Locale()).VaultNetworkDeleteAffected(hosts, groups)
+// The scope a Network Profile delete affects, naming the Hosts whose
+// references are cleared.
+func VaultNetworkDeleteAffected(hosts int) string {
+	return In(i18n.Locale()).VaultNetworkDeleteAffected(hosts)
 }
 
-// VaultNetworkDeleteAffected says "Affects {hosts, plural, one {# Host} other {# Hosts}} and {groups, plural, one {# Host Group} other {# Host Groups}}.…"
+// VaultNetworkDeleteAffected says "Affects {hosts, plural, one {# Host} other {# Hosts}}. Deleting this Network Profile clears those selections."
 // in the language of msgs.
 //
-// The scope a Network Profile delete affects, naming the Hosts and Host
-// Groups whose references are cleared.
-func (msgs Messages) VaultNetworkDeleteAffected(hosts int, groups int) string {
-	return Catalog.Format(msgs.locale, "vaultNetworkDeleteAffected", map[string]any{"hosts": hosts, "groups": groups})
+// The scope a Network Profile delete affects, naming the Hosts whose
+// references are cleared.
+func (msgs Messages) VaultNetworkDeleteAffected(hosts int) string {
+	return Catalog.Format(msgs.locale, "vaultNetworkDeleteAffected", map[string]any{"hosts": hosts})
 }
 
 // VaultNetworkDeleteActiveUse says "Active Sessions or connection leases are using this Network Profile. Deleting it closes its Provider; affected Sessio…"
@@ -14612,11 +14548,11 @@ func (msgs Messages) SettingsDefaultProxyOff() string {
 	return Catalog.Format(msgs.locale, "settingsDefaultProxyOff", nil)
 }
 
-// SettingsDefaultProxyHint says "Used when the Host and its Host Group do not choose a proxy. An explicit Direct (no proxy) choice on either still wins."
+// SettingsDefaultProxyHint says "Used when the Host does not choose a proxy. An explicit Direct (no proxy) choice on the Host still wins."
 // in the language the app shows.
 func SettingsDefaultProxyHint() string { return In(i18n.Locale()).SettingsDefaultProxyHint() }
 
-// SettingsDefaultProxyHint says "Used when the Host and its Host Group do not choose a proxy. An explicit Direct (no proxy) choice on either still wins."
+// SettingsDefaultProxyHint says "Used when the Host does not choose a proxy. An explicit Direct (no proxy) choice on the Host still wins."
 // in the language of msgs.
 func (msgs Messages) SettingsDefaultProxyHint() string {
 	return Catalog.Format(msgs.locale, "settingsDefaultProxyHint", nil)

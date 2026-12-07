@@ -105,7 +105,7 @@ func quickConnectHost(target launch.Target, networkDevice bool) domainvault.Host
 	username := domainvault.DefaultUsername(domainvault.Draft{
 		Username: target.Username,
 		Protocol: protocol,
-	}, domainvault.GroupDefaults{}).Username
+	}).Username
 	label := target.Hostname
 	if username != "" {
 		label = username + "@" + target.Hostname

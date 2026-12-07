@@ -546,7 +546,7 @@ func (s *State) ConnectQuickConnect() error {
 		Username:  strings.TrimSpace(form.Username),
 		Protocol:  protocol,
 		Transport: form.Transport,
-	}, domainvault.GroupDefaults{}).Username
+	}).Username
 	host := domainvault.Host{
 		Label:    hostname,
 		Hostname: hostname,

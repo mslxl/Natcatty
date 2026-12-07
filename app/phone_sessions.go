@@ -313,9 +313,8 @@ func newPhoneSSHDialer() *sshadapter.Dialer {
 // sessions memory-only; the adapter never writes credentials anywhere else.
 //
 // preferences is wired into the shared route resolver, so an explicit Profile,
-// Host Group inheritance, inline configuration, first-hop Host, explicit
-// Direct, and the app-wide default resolve on the phone in the same order as
-// on the desktop.
+// inline configuration, first-hop Host, explicit Direct, and the app-wide
+// default resolve on the phone in the same order as on the desktop.
 func newPhoneSessionRuntimeWithDialer(dialer appconnection.Dialer, vault *appvault.Service,
 	known appconnection.KnownHostRepository, userData string,
 	prompts *phoneshell.Prompts, history *phoneHistory,
@@ -512,9 +511,8 @@ func (r *phoneSessionRuntime) openHost(ctx context.Context, host domainvault.Hos
 	resumeKey, startup string) (phoneshell.SessionHandle, error) {
 
 	// The Hosts list carries stored records, while the desktop opens a Host
-	// with its Host Group defaults and selected Proxy Profile applied. Resolve
-	// the effective record here too so an inherited port or user reaches the
-	// Session's endpoint instead of an empty field.
+	// with its selected Proxy Profile applied. Resolve the effective record
+	// here too so a profile-backed proxy reaches the Session.
 	if r.vault != nil {
 		effective, err := r.vault.Get(ctx, host.ID)
 		if err != nil {

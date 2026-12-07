@@ -5,10 +5,9 @@ import (
 	"time"
 )
 
-// ProxyProfile is a saved proxy configuration usable by Hosts and Host Groups.
-// It is a Vault record of its own so one proxy definition can be shared; a
-// Host or Host Group holds only a soft reference, which the Vault service
-// clears when the profile is deleted.
+// ProxyProfile is a saved proxy configuration usable by Hosts. It is a Vault
+// record of its own so one proxy definition can be shared; a Host holds only a
+// soft reference, which the Vault service clears when the profile is deleted.
 type ProxyProfile struct {
 	ID     string      `json:"id"`
 	Label  string      `json:"label"`

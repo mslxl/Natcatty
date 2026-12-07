@@ -34,7 +34,7 @@ func upgradeSnapshotV1(snapshot domainbackup.Snapshot) (domainbackup.Snapshot, e
 				return domainbackup.Snapshot{}, err
 			}
 		}
-		applySnapshotGroupDefaults(&group, row)
+		applySnapshotGroupCore(&group, row)
 		group.ID = domainvault.GroupIDFromPath(path)
 		group.Path = path
 		group.Name = domainvault.GroupName(path)
@@ -79,33 +79,11 @@ func upgradeSnapshotV1(snapshot domainbackup.Snapshot) (domainbackup.Snapshot, e
 
 	groupRows := make([]domainbackup.Row, 0, len(groups))
 	for _, group := range groups {
-		stored := group
-		stored.Path = ""
-		data, err := json.Marshal(stored)
+		row, err := groupSnapshotRow(group)
 		if err != nil {
 			return domainbackup.Snapshot{}, err
 		}
-		groupRows = append(groupRows, domainbackup.Row{
-			"id":                  domainbackup.Text(group.ID),
-			"parent_id":           domainbackup.Text(group.ParentID),
-			"name":                domainbackup.Text(group.Name),
-			"notes":               domainbackup.Text(group.Notes),
-			"username":            domainbackup.Text(group.Username),
-			"port":                domainbackup.Int(int64(group.Port)),
-			"protocol":            domainbackup.Text(string(group.Protocol)),
-			"auth_method":         domainbackup.Text(string(group.AuthMethod)),
-			"identity_id":         domainbackup.Text(string(group.IdentityID)),
-			"key_id":              domainbackup.Text(string(group.KeyID)),
-			"use_ssh_agent":       domainbackup.Int(int64(boolInt(group.UseSSHAgent))),
-			"requires_mfa":        domainbackup.Int(int64(boolInt(group.RequiresMFA))),
-			"legacy_algorithms":   domainbackup.Int(int64(boolInt(group.LegacyAlgorithms))),
-			"skip_ecdsa_host_key": domainbackup.Int(int64(boolInt(group.SkipEcdsaHostKey))),
-			"proxy_profile_id":    domainbackup.Text(group.ProxyProfileID),
-			"order_key":           domainbackup.Int(group.OrderKey),
-			"created_at":          domainbackup.Int(group.CreatedAt.UnixMilli()),
-			"updated_at":          domainbackup.Int(group.UpdatedAt.UnixMilli()),
-			"data":                domainbackup.Text(string(data)),
-		})
+		groupRows = append(groupRows, row)
 	}
 	hostRows := make([]domainbackup.Row, 0, len(hosts))
 	for _, host := range hosts {
@@ -132,7 +110,7 @@ func upgradeSnapshotV1(snapshot domainbackup.Snapshot) (domainbackup.Snapshot, e
 	}
 
 	upgraded := domainbackup.Snapshot{
-		SchemaVersion: 2,
+		SchemaVersion: schemaVersion,
 		Tables:        make([]domainbackup.Table, 0, len(snapshot.Tables)),
 	}
 	for _, table := range snapshot.Tables {
@@ -148,44 +126,31 @@ func upgradeSnapshotV1(snapshot domainbackup.Snapshot) (domainbackup.Snapshot, e
 	return upgraded, nil
 }
 
-// applySnapshotGroupDefaults backfills fields a v1 row projected but whose JSON
-// payload predates them, so the migrated record keeps every value.
-func applySnapshotGroupDefaults(group *domainvault.Group, row domainbackup.Row) {
+// groupSnapshotRow projects the fields a backup stores for one Host Group.
+func groupSnapshotRow(group domainvault.Group) (domainbackup.Row, error) {
+	stored := group
+	stored.Path = ""
+	data, err := json.Marshal(stored)
+	if err != nil {
+		return nil, err
+	}
+	return domainbackup.Row{
+		"id":         domainbackup.Text(group.ID),
+		"parent_id":  domainbackup.Text(group.ParentID),
+		"name":       domainbackup.Text(group.Name),
+		"notes":      domainbackup.Text(group.Notes),
+		"order_key":  domainbackup.Int(group.OrderKey),
+		"created_at": domainbackup.Int(group.CreatedAt.UnixMilli()),
+		"updated_at": domainbackup.Int(group.UpdatedAt.UnixMilli()),
+		"data":       domainbackup.Text(string(data)),
+	}, nil
+}
+
+// applySnapshotGroupCore backfills fields a row projected but whose JSON
+// payload predates them, so the migrated record keeps every tree value.
+func applySnapshotGroupCore(group *domainvault.Group, row domainbackup.Row) {
 	if group.Notes == "" {
 		group.Notes = snapshotText(row, "notes")
-	}
-	if group.Username == "" {
-		group.Username = snapshotText(row, "username")
-	}
-	if group.Port == 0 {
-		group.Port = int(snapshotInt(row, "port"))
-	}
-	if group.Protocol == "" {
-		group.Protocol = domainvault.Protocol(snapshotText(row, "protocol"))
-	}
-	if group.AuthMethod == "" {
-		group.AuthMethod = domainvault.HostAuthMethod(snapshotText(row, "auth_method"))
-	}
-	if group.IdentityID == "" {
-		group.IdentityID = model.IdentityID(snapshotText(row, "identity_id"))
-	}
-	if group.KeyID == "" {
-		group.KeyID = model.KeyID(snapshotText(row, "key_id"))
-	}
-	if !group.UseSSHAgent {
-		group.UseSSHAgent = snapshotInt(row, "use_ssh_agent") != 0
-	}
-	if !group.RequiresMFA {
-		group.RequiresMFA = snapshotInt(row, "requires_mfa") != 0
-	}
-	if !group.LegacyAlgorithms {
-		group.LegacyAlgorithms = snapshotInt(row, "legacy_algorithms") != 0
-	}
-	if !group.SkipEcdsaHostKey {
-		group.SkipEcdsaHostKey = snapshotInt(row, "skip_ecdsa_host_key") != 0
-	}
-	if group.ProxyProfileID == "" {
-		group.ProxyProfileID = snapshotText(row, "proxy_profile_id")
 	}
 	if group.OrderKey == 0 {
 		group.OrderKey = snapshotInt(row, "order_key")

@@ -69,7 +69,7 @@ func TestSnapshotRestoreRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := store.SaveGroup(ctx, domainvault.Group{
-		Path: "prod", Username: "deploy", CreatedAt: time.UnixMilli(1), UpdatedAt: time.UnixMilli(2),
+		Path: "prod", Notes: "deploy", CreatedAt: time.UnixMilli(1), UpdatedAt: time.UnixMilli(2),
 	}); err != nil {
 		t.Fatal(err)
 	}

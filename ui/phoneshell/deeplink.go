@@ -94,9 +94,8 @@ func (s *Shell) applyDeepLink(raw string) error {
 }
 
 // matchEffectiveHost finds the one saved Host a link names, using the same
-// effective connection path a Session would use. A Host that inherits its
-// non-default port or username from a Host Group therefore matches the link
-// that names that effective endpoint, not only its raw record.
+// effective connection path a Session would use. A blank port therefore
+// matches the protocol default rather than only the raw record.
 func (h *hostPages) matchEffectiveHost(target launch.Target) (domainvault.Host, bool) {
 	effective := make([]domainvault.Host, 0, len(h.hosts))
 	for _, host := range h.hosts {

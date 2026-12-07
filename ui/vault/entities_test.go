@@ -327,20 +327,6 @@ func (f *entityGroups) replace(group domainvault.Group) {
 func applyEntityGroupDraft(group *domainvault.Group, draft domainvault.GroupDraft) {
 	group.Path = draft.Path
 	group.Notes = draft.Notes
-	group.Username = draft.Username
-	group.Port = draft.Port
-	group.Protocol = draft.Protocol
-	group.AuthMethod = draft.AuthMethod
-	group.IdentityID = draft.IdentityID
-	group.KeyID = draft.KeyID
-	group.UseSSHAgent = draft.UseSSHAgent
-	group.RequiresMFA = draft.RequiresMFA
-	group.ProxyProfileID = draft.ProxyProfileID
-	group.NetworkProfileID = draft.NetworkProfileID
-	group.HostChain = domainvault.CloneHostChain(draft.HostChain)
-	group.X11Forwarding = draft.X11Forwarding
-	group.X11WarningAcknowledged = draft.X11WarningAcknowledged
-	group.DirectProxy = draft.DirectProxy
 }
 
 type entityProxies struct {
@@ -400,11 +386,6 @@ func (f *entityProxies) DeleteProxyProfile(_ context.Context, id string) error {
 	for i := range f.hosts.items {
 		if f.hosts.items[i].ProxyProfileID == id {
 			f.hosts.items[i].ProxyProfileID = ""
-		}
-	}
-	for i := range f.groups.items {
-		if f.groups.items[i].ProxyProfileID == id {
-			f.groups.items[i].ProxyProfileID = ""
 		}
 	}
 	return nil
@@ -598,7 +579,7 @@ func TestVaultViewCreatesAEditsAndDeletesAGroupWithoutDeletingItsHosts(t *testin
 		t.Fatalf("group editor is not open, texts %q", tt.Texts())
 	}
 	state.GroupForm().Path = "prod"
-	state.GroupForm().Username = "deploy"
+	state.GroupForm().Notes = "deployment hosts"
 	if err := state.SaveGroup(); err != nil {
 		t.Fatalf("SaveGroup: %v", err)
 	}
@@ -618,14 +599,13 @@ func TestVaultViewCreatesAEditsAndDeletesAGroupWithoutDeletingItsHosts(t *testin
 		t.Fatalf("Host Group after drop = %q, want prod", hosts.items[0].Group)
 	}
 
-	// Opening the group lists its member, whose missing username is the
-	// group's default.
+	// Opening the group lists its member.
 	if err := tt.Click("prod"); err != nil {
 		t.Fatalf("open the group: %v", err)
 	}
 	tt.Frame()
-	if !tt.HasText("deploy@10.0.0.1") {
-		t.Fatalf("group default is not shown on the member Host, texts %q", tt.Texts())
+	if !tt.HasText("10.0.0.1") {
+		t.Fatalf("the group member is not shown, texts %q", tt.Texts())
 	}
 	if err := tt.Click(m.VaultAllHosts()); err != nil {
 		t.Fatalf("back to every Host: %v", err)
@@ -926,7 +906,7 @@ func TestEditorsScrollToTheirActionsAtBothSizes(t *testing.T) {
 				state.BeginCreateGroup()
 				state.GroupForm().Path = "prod2"
 			},
-			endField: m.VaultHostRequiresMFA(),
+			endField: m.VaultHostNotes(),
 			verifySaved: func(t *testing.T, groups *entityGroups, _ *entityProxies) {
 				t.Helper()
 				if len(groups.items) != 1 || groups.items[0].Path != "prod2" {
@@ -994,25 +974,24 @@ func TestEditorsScrollToTheirActionsAtBothSizes(t *testing.T) {
 	}
 }
 
-func TestHostPortBlankInheritsTheGroupPortInTheEditor(t *testing.T) {
+func TestHostPortBlankFallsBackToTheProtocolPort(t *testing.T) {
 	m := locales.In("en")
-	state, hosts, groups, _, _, tt := newProductionEntityView(t, 720, 480)
-	groups.items = []domainvault.Group{{Path: "prod2", Port: 2222}}
-	hosts.items[0].Group = "prod2"
+	state, hosts, _, _, _, tt := newProductionEntityView(t, 720, 480)
+	hosts.items[0].Protocol = domainvault.ProtocolTelnet
 	hosts.items[0].Port = 0
 	if err := state.Reload(); err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
 	tt.Frame()
 
-	if !textsContain(tt, "10.0.0.1:2222") {
-		t.Fatalf("the list does not show the inherited port, texts %q", tt.Texts())
+	if !textsContain(tt, "10.0.0.1:23") {
+		t.Fatalf("the list does not show the protocol port, texts %q", tt.Texts())
 	}
 
 	state.BeginEdit("host-1")
 	tt.Frame()
 	if state.Form().Port != "" {
-		t.Fatalf("editor Port = %q, want blank for an inherited port", state.Form().Port)
+		t.Fatalf("editor Port = %q, want blank", state.Form().Port)
 	}
 	scrollToEnd(tt, 720, 480)
 	if err := tt.Click(m.VaultHostSave()); err != nil {
@@ -1020,85 +999,19 @@ func TestHostPortBlankInheritsTheGroupPortInTheEditor(t *testing.T) {
 	}
 	tt.Frame()
 	if hosts.items[0].Port != 0 {
-		t.Fatalf("stored Port = %d, want 0 to keep inheriting", hosts.items[0].Port)
+		t.Fatalf("stored Port = %d, want 0", hosts.items[0].Port)
 	}
-	if effective, ok := state.EffectiveHost("host-1"); !ok || effective.Port != 2222 {
-		t.Fatalf("effective Port = %d, want 2222", effective.Port)
+	if effective, ok := state.EffectiveHost("host-1"); !ok || effective.Port != 23 {
+		t.Fatalf("effective Port = %d, want 23", effective.Port)
 	}
-	if !textsContain(tt, "10.0.0.1:2222") {
-		t.Fatalf("the list lost the inherited port, texts %q", tt.Texts())
-	}
-}
-
-// TestHostDetailsShowInheritedGroupProxyProfileAndJumpHosts is ticket 29: the
-// Host editor resolves the group's Proxy Profile and jump chain and labels
-// them inherited, and a Host-level value replaces each label.
-func TestHostDetailsShowInheritedGroupProxyProfileAndJumpHosts(t *testing.T) {
-	m := locales.In("en")
-	state, hosts, groups, proxies, _, tt := newProductionEntityView(t, 1000, 1600)
-	proxies.items = []domainvault.ProxyProfile{
-		{ID: "proxy-1", Label: "office"},
-		{ID: "proxy-2", Label: "lab"},
-	}
-	hosts.items = append(hosts.items,
-		domainvault.Host{ID: "bastion", Label: "bastion-1", Hostname: "10.0.0.2",
-			Port: 22, Protocol: domainvault.ProtocolSSH},
-		domainvault.Host{ID: "edge", Label: "edge-1", Hostname: "10.0.0.3",
-			Port: 22, Protocol: domainvault.ProtocolSSH},
-	)
-	groups.items = []domainvault.Group{{
-		Path:           "prod",
-		ProxyProfileID: "proxy-1",
-		HostChain:      &domainvault.HostChain{HostIDs: []model.HostID{"bastion"}},
-	}}
-	hosts.items[0].Group = "prod"
-	if err := state.Reload(); err != nil {
-		t.Fatalf("Reload: %v", err)
-	}
-	tt.Frame()
-
-	if !state.BeginEdit("host-1") {
-		t.Fatal("BeginEdit failed")
-	}
-	tt.Frame()
-	if !tt.HasText(m.VaultHostJumpHosts()) {
-		t.Fatalf("the Host editor lost the jump Hosts row, texts %q", tt.Texts())
-	}
-	if inherited := m.VaultNetworkProfileInherited("prod", "office"); !textsContain(tt, inherited) {
-		t.Fatalf("the inherited Proxy Profile is not labelled %q, texts %q", inherited, tt.Texts())
-	}
-	if inherited := m.VaultNetworkProfileInherited("prod", "bastion-1"); !textsContain(tt, inherited) {
-		t.Fatalf("the inherited jump chain is not labelled %q, texts %q", inherited, tt.Texts())
-	}
-
-	// A Host-level Proxy Profile and chain replace both inherited labels.
-	state.CancelEdit()
-	hosts.items[0].ProxyProfileID = "proxy-2"
-	hosts.items[0].HostChain = &domainvault.HostChain{HostIDs: []model.HostID{"edge"}}
-	if err := state.Reload(); err != nil {
-		t.Fatalf("Reload: %v", err)
-	}
-	if !state.BeginEdit("host-1") {
-		t.Fatal("BeginEdit failed")
-	}
-	tt.Frame()
-	if textsContain(tt, m.VaultNetworkProfileInherited("prod", "office")) ||
-		textsContain(tt, m.VaultNetworkProfileInherited("prod", "bastion-1")) {
-		t.Fatalf("a Host-level value kept an inherited label, texts %q", tt.Texts())
-	}
-	if !showsExactly(tt, m.VaultNetworkProfileSourceHost()) {
-		t.Fatalf("the Host's own values are not labelled as its own, texts %q", tt.Texts())
-	}
-	if !tt.HasText("edge-1") {
-		t.Fatalf("the Host's own jump chain is not rendered, texts %q", tt.Texts())
+	if !textsContain(tt, "10.0.0.1:23") {
+		t.Fatalf("the list lost the protocol port, texts %q", tt.Texts())
 	}
 }
 
-func TestHostEditorPortHintFollowsProtocolAndGroup(t *testing.T) {
+func TestHostEditorPortHintFollowsProtocol(t *testing.T) {
 	m := locales.In("en")
-	state, hosts, groups, _, _, tt := newProductionEntityView(t, 720, 480)
-	groups.items = []domainvault.Group{{Path: "prod2", Port: 2222}}
-	hosts.items[0].Group = "prod2"
+	state, _, _, _, _, tt := newProductionEntityView(t, 720, 480)
 	if err := state.Reload(); err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
@@ -1127,15 +1040,6 @@ func TestHostEditorPortHintFollowsProtocolAndGroup(t *testing.T) {
 		t.Fatalf("the editor does not render the Telnet Port hint, texts %q", tt.Texts())
 	}
 
-	// A Host in a Host Group inherits that group's port, so the hint shows it.
-	state.Form().Group = "prod2"
-	if got := state.HostPortPlaceholder(); got != "2222" {
-		t.Fatalf("group Port hint = %q, want 2222", got)
-	}
-	tt.Frame()
-	if !tt.HasText(m.VaultHostPortHint("2222")) {
-		t.Fatalf("the editor does not render the inherited group Port hint, texts %q", tt.Texts())
-	}
 }
 
 // TestHostEditorHidesSSHOnlyAuthenticationForNonSSHProtocols covers ticket 61:
@@ -1208,29 +1112,6 @@ func TestHostProtocolSwitchClearsSSHOnlyCredentials(t *testing.T) {
 	state.SetHostProtocol(string(domainvault.ProtocolSSH))
 	if form.IdentityID != "" || form.KeyID != "" || form.UseSSHAgent {
 		t.Fatalf("the cleared credentials came back: %+v", *form)
-	}
-}
-
-func TestGroupEditorPortHintAndSSHOnlyDefaultsFollowProtocol(t *testing.T) {
-	state, _, groups, _, _, tt := newProductionEntityView(t, 720, 480)
-	groups.items = []domainvault.Group{{Path: "prod", Port: 2200}}
-	if err := state.Reload(); err != nil {
-		t.Fatalf("Reload: %v", err)
-	}
-	state.BeginCreateGroup()
-	state.GroupForm().Path = "prod/web"
-	tt.Frame()
-	if got := state.GroupPortPlaceholder(); got != "2200" {
-		t.Fatalf("group Port hint = %q, want the parent 2200", got)
-	}
-	state.SetGroupProtocol(string(domainvault.ProtocolTelnet))
-	state.GroupForm().Path = ""
-	if got := state.GroupPortPlaceholder(); got != "23" {
-		t.Fatalf("root Telnet group Port hint = %q, want 23", got)
-	}
-	tt.Frame()
-	if tt.HasText(locales.In("en").VaultHostIdentity()) {
-		t.Fatal("a Telnet group editor still shows the SSH-only Identity default")
 	}
 }
 
@@ -1491,7 +1372,7 @@ func TestRowActionsStayInsideTheWindowAt720x480(t *testing.T) {
 			setup: func(hosts *entityHosts, groups *entityGroups, _ *entityProxies, _ *entityKnownHosts) {
 				hosts.items = nil
 				groups.items = []domainvault.Group{{
-					Path: "production", Username: "deploy", Port: 2222,
+					Path: "production", Notes: "deployment hosts",
 				}}
 			},
 			labels:     func(m locales.Messages) []string { return []string{m.VaultItemActions("production")} },
@@ -1620,8 +1501,10 @@ func TestEditorsOpenAtTheTopInProductionChrome(t *testing.T) {
 			open: func(s *vaultstate.State) { s.BeginEdit("host-1") },
 		},
 		{
-			name: "group", title: m.VaultGroupFormCreateTitle(), end: m.VaultHostRequiresMFA(),
-			open: func(s *vaultstate.State) { s.BeginCreateGroup() },
+			name: "group", title: m.VaultGroupFormCreateTitle(), end: m.VaultHostNotes(),
+			open: func(s *vaultstate.State) {
+				s.BeginCreateGroup()
+			},
 		},
 		{
 			name: "proxy", title: m.VaultProxyFormCreateTitle(), end: m.VaultHostSave(),
@@ -2698,28 +2581,6 @@ func TestHostEditorSelectsCarryTheirOldValue(t *testing.T) {
 	}
 	if state.Form().VNCViewOnly || state.Form().VNCInputMode != string(domainvault.VNCDisplayNumber) {
 		t.Fatalf("entering VNC did not start from defaults: %+v", state.Form())
-	}
-}
-
-// TestGroupEditorOffersVNCAsADefault proves a Host Group can set VNC and its
-// port default resolves to 5900.
-func TestGroupEditorOffersVNCAsADefault(t *testing.T) {
-	state, _, groups, _, _, tt := newProductionEntityView(t, 720, 480)
-	state.BeginCreateGroup()
-	state.GroupForm().Path = "desks"
-	state.SetGroupProtocol(string(domainvault.ProtocolVNC))
-	if got := state.GroupPortPlaceholder(); got != "5900" {
-		t.Fatalf("VNC group Port hint = %q, want 5900", got)
-	}
-	tt.Frame()
-	if tt.HasText(locales.In("en").VaultHostIdentity()) {
-		t.Fatal("a VNC group editor still shows the SSH-only Identity default")
-	}
-	if err := state.SaveGroup(); err != nil {
-		t.Fatalf("SaveGroup: %v", err)
-	}
-	if len(groups.items) != 1 || groups.items[0].Protocol != domainvault.ProtocolVNC {
-		t.Fatalf("saved group = %+v, want VNC default", groups.items)
 	}
 }
 
