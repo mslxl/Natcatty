@@ -911,8 +911,8 @@ type Settings struct {
 	Layout     Layout     `json:"layout"`
 	SFTPEditor SFTPEditor `json:"sftpEditor"`
 	Logs       Logs       `json:"logs"`
-	// Proxy is the app-wide connection default, below Host and Host Group
-	// selections in precedence.
+	// Proxy is the app-wide connection default, below a Host's own selection in
+	// precedence.
 	Proxy Proxy `json:"proxy"`
 	// History is device-local. It is deliberately absent from
 	// PortableSettings, so Vault cloud sync never carries an account address,

@@ -133,8 +133,8 @@ func (s *Service) UpdateProxyProfile(ctx context.Context, id string, draft domai
 	return existing, nil
 }
 
-// DeleteProxyProfile removes a profile and clears every Host and Host Group
-// reference to it. Referenced Hosts and groups are not deleted.
+// DeleteProxyProfile removes a profile and clears every Host reference to it.
+// Referenced Hosts are not deleted.
 func (s *Service) DeleteProxyProfile(ctx context.Context, id string) error {
 	if s.proxies == nil {
 		return unsupported(ErrProxyProfilesUnavailable)
@@ -159,23 +159,6 @@ func (s *Service) DeleteProxyProfile(ctx context.Context, id string) error {
 			return internal(err)
 		}
 	}
-	if s.groups != nil {
-		groups, err := s.groups.ListGroups(ctx)
-		if err != nil {
-			return internal(err)
-		}
-		for _, group := range groups {
-			if group.ProxyProfileID != id {
-				continue
-			}
-			group.ProxyProfileID = ""
-			group.UpdatedAt = s.now()
-			if err := s.groups.SaveGroup(ctx, group); err != nil {
-				return internal(err)
-			}
-		}
-	}
-
 	err = s.proxies.DeleteProxyProfile(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return ErrNotFound

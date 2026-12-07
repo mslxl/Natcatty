@@ -15,8 +15,8 @@ import (
 // composition root's Vault wiring against the defect this test was added for:
 // the phone built a Vault with Keys and Known Hosts only, so a Host's Proxy
 // Profile was silently ignored (the phone dialed directly), a Network Profile
-// reference failed the whole route, group defaults never reached the endpoint,
-// and an Identity selection resolved to no credential.
+// reference failed the whole route, and an Identity selection resolved to no
+// credential.
 //
 // It builds the Vault through newPhoneVault, the helper the phone root uses,
 // over a real SQLite store and the real Vault service; the route is resolved
@@ -54,7 +54,7 @@ func TestPhoneVaultResolvesProfilesGroupsAndIdentities(t *testing.T) {
 	}
 
 	if _, err := vault.CreateGroup(ctx, domainvault.GroupDraft{
-		Path: "prod", Username: "groupuser", Port: 2200,
+		Path: "prod", Notes: "production",
 	}); err != nil {
 		t.Fatalf("create group: %v", err)
 	}
@@ -74,7 +74,8 @@ func TestPhoneVaultResolvesProfilesGroupsAndIdentities(t *testing.T) {
 		t.Fatalf("create jump Host: %v", err)
 	}
 	target, err := vault.Create(ctx, domainvault.Draft{
-		Label: "prod box", Hostname: "target.internal", Protocol: domainvault.ProtocolSSH,
+		Label: "prod box", Hostname: "target.internal", Port: 2200,
+		Username: "deploy", Protocol: domainvault.ProtocolSSH,
 		Group:            "prod",
 		IdentityID:       identity.ID,
 		HostChain:        &domainvault.HostChain{HostIDs: []model.HostID{jump.ID}},
@@ -108,27 +109,10 @@ func TestPhoneVaultResolvesProfilesGroupsAndIdentities(t *testing.T) {
 		t.Fatalf("effective Host: %v", err)
 	}
 	if effective.Port != 2200 {
-		t.Fatalf("effective port = %d, want the group default 2200", effective.Port)
+		t.Fatalf("effective port = %d, want the Host's 2200", effective.Port)
 	}
 	if effective.IdentityID != identity.ID {
 		t.Fatalf("effective Identity = %q, want %q", effective.IdentityID, identity.ID)
-	}
-
-	// A Host that owns no credential bundle inherits the group's username too.
-	grouped, err := vault.Create(ctx, domainvault.Draft{
-		Label: "grouped", Hostname: "grouped.internal", Protocol: domainvault.ProtocolSSH,
-		Group: "prod",
-	})
-	if err != nil {
-		t.Fatalf("create grouped Host: %v", err)
-	}
-	groupDefaults, err := vault.Get(ctx, grouped.ID)
-	if err != nil {
-		t.Fatalf("effective grouped Host: %v", err)
-	}
-	if groupDefaults.Port != 2200 || groupDefaults.Username != "groupuser" {
-		t.Fatalf("grouped endpoint = %s:%d, want 2200/groupuser",
-			groupDefaults.Username, groupDefaults.Port)
 	}
 
 	resolved, err := vault.ResolveAuth(ctx, target.ID)

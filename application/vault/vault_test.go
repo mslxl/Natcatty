@@ -134,7 +134,7 @@ func TestCreateHostNormalizesAndPersists(t *testing.T) {
 		t.Errorf("ID = %q, want host-1", host.ID)
 	}
 	if host.Label != "example.com" || host.Port != 0 || host.Protocol != domainvault.ProtocolSSH {
-		t.Errorf("Host = %+v, want a normalized SSH Host with an empty port for inheritance", host)
+		t.Errorf("Host = %+v, want a normalized SSH Host with an empty port for fallback", host)
 	}
 	if host.OrderKey != 1000 {
 		t.Errorf("OrderKey = %d, want 1000", host.OrderKey)

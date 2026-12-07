@@ -47,9 +47,8 @@ func (o quakeSessionOpener) OpenHost(host domainvault.Host) (*appsession.Session
 }
 
 // quakeHostSource adapts the Vault's listed Hosts to the Quake Host picker's
-// consumer-owned port. It reads the effective list, so Host Group defaults
-// and Proxy Profiles reach the connection exactly as the Vault list shows
-// them.
+// consumer-owned port. It reads the effective list, so Proxy Profiles reach
+// the connection exactly as the Vault list shows them.
 type quakeHostSource struct {
 	vault *vaultstate.State
 }

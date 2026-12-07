@@ -1195,7 +1195,7 @@
       "mcpTool": "vault_groups_list",
       "rpcMethod": "public/vault/groups/list",
       "publicRpcMethod": "public/vault/groups/list",
-      "description": "List vault groups and their safe default settings.",
+      "description": "List vault groups.",
       "policy": {
         "write": false,
         "sensitiveRead": false,
@@ -1213,7 +1213,7 @@
       "mcpTool": "vault_groups_create",
       "rpcMethod": "public/vault/groups/create",
       "publicRpcMethod": "public/vault/groups/create",
-      "description": "Create a vault group with optional default connection settings.",
+      "description": "Create a vault group.",
       "policy": {
         "write": true,
         "sensitiveRead": false,
@@ -1229,10 +1229,10 @@
           "optional": false,
           "description": "New group path, for example prod/web."
         },
-        "defaults": {
+        "notes": {
           "type": "string",
           "optional": true,
-          "description": "JSON object of group defaults: username, identityId, proxyProfileId, jumpHostIds, startupCommand, environmentVariables, moshEnabled, moshServerPath, etEnabled, etPort."
+          "description": "Optional group notes."
         }
       }
     },
@@ -1242,7 +1242,7 @@
       "mcpTool": "vault_groups_update",
       "rpcMethod": "public/vault/groups/update",
       "publicRpcMethod": "public/vault/groups/update",
-      "description": "Update or rename a vault group and its default connection settings.",
+      "description": "Update or rename a vault group.",
       "policy": {
         "write": true,
         "sensitiveRead": false,
@@ -1263,10 +1263,10 @@
           "optional": true,
           "description": "Optional replacement path to rename or move the group and descendants."
         },
-        "defaults": {
+        "notes": {
           "type": "string",
           "optional": true,
-          "description": "JSON object containing only group defaults to change."
+          "description": "Optional group notes."
         }
       }
     },

@@ -115,7 +115,7 @@ func TestDescriptorForTransportRejectsUnknown(t *testing.T) {
 	}
 }
 
-func TestHostAndGroupEligibility(t *testing.T) {
+func TestHostEligibility(t *testing.T) {
 	for _, id := range []ID{SSH, Telnet, VNC} {
 		if !ValidHostID(id) {
 			t.Fatalf("ValidHostID(%q) = false, want a Host protocol", id)
@@ -126,18 +126,6 @@ func TestHostAndGroupEligibility(t *testing.T) {
 	for _, id := range []ID{"", "serial", "local", "mosh", "et"} {
 		if ValidHostID(id) {
 			t.Fatalf("ValidHostID(%q) = true, want rejection", id)
-		}
-	}
-	// A Host Group may use the protocols that make sense as an inherited
-	// default; a blank value means the group sets none.
-	for _, id := range []ID{"", SSH, Telnet, VNC} {
-		if !ValidGroupDefault(id) {
-			t.Fatalf("ValidGroupDefault(%q) = false", id)
-		}
-	}
-	for _, id := range []ID{"serial", "local", "mosh", "et"} {
-		if ValidGroupDefault(id) {
-			t.Fatalf("ValidGroupDefault(%q) = true, want group default rejected", id)
 		}
 	}
 }

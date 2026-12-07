@@ -16,7 +16,7 @@ import (
 )
 
 // errHostGroupsReadOnly is returned by the group operations the Host editor
-// never calls. The editor reads Host Groups for inherited defaults; creating,
+// never calls. The editor only reads Host Groups to show membership; creating,
 // renaming, and deleting them stays on the Vault's own group pages, exactly as
 // on the desktop.
 var errHostGroupsReadOnly = errors.New("phoneshell: Host Groups are read-only in the Host editor")
@@ -68,8 +68,9 @@ type hostEditor struct {
 	advancedOpen bool
 
 	// proxyChoice is the Advanced group's proxy radio: an empty string
-	// inherits, directProxyChoice is explicit direct, inlineProxyChoice edits
-	// an inline transport, and any other value is a Proxy Profile ID.
+	// uses the app-wide default, directProxyChoice is explicit direct,
+	// inlineProxyChoice edits an inline transport, and any other value is a
+	// Proxy Profile ID.
 	proxyChoice string
 	// inlineProxy and inlineProxyPort are the inline transport's fields. They
 	// are loaded from the stored record and written back unchanged when the
@@ -437,21 +438,16 @@ func (e *hostEditor) drawAuth(c *ui.Context) {
 
 // jumpChainSummary is the closed group's one-line description.
 func jumpChainSummary(e *hostEditor) string {
-	source, path, ids := e.state.HostJumpChainSource()
+	ids := e.state.HostJumpChain()
 	if len(ids) == 0 {
 		return "Direct"
 	}
-	labels := strings.Join(e.state.JumpHostLabels(ids), " → ")
-	if source == vaultstate.InheritedValueSourceInherited {
-		return labels + " (from " + path + ")"
-	}
-	return labels
+	return strings.Join(e.state.JumpHostLabels(ids), " → ")
 }
 
-// drawJumpChain shows the effective jump chain, as the desktop editor does.
-// Editing the chain stays on the Host Group that owns it.
+// drawJumpChain shows the Host's own jump chain, as the desktop editor does.
 func (e *hostEditor) drawJumpChain(c *ui.Context) {
-	source, path, ids := e.state.HostJumpChainSource()
+	ids := e.state.HostJumpChain()
 	ui.Column(c).FillWidth().Padding(12).Gap(6).Background(c.Theme().Surface).Radius(12).
 		Children(func() {
 			value := "Direct connection"
@@ -459,12 +455,9 @@ func (e *hostEditor) drawJumpChain(c *ui.Context) {
 				value = strings.Join(e.state.JumpHostLabels(ids), " → ")
 			}
 			detailLine(c, "Chain", value)
-			switch source {
-			case vaultstate.InheritedValueSourceInherited:
-				detailLine(c, "Source", "Inherited from "+path)
-			case vaultstate.InheritedValueSourceRecord:
+			if len(ids) > 0 {
 				detailLine(c, "Source", "This Host")
-			default:
+			} else {
 				detailLine(c, "Source", "Direct connection")
 			}
 		})
@@ -538,11 +531,11 @@ func (e *hostEditor) drawAdvanced(c *ui.Context) {
 	}
 }
 
-// drawProxyControls renders the Advanced group's proxy choice. The Host can
-// inherit a Host Group or the app-wide default, connect directly, select a
-// saved Profile, or carry an inline transport. A Profile that no longer exists
-// is shown as a fixable prompt, and the configuration stays savable on a
-// platform that cannot execute a ProxyCommand.
+// drawProxyControls renders the Advanced group's proxy choice. The Host can use
+// the app-wide default, connect directly, select a saved Profile, or carry an
+// inline transport. A Profile that no longer exists is shown as a fixable
+// prompt, and the configuration stays savable on a platform that cannot
+// execute a ProxyCommand.
 func (e *hostEditor) drawProxyControls(c *ui.Context) {
 	profiles := e.state.ProxyProfiles()
 	ui.Text(c, "Proxy").FontWeight(600)
@@ -554,14 +547,14 @@ func (e *hostEditor) drawProxyControls(c *ui.Context) {
 	}
 	kit.FormRow(c, "Proxy route", func() {
 		ui.RadioGroup(c, func() {
-			ui.Radio(c, &e.proxyChoice, "", "Inherit")
+			ui.Radio(c, &e.proxyChoice, "", "Use app default")
 			ui.Radio(c, &e.proxyChoice, directProxyChoice, "Direct")
 			for _, profile := range profiles {
 				ui.Radio(c, &e.proxyChoice, profile.ID, proxyProfileName(profile))
 			}
 			ui.Radio(c, &e.proxyChoice, inlineProxyChoice, "Inline ProxyCommand")
 		})
-	}).Description("A saved Profile wins over an inline command; Direct stops group and app-wide inheritance.")
+	}).Description("A saved Profile wins over an inline command; Direct stops the app-wide default.")
 	if e.proxyChoice != inlineProxyChoice {
 		if profile, ok := proxyProfileByID(profiles, e.proxyChoice); ok &&
 			profile.Config.Type == domainvault.ProxyCommand {

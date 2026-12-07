@@ -66,8 +66,8 @@ lives.
 - A Telnet Host may have a Host Chain and a Proxy Profile. Their authentication
   prompts, known-host checks, and algorithm policies run the SSH path; the
   Telnet target has no host key to trust.
-- Host Groups may use Telnet as their default protocol; Mosh and ET remain
-  per-Host because they need protocol-specific settings.
+- A Host may use Telnet; Mosh and ET remain per-Host transports because they
+  need protocol-specific settings.
 - A blank persisted protocol resolves as SSH, which is the Vault's save default,
   so records and in-memory fixtures without a protocol keep their old behavior.
 - The capability matrix is covered by `domain/model/protocol` tests. Changing it

@@ -48,8 +48,8 @@ func transportArea(c *ui.Context, state *PreferencesState, m locales.Messages, t
 		}
 
 		// The app-wide default Proxy is the last level before a direct
-		// connection. A Host or Host Group that selects its own Profile, or an
-		// explicit Direct choice on either, still wins.
+		// connection. A Host that selects its own Profile, or an explicit Direct
+		// choice on the Host, still wins.
 		defaultProxy := state.Settings().DefaultProxyProfileID()
 		defaultProxyChanged := false
 		kit.FormRow(c, m.SettingsDefaultProxy(), func() {

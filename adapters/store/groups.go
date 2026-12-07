@@ -48,9 +48,7 @@ func (s *Store) SaveGroup(ctx context.Context, group domainvault.Group) error {
 	if err := s.db.ORM(ctx, func(tx *gorm.DB) error {
 		return upsertModel(tx, &model, "id",
 			"parent_id", "name",
-			"notes", "username", "port", "protocol", "auth_method", "identity_id", "key_id",
-			"use_ssh_agent", "requires_mfa", "legacy_algorithms", "skip_ecdsa_host_key",
-			"proxy_profile_id", "order_key", "updated_at", "data")
+			"notes", "order_key", "updated_at", "data")
 	}); err != nil {
 		return fmt.Errorf("store: save Host Group: %w", err)
 	}

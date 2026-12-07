@@ -301,10 +301,7 @@ func (s *Service) PreviewImport(ctx context.Context, text string, opts PreviewIm
 
 		normalized, err := domainvault.NormalizeDraft(draft)
 		if err == nil {
-			// The source document may leave a username blank. Store the form's
-			// implied default unless an existing Host Group supplies its own.
-			normalized = domainvault.DefaultUsername(normalized,
-				domainvault.ResolveGroupDefaults(groups, normalized.Group))
+			normalized = domainvault.DefaultUsername(normalized)
 		}
 		if err != nil {
 			row.Status = ImportStatusInvalid
@@ -1082,7 +1079,6 @@ func hostFromDraft(draft domainvault.Draft) domainvault.Host {
 		RequiresMFA:            draft.RequiresMFA,
 		X11Forwarding:          draft.X11Forwarding,
 		X11WarningAcknowledged: draft.X11WarningAcknowledged,
-		X11ForwardingSet:       draft.X11ForwardingSet,
 		HostChain:              domainvault.CloneHostChain(draft.HostChain),
 		Proxy:                  domainvault.CloneProxy(draft.Proxy),
 		ProxyProfileID:         draft.ProxyProfileID,

@@ -12,9 +12,9 @@ import (
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 )
 
-// vaultHosts is the Vault's Host fixture: one jump Host, one Host whose route
-// and credentials come entirely from a Host Group, one Host with its own jump
-// chain, and a Local Host the phone must filter out.
+// vaultHosts is the Vault's Host fixture: one jump Host, one grouped Host with
+// its own route and credentials, one Host with its own jump chain, and a Local
+// Host the phone must filter out.
 func vaultHosts() []domainvault.Host {
 	return []domainvault.Host{
 		{
@@ -23,7 +23,9 @@ func vaultHosts() []domainvault.Host {
 		},
 		{
 			ID: "prod", Label: "prod box", Hostname: "prod.example.com",
-			Protocol: domainvault.ProtocolSSH, GroupID: "g-prod",
+			Port: 2200, Username: "deploy", Protocol: domainvault.ProtocolSSH,
+			GroupID:   "g-prod",
+			HostChain: &domainvault.HostChain{HostIDs: []model.HostID{"bastion"}},
 		},
 		{
 			ID: "web", Label: "web box", Hostname: "web.example.com", Port: 22,
@@ -37,14 +39,12 @@ func vaultHosts() []domainvault.Host {
 	}
 }
 
-// vaultGroups is the Host Group fixture. Its defaults prove the detail page
-// resolves the same route the Session would: username, port and jump chain.
+// vaultGroups is the Host Group fixture.
 func vaultGroups() []domainvault.Group {
 	return []domainvault.Group{
 		{
 			ID: "g-prod", Name: "prod", Path: "prod",
-			Username: "deploy", Port: 2200,
-			HostChain: &domainvault.HostChain{HostIDs: []model.HostID{"bastion"}},
+			Notes: "production",
 		},
 	}
 }
@@ -131,15 +131,13 @@ func TestVaultSectionsNavigate(t *testing.T) {
 	}
 }
 
-// TestVaultHostDetailShowsEffectiveChainAndInheritance checks the detail page
-// explains the route a Session would use: the resolved endpoint and the jump
-// chain, with the Host owning it or the Host Group it came from.
-func TestVaultHostDetailShowsEffectiveChainAndInheritance(t *testing.T) {
+// TestVaultHostDetailShowsEffectiveChain checks the detail page explains the
+// route a Session would use: the resolved endpoint and the Host's jump chain.
+func TestVaultHostDetailShowsEffectiveChain(t *testing.T) {
 	store := &fakeHostStore{hosts: vaultHosts(), groups: vaultGroups()}
 	shell, tt := openVaultHosts(t, store)
 
-	// A Host with no route of its own resolves the group's username, port and
-	// jump chain.
+	// A grouped Host shows its own endpoint and jump chain.
 	if err := tt.Click("Details for prod box"); err != nil {
 		t.Fatalf("click prod details: %v", err)
 	}
@@ -148,7 +146,7 @@ func TestVaultHostDetailShowsEffectiveChainAndInheritance(t *testing.T) {
 		t.Fatalf("Vault path = %q, want the pushed detail page", got)
 	}
 	for _, want := range []string{
-		"deploy@prod.example.com:2200", "Jump chain", "bastion", "Inherited from prod", "prod",
+		"deploy@prod.example.com:2200", "Jump chain", "bastion", "This Host", "prod",
 	} {
 		if !tt.HasText(want) {
 			t.Fatalf("prod detail does not show %q; texts: %v", want, texts(t, tt))
@@ -158,7 +156,7 @@ func TestVaultHostDetailShowsEffectiveChainAndInheritance(t *testing.T) {
 		t.Fatalf("a Local Host appeared on the phone: %v", texts(t, tt))
 	}
 
-	// A Host that owns its chain reports that, rather than an inheritance.
+	// Another Host with its own chain reports that.
 	if err := tt.Click("Back"); err != nil {
 		t.Fatalf("click Back: %v", err)
 	}

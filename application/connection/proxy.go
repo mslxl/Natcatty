@@ -27,9 +27,9 @@ type ProxyChoice struct {
 }
 
 // ResolveProxy applies the connection proxy precedence: the Host's own
-// setting, the nearest Host Group's setting, the app-wide default, then a
-// direct connection. An explicit direct choice at the Host or Group level wins
-// over every lower level, including the app-wide default.
+// setting, the app-wide default, then a direct connection. An explicit direct
+// choice on the Host wins over every lower level, including the app-wide
+// default.
 //
 // profileExists reports whether a saved Proxy Profile still exists. A reference
 // to a Profile that was deleted (or that never existed) is treated exactly as
@@ -37,7 +37,7 @@ type ProxyChoice struct {
 // precedence chain instead of dead-ending on an unusable Profile. A nil
 // profileExists treats every non-empty Profile ID as available; callers that
 // can look Profiles up should always supply one.
-func ResolveProxy(host, group ProxySource, globalProfileID string, profileExists func(id string) bool) ProxyChoice {
+func ResolveProxy(host ProxySource, globalProfileID string, profileExists func(id string) bool) ProxyChoice {
 	profile := func(id string) string {
 		id = strings.TrimSpace(id)
 		if id == "" {
@@ -55,15 +55,6 @@ func ResolveProxy(host, group ProxySource, globalProfileID string, profileExists
 		return ProxyChoice{Manual: host.Manual}
 	}
 	if id := profile(host.ProfileID); id != "" {
-		return ProxyChoice{ProfileID: id}
-	}
-	if group.Direct {
-		return ProxyChoice{Direct: true}
-	}
-	if group.Manual != nil {
-		return ProxyChoice{Manual: group.Manual}
-	}
-	if id := profile(group.ProfileID); id != "" {
 		return ProxyChoice{ProfileID: id}
 	}
 	if id := profile(globalProfileID); id != "" {

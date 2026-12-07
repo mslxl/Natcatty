@@ -58,8 +58,8 @@ ADR 0024 that Mosh, ET, and Local are Host protocols.
   transports.
 - Sync carries `transport` as an ordinary Host field; a payload without it is
   plain SSH.
-- Host Groups may use SSH, Telnet, or VNC as a default protocol. A transport is
-  always a per-Host choice because Mosh server paths and ET ports differ.
+- A Host may use SSH, Telnet, or VNC. A transport is always a per-Host choice
+  because Mosh server paths and ET ports differ.
 - The Vault list, avatars, and summaries show Mosh and ET as SSH Hosts with a
   transport, not as separate protocols.
 - Local shells continue to work from New Tab, with their own Session kind,

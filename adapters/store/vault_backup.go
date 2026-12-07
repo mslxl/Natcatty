@@ -20,10 +20,7 @@ var vaultColumns = map[string][]string{
 		"group_id", "pinned", "order_key", "created_at", "updated_at", "data",
 	},
 	domainbackup.TableGroups: {
-		"id", "parent_id", "name", "notes", "username", "port", "protocol", "auth_method",
-		"identity_id", "key_id", "use_ssh_agent", "requires_mfa",
-		"legacy_algorithms", "skip_ecdsa_host_key", "proxy_profile_id",
-		"order_key", "created_at", "updated_at", "data",
+		"id", "parent_id", "name", "notes", "order_key", "created_at", "updated_at", "data",
 	},
 	domainbackup.TableKeys: {
 		"id", "label", "type", "source", "order_key", "created_at", "updated_at", "data",

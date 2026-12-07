@@ -30,7 +30,7 @@ func TestNormalizeDraftTrimsFillsDefaultsAndFallsBackToHostname(t *testing.T) {
 		t.Errorf("Hostname = %q, want example.com", draft.Hostname)
 	}
 	if draft.Port != 0 {
-		t.Errorf("Port = %d, want 0 so the Host can inherit its group's port", draft.Port)
+		t.Errorf("Port = %d, want 0 so the protocol default applies", draft.Port)
 	}
 	if draft.Protocol != ProtocolSSH {
 		t.Errorf("Protocol = %q, want %q", draft.Protocol, ProtocolSSH)
@@ -47,23 +47,21 @@ func TestNormalizeDraftTrimsFillsDefaultsAndFallsBackToHostname(t *testing.T) {
 }
 
 // DefaultUsername stores root for a blank field, the default its placeholder
-// shows, unless the Host Group supplies a username to inherit. Telnet has no
-// username and keeps the field empty instead of carrying dead state.
-func TestDefaultUsernameFillsRootUnlessTheGroupSuppliesOne(t *testing.T) {
+// shows. Telnet has no username and keeps the field empty instead of carrying
+// dead state.
+func TestDefaultUsernameFillsRoot(t *testing.T) {
 	for _, test := range []struct {
-		name     string
-		draft    Draft
-		defaults GroupDefaults
-		want     string
+		name  string
+		draft Draft
+		want  string
 	}{
-		{"blank SSH", Draft{}, GroupDefaults{}, "root"},
-		{"blank VNC", Draft{Protocol: ProtocolVNC}, GroupDefaults{}, "root"},
-		{"blank Telnet", Draft{Protocol: ProtocolTelnet}, GroupDefaults{}, ""},
-		{"typed username", Draft{Username: "deploy"}, GroupDefaults{}, "deploy"},
-		{"group username", Draft{}, GroupDefaults{Username: "groupuser"}, ""},
+		{"blank SSH", Draft{}, "root"},
+		{"blank VNC", Draft{Protocol: ProtocolVNC}, "root"},
+		{"blank Telnet", Draft{Protocol: ProtocolTelnet}, ""},
+		{"typed username", Draft{Username: "deploy"}, "deploy"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			if got := DefaultUsername(test.draft, test.defaults).Username; got != test.want {
+			if got := DefaultUsername(test.draft).Username; got != test.want {
 				t.Fatalf("Username = %q, want %q", got, test.want)
 			}
 		})
@@ -160,7 +158,7 @@ func TestHostX11EnabledNeedsBothPreferenceAndAcknowledgement(t *testing.T) {
 	}
 }
 
-func TestNormalizeDraftKeepsAnEmptyPortForGroupInheritance(t *testing.T) {
+func TestNormalizeDraftKeepsAnEmptyPortForTheProtocolDefault(t *testing.T) {
 	for _, protocol := range []Protocol{ProtocolSSH, ProtocolTelnet, ProtocolVNC} {
 		t.Run(string(protocol), func(t *testing.T) {
 			draft, err := NormalizeDraft(Draft{
@@ -172,7 +170,7 @@ func TestNormalizeDraftKeepsAnEmptyPortForGroupInheritance(t *testing.T) {
 				t.Fatalf("NormalizeDraft: %v", err)
 			}
 			if draft.Port != 0 {
-				t.Fatalf("Port = %d, want 0 so the Host can inherit its group's port", draft.Port)
+				t.Fatalf("Port = %d, want 0 so the protocol default applies", draft.Port)
 			}
 		})
 	}

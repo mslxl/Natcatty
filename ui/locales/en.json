@@ -327,7 +327,6 @@
   },
   "vaultGroupFormCreateTitle": "New Host Group",
   "vaultGroupFormEditTitle": "Edit Host Group",
-  "vaultGroupDefaults": "Defaults for member Hosts",
   "vaultGroupDeleteConfirm": "Delete Host Group “{path}”? Its Hosts move to the Vault root and are not deleted.",
   "@vaultGroupDeleteConfirm": {
     "description": "The delete confirmation naming the Host Group about to be removed.",
@@ -341,17 +340,12 @@
   "vaultHostProxyProfile": "Proxy Profile",
   "vaultHostProxyProfileHint": "A Host's own proxy settings win over the selected profile.",
   "vaultProxyDirect": "Direct (no proxy)",
-  "vaultProxyDirectHint": "Direct (no proxy) stops inheritance, including the Group and app-wide defaults.",
+  "vaultProxyDirectHint": "Direct (no proxy) stops the app-wide default.",
   "vaultNetworkProfile": "Network Profile",
   "vaultHostNetworkProfileHint": "The first jump's Network Profile wins; otherwise this Host's. Later hops never use one.",
-  "vaultGroupNetworkProfileHint": "Member Hosts inherit this unless they select their own. The first jump's profile wins.",
   "vaultNetworkProfileSourceHost": "Set on this Host",
-  "vaultNetworkProfileSourceHostGroup": "Set on this Host Group",
-  "vaultNetworkProfileInherited": "Inherited from {path} ({label})",
-  "vaultX11Inherited": "Inherited from {path}",
   "vaultHostJumpHosts": "Jump Hosts",
   "vaultHostJumpHostsHint": "Listed first to last, closest to the client.",
-  "vaultGroupJumpHostsHint": "Member Hosts inherit this chain unless they configure their own. Hops follow the order they were checked.",
   "vaultProxyListTitle": "Proxy Profiles ({count})",
   "@vaultProxyListTitle": {
     "description": "The Vault's Proxy Profile list heading and its profile count.",
@@ -400,17 +394,13 @@
   "vaultNetworkNewTailscale": "New Tailscale Net",
   "vaultNetworkNewWireGuard": "New WireGuard Net",
   "vaultNetworkEmpty": "No Network Profiles yet.",
-  "vaultNetworkDeleteAffected": "Affects {hosts, plural, one {# Host} other {# Hosts}} and {groups, plural, one {# Host Group} other {# Host Groups}}. Deleting this Network Profile clears those selections.",
+  "vaultNetworkDeleteAffected": "Affects {hosts, plural, one {# Host} other {# Hosts}}. Deleting this Network Profile clears those selections.",
   "@vaultNetworkDeleteAffected": {
-    "description": "The scope a Network Profile delete affects, naming the Hosts and Host Groups whose references are cleared.",
+    "description": "The scope a Network Profile delete affects, naming the Hosts whose references are cleared.",
     "placeholders": {
       "hosts": {
         "type": "int",
         "example": "2"
-      },
-      "groups": {
-        "type": "int",
-        "example": "1"
       }
     }
   },
@@ -3200,7 +3190,7 @@
   "settingsMoshPredictionHint": "Mosh can draw keystrokes locally before the server echoes them. Adaptive shows predictions only on links slow enough to need them; Always always shows them; Never waits for the server.",
   "settingsDefaultProxy": "Default Proxy",
   "settingsDefaultProxyOff": "Off (direct)",
-  "settingsDefaultProxyHint": "Used when the Host and its Host Group do not choose a proxy. An explicit Direct (no proxy) choice on either still wins.",
+  "settingsDefaultProxyHint": "Used when the Host does not choose a proxy. An explicit Direct (no proxy) choice on the Host still wins.",
   "settingsAreaLayout": "Layout & Tabs",
   "settingsAreaSFTPEditor": "SFTP & Editor",
   "settingsAreaLogs": "Logs & Command History",

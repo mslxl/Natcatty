@@ -528,18 +528,7 @@ func groupIndent(depth int) float32 {
 }
 
 func groupSummary(s *vaultstate.State, group domainvault.Group, m locales.Messages) []string {
-	parts := make([]string, 0, 5)
-	parts = append(parts, m.VaultGroupMemberCount(s.GroupMemberCount(group.Path)))
-	if group.Username != "" {
-		parts = append(parts, group.Username)
-	}
-	if group.Port != 0 {
-		parts = append(parts, strconv.Itoa(group.Port))
-	}
-	if profile, ok := s.ProxyProfileByID(group.ProxyProfileID); ok {
-		parts = append(parts, profile.Label)
-	}
-	return parts
+	return []string{m.VaultGroupMemberCount(s.GroupMemberCount(group.Path))}
 }
 
 // rootDropTarget accepts a dragged Host and moves it out of every group. It
@@ -1770,7 +1759,6 @@ func editor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme,
 						form.ProxyProfileID = proxyChoice
 					}
 				}).Description(m.VaultHostProxyProfileHint() + " " + m.VaultProxyDirectHint())
-				hostProxyProfileSourceLine(c, s, m, t)
 				hostJumpHostsField(c, s, m, t, form.Protocol)
 				hostNetworkProfileField(c, s, m, t)
 			}
@@ -1801,7 +1789,6 @@ func editor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme,
 					ui.Text(c, m.VaultHostX11Warning()).FontSize(kit.M(c).Font.Footnote).TextColor(uitheme.DangerText(t))
 					ui.Checkbox(c, &form.X11WarningAcknowledged, m.VaultHostX11Acknowledge())
 				}
-				hostX11SourceLine(c, s, m, t)
 				if ui.Checkbox(c, &form.NetworkDevice, m.VaultHostNetworkDevice()).Changed() {
 					if form.NetworkDevice {
 						// A vendor CLI has no login shell for tmux to wrap.
@@ -1994,102 +1981,6 @@ func groupEditor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.T
 			kit.FormRow(c, m.VaultHostNotes(), func() {
 				ui.TextArea(c, &form.Notes).Height(60)
 			})
-			ui.Text(c, m.VaultGroupDefaults()).Bold()
-			ui.Row(c).Gap(8).Wrap().Children(func() {
-				portHint := ""
-				if placeholder := s.GroupPortPlaceholder(); placeholder != "" {
-					portHint = m.VaultHostPortHint(placeholder)
-				}
-				portField := kit.FormRow(c, m.VaultHostPort(), func() {
-					// A group inherits its parent groups' port before the
-					// protocol default, so the hint follows both.
-					ui.TextInput(c, &form.Port).
-						Placeholder(s.GroupPortPlaceholder()).Width(120)
-				})
-				if portHint != "" {
-					portField.Description(portHint)
-				}
-				kit.FormRow(c, m.VaultHostUsername(), func() {
-					ui.TextInput(c, &form.Username).Placeholder("root").Width(200)
-				})
-				kit.FormRow(c, m.VaultHostProtocol(), func() {
-					if ui.Select(c, &form.Protocol, []string{
-						string(domainvault.ProtocolSSH),
-						string(domainvault.ProtocolTelnet),
-						string(domainvault.ProtocolVNC),
-					}).Width(140).Changed() {
-						// Telnet and VNC do not authenticate over SSH; clear
-						// the defaults an invisible control selected.
-						s.SetGroupProtocol(form.Protocol)
-						c.Invalidate()
-					}
-				})
-			})
-			if domainvault.Protocol(form.Protocol).UsesSSHAuth() {
-				kit.FormRow(c, m.VaultHostAuthMethod(), func() {
-					ui.RadioGroup(c, func() {
-						ui.Radio(c, &form.AuthMethod, "", m.VaultNone())
-						ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthAuto), m.VaultHostAuthAuto())
-						ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthPassword), m.VaultHostAuthPassword())
-						ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthKey), m.VaultHostAuthKey())
-						ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthCertificate), m.VaultHostAuthCertificate())
-					})
-				})
-				kit.FormRow(c, m.VaultHostIdentity(), func() {
-					ui.RadioGroup(c, func() {
-						ui.Radio(c, &form.IdentityID, "", m.VaultNone())
-						for _, identity := range s.Identities() {
-							ui.Radio(c, &form.IdentityID, string(identity.ID), identity.Label)
-						}
-					})
-				})
-				kit.FormRow(c, m.VaultHostKey(), func() {
-					ui.RadioGroup(c, func() {
-						ui.Radio(c, &form.KeyID, "", m.VaultNone())
-						for _, key := range s.Keys() {
-							ui.Radio(c, &form.KeyID, string(key.ID), key.Label)
-						}
-					})
-				})
-			}
-			kit.FormRow(c, m.VaultHostProxyProfile(), func() {
-				proxyChoice := proxyChoiceValue(form.DirectProxy, form.ProxyProfileID)
-				ui.RadioGroup(c, func() {
-					ui.Radio(c, &proxyChoice, "", m.VaultNone())
-					ui.Radio(c, &proxyChoice, directProxyChoice, m.VaultProxyDirect())
-					for _, profile := range s.ProxyProfiles() {
-						ui.Radio(c, &proxyChoice, profile.ID, profile.Label)
-					}
-				})
-				form.DirectProxy = proxyChoice == directProxyChoice
-				form.ProxyProfileID = ""
-				if !form.DirectProxy {
-					form.ProxyProfileID = proxyChoice
-				}
-			}).Description(m.VaultProxyDirectHint())
-			groupProxyProfileSourceLine(c, s, m, t)
-			groupNetworkProfileField(c, s, m, t)
-			if domainvault.Protocol(form.Protocol).UsesSSHAuth() {
-				groupJumpHostsField(c, s, m, t)
-				ui.Checkbox(c, &form.UseSSHAgent, m.VaultHostUseAgent())
-				if form.UseSSHAgent {
-					securityKeyStatus(c, s, m, t)
-				}
-				ui.Checkbox(c, &form.RequiresMFA, m.VaultHostRequiresMFA())
-				// The X11 default follows the same rules as the Host editor:
-				// turning it off clears the acknowledgement so re-enabling it
-				// asks the user to accept the warning again.
-				if ui.Checkbox(c, &form.X11Forwarding, m.VaultHostX11Forwarding()).Changed() {
-					if !form.X11Forwarding {
-						form.X11WarningAcknowledged = false
-					}
-					c.Invalidate()
-				}
-				if form.X11Forwarding {
-					ui.Text(c, m.VaultHostX11Warning()).FontSize(kit.M(c).Font.Footnote).TextColor(uitheme.DangerText(t))
-					ui.Checkbox(c, &form.X11WarningAcknowledged, m.VaultHostX11Acknowledge())
-				}
-			}
 		})
 
 	})

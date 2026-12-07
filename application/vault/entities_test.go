@@ -195,22 +195,14 @@ func TestCreateGroupNormalizesAndPersists(t *testing.T) {
 	service := newEntityService(t, repo, groups, &fakeProxies{}, &fakeKnownHosts{})
 
 	group, err := service.CreateGroup(context.Background(), domainvault.GroupDraft{
-		Path:           " prod\\web ",
-		Username:       " deploy ",
-		Port:           2222,
-		ProxyProfileID: " proxy-1 ",
-		HostChain:      &domainvault.HostChain{HostIDs: []model.HostID{" bastion "}},
+		Path:  " prod\\web ",
+		Notes: " parent group ",
 	})
 	if err != nil {
 		t.Fatalf("CreateGroup: %v", err)
 	}
-	if group.Path != "prod/web" || group.Username != "deploy" ||
-		group.Port != 2222 || group.ProxyProfileID != "proxy-1" {
+	if group.Path != "prod/web" || group.Notes != "parent group" {
 		t.Fatalf("group = %+v", group)
-	}
-	if chain := group.HostChain; chain == nil || len(chain.HostIDs) != 1 ||
-		chain.HostIDs[0] != "bastion" {
-		t.Fatalf("group chain = %+v, want the trimmed bastion hop", group.HostChain)
 	}
 	// The parent level is created first, so it takes the first order slot.
 	if group.OrderKey != 2000 {
@@ -442,128 +434,6 @@ func TestRenameKeepsMembershipAndMovesNoHost(t *testing.T) {
 	}
 }
 
-func TestGroupDefaultsApplyToAnEffectiveHostAndHostWins(t *testing.T) {
-	repo := &fakeHosts{hosts: []domainvault.Host{
-		{ID: "host-1", Label: "web", Hostname: "web.example.com", Port: 22,
-			Protocol: domainvault.ProtocolSSH, Group: "prod/web", GroupID: "g-web",
-			IdentityID: "identity-own"},
-	}}
-	groups := &fakeGroups{items: []domainvault.Group{
-		{ID: "g-prod", Name: "prod", Path: "prod", Username: "deploy", Port: 2222,
-			IdentityID: "identity-group", UseSSHAgent: true},
-		{ID: "g-web", ParentID: "g-prod", Name: "web", Path: "prod/web"},
-	}}
-	service := newEntityService(t, repo, groups, &fakeProxies{}, &fakeKnownHosts{})
-
-	effective, err := service.Get(context.Background(), "host-1")
-	if err != nil {
-		t.Fatalf("Get: %v", err)
-	}
-	// The Host owns an Identity, so the group's manual username must not be
-	// mixed into its credential bundle; unrelated defaults still apply.
-	if effective.Username != "" || effective.Port != 22 {
-		t.Fatalf("effective = %+v, want an unmixed identity and the Host port", effective)
-	}
-	if effective.IdentityID != "identity-own" {
-		t.Fatalf("IdentityID = %q, want the Host's own", effective.IdentityID)
-	}
-	if !effective.UseSSHAgent {
-		t.Fatal("the group's UseSSHAgent default did not apply")
-	}
-	if repo.hosts[0].Username != "" || repo.hosts[0].UseSSHAgent {
-		t.Fatalf("stored Host changed: %+v", repo.hosts[0])
-	}
-
-	// With no credential of its own, the same Host inherits the group username.
-	repo.hosts[0].IdentityID = ""
-	effective, err = service.Get(context.Background(), "host-1")
-	if err != nil {
-		t.Fatalf("Get without an own Identity: %v", err)
-	}
-	if effective.Username != "deploy" || effective.Port != 22 {
-		t.Fatalf("effective = %+v, want the group username and the Host port", effective)
-	}
-}
-
-func TestAnEmptyHostPortInheritsTheGroupPort(t *testing.T) {
-	repo := &fakeHosts{hosts: []domainvault.Host{
-		{ID: "inherited", Label: "inherited", Hostname: "one.example.com",
-			Protocol: domainvault.ProtocolSSH, Group: "prod"},
-		{ID: "own", Label: "own", Hostname: "two.example.com", Port: 2200,
-			Protocol: domainvault.ProtocolSSH, Group: "prod"},
-		{ID: "root", Label: "root", Hostname: "three.example.com",
-			Protocol: domainvault.ProtocolSSH},
-	}}
-	groups := &fakeGroups{items: []domainvault.Group{{Path: "prod", Port: 2222}}}
-	service := newEntityService(t, repo, groups, &fakeProxies{}, &fakeKnownHosts{})
-
-	inherited, err := service.Get(context.Background(), "inherited")
-	if err != nil {
-		t.Fatalf("Get inherited: %v", err)
-	}
-	if inherited.Port != 2222 {
-		t.Fatalf("inherited port = %d, want the group's 2222", inherited.Port)
-	}
-	own, err := service.Get(context.Background(), "own")
-	if err != nil {
-		t.Fatalf("Get own: %v", err)
-	}
-	if own.Port != 2200 {
-		t.Fatalf("own port = %d, want the Host's 2200 to win", own.Port)
-	}
-	root, err := service.Get(context.Background(), "root")
-	if err != nil {
-		t.Fatalf("Get root: %v", err)
-	}
-	if root.Port != 22 {
-		t.Fatalf("root port = %d, want the SSH default 22", root.Port)
-	}
-	if repo.hosts[0].Port != 0 || repo.hosts[2].Port != 0 {
-		t.Fatalf("stored ports changed: %+v", repo.hosts)
-	}
-}
-
-// TestABlankPortAndAnExplicitDefaultAreNotDuplicatesInAPortGroup guards the
-// duplicate check: the blank Host resolves to the group's 2222 while the
-// explicit Host resolves to 22, so rejecting the second as a duplicate would
-// make a valid endpoint unreachable.
-func TestABlankPortAndAnExplicitDefaultAreNotDuplicatesInAPortGroup(t *testing.T) {
-	repo := &fakeHosts{}
-	groups := &fakeGroups{items: []domainvault.Group{{Path: "prod", Port: 2222}}}
-	service := newEntityService(t, repo, groups, &fakeProxies{}, &fakeKnownHosts{})
-
-	inherited, err := service.Create(context.Background(), domainvault.Draft{
-		Label: "inherited", Hostname: "example.com", Username: "root", Group: "prod",
-	})
-	if err != nil {
-		t.Fatalf("Create inherited: %v", err)
-	}
-	explicit, err := service.Create(context.Background(), domainvault.Draft{
-		Label: "explicit", Hostname: "example.com", Port: 22, Username: "root", Group: "prod",
-	})
-	if err != nil {
-		t.Fatalf("Create explicit: %v", err)
-	}
-
-	effectiveInherited, err := service.Get(context.Background(), inherited.ID)
-	if err != nil {
-		t.Fatalf("Get inherited: %v", err)
-	}
-	if effectiveInherited.Port != 2222 {
-		t.Fatalf("inherited port = %d, want the group's 2222", effectiveInherited.Port)
-	}
-	effectiveExplicit, err := service.Get(context.Background(), explicit.ID)
-	if err != nil {
-		t.Fatalf("Get explicit: %v", err)
-	}
-	if effectiveExplicit.Port != 22 {
-		t.Fatalf("explicit port = %d, want the Host's 22", effectiveExplicit.Port)
-	}
-	if len(repo.hosts) != 2 {
-		t.Fatalf("hosts = %d, want both endpoints", len(repo.hosts))
-	}
-}
-
 func TestRenameGroupRemapsHostsAndDescendantGroups(t *testing.T) {
 	repo := &fakeHosts{hosts: []domainvault.Host{
 		{ID: "host-1", Label: "web", Hostname: "web.example.com", Port: 22,
@@ -572,19 +442,19 @@ func TestRenameGroupRemapsHostsAndDescendantGroups(t *testing.T) {
 			Protocol: domainvault.ProtocolSSH, Group: "prod/web/internal", GroupID: "g-deep"},
 	}}
 	groups := &fakeGroups{items: []domainvault.Group{
-		{ID: "g-web", Name: "web", Path: "prod/web", Username: "old"},
+		{ID: "g-web", Name: "web", Path: "prod/web", Notes: "old"},
 		{ID: "g-deep", ParentID: "g-web", Name: "internal", Path: "prod/web/internal"},
 	}}
 	service := newEntityService(t, repo, groups, &fakeProxies{}, &fakeKnownHosts{})
 
 	updated, err := service.UpdateGroup(context.Background(), "g-web", domainvault.GroupDraft{
-		Path: "prod/app", Username: "new",
+		Path: "prod/app", Notes: "new",
 	})
 	if err != nil {
 		t.Fatalf("UpdateGroup: %v", err)
 	}
 	parent, ok := domainvault.GroupByPath(groups.items, "prod")
-	if !ok || updated.Path != "prod/app" || updated.Username != "new" ||
+	if !ok || updated.Path != "prod/app" || updated.Notes != "new" ||
 		updated.ID != "g-web" || updated.Name != "app" || updated.ParentID != parent.ID {
 		t.Fatalf("updated group = %+v, want the same ID under the new name", updated)
 	}
@@ -635,9 +505,8 @@ func TestProxyProfileCRUDAndDeleteClearsReferences(t *testing.T) {
 		ID: "host-1", Label: "web", Hostname: "web.example.com", Port: 22,
 		Protocol: domainvault.ProtocolSSH, ProxyProfileID: "proxy-1",
 	}}}
-	groups := &fakeGroups{items: []domainvault.Group{{Path: "prod", ProxyProfileID: "proxy-1"}}}
 	proxies := &fakeProxies{}
-	service := newEntityService(t, repo, groups, proxies, &fakeKnownHosts{})
+	service := newEntityService(t, repo, &fakeGroups{}, proxies, &fakeKnownHosts{})
 
 	profile, err := service.CreateProxyProfile(context.Background(), domainvault.ProxyProfileDraft{
 		Label:  " office ",
@@ -664,16 +533,14 @@ func TestProxyProfileCRUDAndDeleteClearsReferences(t *testing.T) {
 
 	// Point the fixtures at the real generated id before deleting.
 	repo.hosts[0].ProxyProfileID = profile.ID
-	groups.items[0].ProxyProfileID = profile.ID
 	if err := service.DeleteProxyProfile(context.Background(), profile.ID); err != nil {
 		t.Fatalf("DeleteProxyProfile: %v", err)
 	}
 	if len(proxies.deleted) != 1 || proxies.deleted[0] != profile.ID {
 		t.Fatalf("deleted = %v", proxies.deleted)
 	}
-	if repo.hosts[0].ProxyProfileID != "" || groups.items[0].ProxyProfileID != "" {
-		t.Fatalf("references after delete = %q / %q",
-			repo.hosts[0].ProxyProfileID, groups.items[0].ProxyProfileID)
+	if repo.hosts[0].ProxyProfileID != "" {
+		t.Fatalf("references after delete = %q", repo.hosts[0].ProxyProfileID)
 	}
 	if len(repo.hosts) != 1 {
 		t.Fatal("deleting a Proxy Profile deleted a Host")

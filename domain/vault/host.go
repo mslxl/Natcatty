@@ -450,19 +450,11 @@ type Host struct {
 	// RequiresMFA prefers keyboard-interactive before password or key probing.
 	RequiresMFA bool `json:"requiresMfa,omitempty"`
 	// X11Forwarding requests X11 forwarding for SSH Sessions on this Host. It
-	// is off by default and requires X11WarningAcknowledged. When
-	// X11ForwardingSet is false the value is unset and the Host Group's X11
-	// default fills it in.
+	// is off by default and requires X11WarningAcknowledged.
 	X11Forwarding bool `json:"x11Forwarding,omitempty"`
 	// X11WarningAcknowledged records that the user accepted the X11 security
 	// warning. It is meaningful only while X11Forwarding is true.
 	X11WarningAcknowledged bool `json:"x11WarningAcknowledged,omitempty"`
-	// X11ForwardingSet records that the user made an explicit X11 choice on
-	// this Host. It makes an explicit off distinguishable from "inherit the
-	// group's value", which a plain false cannot express once groups have an
-	// X11 default. A true X11Forwarding implies ownership even without it, so
-	// records written before group inheritance keep working.
-	X11ForwardingSet bool `json:"x11ForwardingSet,omitempty"`
 	// HostChain lists the jump Host references used before this Host. It is an
 	// ordered reference list, not an existence guarantee: a deleted jump Host
 	// remains dangling, as in the original's non-cascading Vault.
@@ -473,14 +465,13 @@ type Host struct {
 	// ProxyProfileID selects a saved Proxy Profile. A manual Proxy wins over a
 	// profile; an empty reference means the Host has no proxy of its own.
 	ProxyProfileID string `json:"proxyProfileId,omitempty"`
-	// DirectProxy forces a direct connection and stops Host Group and app-wide
-	// proxy inheritance. It wins over a manual Proxy and a ProxyProfileID; a
-	// zero value means inherit.
+	// DirectProxy forces a direct connection and stops app-wide proxy
+	// inheritance. It wins over a manual Proxy and a ProxyProfileID; a zero
+	// value means inherit.
 	DirectProxy bool `json:"directProxy,omitempty"`
 	// NetworkProfileID selects a saved Network Profile for the first endpoint
-	// of this Host's route. An empty reference inherits the Host Group's
-	// selection; with no group default the Host has no Network Route and
-	// connects exactly as before.
+	// of this Host's route. An empty reference means the Host has no Network
+	// Route and connects exactly as before.
 	NetworkProfileID string `json:"networkProfileId,omitempty"`
 	// LegacyAlgorithms widens the offered algorithms for older servers. On a
 	// jump Host it is additive with the target's setting.
@@ -558,25 +549,21 @@ type Draft struct {
 	RequiresMFA bool
 	// X11Forwarding and X11WarningAcknowledged enable X11 forwarding. The
 	// acknowledgement must be set before the preference can be saved.
-	// X11ForwardingSet records an explicit off, which must override a Host
-	// Group default instead of inheriting it.
 	X11Forwarding          bool
 	X11WarningAcknowledged bool
-	X11ForwardingSet       bool
 	// HostChain and Proxy configure the route to this Host. Proxy.Password is
 	// plaintext form input; the Vault encrypts it into the field-secret store.
 	HostChain *HostChain
 	Proxy     *ProxyConfig
 	// ProxyProfileID selects a saved Proxy Profile. It is a soft reference:
-	// deleting a profile clears it on every Host and Host Group, but a record
-	// written by an older version may still hold an unknown identifier.
+	// deleting a profile clears it on every Host, but a record written by an
+	// older version may still hold an unknown identifier.
 	ProxyProfileID string
 	// DirectProxy forces a direct connection and stops inheritance. It is
 	// cleared with the proxy selection it overrides.
 	DirectProxy bool
 	// NetworkProfileID selects a saved Network Profile. It is a soft reference
-	// resolved like ProxyProfileID: a Host's own value wins over its Host
-	// Group's default, and deleting the profile clears both.
+	// resolved like ProxyProfileID, and deleting the profile clears it.
 	NetworkProfileID string
 	// LegacyAlgorithms, SkipEcdsaHostKey, and Algorithms configure SSH
 	// negotiation. Each jump Host carries its own copy.
@@ -794,10 +781,6 @@ func NormalizeDraft(draft Draft) (Draft, error) {
 	if !capabilities.X11 {
 		draft.X11Forwarding = false
 		draft.X11WarningAcknowledged = false
-		// X11ForwardingSet records that the user made an explicit choice. On a
-		// protocol or transport without X11 no such choice is visible, so the
-		// value must not survive to suppress a group default later.
-		draft.X11ForwardingSet = false
 	}
 	if !capabilities.FileTransfer {
 		draft.SFTPFileProtocol = FileProtocolAuto
@@ -834,9 +817,9 @@ func NormalizeDraft(draft Draft) (Draft, error) {
 	if draft.Label == "" {
 		draft.Label = draft.Hostname
 	}
-	// A zero Port is left empty on purpose: it means "inherit the Host Group's
-	// port", and EffectivePort falls back to the protocol default only when no
-	// group supplies one. Filling 22 here would make group defaults unreachable.
+	// A zero Port is left empty on purpose and EffectivePort falls back to the
+	// protocol default, so the Host follows a protocol change until the user
+	// records a port of their own.
 	if err := validateFields(draft); err != nil {
 		return Draft{}, err
 	}
@@ -844,12 +827,11 @@ func NormalizeDraft(draft Draft) (Draft, error) {
 }
 
 // DefaultUsername fills a blank Username with root, the default the editor's
-// placeholder shows, so a saved Host never authenticates as an empty user. A
-// Host Group that supplies a username keeps the field blank: storing root would
-// override the group default the Host is meant to inherit. Telnet has no
-// username and keeps the field empty rather than carrying dead state.
-func DefaultUsername(draft Draft, defaults GroupDefaults) Draft {
-	if draft.Username != "" || defaults.Username != "" {
+// placeholder shows, so a saved Host never authenticates as an empty user.
+// Telnet has no username and keeps the field empty rather than carrying dead
+// state.
+func DefaultUsername(draft Draft) Draft {
+	if draft.Username != "" {
 		return draft
 	}
 	if draft.UsesSSHAuth() || draft.Protocol == ProtocolVNC {
@@ -904,9 +886,8 @@ func NormalizeGroup(path string) string {
 // MergeKey is the identity the Vault treats as a duplicate: two Hosts with
 // the same protocol, SSH transport, normalized address, recorded port,
 // username, and Host Group would connect to the same endpoint. The recorded
-// port is compared, not the effective one: only the Host Group can resolve an
-// empty port, so a blank port and an explicit protocol default are different
-// endpoints when the group supplies its own port.
+// port is compared, not the effective one, so a blank port and an explicit
+// protocol default stay distinct records.
 func (h Host) MergeKey() string {
 	protocol, transport := normalizeProtocolTransport(h.Protocol, h.Transport)
 	parts := []string{
@@ -938,7 +919,6 @@ func (h Host) Validate() error {
 		UseSSHAgent:            h.UseSSHAgent,
 		X11Forwarding:          h.X11Forwarding,
 		X11WarningAcknowledged: h.X11WarningAcknowledged,
-		X11ForwardingSet:       h.X11ForwardingSet,
 		HostChain:              h.HostChain,
 		Proxy:                  h.Proxy,
 		ProxyProfileID:         h.ProxyProfileID,
@@ -1180,8 +1160,7 @@ func validateFields(draft Draft) error {
 	if err := validateText(FieldHostname, draft.Hostname, maxHostnameLength, true); err != nil {
 		return err
 	}
-	// Zero means the Host inherits its Host Group's port, or the protocol
-	// default when the group sets none.
+	// Zero means the protocol default applies.
 	if draft.Port != 0 && (draft.Port < 1 || draft.Port > 65535) {
 		return validation(FieldPort, RuleOutOfRange)
 	}
@@ -1504,10 +1483,9 @@ func defaultPort(protocol Protocol) int {
 }
 
 // EffectivePort returns the port a connection uses. A Host with a port of its
-// own wins; a zero port means it inherits its Host Group's port, and when no
-// group sets one the protocol's default applies (22 for SSH, 23 for Telnet,
-// 5900 for VNC).
-// The Vault stores the zero so the inheritance survives a group change.
+// own wins; a zero port falls back to the protocol's default (22 for SSH, 23
+// for Telnet, 5900 for VNC). The Vault stores the zero so the Host follows the
+// protocol default.
 func EffectivePort(protocol Protocol, port int) int {
 	if port != 0 {
 		return port

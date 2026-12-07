@@ -99,24 +99,22 @@ func loadPhoneProxyPreferences(t *testing.T, dir, name, defaultProfile string) *
 // TestPhoneProxyCommandUsesDesktopPrecedenceWithGlobalDefault proves the phone
 // composition root passes its preferences into the shared route resolver, so a
 // global default Profile synced from the desktop applies, while the existing
-// precedence stays unchanged: explicit Profile, Host Group inheritance, inline
-// configuration, first-hop Host, then explicit Direct.
+// precedence stays unchanged: explicit Profile, inline configuration, first-hop
+// Host, then explicit Direct.
 func TestPhoneProxyCommandUsesDesktopPrecedenceWithGlobalDefault(t *testing.T) {
 	ctx := context.Background()
 	vault, db, dir := newPhoneProxyTestVault(t)
 	const (
 		explicit = "probe-explicit %h %p"
-		grouped  = "probe-group %h %p"
 		inline   = "probe-inline %h %p"
 		firstHop = "probe-first-hop %h %p"
 		global   = "probe-global %h %p"
 	)
 	savePhoneProxyProfile(t, db, "explicit", explicit)
-	savePhoneProxyProfile(t, db, "grouped", grouped)
 	savePhoneProxyProfile(t, db, "first-hop", firstHop)
 	savePhoneProxyProfile(t, db, "global", global)
 	for _, group := range []domainvault.GroupDraft{
-		{Path: "parent", ProxyProfileID: "grouped"},
+		{Path: "parent"},
 		{Path: "parent/child"},
 	} {
 		if _, err := vault.CreateGroup(ctx, group); err != nil {
@@ -144,12 +142,7 @@ func TestPhoneProxyCommandUsesDesktopPrecedenceWithGlobalDefault(t *testing.T) {
 			want:  explicit,
 		},
 		{
-			name:  "inherited_group_profile",
-			draft: domainvault.Draft{Group: "parent/child"},
-			want:  grouped,
-		},
-		{
-			name: "inline_over_group",
+			name: "inline_over_global",
 			draft: domainvault.Draft{Group: "parent/child", Proxy: &domainvault.ProxyConfig{
 				Type: domainvault.ProxyCommand, Command: inline,
 			}},
@@ -170,7 +163,7 @@ func TestPhoneProxyCommandUsesDesktopPrecedenceWithGlobalDefault(t *testing.T) {
 			want:  global,
 		},
 		{
-			name:  "explicit_direct_over_group_and_default",
+			name:  "explicit_direct_over_default",
 			draft: domainvault.Draft{Group: "parent/child", DirectProxy: true},
 			want:  "",
 		},

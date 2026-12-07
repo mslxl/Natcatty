@@ -2,13 +2,10 @@ package phoneshell
 
 import (
 	"context"
-	"strings"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
 
-	domainconn "github.com/mslxl/natcatty/domain/connection"
-	"github.com/mslxl/natcatty/domain/model"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 )
 
@@ -233,117 +230,3 @@ func TestHostEditorExplainsDanglingProfileAndSavesAnother(t *testing.T) {
 		t.Fatalf("saving a Profile kept an inline proxy: %+v", draft.Proxy)
 	}
 }
-
-// TestGroupProxyEditorWritesProfileAndInheritance drives the Host Group proxy
-// editor: the group gains a command Profile through the shared Vault service,
-// and its other defaults are carried through untouched.
-func TestGroupProxyEditorWritesProfileAndInheritance(t *testing.T) {
-	groups := []domainvault.Group{{
-		ID: "g-prod", Name: "prod", Path: "prod",
-		Username: "deploy", Port: 2200,
-	}}
-	store := &fakeGroupStore{
-		fakeHostStore: &fakeHostStore{groups: groups},
-		proxies: []domainvault.ProxyProfile{{
-			ID: "relay", Label: "relay",
-			Config: domainvault.ProxyConfig{
-				Type: domainvault.ProxyCommand, Command: "relay --target %h:%p",
-			},
-		}},
-	}
-	shell := New(WithVault(store), WithHosts(store))
-	if err := shell.Load(context.Background()); err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	tt := openSectionPage(t, shell, Vault, "Hosts")
-
-	click(t, tt, "Group prod")
-	if !tt.HasText("Proxy for prod") {
-		t.Fatalf("the group proxy editor did not open; texts: %v", tt.Texts())
-	}
-	click(t, tt, "relay")
-	click(t, tt, "Save group proxy")
-
-	if len(store.updates) != 1 {
-		t.Fatalf("group updates = %d, want one", len(store.updates))
-	}
-	draft := store.updates[0]
-	if draft.ProxyProfileID != "relay" || draft.DirectProxy {
-		t.Fatalf("saved group proxy = %q direct=%v, want relay", draft.ProxyProfileID, draft.DirectProxy)
-	}
-	if draft.Username != "deploy" || draft.Port != 2200 {
-		t.Fatalf("a proxy-only save changed other defaults: %+v", draft)
-	}
-	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "Proxy: relay") {
-		t.Fatalf("the group row does not show the saved Profile; texts: %v", tt.Texts())
-	}
-}
-
-// fakeGroupStore adds the Host Group write half to the Hosts fake and serves
-// Proxy Profiles, the same combination the application Vault service has.
-type fakeGroupStore struct {
-	*fakeHostStore
-	proxies []domainvault.ProxyProfile
-	updates []domainvault.GroupDraft
-}
-
-func (s *fakeGroupStore) UpdateGroup(_ context.Context, id string, draft domainvault.GroupDraft) (domainvault.Group, error) {
-	s.updates = append(s.updates, draft)
-	for i := range s.fakeHostStore.groups {
-		if s.fakeHostStore.groups[i].ID != id && s.fakeHostStore.groups[i].Path != id {
-			continue
-		}
-		s.fakeHostStore.groups[i].ProxyProfileID = draft.ProxyProfileID
-		s.fakeHostStore.groups[i].DirectProxy = draft.DirectProxy
-		return s.fakeHostStore.groups[i], nil
-	}
-	return domainvault.Group{ID: "g-prod", Path: draft.Path, ProxyProfileID: draft.ProxyProfileID}, nil
-}
-
-func (s *fakeGroupStore) ListProxyProfiles(context.Context) ([]domainvault.ProxyProfile, error) {
-	return append([]domainvault.ProxyProfile(nil), s.proxies...), nil
-}
-
-func (s *fakeGroupStore) CreateProxyProfile(context.Context, domainvault.ProxyProfileDraft) (domainvault.ProxyProfile, error) {
-	return domainvault.ProxyProfile{}, nil
-}
-
-func (s *fakeGroupStore) UpdateProxyProfile(context.Context, string, domainvault.ProxyProfileDraft) (domainvault.ProxyProfile, error) {
-	return domainvault.ProxyProfile{}, nil
-}
-
-func (s *fakeGroupStore) DeleteProxyProfile(context.Context, string) error { return nil }
-
-// The VaultStore half the page family loads. Only the Proxy Profiles take part
-// in this test; the other lists are empty.
-func (s *fakeGroupStore) ListKeys(context.Context) ([]domainvault.Key, error) { return nil, nil }
-
-func (s *fakeGroupStore) CreateKey(context.Context, domainvault.KeyDraft) (domainvault.Key, error) {
-	return domainvault.Key{}, nil
-}
-
-func (s *fakeGroupStore) UpdateKey(context.Context, model.KeyID, domainvault.KeyDraft) (domainvault.Key, error) {
-	return domainvault.Key{}, nil
-}
-
-func (s *fakeGroupStore) DeleteKey(context.Context, model.KeyID) error { return nil }
-
-func (s *fakeGroupStore) ListIdentities(context.Context) ([]domainvault.Identity, error) {
-	return nil, nil
-}
-
-func (s *fakeGroupStore) CreateIdentity(context.Context, domainvault.IdentityDraft) (domainvault.Identity, error) {
-	return domainvault.Identity{}, nil
-}
-
-func (s *fakeGroupStore) UpdateIdentity(context.Context, model.IdentityID, domainvault.IdentityDraft) (domainvault.Identity, error) {
-	return domainvault.Identity{}, nil
-}
-
-func (s *fakeGroupStore) DeleteIdentity(context.Context, model.IdentityID) error { return nil }
-
-func (s *fakeGroupStore) ListKnownHosts(context.Context) ([]domainconn.KnownHost, error) {
-	return nil, nil
-}
-
-func (s *fakeGroupStore) DeleteKnownHost(context.Context, string) error { return nil }

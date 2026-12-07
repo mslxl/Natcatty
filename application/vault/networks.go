@@ -361,13 +361,12 @@ func (s *Service) UpdateNetworkProfile(ctx context.Context, id string,
 	return updated, nil
 }
 
-// DeleteNetworkProfile removes a profile, clears every Host and Host Group
-// reference to it, removes the field secrets it owned, and deletes the local
-// runtime state it accumulated (for example a Tailscale node identity).
-// Referenced Hosts and Host Groups survive with the reference cleared; no
-// other record is deleted. Runtime-state cleanup runs before any record is
-// touched, so a failed cleanup leaves the profile deletable again instead of
-// stranding credential material.
+// DeleteNetworkProfile removes a profile, clears every Host reference to it,
+// removes the field secrets it owned, and deletes the local runtime state it
+// accumulated (for example a Tailscale node identity). Referenced Hosts
+// survive with the reference cleared; no other record is deleted. Runtime-state
+// cleanup runs before any record is touched, so a failed cleanup leaves the
+// profile deletable again instead of stranding credential material.
 func (s *Service) DeleteNetworkProfile(ctx context.Context, id string) error {
 	if s.networks == nil {
 		return unsupported(ErrNetworkProfilesUnavailable)
@@ -396,22 +395,6 @@ func (s *Service) DeleteNetworkProfile(ctx context.Context, id string) error {
 		host.UpdatedAt = s.now()
 		if err := s.repo.Save(ctx, host); err != nil {
 			return internal(err)
-		}
-	}
-	if s.groups != nil {
-		groups, err := s.groups.ListGroups(ctx)
-		if err != nil {
-			return internal(err)
-		}
-		for _, group := range groups {
-			if group.NetworkProfileID != id {
-				continue
-			}
-			group.NetworkProfileID = ""
-			group.UpdatedAt = s.now()
-			if err := s.groups.SaveGroup(ctx, group); err != nil {
-				return internal(err)
-			}
 		}
 	}
 	if err := s.networks.DeleteNetworkProfile(ctx, id); err != nil {

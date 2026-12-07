@@ -148,7 +148,7 @@ func (v *vaultPages) drawProxyStatus(c *ui.Context) {
 		cancelled, confirmed := kit.ConfirmBar(c,
 			"Delete the Proxy Profile "+name+"?",
 			func() {
-				kit.EmptyHint(c, "Hosts and Host Groups that use it keep their other settings; the reference is cleared.")
+				kit.EmptyHint(c, "Hosts that use it keep their other settings; the reference is cleared.")
 			},
 			"Cancel", "Delete")
 		switch {
@@ -336,8 +336,8 @@ func proxyDraftProblemText(err error) string {
 }
 
 // deleteProxy removes the Profile from the shared store; the service clears
-// every Host and Host Group reference in the same operation. The Host lists
-// are reloaded so the cleared references show immediately.
+// every Host reference in the same operation. The Host lists are reloaded so
+// the cleared references show immediately.
 func (v *vaultPages) deleteProxy(ctx context.Context, id string) {
 	v.pendingProxy = ""
 	if v.proxies == nil {

@@ -112,11 +112,8 @@ const (
 	// Network Profile.
 	NetworkProfileSourceNone NetworkProfileSource = ""
 	// NetworkProfileSourceRecord means the record being edited holds the
-	// reference: a Host's own selection or the edited Host Group's default.
+	// reference.
 	NetworkProfileSourceRecord NetworkProfileSource = "record"
-	// NetworkProfileSourceInherited means the selection comes from a Host
-	// Group: a Host's group, or an ancestor of the edited Host Group.
-	NetworkProfileSourceInherited NetworkProfileSource = "inherited"
 )
 
 // NetworkProfileLabel returns a profile's display label, or the raw reference
@@ -132,65 +129,25 @@ func (s *State) NetworkProfileLabel(id string) string {
 	return id
 }
 
-// NetworkProfileUsage counts the records whose effective selection a delete
-// would change. A Host or Host Group that inherits the profile from an
-// ancestor is counted too: clearing the owning reference changes its route
-// even though the record itself holds no reference.
-func (s *State) NetworkProfileUsage(id string) (hosts, groups int) {
+// NetworkProfileUsage counts the Hosts whose reference a delete would clear.
+func (s *State) NetworkProfileUsage(id string) (hosts int) {
 	if id == "" {
-		return 0, 0
-	}
-	for _, group := range s.groupItems {
-		if domainvault.ResolveGroupDefaults(s.groupItems, group.Path).NetworkProfileID == id {
-			groups++
-		}
+		return 0
 	}
 	for _, host := range s.items {
-		effective := host.NetworkProfileID
-		if effective == "" {
-			effective = domainvault.ResolveGroupDefaults(s.groupItems, host.Group).NetworkProfileID
-		}
-		if effective == id {
+		if host.NetworkProfileID == id {
 			hosts++
 		}
 	}
-	return hosts, groups
+	return hosts
 }
 
-// HostNetworkProfileSource reports the Host editor's effective selection: the
-// Host's own reference, the Host Group default, or nothing. It also returns the
-// Host Group path that owns an inherited selection and the profile ID.
+// HostNetworkProfileSource reports the Host editor's own selection.
 func (s *State) HostNetworkProfileSource() (NetworkProfileSource, string, string) {
 	if id := strings.TrimSpace(s.form.NetworkProfileID); id != "" {
 		return NetworkProfileSourceRecord, "", id
 	}
-	group := domainvault.NormalizeGroup(s.form.Group)
-	if id := domainvault.ResolveGroupDefaults(s.groupItems, group).NetworkProfileID; id != "" {
-		return NetworkProfileSourceInherited, s.networkProfileOwner(group), id
-	}
 	return NetworkProfileSourceNone, "", ""
-}
-
-// GroupNetworkProfileSource reports the Host Group editor's effective
-// selection: the group's own reference, an ancestor's default, or nothing. It
-// names the ancestor that actually holds the reference.
-func (s *State) GroupNetworkProfileSource() (NetworkProfileSource, string, string) {
-	if id := strings.TrimSpace(s.groupForm.NetworkProfileID); id != "" {
-		return NetworkProfileSourceRecord, "", id
-	}
-	parent := domainvault.ParentGroupPath(s.groupForm.Path)
-	if id := domainvault.ResolveGroupDefaults(s.groupItems, parent).NetworkProfileID; id != "" {
-		return NetworkProfileSourceInherited, s.networkProfileOwner(parent), id
-	}
-	return NetworkProfileSourceNone, "", ""
-}
-
-// networkProfileOwner returns the deepest group at or above path that holds
-// its own Network Profile reference, matching the child-last merge order.
-func (s *State) networkProfileOwner(path string) string {
-	return s.groupDefaultOwner(path, func(group domainvault.Group) bool {
-		return group.NetworkProfileID != ""
-	})
 }
 
 // EditingNetworkProfile reports whether the Network Profile editor is open.
@@ -366,8 +323,8 @@ func (s *State) CancelDeleteNetworkProfile() {
 }
 
 // ConfirmDeleteNetworkProfile deletes the profile awaiting confirmation. Its
-// field secrets and every Host and Host Group reference to it are removed by
-// the service; the records themselves survive.
+// field secrets and every Host reference to it are removed by the service; the
+// records themselves survive.
 func (s *State) ConfirmDeleteNetworkProfile() error {
 	if s.pendingDeleteNetwork == "" {
 		return nil

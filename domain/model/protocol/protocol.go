@@ -55,17 +55,14 @@ type Descriptor struct {
 	ID ID
 	// Transport is the Session transport the protocol opens.
 	Transport Transport
-	// DefaultPort is the port a Host uses when neither the Host nor its Group
-	// sets one. Zero means the protocol has no TCP port.
+	// DefaultPort is the port a Host uses when it sets none. Zero means the
+	// protocol has no TCP port.
 	DefaultPort int
 	// SSHAuth reports whether the protocol authenticates with the shared SSH
 	// credential bundle (Identity, SSH Key, Method, agent, MFA).
 	SSHAuth bool
 	// HostProtocol reports whether a Host record may select the protocol.
 	HostProtocol bool
-	// GroupDefault reports whether a Host Group may set the protocol as the
-	// default for its members.
-	GroupDefault bool
 	// FileTransfer reports whether SFTP/SCP apply to the Host.
 	FileTransfer bool
 	// Forwarding reports whether Port Forwarding rules may target the Host.
@@ -90,13 +87,13 @@ type Descriptor struct {
 var builtins = []Descriptor{
 	{
 		ID: SSH, Transport: TransportSSH, DefaultPort: 22,
-		SSHAuth: true, HostProtocol: true, GroupDefault: true,
+		SSHAuth: true, HostProtocol: true,
 		FileTransfer: true, Forwarding: true,
 		Monitoring: true, Proxy: true, X11: true,
 	},
 	{
 		ID: Telnet, Transport: TransportTelnet, DefaultPort: 23,
-		SSHAuth: false, HostProtocol: true, GroupDefault: true,
+		SSHAuth: false, HostProtocol: true,
 		// Telnet's target has no SSH handshake, but its route can still run
 		// through SSH jumps and a proxy, so the route controls apply.
 		FileTransfer: false, Forwarding: false,
@@ -107,7 +104,7 @@ var builtins = []Descriptor{
 	},
 	{
 		ID: VNC, Transport: TransportVNC, DefaultPort: 5900,
-		SSHAuth: false, HostProtocol: true, GroupDefault: true,
+		SSHAuth: false, HostProtocol: true,
 		// RFB is a single pixel stream. Jump chains and a proxy can still
 		// carry it, like a Telnet stream, but there is no SSH application
 		// channel for SFTP, forwarding, monitoring, or X11.
@@ -127,13 +124,13 @@ var transportDescriptors = func() []Descriptor {
 	return append(descriptors,
 		Descriptor{
 			Transport: TransportMosh, DefaultPort: 22,
-			SSHAuth: true, HostProtocol: false, GroupDefault: false,
+			SSHAuth: true, HostProtocol: false,
 			FileTransfer: false, Forwarding: true,
 			Monitoring: true, Proxy: true, X11: false,
 		},
 		Descriptor{
 			Transport: TransportET, DefaultPort: 22,
-			SSHAuth: true, HostProtocol: false, GroupDefault: false,
+			SSHAuth: true, HostProtocol: false,
 			FileTransfer: false, Forwarding: true,
 			Monitoring: true, Proxy: true, X11: false,
 		},
@@ -174,14 +171,4 @@ func DescriptorForTransport(transport Transport) (Descriptor, bool) {
 func ValidHostID(id ID) bool {
 	descriptor, ok := Resolve(id)
 	return ok && descriptor.HostProtocol
-}
-
-// ValidGroupDefault reports whether a Host Group may set id as its default.
-// An empty value means the group does not set a protocol, so it is valid.
-func ValidGroupDefault(id ID) bool {
-	if id == "" {
-		return true
-	}
-	descriptor, ok := Resolve(id)
-	return ok && descriptor.GroupDefault
 }

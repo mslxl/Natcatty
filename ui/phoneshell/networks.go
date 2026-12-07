@@ -378,15 +378,15 @@ func (v *vaultPages) drawNetworkProviderControls(c *ui.Context,
 }
 
 // drawNetworkDelete renders the confirmation for the profile awaiting delete.
-// The shared service clears every Host and Host Group reference, so the
-// explanation says those records survive.
+// The shared service clears every Host reference, so the explanation says those
+// records survive.
 func (v *vaultPages) drawNetworkDelete(c *ui.Context) {
 	n := v.networks
 	name := n.pendingDeleteName()
 	cancelled, confirmed := kit.ConfirmBar(c,
 		"Delete the Network Profile "+name+"?",
 		func() {
-			kit.EmptyHint(c, "Hosts and Host Groups that use it keep their other settings; the reference is cleared.")
+			kit.EmptyHint(c, "Hosts that use it keep their other settings; the reference is cleared.")
 		},
 		"Cancel", "Delete")
 	switch {
@@ -816,8 +816,8 @@ func networkSaveProblemText(err error) string {
 }
 
 // deleteNetwork removes the profile from the shared store. The service clears
-// every Host and Host Group reference in the same operation, so the Host lists
-// are reloaded to show that immediately.
+// every Host reference in the same operation, so the Host lists are reloaded to
+// show that immediately.
 func (v *vaultPages) deleteNetwork(ctx context.Context, id string) {
 	n := v.networks
 	n.pendingDelete = ""

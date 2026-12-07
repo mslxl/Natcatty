@@ -46,9 +46,9 @@ const (
 )
 
 // NetworkProfile is a saved configuration for joining a virtual network. It is
-// a Vault record of its own; a Host or Host Group holds only a soft reference.
-// Secret material never appears here: Kind-specific configs carry Has* markers
-// and the plaintext lives in the field-secret store.
+// a Vault record of its own; a Host holds only a soft reference. Secret
+// material never appears here: Kind-specific configs carry Has* markers and
+// the plaintext lives in the field-secret store.
 type NetworkProfile struct {
 	ID        string             `json:"id"`
 	Label     string             `json:"label"`

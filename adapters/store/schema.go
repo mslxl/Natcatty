@@ -131,25 +131,14 @@ func (workspaceLayoutSchema) TableName() string { return "workspace_layout" }
 // read, exactly as the sync payload materializes it. No column stores a path,
 // so a rename or a move is one row update and never touches its members.
 type hostGroupSchema struct {
-	ID               string `gorm:"column:id;type:text;primaryKey"`
-	ParentID         string `gorm:"column:parent_id;type:text;not null;default:'';index:host_groups_parent"`
-	Name             string `gorm:"column:name;type:text;not null;default:'';index:host_groups_order,priority:2,collate:nocase"`
-	Notes            string `gorm:"column:notes;type:text;not null;default:''"`
-	Username         string `gorm:"column:username;type:text;not null;default:''"`
-	Port             int64  `gorm:"column:port;not null;default:0"`
-	Protocol         string `gorm:"column:protocol;type:text;not null;default:''"`
-	AuthMethod       string `gorm:"column:auth_method;type:text;not null;default:''"`
-	IdentityID       string `gorm:"column:identity_id;type:text;not null;default:''"`
-	KeyID            string `gorm:"column:key_id;type:text;not null;default:''"`
-	UseSSHAgent      int64  `gorm:"column:use_ssh_agent;type:integer;not null;default:0"`
-	RequiresMFA      int64  `gorm:"column:requires_mfa;type:integer;not null;default:0"`
-	LegacyAlgorithms int64  `gorm:"column:legacy_algorithms;type:integer;not null;default:0"`
-	SkipECDSAHostKey int64  `gorm:"column:skip_ecdsa_host_key;type:integer;not null;default:0"`
-	ProxyProfileID   string `gorm:"column:proxy_profile_id;type:text;not null;default:''"`
-	OrderKey         int64  `gorm:"column:order_key;not null;default:0;index:host_groups_order,priority:1"`
-	CreatedAt        int64  `gorm:"column:created_at;not null"`
-	UpdatedAt        int64  `gorm:"column:updated_at;not null"`
-	Data             string `gorm:"column:data;type:text;not null"`
+	ID        string `gorm:"column:id;type:text;primaryKey"`
+	ParentID  string `gorm:"column:parent_id;type:text;not null;default:'';index:host_groups_parent"`
+	Name      string `gorm:"column:name;type:text;not null;default:'';index:host_groups_order,priority:2,collate:nocase"`
+	Notes     string `gorm:"column:notes;type:text;not null;default:''"`
+	OrderKey  int64  `gorm:"column:order_key;not null;default:0;index:host_groups_order,priority:1"`
+	CreatedAt int64  `gorm:"column:created_at;not null"`
+	UpdatedAt int64  `gorm:"column:updated_at;not null"`
+	Data      string `gorm:"column:data;type:text;not null"`
 }
 
 func (hostGroupSchema) TableName() string { return "host_groups" }

@@ -108,9 +108,8 @@ switching modes never changes the saved target.
 - A VNC Host may have a Host Chain, a Proxy Profile, and a Network Profile.
   Their authentication, known-host checks, and algorithm policies run the SSH
   path; the VNC target has no host key to trust.
-- Host Groups may use VNC as their default protocol. VNC viewer preferences
-  (fit, cursor, shared, view-only, acknowledgement) stay per Host; a group
-  default carries only the protocol and port, matching the Telnet precedent.
+- A Host may use VNC. VNC viewer preferences (fit, cursor, shared, view-only,
+  acknowledgement) stay per Host.
 - A VNC Host and an SSH Host on the same address remain distinct because Host
   identity includes the protocol.
 - Byte-only connectors hide a VNC Host and reject it with a typed error if

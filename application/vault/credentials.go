@@ -9,16 +9,17 @@ import (
 )
 
 // HostCredentials is the login a Host would authenticate with, for the Copy
-// Credentials action. An Identity supplies its own username and password, so
-// the copied value matches what a connection would actually send.
+// Credentials action. An Identity supplies its own username and
+// password, so the copied value matches what a connection would
+// actually send.
 type HostCredentials struct {
 	Username string
 	Password string
 }
 
-// HostCredentials reads the effective login of a Host: group defaults fill an
-// empty username, and a selected Identity supplies both its username and its
-// stored password instead of the Host's own.
+// HostCredentials reads the effective login of a Host. A selected Identity
+// supplies both its username and its stored password instead of
+// the Host's own.
 func (s *Service) HostCredentials(ctx context.Context, id model.HostID) (HostCredentials, error) {
 	host, err := s.EffectiveHost(ctx, id)
 	if errors.Is(err, ErrNotFound) {

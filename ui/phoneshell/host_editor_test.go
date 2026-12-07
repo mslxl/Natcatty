@@ -533,32 +533,6 @@ func TestDeepLinkUnmatchedSaveStaysDisconnected(t *testing.T) {
 	}
 }
 
-// TestDeepLinkMatchesWithInheritedPortAndUsername covers the shared effective
-// Host matcher: a Host whose non-default port and username come from its Host
-// Group still matches the link that names that endpoint.
-func TestDeepLinkMatchesWithInheritedPortAndUsername(t *testing.T) {
-	groups := []domainvault.Group{{
-		ID: "g1", Path: "prod", Username: "deploy", Port: 2222,
-	}}
-	hosts := []domainvault.Host{{
-		ID: "prod", Label: "prod box", Hostname: "prod.example.com",
-		Protocol: domainvault.ProtocolSSH, GroupID: "g1", AuthMethod: domainvault.HostAuthAuto,
-	}}
-	fixture, _ := newEditorFixture(t, hosts, groups)
-	readyShell(fixture)
-
-	if err := fixture.shell.HandleDeepLink("ssh://deploy@prod.example.com:2222"); err != nil {
-		t.Fatalf("HandleDeepLink: %v", err)
-	}
-	fixture.settle()
-	if got := fixture.shell.Router(Hosts).Path(); got != "/host/prod/edit" {
-		t.Fatalf("Hosts path = %q, want the inherited endpoint's editor", got)
-	}
-	if got := fixture.shell.hosts.editor.state.Form().ID; got != "prod" {
-		t.Fatalf("editor form ID = %q, want the matched record", got)
-	}
-}
-
 // TestHostEditorRefreshFailureClosesAndNeverConnects is the write-succeeded
 // but list-refresh-failed case: the editor closes, typed credentials are
 // dropped, the list is read again, and no Session opens.

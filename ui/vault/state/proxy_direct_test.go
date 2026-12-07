@@ -35,9 +35,7 @@ func (f *savingGroups) UpdateGroup(_ context.Context, _ string, draft domainvaul
 			continue
 		}
 		group := f.items[i]
-		group.ProxyProfileID = normalized.ProxyProfileID
-		group.DirectProxy = normalized.DirectProxy
-		group.NetworkProfileID = normalized.NetworkProfileID
+		group.Notes = normalized.Notes
 		f.items[i] = group
 		return group, nil
 	}
@@ -140,39 +138,5 @@ func TestPinningAHostKeepsItsExplicitDirectProxy(t *testing.T) {
 	}
 	if !repo.items[0].DirectProxy || !repo.items[0].Pinned {
 		t.Fatalf("stored Host = %+v, want direct and pinned", repo.items[0])
-	}
-}
-
-// TestGroupEditorRoundTripsAnExplicitDirectProxy proves the Group editor shows
-// and resubmits its saved direct choice.
-func TestGroupEditorRoundTripsAnExplicitDirectProxy(t *testing.T) {
-	groups := &savingGroups{items: []domainvault.Group{{
-		ID: "group-1", Path: "prod", DirectProxy: true,
-	}}}
-	state := NewState(&fakeHosts{}, WithGroups(groups))
-	if err := state.Reload(); err != nil {
-		t.Fatalf("Reload: %v", err)
-	}
-	if !state.BeginEditGroup("prod") {
-		t.Fatalf("BeginEditGroup rejected a listed Group")
-	}
-	if !state.GroupForm().DirectProxy {
-		t.Fatalf("GroupForm().DirectProxy = false, want the saved direct choice")
-	}
-	if err := state.SaveGroup(); err != nil {
-		t.Fatalf("SaveGroup: %v", err)
-	}
-	if len(groups.updated) != 1 {
-		t.Fatalf("updated drafts = %d, want 1", len(groups.updated))
-	}
-	normalized, err := domainvault.NormalizeGroupDraft(groups.updated[0])
-	if err != nil {
-		t.Fatalf("NormalizeGroupDraft: %v", err)
-	}
-	if !normalized.DirectProxy || normalized.ProxyProfileID != "" {
-		t.Fatalf("saved Group draft = %+v, want an explicit direct connection", normalized)
-	}
-	if !groups.items[0].DirectProxy {
-		t.Fatalf("stored Group lost its direct choice: %+v", groups.items[0])
 	}
 }

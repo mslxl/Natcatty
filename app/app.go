@@ -1737,7 +1737,7 @@ func run(options runOptions) error {
 			return newSurface(s)
 		},
 		// The Host picker reads the Vault's effective Host list live, so a
-		// renamed Host or an edited group default shows on the next frame.
+		// renamed Host shows on the next frame.
 		quakeui.WithHosts(quakeHostSource{vault: vaultState}),
 		// The Quake-owned workspace reads the same live motion preference as
 		// the main shell, independently of its own Tab and Pane state.

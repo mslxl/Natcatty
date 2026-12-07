@@ -100,7 +100,7 @@ func (m MarqueeDrag) DropHosts() []model.HostID {
 	return m.Swept()
 }
 
-// WithGroups gives the Vault surface Host Group management and defaults.
+// WithGroups gives the Vault surface Host Group management.
 func WithGroups(groups Groups) Option {
 	return func(s *State) { s.groups = groups }
 }
@@ -115,37 +115,15 @@ func WithKnownHosts(known KnownHosts) Option {
 	return func(s *State) { s.knownHosts = known }
 }
 
-// GroupForm is the editable text of one Host Group. Port stays a string so a
-// malformed value is rejected instead of silently becoming zero.
+// GroupForm is the editable text of one Host Group.
 type GroupForm struct {
 	// ID is the edited group's stable identity, empty while creating.
 	// OriginalPath is its path when the editor opened, for the header and for
 	// deciding whether the path changed.
-	ID               string
-	OriginalPath     string
-	Path             string
-	Notes            string
-	Username         string
-	Port             string
-	Protocol         string
-	AuthMethod       string
-	IdentityID       string
-	KeyID            string
-	UseSSHAgent      bool
-	RequiresMFA      bool
-	ProxyProfileID   string
-	DirectProxy      bool
-	NetworkProfileID string
-	// HostChain is the group's default jump chain. Its hops are edited as
-	// checkboxes; ToggleGroupJumpHost keeps their order.
-	HostChain        *domainvault.HostChain
-	LegacyAlgorithms bool
-	SkipEcdsaHostKey bool
-	Algorithms       *domainvault.AlgorithmOverrides
-	// X11Forwarding and X11WarningAcknowledged are the group's X11 default for
-	// member SSH Hosts. A member Host that owns an X11 choice keeps it.
-	X11Forwarding          bool
-	X11WarningAcknowledged bool
+	ID           string
+	OriginalPath string
+	Path         string
+	Notes        string
 }
 
 // ProxyForm is the editable text of one Proxy Profile.
@@ -223,12 +201,12 @@ func (s *State) PendingDeleteGroup() string { return s.pendingDeleteGroup }
 func (s *State) BeginCreateGroup() {
 	s.closeEditors()
 	s.editingGroup = true
-	s.groupForm = GroupForm{Protocol: string(domainvault.ProtocolSSH)}
+	s.groupForm = GroupForm{}
 	s.problem = ProblemNone
 	s.redraw()
 }
 
-// BeginEditGroup opens the Host Group editor with a listed group's defaults.
+// BeginEditGroup opens the Host Group editor with a listed group.
 func (s *State) BeginEditGroup(path string) bool {
 	group, ok := s.findGroup(path)
 	if !ok {
@@ -239,27 +217,10 @@ func (s *State) BeginEditGroup(path string) bool {
 	s.closeEditors()
 	s.editingGroup = true
 	s.groupForm = GroupForm{
-		ID:                     group.ID,
-		OriginalPath:           group.Path,
-		Path:                   group.Path,
-		Notes:                  group.Notes,
-		Username:               group.Username,
-		Port:                   groupPortText(group),
-		Protocol:               string(group.Protocol),
-		AuthMethod:             string(group.AuthMethod),
-		IdentityID:             string(group.IdentityID),
-		KeyID:                  string(group.KeyID),
-		UseSSHAgent:            group.UseSSHAgent,
-		RequiresMFA:            group.RequiresMFA,
-		ProxyProfileID:         group.ProxyProfileID,
-		DirectProxy:            group.DirectProxy,
-		NetworkProfileID:       group.NetworkProfileID,
-		HostChain:              domainvault.CloneHostChain(group.HostChain),
-		LegacyAlgorithms:       group.LegacyAlgorithms,
-		SkipEcdsaHostKey:       group.SkipEcdsaHostKey,
-		Algorithms:             domainvault.CloneAlgorithms(group.Algorithms),
-		X11Forwarding:          group.X11Forwarding,
-		X11WarningAcknowledged: group.X11WarningAcknowledged,
+		ID:           group.ID,
+		OriginalPath: group.Path,
+		Path:         group.Path,
+		Notes:        group.Notes,
 	}
 	s.problem = ProblemNone
 	s.redraw()
@@ -769,18 +730,16 @@ func (s *State) KnownHostByID(id string) (domainconn.KnownHost, bool) {
 	return domainconn.KnownHost{}, false
 }
 
-// EffectiveHost returns a Host with its Host Group defaults applied and its
-// Proxy Profile materialized. The list and the Host editor show this resolved
-// view; the stored Host itself is unchanged.
+// EffectiveHost returns a Host with its Proxy Profile materialized. The list
+// and the Host editor show this resolved view; the stored Host itself is
+// unchanged.
 func (s *State) EffectiveHost(id model.HostID) (domainvault.Host, bool) {
 	host, ok := s.find(id)
 	if !ok {
 		return domainvault.Host{}, false
 	}
-	effective := domainvault.ApplyGroupDefaults(host,
-		domainvault.ResolveGroupDefaults(s.groupItems, host.Group))
-	// A Host that left Port empty inherits its group's port, and without one
-	// the protocol default is the endpoint a connection would use.
+	effective := host
+	// A Host that left Port empty follows the protocol default.
 	effective.Port = domainvault.EffectivePort(effective.Protocol, effective.Port)
 	if effective.Proxy == nil && effective.ProxyProfileID != "" {
 		if profile, ok := s.ProxyProfileByID(effective.ProxyProfileID); ok {
@@ -790,8 +749,7 @@ func (s *State) EffectiveHost(id model.HostID) (domainvault.Host, bool) {
 	return effective, true
 }
 
-// EffectiveItems returns every Host with group defaults applied. It is the
-// list's display view, so an inherited default is visible on its members.
+// EffectiveItems returns every Host with its effective connection values.
 func (s *State) EffectiveItems() []domainvault.Host {
 	items := make([]domainvault.Host, 0, len(s.items))
 	for _, host := range s.items {
@@ -815,172 +773,19 @@ func (s *State) findGroup(path string) (domainvault.Group, bool) {
 }
 
 func (s *State) groupDraft() (domainvault.GroupDraft, Problem) {
-	port := 0
-	if trimmed := strings.TrimSpace(s.groupForm.Port); trimmed != "" {
-		parsed, err := strconv.Atoi(trimmed)
-		if err != nil {
-			return domainvault.GroupDraft{}, ProblemPortInvalid
-		}
-		port = parsed
-	}
 	return domainvault.GroupDraft{
-		Path:                   s.groupForm.Path,
-		Notes:                  s.groupForm.Notes,
-		Username:               s.groupForm.Username,
-		Port:                   port,
-		Protocol:               domainvault.Protocol(s.groupForm.Protocol),
-		AuthMethod:             domainvault.HostAuthMethod(s.groupForm.AuthMethod),
-		IdentityID:             model.IdentityID(s.groupForm.IdentityID),
-		KeyID:                  model.KeyID(s.groupForm.KeyID),
-		UseSSHAgent:            s.groupForm.UseSSHAgent,
-		RequiresMFA:            s.groupForm.RequiresMFA,
-		ProxyProfileID:         s.groupForm.ProxyProfileID,
-		DirectProxy:            s.groupForm.DirectProxy,
-		NetworkProfileID:       s.groupForm.NetworkProfileID,
-		HostChain:              domainvault.CloneHostChain(s.groupForm.HostChain),
-		LegacyAlgorithms:       s.groupForm.LegacyAlgorithms,
-		SkipEcdsaHostKey:       s.groupForm.SkipEcdsaHostKey,
-		Algorithms:             domainvault.CloneAlgorithms(s.groupForm.Algorithms),
-		X11Forwarding:          s.groupForm.X11Forwarding,
-		X11WarningAcknowledged: s.groupForm.X11WarningAcknowledged && s.groupForm.X11Forwarding,
+		Path:  s.groupForm.Path,
+		Notes: s.groupForm.Notes,
 	}, ProblemNone
 }
 
-// InheritedValueSource names where an editor's effective value comes from.
-// The editors show the resolved value read-only and point at its owner, so an
-// inherited Host Group default is never mistaken for the record's own value.
-type InheritedValueSource string
-
-const (
-	// InheritedValueSourceNone means neither the record nor an ancestor sets
-	// the value.
-	InheritedValueSourceNone InheritedValueSource = ""
-	// InheritedValueSourceRecord means the record being edited holds the
-	// value: the Host's own selection or the edited Host Group's default.
-	InheritedValueSourceRecord InheritedValueSource = "record"
-	// InheritedValueSourceInherited means the value comes from a Host Group:
-	// a Host's group, or an ancestor of the edited Host Group.
-	InheritedValueSourceInherited InheritedValueSource = "inherited"
-)
-
-// HostProxyProfileSource reports the Host editor's effective Proxy Profile:
-// the Host's own reference, the Host Group default, or nothing. A manual Proxy
-// already owns the route, so the group profile would not be used and is not
-// reported as inherited.
-func (s *State) HostProxyProfileSource() (InheritedValueSource, string, string) {
-	if id := strings.TrimSpace(s.form.ProxyProfileID); id != "" {
-		return InheritedValueSourceRecord, "", id
+// HostJumpChain returns the Host editor's own jump chain in connection order,
+// first hop closest to the client.
+func (s *State) HostJumpChain() []model.HostID {
+	if s.hostChain == nil {
+		return nil
 	}
-	if s.proxy != nil {
-		return InheritedValueSourceNone, "", ""
-	}
-	group := domainvault.NormalizeGroup(s.form.Group)
-	if id := domainvault.ResolveGroupDefaults(s.groupItems, group).ProxyProfileID; id != "" {
-		return InheritedValueSourceInherited,
-			s.groupDefaultOwner(group, func(g domainvault.Group) bool {
-				return g.ProxyProfileID != ""
-			}), id
-	}
-	return InheritedValueSourceNone, "", ""
-}
-
-// GroupProxyProfileSource reports the Host Group editor's effective Proxy
-// Profile: the group's own reference, an ancestor's default, or nothing.
-func (s *State) GroupProxyProfileSource() (InheritedValueSource, string, string) {
-	if id := strings.TrimSpace(s.groupForm.ProxyProfileID); id != "" {
-		return InheritedValueSourceRecord, "", id
-	}
-	parent := domainvault.ParentGroupPath(s.groupForm.Path)
-	if id := domainvault.ResolveGroupDefaults(s.groupItems, parent).ProxyProfileID; id != "" {
-		return InheritedValueSourceInherited,
-			s.groupDefaultOwner(parent, func(g domainvault.Group) bool {
-				return g.ProxyProfileID != ""
-			}), id
-	}
-	return InheritedValueSourceNone, "", ""
-}
-
-// HostJumpChainSource reports the Host editor's effective jump chain: the
-// Host's own hops, the Host Group default, or nothing. The returned IDs are in
-// connection order, first hop closest to the client.
-func (s *State) HostJumpChainSource() (InheritedValueSource, string, []model.HostID) {
-	// A non-nil chain is the Host's own value, even when it holds no hops: an
-	// explicit empty chain means "direct", and ApplyGroupDefaults will not
-	// inherit over it. Reading it as "no own chain" would show a group chain
-	// the session never uses.
-	if s.hostChain != nil {
-		return InheritedValueSourceRecord, "", s.hostChain.IDs()
-	}
-	group := domainvault.NormalizeGroup(s.form.Group)
-	if chain := domainvault.ResolveGroupDefaults(s.groupItems, group).HostChain; chain != nil {
-		return InheritedValueSourceInherited,
-			s.groupDefaultOwner(group, func(g domainvault.Group) bool {
-				return g.HostChain != nil
-			}), chain.IDs()
-	}
-	return InheritedValueSourceNone, "", nil
-}
-
-// GroupJumpChainSource reports the Host Group editor's effective jump chain:
-// the group's own hops, an ancestor's default, or nothing.
-func (s *State) GroupJumpChainSource() (InheritedValueSource, string, []model.HostID) {
-	// As on a Host, a non-nil empty chain is the group's explicit "direct",
-	// which wins over an ancestor's hops.
-	if s.groupForm.HostChain != nil {
-		return InheritedValueSourceRecord, "", s.groupForm.HostChain.IDs()
-	}
-	parent := domainvault.ParentGroupPath(s.groupForm.Path)
-	if chain := domainvault.ResolveGroupDefaults(s.groupItems, parent).HostChain; chain != nil {
-		return InheritedValueSourceInherited,
-			s.groupDefaultOwner(parent, func(g domainvault.Group) bool {
-				return g.HostChain != nil
-			}), chain.IDs()
-	}
-	return InheritedValueSourceNone, "", nil
-}
-
-// HostX11Source reports the Host editor's effective X11 preference: the
-// Host's own explicit choice, the Host Group default, or nothing. The value is
-// effective only for plain SSH; another transport never inherits it. An
-// explicit Host off is a record value, not an inheritance.
-func (s *State) HostX11Source() (InheritedValueSource, string, bool) {
-	if s.form.X11ForwardingSet {
-		return InheritedValueSourceRecord, "", s.form.X11Forwarding
-	}
-	group := domainvault.NormalizeGroup(s.form.Group)
-	defaults := domainvault.ResolveGroupDefaults(s.groupItems, group)
-	protocol := domainvault.Protocol(s.form.Protocol)
-	if protocol == "" {
-		protocol = defaults.Protocol
-	}
-	if protocol == "" {
-		protocol = domainvault.ProtocolSSH
-	}
-	if protocol == domainvault.ProtocolSSH &&
-		domainvault.Transport(s.form.Transport) == domainvault.TransportPlain &&
-		defaults.X11Enabled() {
-		return InheritedValueSourceInherited,
-			s.groupDefaultOwner(group, func(g domainvault.Group) bool {
-				return g.X11Forwarding && g.X11WarningAcknowledged
-			}), true
-	}
-	return InheritedValueSourceNone, "", false
-}
-
-// groupDefaultOwner returns the deepest group at or above path whose defaults
-// hold the value selected by holds. Every inheritance source uses it so an
-// inherited value names the same owner regardless of which default it is.
-func (s *State) groupDefaultOwner(path string, holds func(domainvault.Group) bool) string {
-	owner := ""
-	for _, ancestor := range domainvault.GroupAncestors(path) {
-		for _, group := range s.groupItems {
-			if group.Path == ancestor && holds(group) {
-				owner = ancestor
-				break
-			}
-		}
-	}
-	return owner
+	return s.hostChain.IDs()
 }
 
 // HostLabel returns a Host's display label, or the raw reference when the Host
@@ -1022,44 +827,6 @@ func (s *State) JumpHostCandidates() []domainvault.Host {
 	return out
 }
 
-// GroupJumpHostSelected reports whether the Host Group editor's own chain
-// lists the Host.
-func (s *State) GroupJumpHostSelected(id model.HostID) bool {
-	for _, candidate := range s.groupForm.HostChain.IDs() {
-		if candidate == id {
-			return true
-		}
-	}
-	return false
-}
-
-// ToggleGroupJumpHost adds a Host to the Host Group editor's chain or removes
-// it. A newly checked Host goes last, so the chain reflects the order hops
-// were chosen: first is closest to the client.
-func (s *State) ToggleGroupJumpHost(id model.HostID) {
-	if id == "" {
-		return
-	}
-	next := make([]model.HostID, 0, len(s.groupForm.HostChain.IDs())+1)
-	found := false
-	for _, candidate := range s.groupForm.HostChain.IDs() {
-		if candidate == id {
-			found = true
-			continue
-		}
-		next = append(next, candidate)
-	}
-	if !found {
-		next = append(next, id)
-	}
-	if len(next) == 0 {
-		s.groupForm.HostChain = nil
-	} else {
-		s.groupForm.HostChain = &domainvault.HostChain{HostIDs: next}
-	}
-	s.redraw()
-}
-
 func (s *State) proxyDraft() (domainvault.ProxyProfileDraft, Problem) {
 	port := 0
 	if trimmed := strings.TrimSpace(s.proxyForm.Port); trimmed != "" {
@@ -1079,13 +846,6 @@ func (s *State) proxyDraft() (domainvault.ProxyProfileDraft, Problem) {
 			Username: s.proxyForm.Username,
 		},
 	}, ProblemNone
-}
-
-func groupPortText(group domainvault.Group) string {
-	if group.Port == 0 {
-		return ""
-	}
-	return strconv.Itoa(group.Port)
 }
 
 func proxyPortText(port int) string {

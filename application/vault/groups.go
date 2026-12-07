@@ -18,7 +18,7 @@ type GroupRepository interface {
 	DeleteGroup(ctx context.Context, id string) error
 }
 
-// WithGroups gives the Service Host Group persistence and group defaults.
+// WithGroups gives the Service Host Group persistence.
 func WithGroups(repo GroupRepository) Option {
 	return func(s *Service) { s.groups = repo }
 }
@@ -286,9 +286,8 @@ func (s *Service) AssignHostsGroup(ctx context.Context, hostIDs []model.HostID, 
 	return nil
 }
 
-// EffectiveHost returns a Host with its group defaults applied and its Proxy
-// Profile materialized. The stored Host is unchanged; the connection path uses
-// this resolved view.
+// EffectiveHost returns a Host with its Proxy Profile materialized. The stored
+// Host is unchanged; the connection path uses this resolved view.
 func (s *Service) EffectiveHost(ctx context.Context, id model.HostID) (domainvault.Host, error) {
 	host, err := s.repo.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
@@ -300,9 +299,8 @@ func (s *Service) EffectiveHost(ctx context.Context, id model.HostID) (domainvau
 	return s.resolveEffective(ctx, host)
 }
 
-// resolveEffective applies group defaults, the protocol's port fallback, and a
-// selected Proxy Profile to a stored Host. The stored record itself is
-// unchanged.
+// resolveEffective applies the protocol's port fallback and a selected Proxy
+// Profile to a stored Host. The stored record itself is unchanged.
 func (s *Service) resolveEffective(ctx context.Context, host domainvault.Host) (domainvault.Host, error) {
 	effective := host
 	if s.groups != nil {
@@ -311,19 +309,9 @@ func (s *Service) resolveEffective(ctx context.Context, host domainvault.Host) (
 			return domainvault.Host{}, err
 		}
 		effective = domainvault.MaterializeHostGroup(effective, groups)
-		// A record written before stable IDs kept only its path; resolve it by
-		// path so an upgrade never drops the defaults it inherited.
-		defaults := domainvault.GroupDefaults{}
-		if host.GroupID != "" {
-			defaults = domainvault.ResolveGroupDefaultsByID(groups, host.GroupID)
-		} else if legacyPath := host.Group; legacyPath != "" {
-			defaults = domainvault.ResolveGroupDefaults(groups, legacyPath)
-		}
-		effective = domainvault.ApplyGroupDefaults(effective, defaults)
 	}
-	// A Host that leaves Port empty inherits its group's port; without one the
-	// protocol default is what the connection would use anyway, so resolve it
-	// here and every caller sees the same endpoint.
+	// A Host that leaves Port empty follows the protocol default. Resolve it
+	// here so every caller sees the same endpoint.
 	effective.Port = domainvault.EffectivePort(effective.Protocol, effective.Port)
 	if effective.Proxy == nil && effective.ProxyProfileID != "" && s.proxies != nil {
 		profile, err := s.proxies.GetProxyProfile(ctx, effective.ProxyProfileID)
@@ -351,18 +339,6 @@ func (s *Service) resolveEffective(ctx context.Context, host domainvault.Host) (
 		}
 	}
 	return effective, nil
-}
-
-// GroupDefaults returns the merged defaults that apply to a Host Group path.
-func (s *Service) GroupDefaults(ctx context.Context, path string) (domainvault.GroupDefaults, error) {
-	if s.groups == nil {
-		return domainvault.GroupDefaults{}, nil
-	}
-	groups, err := s.ListGroups(ctx)
-	if err != nil {
-		return domainvault.GroupDefaults{}, err
-	}
-	return domainvault.ResolveGroupDefaults(groups, path), nil
 }
 
 // ensureGroupPath returns the ID of the group at path, creating the path and
@@ -429,23 +405,6 @@ func indexGroupsByPath(groups []domainvault.Group) map[string]string {
 func groupFromDraft(group domainvault.Group, draft domainvault.GroupDraft) domainvault.Group {
 	group.Path = draft.Path
 	group.Notes = draft.Notes
-	group.Username = draft.Username
-	group.Port = draft.Port
-	group.Protocol = draft.Protocol
-	group.AuthMethod = draft.AuthMethod
-	group.IdentityID = draft.IdentityID
-	group.KeyID = draft.KeyID
-	group.UseSSHAgent = draft.UseSSHAgent
-	group.RequiresMFA = draft.RequiresMFA
-	group.LegacyAlgorithms = draft.LegacyAlgorithms
-	group.SkipEcdsaHostKey = draft.SkipEcdsaHostKey
-	group.Algorithms = domainvault.CloneAlgorithms(draft.Algorithms)
-	group.ProxyProfileID = draft.ProxyProfileID
-	group.DirectProxy = draft.DirectProxy
-	group.NetworkProfileID = draft.NetworkProfileID
-	group.HostChain = domainvault.CloneHostChain(draft.HostChain)
-	group.X11Forwarding = draft.X11Forwarding
-	group.X11WarningAcknowledged = draft.X11WarningAcknowledged
 	return group
 }
 

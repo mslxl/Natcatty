@@ -29,8 +29,10 @@ path that became an explicit group could end up with two identities.
   text field, and the v1 payload still name a path. The service resolves it to
   a stable ID, creating the group and any missing ancestor the first time the
   path is used, so every membership has a node.
-- Group defaults resolve along the `ParentID` chain, root first. A path with no
-  node has no identity, so a Host cannot belong to a level that does not exist.
+- Host Groups carry only their tree position, notes, and ordering. Connection
+  settings live on each Host; an empty Host port falls back to the protocol
+  default, not to an ancestor. A path with no node has no identity, so a Host
+  cannot belong to a level that does not exist.
 - Snippets still target group paths. They are a separate reference and a rename
   remaps them; nothing about them stores group identity.
 - Database schema version 2. `Open` upgrades a path-keyed database before
@@ -38,6 +40,9 @@ path that became an explicit group could end up with two identities.
   turns hosts' `group_path` into `group_id`, synthesizing a record for a path
   no group row named. Local backups written under version 1 are upgraded on
   restore.
+- Host Groups store no connection defaults. No released build carried those
+  columns, so this build does not migrate them; a development database created
+  by such a build must be recreated or altered manually.
 - The sync payload still carries a derived `path`/`group` for older readers;
   convergent sync was already ID-keyed (ADR 0014-v2).
 
@@ -48,8 +53,8 @@ path that became an explicit group could end up with two identities.
 - Two groups cannot share an identity for one path: creating a group at a path
   that already has a node is a conflict, because the node exists.
 - A Host's path survives only as a legacy shape: a record written by an older
-  build keeps its stored path until the migration rewrites it, and reads fall
-  back to that path when resolving defaults.
+  build keeps its stored path until the migration rewrites it to `groupId`; it
+  never supplies connection settings.
 - Deleting a group is explicit work: the service removes the subtree by ID and
   clears members' `groupId`; storage never cascades.
 - A remote device that has not upgraded still understands the payload, because
