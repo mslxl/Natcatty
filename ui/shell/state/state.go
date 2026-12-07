@@ -240,6 +240,15 @@ type paneOutcome struct {
 	err    error
 }
 
+// paneProgress is one dial stage queued by the goroutine opening a Pane. Flush
+// applies it to the Pane on the UI thread, so a transport goroutine never
+// touches workspace state.
+type paneProgress struct {
+	tabID    model.TabID
+	paneID   model.PaneID
+	progress appsession.ConnectProgress
+}
+
 // State is the main window's shell state. It is mutated only on the UI thread,
 // except the lock-protected queues that dial and Session goroutines append to
 // and the host-key prompt, which synchronizes itself.
@@ -427,6 +436,9 @@ type State struct {
 	// pending on the UI thread; openOutcome then clears them as usual.
 	pendingAdds  []string
 	paneOutcomes []paneOutcome
+	// connectProgress queues dial stages from the goroutines opening Panes.
+	// Flush applies them to the Panes on the UI thread.
+	connectProgress []paneProgress
 	// startupFailures counts startup deliveries that failed since the last
 	// Flush, so a later successful open cannot hide the problem.
 	startupFailures int
@@ -1379,6 +1391,7 @@ func (s *State) openHostWithPassword(host domainvault.Host, startup StartupInput
 	}
 
 	ctx := s.ctx
+	spec.OnConnectProgress = s.connectProgressReporter(tabID, paneID)
 	go func() {
 		s.attachAutoLogin(ctx, &spec, host, password)
 		session, err := s.sessions.Open(ctx, spec)
@@ -1608,6 +1621,8 @@ func (s *State) Flush() {
 	s.pendingAdds = nil
 	paneOutcomes := s.paneOutcomes
 	s.paneOutcomes = nil
+	connectProgress := s.connectProgress
+	s.connectProgress = nil
 	outcomes := s.outcomes
 	s.outcomes = nil
 	activity := s.activity
@@ -1626,6 +1641,9 @@ func (s *State) Flush() {
 	}
 	for _, id := range bells {
 		s.applySessionBell(id)
+	}
+	for _, update := range connectProgress {
+		s.applyPaneProgress(update)
 	}
 	for _, outcome := range paneOutcomes {
 		s.applyPaneOutcome(outcome)
@@ -1694,6 +1712,37 @@ func (s *State) Flush() {
 	s.refreshBroadcastState()
 }
 
+// connectProgressReporter returns the callback a StartSpec reports dial
+// stages through. It queues the stage for Flush; a Pane with no ID (an open
+// that creates its Tab only once the Session exists) reports nothing.
+func (s *State) connectProgressReporter(tabID model.TabID, paneID model.PaneID) func(appsession.ConnectProgress) {
+	if paneID == "" {
+		return nil
+	}
+	return func(progress appsession.ConnectProgress) {
+		s.mu.Lock()
+		s.connectProgress = append(s.connectProgress, paneProgress{
+			tabID: tabID, paneID: paneID, progress: progress,
+		})
+		s.mu.Unlock()
+		s.RequestRedraw()
+	}
+}
+
+// applyPaneProgress appends one stage to a Pane that is still opening. A Pane
+// that already finished or was closed ignores a late stage.
+func (s *State) applyPaneProgress(update paneProgress) {
+	tab, _ := s.tabByAnyID(update.tabID)
+	if tab == nil {
+		return
+	}
+	value, ok := tab.panes[update.paneID]
+	if !ok || !value.pending {
+		return
+	}
+	value.progress = appsession.AppendConnectProgress(value.progress, update.progress)
+}
+
 // applyPendingHostOutcome fills the Pane of a Tab created before its dial
 // finished. A failure leaves the Tab in place: its Pane shows the localized
 // problem and offers a reconnect instead of the Tab disappearing under the
@@ -1713,6 +1762,7 @@ func (s *State) applyPendingHostOutcome(outcome openOutcome) {
 	}
 	if outcome.err != nil {
 		value.pending = false
+		value.progress = nil
 		value.err = outcome.err
 		s.setProblem(outcome.err)
 		s.save()
@@ -1722,6 +1772,7 @@ func (s *State) applyPendingHostOutcome(outcome openOutcome) {
 	if err != nil {
 		_ = outcome.session.Close()
 		value.pending = false
+		value.progress = nil
 		value.err = err
 		s.setProblem(err)
 		s.save()
@@ -1730,6 +1781,7 @@ func (s *State) applyPendingHostOutcome(outcome openOutcome) {
 	value.session = outcome.session
 	value.surface = surface
 	value.pending = false
+	value.progress = nil
 	value.err = nil
 	if tab, _ := s.tabByAnyID(outcome.tabID); tab != nil {
 		s.wireScreenLayout(tab)

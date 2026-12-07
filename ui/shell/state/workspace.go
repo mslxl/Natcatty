@@ -80,6 +80,10 @@ type pane struct {
 	surface    Surface
 	err        error
 	pending    bool
+	// progress is the dial's reported stages while pending, oldest first. The
+	// last entry is the current stage. It is cleared when the attempt produces
+	// a Session or a failure.
+	progress []appsession.ConnectProgress
 	// agent is the last coding-CLI decision for the Session. It carries across
 	// ambiguous OSC titles, as the original's provider tracking does, and is
 	// remade when the Session or its title changes.
@@ -133,7 +137,11 @@ type PaneInfo struct {
 	// Target is the endpoint a connecting or failed Pane is reaching: the
 	// username when set, then host:port. It is empty for a Pane with no remote
 	// endpoint.
-	Target  string
+	Target string
+	// Connect is the dial's reported stages while Pending, oldest first. A
+	// pending Pane that has not reported one yet starts at
+	// ConnectStageStarting.
+	Connect []appsession.ConnectProgress
 	Surface Surface
 	// ByteStream reports whether the Pane is a terminal. It follows the Pane's
 	// kind rather than its Session, so a terminal Pane that is still connecting
@@ -1560,6 +1568,10 @@ func (s *State) paneInfo(tab *Tab, id model.PaneID) (PaneInfo, bool) {
 		return PaneInfo{}, false
 	}
 	focused, focusedID := tab.focusedPane()
+	connect := value.progress
+	if value.pending && len(connect) == 0 {
+		connect = []appsession.ConnectProgress{{Stage: appsession.ConnectStageStarting}}
+	}
 	return PaneInfo{
 		ID:      id,
 		Number:  value.descriptor.Number,
@@ -1569,6 +1581,7 @@ func (s *State) paneInfo(tab *Tab, id model.PaneID) (PaneInfo, bool) {
 		Pending: value.pending,
 		Err:     value.err,
 		Target:  paneTarget(value.descriptor),
+		Connect: connect,
 		Surface: value.surface,
 		// The kind is known as soon as the Pane exists, while the Session is
 		// still nil during the connect window. Gate the terminal toolbar on the
@@ -2744,8 +2757,9 @@ func (s *State) requestPaneOpen(tabID model.TabID, paneID model.PaneID,
 		return
 	}
 	ctx := s.ctx
+	onProgress := s.connectProgressReporter(tabID, paneID)
 	go func() {
-		session, err := s.openDescriptor(ctx, descriptor, paneID)
+		session, err := s.openDescriptor(ctx, descriptor, paneID, onProgress)
 		s.mu.Lock()
 		s.paneOutcomes = append(s.paneOutcomes, paneOutcome{
 			tabID: tabID, paneID: paneID, session: session, restore: restore, report: report, err: err,
@@ -2781,6 +2795,7 @@ func (s *State) RetryPane(tabID model.TabID, paneID model.PaneID) bool {
 		value.session = nil
 	}
 	value.pending = true
+	value.progress = nil
 	value.err = nil
 	// The redial replaces the failure already reported, so a toast not shown
 	// yet must not announce it after the retry started; the redial's own
@@ -2831,6 +2846,7 @@ func (s *State) ReconnectPane(tabID model.TabID, paneID model.PaneID) bool {
 	value.session = nil
 	value.surface = nil
 	value.pending = true
+	value.progress = nil
 	value.err = nil
 	// A manual reconnect is a new attempt like a retry: the old failure is
 	// stale, and this dial reports its own outcome.
@@ -2857,6 +2873,7 @@ func (s *State) applyPaneOutcome(outcome paneOutcome) {
 	}
 	if outcome.err != nil {
 		value.pending = false
+		value.progress = nil
 		value.err = outcome.err
 		if outcome.report {
 			s.setProblem(outcome.err)
@@ -2867,6 +2884,7 @@ func (s *State) applyPaneOutcome(outcome paneOutcome) {
 	if err != nil {
 		_ = outcome.session.Close()
 		value.pending = false
+		value.progress = nil
 		value.err = err
 		if outcome.report {
 			s.setProblem(err)
@@ -2876,6 +2894,7 @@ func (s *State) applyPaneOutcome(outcome paneOutcome) {
 	value.session = outcome.session
 	value.surface = surface
 	value.pending = false
+	value.progress = nil
 	value.err = nil
 	if outcome.report {
 		s.setProblem(nil)
@@ -2922,16 +2941,18 @@ func remoteDirEligible(dir string) bool {
 // paneID locates the Quick Connect credential the in-memory store keeps for an
 // Unsaved Host; it is empty for a pane that has no such credential.
 func (s *State) openDescriptor(ctx context.Context,
-	descriptor domainworkspace.SessionDescriptor, paneID model.PaneID) (*appsession.Session, error) {
+	descriptor domainworkspace.SessionDescriptor, paneID model.PaneID,
+	onProgress func(appsession.ConnectProgress)) (*appsession.Session, error) {
 	if s.sessions == nil {
 		return nil, ErrNoSessions
 	}
 	spec := appsession.StartSpec{
-		Label:          descriptor.Label,
-		Dir:            validLocalDir(descriptor.Dir),
-		X11Forwarding:  descriptor.X11Forwarding,
-		AutoAttachTmux: descriptor.AutoAttachTmux,
-		ResumeKey:      descriptor.ResumeKey,
+		Label:             descriptor.Label,
+		Dir:               validLocalDir(descriptor.Dir),
+		X11Forwarding:     descriptor.X11Forwarding,
+		AutoAttachTmux:    descriptor.AutoAttachTmux,
+		ResumeKey:         descriptor.ResumeKey,
+		OnConnectProgress: onProgress,
 	}
 	// An Unsaved Host (Quick Connect) carries no HostID, so there is no Vault
 	// record to resolve. Its one-shot password was stored encrypted in memory

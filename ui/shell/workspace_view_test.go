@@ -767,6 +767,76 @@ func TestConnectingVNCTabIsClickableAndShowsItsEndpoint(t *testing.T) {
 	}
 }
 
+// stagedTransportFactory reports a dial's stages and stays open until release,
+// so a test can read the connecting Pane while its dial is still running.
+type stagedTransportFactory struct {
+	reported chan struct{}
+	release  chan struct{}
+	once     sync.Once
+}
+
+func (f *stagedTransportFactory) Open(ctx context.Context, spec appsession.StartSpec) (appsession.Transport, error) {
+	if spec.OnConnectProgress != nil {
+		for _, stage := range []appsession.ConnectProgress{
+			{Stage: appsession.ConnectStageTCPConnecting, Index: 1, Total: 2, Label: "jump-box"},
+			{Stage: appsession.ConnectStageAuthMethod, Index: 1, Total: 2, Label: "jump-box", Detail: "publickey"},
+			{Stage: appsession.ConnectStageAuthenticating, Index: 1, Total: 2, Label: "jump-box"},
+		} {
+			spec.OnConnectProgress(stage)
+		}
+	}
+	f.once.Do(func() { close(f.reported) })
+	select {
+	case <-f.release:
+		return newFakeTransport(), nil
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+// TestConnectingPaneShowsTheDialStage is the status contract: a Pane that is
+// still opening names what its dial is doing below the endpoint, and keeps the
+// earlier stages visible as history.
+func TestConnectingPaneShowsTheDialStage(t *testing.T) {
+	m := locales.In("en")
+	factory := &stagedTransportFactory{reported: make(chan struct{}), release: make(chan struct{})}
+	var releaseOnce sync.Once
+	release := func() { releaseOnce.Do(func() { close(factory.release) }) }
+	t.Cleanup(release)
+	service := appsession.NewService(factory)
+	t.Cleanup(service.CloseAll)
+	st := state.NewState(state.WithSessions(service, func(*appsession.Session) (state.Surface, error) {
+		return fakeSurface{}, nil
+	}))
+	tt := ui.NewTester(View(st), 1100, 720)
+	tt.SetLocale("en")
+	tt.Frame()
+
+	if err := st.OpenHost(domainvault.Host{
+		ID: "box", Label: "box", Hostname: "box.local", Port: 22, Username: "root",
+	}); err != nil {
+		t.Fatalf("OpenHost: %v", err)
+	}
+	select {
+	case <-factory.reported:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dial never reported a stage")
+	}
+	st.Flush()
+	tt.Frame()
+	if !tt.HasText(m.PaneConnecting()) {
+		t.Fatalf("the connecting Pane shows no state; texts %q", tt.Texts())
+	}
+	if !tt.HasText(m.ConnectionStageAuthenticating()) {
+		t.Fatalf("the connecting Pane shows no dial stage; texts %q", tt.Texts())
+	}
+	if !tt.HasText(m.ConnectionStageConnecting("jump-box")) ||
+		!tt.HasText(m.ConnectionStageAuthMethod("publickey")) {
+		t.Fatalf("the connecting Pane lost its earlier dial stages; texts %q", tt.Texts())
+	}
+	release()
+}
+
 func TestShellKeepsWorkTabsVisibleOverTheVault(t *testing.T) {
 	graph := newWorkspaceViewGraph(t)
 	tt := ui.NewTester(View(graph.state), 900, 600)

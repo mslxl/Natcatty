@@ -173,6 +173,103 @@
       }
     }
   },
+  "connectionStageStarting": "Preparing the connection…",
+  "connectionStageConnecting": "Connecting to {host}…",
+  "@connectionStageConnecting": {
+    "description": "The dial stage naming the endpoint currently being reached.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "web-1"
+      }
+    }
+  },
+  "connectionStageTCPConnected": "Network connection established.",
+  "connectionStageAuthenticating": "Authenticating…",
+  "connectionStageConnected": "Authenticated.",
+  "connectionStageForwarding": "Tunneling through {host}…",
+  "@connectionStageForwarding": {
+    "description": "The dial stage naming the jump Host carrying the connection to the next endpoint.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "bastion"
+      }
+    }
+  },
+  "connectionStageOpeningSession": "Opening the session…",
+  "connectionStageResolving": "Reading the route…",
+  "connectionStageProviderStarting": "Starting the network provider…",
+  "connectionStageProviderReady": "Network provider ready.",
+  "connectionStageProxyConnecting": "Connecting through the {kind} proxy…",
+  "@connectionStageProxyConnecting": {
+    "description": "The dial stage naming the proxy kind carrying the first endpoint.",
+    "placeholders": {
+      "kind": {
+        "type": "String",
+        "example": "socks5"
+      }
+    }
+  },
+  "connectionStageProxyConnected": "Proxy connected.",
+  "connectionStageHandshake": "Negotiating SSH with {host}…",
+  "@connectionStageHandshake": {
+    "description": "The dial stage naming the endpoint whose SSH handshake is running.",
+    "placeholders": {
+      "host": {
+        "type": "String",
+        "example": "web-1"
+      }
+    }
+  },
+  "connectionStageHostKeyVerifying": "Verifying the host key…",
+  "connectionStageHostKeyVerifyingType": "Verifying the {type} host key…",
+  "@connectionStageHostKeyVerifyingType": {
+    "description": "The dial stage naming the host-key algorithm being verified.",
+    "placeholders": {
+      "type": {
+        "type": "String",
+        "example": "ssh-ed25519"
+      }
+    }
+  },
+  "connectionStageHostKeyVerified": "Host key verified.",
+  "connectionStageHostKeyVerifiedType": "{type} host key verified.",
+  "@connectionStageHostKeyVerifiedType": {
+    "description": "The dial stage naming the verified host-key algorithm.",
+    "placeholders": {
+      "type": {
+        "type": "String",
+        "example": "ssh-ed25519"
+      }
+    }
+  },
+  "connectionStageAuthMethod": "Trying {method} authentication…",
+  "@connectionStageAuthMethod": {
+    "description": "The dial stage naming the authentication method being tried.",
+    "placeholders": {
+      "method": {
+        "type": "String",
+        "example": "publickey"
+      }
+    }
+  },
+  "connectionStageAuthPrompt": "Waiting for {method} credentials…",
+  "@connectionStageAuthPrompt": {
+    "description": "The dial stage naming the authentication method whose credential is awaited.",
+    "placeholders": {
+      "method": {
+        "type": "String",
+        "example": "password"
+      }
+    }
+  },
+  "connectionStageAuthFactor": "Authentication factor accepted.",
+  "connectionStageCheckingTmux": "Checking for a tmux session…",
+  "connectionStageDetectingShell": "Detecting the remote shell…",
+  "connectionStageOpeningShell": "Opening the shell…",
+  "connectionStageProxyConnectingGeneric": "Connecting through the proxy…",
+  "connectionStageHandshakeGeneric": "Negotiating the SSH handshake…",
   "commandFailed": "Could not complete the command",
   "vaultHostListTitle": "Hosts ({count})",
   "@vaultHostListTitle": {
