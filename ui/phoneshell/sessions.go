@@ -64,6 +64,26 @@ type SessionOpener interface {
 	OpenHost(ctx context.Context, host domainvault.Host) (SessionHandle, error)
 }
 
+// ProgressOpener is implemented by an opener that reports the dial stages of a
+// saved Host's open, so the connecting page can show how far a multi-hop
+// connection has come. An opener that does not implement it still opens the
+// Host; the page then shows only its connecting hint.
+type ProgressOpener interface {
+	OpenHostWithProgress(ctx context.Context, host domainvault.Host, progress func(appsession.ConnectProgress)) (SessionHandle, error)
+}
+
+// CommandProgressOpener is ProgressOpener for an open that types a startup
+// command once the shell is ready.
+type CommandProgressOpener interface {
+	OpenHostWithCommandProgress(ctx context.Context, host domainvault.Host, command string, progress func(appsession.ConnectProgress)) (SessionHandle, error)
+}
+
+// ResumeProgressOpener is ProgressOpener for an open that reattaches a
+// resumable Session.
+type ResumeProgressOpener interface {
+	OpenHostWithResumeProgress(ctx context.Context, host domainvault.Host, resumeKey string, progress func(appsession.ConnectProgress)) (SessionHandle, error)
+}
+
 // CommandOpener is implemented by an opener that can start a Session with a
 // one-shot command typed once the shell is ready. An opener that does not
 // implement it still opens the Host normally, without the command.
@@ -176,7 +196,10 @@ type phonePane struct {
 	// problem is the actionable failure text shown when status is tabFailed
 	// or tabReconnecting.
 	problem string
-	handle  SessionHandle
+	// progress is the in-flight open's reported dial stages, oldest first. The
+	// last entry is the current stage. It is cleared when the open finishes.
+	progress []appsession.ConnectProgress
+	handle   SessionHandle
 	// conn is the view while the screen is being built. Once the screen
 	// exists it owns the connection; the screen's Close detaches it.
 	conn   io.ReadWriteCloser
@@ -530,8 +553,12 @@ type sessionTabs struct {
 	confirmClose func() bool
 	// pendingClose is the Tab or Pane waiting for close confirmation, if any.
 	pendingClose *closeRequest
-	tabs         []*phoneTab
-	next         int
+	// connectScroll keeps each Pane's dial-history scroll position across
+	// frames, so a long attempt follows its newest stage until the user scrolls
+	// up. It is touched only while the tree is built.
+	connectScroll map[string]*ui.ScrollState
+	tabs          []*phoneTab
+	next          int
 	// quickConnect is the Sessions home's Quick Connect form. It lives with the
 	// Tabs because connecting opens one, and keeping the draft here lets a
 	// corrected target survive leaving and returning to the form.
@@ -589,22 +616,25 @@ func sessionEnded(handle SessionHandle) bool {
 
 // paneView is one Pane's state as a frame reads it.
 type paneView struct {
-	id      string
-	label   string
-	host    domainvault.Host
-	status  tabStatus
-	problem string
+	id       string
+	label    string
+	host     domainvault.Host
+	status   tabStatus
+	problem  string
+	progress []appsession.ConnectProgress
 }
 
-// tabView is one Tab's state as a frame reads it. The status, problem, screen,
-// and accessory belong to the focused Pane, which is what the phone renders.
+// tabView is one Tab's state as a frame reads it. The status, problem,
+// progress, screen, and accessory belong to the focused Pane, which is what the
+// phone renders.
 type tabView struct {
-	id      string
-	label   string
-	host    domainvault.Host
-	status  tabStatus
-	problem string
-	screen  TerminalScreen
+	id       string
+	label    string
+	host     domainvault.Host
+	status   tabStatus
+	problem  string
+	progress []appsession.ConnectProgress
+	screen   TerminalScreen
 	// handle is the focused Pane's Session handle. The Files tool reads its
 	// working directory when Follow terminal directory is on.
 	handle SessionHandle
@@ -932,6 +962,7 @@ func (t *sessionTabs) finish(tabID, paneID string, handle SessionHandle, err err
 		pane.status = tabReady
 		pane.problem = ""
 	}
+	pane.progress = nil
 	if stale == handle {
 		// The same handle landed twice (a duplicate outcome): keep it, do not
 		// end the Session this outcome just installed.
@@ -970,6 +1001,25 @@ func (t *sessionTabs) attachCancel(tabID, paneID string, cancel context.CancelFu
 	t.mu.Unlock()
 	if previous != nil {
 		previous()
+	}
+}
+
+// progressReporter returns the callback a Pane's open reports dial stages
+// through. It records under the tabs' lock; the connecting page polls every
+// frame, so no extra redraw is needed. A Pane that already finished ignores a
+// late stage, and a removed Pane has nowhere to record it.
+func (t *sessionTabs) progressReporter(tabID, paneID string) func(appsession.ConnectProgress) {
+	return func(progress appsession.ConnectProgress) {
+		t.mu.Lock()
+		tab := t.find(tabID)
+		var pane *phonePane
+		if tab != nil {
+			pane = tab.paneOf(domainmodel.PaneID(paneID))
+		}
+		if pane != nil && pane.status == tabConnecting {
+			pane.progress = appsession.AppendConnectProgress(pane.progress, progress)
+		}
+		t.mu.Unlock()
 	}
 }
 
@@ -1466,7 +1516,7 @@ func (t *sessionTabs) viewOfTabLocked(tab *phoneTab) tabView {
 	for _, pane := range tab.panes {
 		view.panes = append(view.panes, paneView{
 			id: string(pane.id), label: pane.label, host: pane.host,
-			status: pane.status, problem: pane.problem,
+			status: pane.status, problem: pane.problem, progress: pane.progress,
 		})
 	}
 	focused := tab.focusedPane()
@@ -1479,6 +1529,7 @@ func (t *sessionTabs) viewOfTabLocked(tab *phoneTab) tabView {
 	view.host = focused.host
 	view.status = focused.status
 	view.problem = focused.problem
+	view.progress = focused.progress
 	view.screen = focused.screen
 	view.handle = focused.handle
 	view.accessory = &focused.accessory
@@ -1519,6 +1570,7 @@ func (t *sessionTabs) retry(id string) {
 	}
 	pane.status = tabConnecting
 	pane.problem = ""
+	pane.progress = nil
 	paneID := string(pane.id)
 	if t.pendingClose != nil && t.pendingClose.tabID == id && t.pendingClose.paneID == paneID {
 		t.pendingClose = nil
@@ -1558,6 +1610,7 @@ func (t *sessionTabs) restore(id string) {
 	}
 	pane.status = tabConnecting
 	pane.problem = ""
+	pane.progress = nil
 	pane.restoring = true
 	paneID := string(pane.id)
 	launch := t.launch
@@ -2297,6 +2350,20 @@ func (t *sessionTabs) drawRoot(c *ui.Context) {
 	})
 }
 
+// connectScrollFor returns a Pane's dial-history scroll position, creating it
+// on first use. It is called on the UI thread while the tree is built.
+func (t *sessionTabs) connectScrollFor(paneID string) *ui.ScrollState {
+	if t.connectScroll == nil {
+		t.connectScroll = make(map[string]*ui.ScrollState)
+	}
+	scroll := t.connectScroll[paneID]
+	if scroll == nil {
+		scroll = &ui.ScrollState{}
+		t.connectScroll[paneID] = scroll
+	}
+	return scroll
+}
+
 // drawSession renders one Tab's page: the connecting hint, the actionable
 // error, the reconnecting notice, the live focused Pane, or an empty Tab's
 // new-session entry. addPane opens the Host picker that adds a Pane to this
@@ -2332,7 +2399,7 @@ func (t *sessionTabs) drawSession(c *ui.Context, id string, retry, back, addPane
 	switch view.status {
 	case tabConnecting:
 		ui.Column(c).Fill().Padding(16).Gap(10).Children(func() {
-			kit.EmptyHint(c, "Connecting to "+view.label+"…")
+			drawConnectProgress(c, view.label, view.progress, t.connectScrollFor(view.focus))
 			// A host-key or credential challenge is drawn here, on the page of
 			// the Pane that raised it. Rejecting or cancelling a prompt closes
 			// the Pane, so no attempt is left open behind the user.

@@ -195,6 +195,14 @@ var _ phoneshell.SessionOpener = (*phoneSessionRuntime)(nil)
 // terminal) into a new Session.
 var _ phoneshell.CommandOpener = (*phoneSessionRuntime)(nil)
 
+// Every phone open reports the shared dial stages, so the connecting page can
+// show a multi-hop connection's progress.
+var (
+	_ phoneshell.ProgressOpener        = (*phoneSessionRuntime)(nil)
+	_ phoneshell.CommandProgressOpener = (*phoneSessionRuntime)(nil)
+	_ phoneshell.ResumeProgressOpener  = (*phoneSessionRuntime)(nil)
+)
+
 // The runtime also supplies the Files tool's shared transfer service.
 var _ phoneshell.FilesProvider = (*phoneSessionRuntime)(nil)
 
@@ -486,7 +494,15 @@ func newPhoneTransportFactory(manager *appconnection.Manager, routes vaultRoutes
 // one only while the Session is visible (and resumes it when the user returns),
 // so a hidden Session never holds a live view.
 func (r *phoneSessionRuntime) OpenHost(ctx context.Context, host domainvault.Host) (phoneshell.SessionHandle, error) {
-	return r.openHost(ctx, host, "", "")
+	return r.openHost(ctx, host, "", "", nil)
+}
+
+// OpenHostWithProgress is OpenHost, reporting the shared dial stages the
+// connecting page shows.
+func (r *phoneSessionRuntime) OpenHostWithProgress(ctx context.Context, host domainvault.Host,
+	progress func(appsession.ConnectProgress)) (phoneshell.SessionHandle, error) {
+
+	return r.openHost(ctx, host, "", "", progress)
 }
 
 // OpenHostWithCommand opens a Session whose shell types command once it is
@@ -494,7 +510,14 @@ func (r *phoneSessionRuntime) OpenHost(ctx context.Context, host domainvault.Hos
 // program owns the new Tab exactly as it does on the desktop.
 func (r *phoneSessionRuntime) OpenHostWithCommand(ctx context.Context,
 	host domainvault.Host, command string) (phoneshell.SessionHandle, error) {
-	return r.openHost(ctx, host, "", command)
+	return r.openHost(ctx, host, "", command, nil)
+}
+
+// OpenHostWithCommandProgress is OpenHostWithCommand with dial-stage reports.
+func (r *phoneSessionRuntime) OpenHostWithCommandProgress(ctx context.Context,
+	host domainvault.Host, command string, progress func(appsession.ConnectProgress)) (phoneshell.SessionHandle, error) {
+
+	return r.openHost(ctx, host, "", command, progress)
 }
 
 // OpenHostWithResume opens a restored EternalTerminal Tab under the resume key
@@ -505,11 +528,18 @@ func (r *phoneSessionRuntime) OpenHostWithCommand(ctx context.Context,
 func (r *phoneSessionRuntime) OpenHostWithResume(ctx context.Context, host domainvault.Host,
 	resumeKey string) (phoneshell.SessionHandle, error) {
 
-	return r.openHost(ctx, host, resumeKey, "")
+	return r.openHost(ctx, host, resumeKey, "", nil)
+}
+
+// OpenHostWithResumeProgress is OpenHostWithResume with dial-stage reports.
+func (r *phoneSessionRuntime) OpenHostWithResumeProgress(ctx context.Context, host domainvault.Host,
+	resumeKey string, progress func(appsession.ConnectProgress)) (phoneshell.SessionHandle, error) {
+
+	return r.openHost(ctx, host, resumeKey, "", progress)
 }
 
 func (r *phoneSessionRuntime) openHost(ctx context.Context, host domainvault.Host,
-	resumeKey, startup string) (phoneshell.SessionHandle, error) {
+	resumeKey, startup string, progress func(appsession.ConnectProgress)) (phoneshell.SessionHandle, error) {
 
 	// The Hosts list carries stored records, while the desktop opens a Host
 	// with its Host Group defaults and selected Proxy Profile applied. Resolve
@@ -545,6 +575,7 @@ func (r *phoneSessionRuntime) openHost(ctx context.Context, host domainvault.Hos
 	if spec.Rows == 0 {
 		spec.Rows = 24
 	}
+	spec.OnConnectProgress = progress
 	session, err := r.service.Open(ctx, spec)
 	if err != nil {
 		return nil, err

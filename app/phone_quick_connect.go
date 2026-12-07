@@ -17,7 +17,10 @@ import (
 
 // The runtime is the shell's Quick Connect opener, exactly as it is the saved
 // Host opener.
-var _ phoneshell.QuickConnectOpener = (*phoneSessionRuntime)(nil)
+var (
+	_ phoneshell.QuickConnectOpener         = (*phoneSessionRuntime)(nil)
+	_ phoneshell.QuickConnectProgressOpener = (*phoneSessionRuntime)(nil)
+)
 
 // errNoQuickConnectService reports a build whose Session service is absent.
 var errNoQuickConnectService = errors.New("app: this build has no Session service")
@@ -30,6 +33,20 @@ var errNoQuickConnectService = errors.New("app: this build has no Session servic
 // identically.
 func (r *phoneSessionRuntime) OpenTarget(ctx context.Context, host domainvault.Host,
 	secret string) (phoneshell.SessionHandle, error) {
+
+	return r.openTarget(ctx, host, secret, nil)
+}
+
+// OpenTargetWithProgress is OpenTarget, reporting the shared dial stages the
+// connecting page shows.
+func (r *phoneSessionRuntime) OpenTargetWithProgress(ctx context.Context, host domainvault.Host,
+	secret string, progress func(appsession.ConnectProgress)) (phoneshell.SessionHandle, error) {
+
+	return r.openTarget(ctx, host, secret, progress)
+}
+
+func (r *phoneSessionRuntime) openTarget(ctx context.Context, host domainvault.Host,
+	secret string, progress func(appsession.ConnectProgress)) (phoneshell.SessionHandle, error) {
 
 	if r == nil || r.service == nil {
 		return nil, errNoQuickConnectService
@@ -51,6 +68,7 @@ func (r *phoneSessionRuntime) OpenTarget(ctx context.Context, host domainvault.H
 	if spec.Rows == 0 {
 		spec.Rows = 24
 	}
+	spec.OnConnectProgress = progress
 	session, err := r.service.Open(ctx, spec)
 	if err != nil {
 		return nil, err

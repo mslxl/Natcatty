@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	appsession "github.com/mslxl/natcatty/application/session"
 	launch "github.com/mslxl/natcatty/domain/model/launch"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/icons"
@@ -27,6 +28,12 @@ const quickConnectPath = "/quick-connect"
 // Host by ID, which an Unsaved Host does not have.
 type QuickConnectOpener interface {
 	OpenTarget(ctx context.Context, host domainvault.Host, secret string) (SessionHandle, error)
+}
+
+// QuickConnectProgressOpener is QuickConnectOpener that also reports dial
+// stages, so an Unsaved Host's connecting page shows its progress.
+type QuickConnectProgressOpener interface {
+	OpenTargetWithProgress(ctx context.Context, host domainvault.Host, secret string, progress func(appsession.ConnectProgress)) (SessionHandle, error)
 }
 
 // errQuickConnectEmpty is the Quick Connect form's own "nothing typed" failure.

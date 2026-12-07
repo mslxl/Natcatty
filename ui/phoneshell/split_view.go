@@ -174,7 +174,7 @@ func (t *sessionTabs) drawSplitFocusedPane(c *ui.Context, view tabView, pane pan
 		switch pane.status {
 		case tabConnecting:
 			ui.Column(c).Fill().Padding(12).Gap(8).Children(func() {
-				kit.EmptyHint(c, "Connecting to "+pane.label+"…")
+				drawConnectProgress(c, pane.label, pane.progress, t.connectScrollFor(pane.id))
 				if t.prompts != nil {
 					t.prompts.HostKey.drawHostKey(c, view.focus, back)
 					t.prompts.Auth.drawAuth(c, view.focus, back)
