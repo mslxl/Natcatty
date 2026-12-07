@@ -26,11 +26,12 @@ forwarding, and monitoring, but have no file transfer or X11 forwarding.
 _Avoid_: protocol, connection method
 
 **Host Group**:
-A user-defined grouping of hosts with shared display and connection defaults.
-In Go, `domain/vault.Group` is a Host Group with a stable ID and a
-`(ParentID, Name)` position; its `Path` is derived from the tree. A Host
-belongs to at most one group through `Host.GroupID`; `Host.Group` is the
-derived path used for display and for the portable payload.
+A user-defined grouping of hosts for display and organization. Connection
+settings live on each Host, not on its group. In Go, `domain/vault.Group` is a
+Host Group with a stable ID and a `(ParentID, Name)` position; its `Path` is
+derived from the tree. A Host belongs to at most one group through
+`Host.GroupID`; `Host.Group` is the derived path used for display and for the
+portable payload.
 _Avoid_: folder, category
 
 **Host TOTP**:
@@ -114,8 +115,8 @@ _Avoid_: proxy, tunnel
 
 **Network Profile**:
 A saved Vault record describing how to join one virtual network, identified by a
-Kind (`tailscale` or `wireguard`). Hosts and Host Groups select it by soft reference,
-like a Proxy Profile. Its credentials live only in the field secret store; the record
+Kind (`tailscale` or `wireguard`). Hosts select it by soft reference, like a
+Proxy Profile. Its credentials live only in the field secret store; the record
 carries `HasAuthKey`, `HasPrivateKey`, and `HasPresharedKey` presence markers.
 _Avoid_: VPN, network, tunnel
 

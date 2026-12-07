@@ -1,8 +1,7 @@
 # Network Providers
 
-A **Network Profile** lets a Host or Host Group reach a virtual network from
-inside Natcatty. A **Network Provider** is the in-process dialing port that
-makes it work:
+A **Network Profile** lets a Host reach a virtual network from inside Natcatty.
+A **Network Provider** is the in-process dialing port that makes it work:
 
 - **Tailscale Net** joins a tailnet with an embedded `tsnet` node.
 - **WireGuard Net** dials through a userspace `wireguard-go` netstack device.
@@ -22,8 +21,8 @@ A Provider supplies the **first TCP dial** of a route only:
 - With a jump chain, the first jump is dialed through the Provider and later
   hops use the previous SSH hop's `direct-tcpip` channel.
 - Without a jump chain, the target Host is dialed through the Provider.
-- The Host's own Network Profile wins over its Host Group's; with a jump chain
-  the first hop's effective profile wins, otherwise the target Host's.
+- With a jump chain the first hop's Network Profile applies; otherwise the
+  target Host's applies.
 
 A Provider sits **below** Proxy Profiles. An HTTP CONNECT or SOCKS5 proxy server
 address is dialed through the same Provider, then the existing handshake runs,
