@@ -217,6 +217,9 @@ func newTransportFactory(local, serial, telnet appsession.Factory, manager *appc
 }
 
 func (f *transportFactory) Open(ctx context.Context, spec appsession.StartSpec) (appsession.Transport, error) {
+	if spec.OnConnectProgress != nil {
+		spec.OnConnectProgress(appsession.ConnectProgress{Stage: appsession.ConnectStageStarting})
+	}
 	switch spec.Kind {
 	case appsession.KindSSH:
 		// Handled below: an SSH transport owns a Connection lease.
@@ -257,6 +260,7 @@ func (f *transportFactory) Open(ctx context.Context, spec appsession.StartSpec) 
 	if f.manager == nil {
 		return nil, errors.New("app: no SSH connection manager")
 	}
+	reportConnectStage(spec.OnConnectProgress, appsession.ConnectStageResolving)
 
 	var route appconnection.Route
 	switch {
@@ -322,6 +326,73 @@ func (f *transportFactory) withMoshPreferences(spec appsession.StartSpec) appses
 	return spec
 }
 
+// connectProgressReporter adapts the connection layer's chain progress to the
+// transport-neutral stages a Session caller sees. A nil callback costs no
+// adapter: the manager skips reporting when the returned function is nil.
+func connectProgressReporter(report func(appsession.ConnectProgress)) func(appconnection.ChainProgress) {
+	if report == nil {
+		return nil
+	}
+	return func(progress appconnection.ChainProgress) {
+		stage := connectStage(progress.Status)
+		if stage == "" {
+			return
+		}
+		report(appsession.ConnectProgress{
+			Stage: stage, Index: progress.Index, Total: progress.Total, Label: progress.Label,
+			Detail: progress.Detail,
+		})
+	}
+}
+
+// connectStage maps a chain status onto a Session-facing stage. An error is
+// not a stage: the failed open reports its typed error and the Pane shows it.
+func connectStage(status appconnection.ChainStatus) appsession.ConnectStage {
+	switch status {
+	case appconnection.ChainResolving:
+		return appsession.ConnectStageResolving
+	case appconnection.ChainProviderStarting:
+		return appsession.ConnectStageProviderStarting
+	case appconnection.ChainProviderReady:
+		return appsession.ConnectStageProviderReady
+	case appconnection.ChainProxyConnecting:
+		return appsession.ConnectStageProxyConnecting
+	case appconnection.ChainProxyConnected:
+		return appsession.ConnectStageProxyConnected
+	case appconnection.ChainConnecting:
+		return appsession.ConnectStageTCPConnecting
+	case appconnection.ChainTCPConnected:
+		return appsession.ConnectStageTCPConnected
+	case appconnection.ChainHandshake:
+		return appsession.ConnectStageHandshake
+	case appconnection.ChainHostKeyVerifying:
+		return appsession.ConnectStageHostKeyVerifying
+	case appconnection.ChainHostKeyVerified:
+		return appsession.ConnectStageHostKeyVerified
+	case appconnection.ChainAuthenticating:
+		return appsession.ConnectStageAuthenticating
+	case appconnection.ChainAuthMethod:
+		return appsession.ConnectStageAuthMethod
+	case appconnection.ChainAuthPrompt:
+		return appsession.ConnectStageAuthPrompt
+	case appconnection.ChainAuthFactor:
+		return appsession.ConnectStageAuthFactor
+	case appconnection.ChainConnected:
+		return appsession.ConnectStageConnected
+	case appconnection.ChainForwarding:
+		return appsession.ConnectStageForwarding
+	default:
+		return ""
+	}
+}
+
+func reportConnectStage(report func(appsession.ConnectProgress), stage appsession.ConnectStage) {
+	if report == nil {
+		return
+	}
+	report(appsession.ConnectProgress{Stage: stage})
+}
+
 // acquireTerminal opens a shell on a Connection lease. A parked transport that
 // dies during the liveness window is discarded by the pool; one retry opens a
 // fresh transport instead of failing the Session. When the Session opts into
@@ -370,12 +441,14 @@ func (f *transportFactory) acquireTerminal(ctx context.Context, spec appsession.
 		X11Forwarding: spec.X11Forwarding,
 		X11Display:    spec.X11Display,
 		OnX11Notice:   onX11Notice,
+		OnProgress:    connectProgressReporter(spec.OnConnectProgress),
 	}
 	for attempt := 0; ; attempt++ {
 		lease, err := f.manager.Acquire(ctx, request)
 		if err != nil {
 			return nil, nil, nil, false, false, false, err
 		}
+		reportConnectStage(spec.OnConnectProgress, appsession.ConnectStageOpeningSession)
 		specification := appconnection.TerminalSpec{
 			Cols:    spec.Cols,
 			Rows:    spec.Rows,
@@ -399,11 +472,13 @@ func (f *transportFactory) acquireTerminal(ctx context.Context, spec appsession.
 		var pending []tmux.NoticeKind
 		if spec.AutoAttachTmux && spec.Kind == appsession.KindSSH &&
 			!spec.NetworkDevice && spec.RemoteCommand == "" {
+			reportConnectStage(spec.OnConnectProgress, appsession.ConnectStageCheckingTmux)
 			specification.Command, attached, pending = f.tmuxTerminal(ctx, lease, spec.HostID)
 		}
 		hookWithdrawn := false
 		if spec.CaptureHookRemote && specification.Command != "" &&
 			!shellhook.IsWindowsOpenSSH(lease.RemoteVersion()) {
+			reportConnectStage(spec.OnConnectProgress, appsession.ConnectStageDetectingShell)
 			// sshd runs the RemoteCommand through the login shell with -c.
 			// Xonsh, csh, and tcsh reject the wrapper's quoting as a syntax
 			// error, and nushell has no remote hook: it parses the outer
@@ -419,6 +494,7 @@ func (f *transportFactory) acquireTerminal(ctx context.Context, spec appsession.
 				hookWithdrawn = true
 			}
 		}
+		reportConnectStage(spec.OnConnectProgress, appsession.ConnectStageOpeningShell)
 		terminal, err := lease.OpenTerminal(ctx, specification)
 		if err == nil {
 			f.publishTmuxNotices(notices, spec.HostID, pending)

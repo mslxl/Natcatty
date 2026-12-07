@@ -111,26 +111,44 @@ type Route struct {
 	ConfigFingerprint string
 }
 
-// ChainStatus is one step in a jump chain's progress, mirroring the original
-// netcatty:chain:progress status vocabulary.
+// ChainStatus is one step in a connection's progress, extending the original
+// netcatty:chain:progress status vocabulary with the stages an explainable
+// connecting view needs.
 type ChainStatus string
 
 const (
-	ChainConnecting     ChainStatus = "connecting"
-	ChainTCPConnected   ChainStatus = "tcp-connected"
-	ChainAuthenticating ChainStatus = "authenticating"
-	ChainConnected      ChainStatus = "connected"
-	ChainForwarding     ChainStatus = "forwarding"
-	ChainError          ChainStatus = "error"
+	ChainResolving        ChainStatus = "resolving"
+	ChainProviderStarting ChainStatus = "provider-starting"
+	ChainProviderReady    ChainStatus = "provider-ready"
+	ChainProxyConnecting  ChainStatus = "proxy-connecting"
+	ChainProxyConnected   ChainStatus = "proxy-connected"
+	ChainConnecting       ChainStatus = "connecting"
+	ChainTCPConnected     ChainStatus = "tcp-connected"
+	ChainHandshake        ChainStatus = "handshake"
+	ChainHostKeyVerifying ChainStatus = "host-key-verifying"
+	ChainHostKeyVerified  ChainStatus = "host-key-verified"
+	ChainAuthenticating   ChainStatus = "authenticating"
+	ChainAuthMethod       ChainStatus = "auth-method"
+	ChainAuthPrompt       ChainStatus = "auth-prompt"
+	ChainAuthFactor       ChainStatus = "auth-factor"
+	ChainConnected        ChainStatus = "connected"
+	ChainForwarding       ChainStatus = "forwarding"
+	ChainError            ChainStatus = "error"
 )
 
 // ChainProgress reports one endpoint's progress. Index is 1-based over all
-// endpoints, including the target; Total counts jumps plus the target.
+// endpoints, including the target; Total counts jumps plus the target. Statuses
+// that concern the route rather than one endpoint leave Index and Total zero.
 type ChainProgress struct {
 	Index  int
 	Total  int
 	Label  string
 	Status ChainStatus
+	// Detail names what the status acts on when the status alone is not
+	// enough: the authentication method for ChainAuthMethod, the proxy or
+	// network profile kind for the provider and proxy stages. It never carries
+	// credential material.
+	Detail string
 	Err    error
 }
 

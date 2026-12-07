@@ -473,6 +473,103 @@ type Jump struct {
 	Password string
 }
 
+// ConnectStage is one step of opening a transport, reported to a caller that
+// shows dial progress. It is a small, transport-neutral vocabulary: the app
+// maps a connection adapter's own progress onto these stages so the UI never
+// depends on a transport package.
+type ConnectStage string
+
+const (
+	// ConnectStageStarting is the attempt before any endpoint is reached.
+	ConnectStageStarting ConnectStage = "starting"
+	// ConnectStageResolving reads the route, jump chain, and Network Profile.
+	ConnectStageResolving ConnectStage = "resolving"
+	// ConnectStageProviderStarting starts the Network Provider that carries
+	// the route's first endpoint.
+	ConnectStageProviderStarting ConnectStage = "provider-starting"
+	// ConnectStageProviderReady is a started Network Provider.
+	ConnectStageProviderReady ConnectStage = "provider-ready"
+	// ConnectStageProxyConnecting opens the proxy in front of the first
+	// endpoint.
+	ConnectStageProxyConnecting ConnectStage = "proxy-connecting"
+	// ConnectStageProxyConnected is an open proxy.
+	ConnectStageProxyConnected ConnectStage = "proxy-connected"
+	// ConnectStageTCPConnecting is a network connection to an endpoint.
+	ConnectStageTCPConnecting ConnectStage = "tcp-connecting"
+	// ConnectStageTCPConnected is a reached endpoint before its handshake.
+	ConnectStageTCPConnected ConnectStage = "tcp-connected"
+	// ConnectStageHandshake is an endpoint's SSH version exchange and key
+	// agreement.
+	ConnectStageHandshake ConnectStage = "handshake"
+	// ConnectStageHostKeyVerifying checks an endpoint's host key against the
+	// Known Hosts store.
+	ConnectStageHostKeyVerifying ConnectStage = "host-key-verifying"
+	// ConnectStageHostKeyVerified is an endpoint whose host key is trusted.
+	ConnectStageHostKeyVerified ConnectStage = "host-key-verified"
+	// ConnectStageAuthenticating is an endpoint's authentication handshake.
+	ConnectStageAuthenticating ConnectStage = "authenticating"
+	// ConnectStageAuthMethod is one authentication method being tried.
+	ConnectStageAuthMethod ConnectStage = "auth-method"
+	// ConnectStageAuthPrompt is a credential prompt the user must answer.
+	ConnectStageAuthPrompt ConnectStage = "auth-prompt"
+	// ConnectStageAuthFactor is one accepted authentication factor of a
+	// multi-factor login.
+	ConnectStageAuthFactor ConnectStage = "auth-factor"
+	// ConnectStageConnected is an authenticated endpoint.
+	ConnectStageConnected ConnectStage = "connected"
+	// ConnectStageForwarding is a jump opening a channel to the next endpoint.
+	ConnectStageForwarding ConnectStage = "forwarding"
+	// ConnectStageOpeningSession is a completed dial opening the shell or
+	// desktop channel.
+	ConnectStageOpeningSession ConnectStage = "opening-session"
+	// ConnectStageCheckingTmux probes the remote for an attachable tmux
+	// session.
+	ConnectStageCheckingTmux ConnectStage = "checking-tmux"
+	// ConnectStageDetectingShell detects the remote login shell before a
+	// capture-hook wrapper is chosen.
+	ConnectStageDetectingShell ConnectStage = "detecting-shell"
+	// ConnectStageOpeningShell opens the Pty or desktop channel on the
+	// established Connection.
+	ConnectStageOpeningShell ConnectStage = "opening-shell"
+)
+
+// ConnectProgress reports one endpoint's dial progress. Index is 1-based over
+// all endpoints including the target; Total counts jumps plus the target, and
+// both are zero when the stage is not about one endpoint.
+type ConnectProgress struct {
+	Stage ConnectStage
+	Index int
+	Total int
+	// Label names the endpoint the stage acts on. Empty when the stage is not
+	// about one endpoint.
+	Label string
+	// Detail names what the stage acts on when the stage alone is not enough:
+	// the authentication method for ConnectStageAuthMethod, the proxy or
+	// provider kind for the proxy and Provider stages, the host-key type for
+	// the host-key stages. It never carries credential material.
+	Detail string
+}
+
+// ConnectProgressHistoryLimit bounds the dial history a connecting view keeps.
+// A route with many jumps and multi-factor authentication can report dozens of
+// steps, but only the latest matter once the list is that long.
+const ConnectProgressHistoryLimit = 40
+
+// AppendConnectProgress adds one reported stage to a dial's history, ignoring a
+// consecutive duplicate (as a retried channel open reports) and dropping the
+// oldest stages past the limit. Both shells keep their history this way so a
+// long attempt stays bounded.
+func AppendConnectProgress(history []ConnectProgress, progress ConnectProgress) []ConnectProgress {
+	if n := len(history); n > 0 && history[n-1] == progress {
+		return history
+	}
+	history = append(history, progress)
+	if len(history) > ConnectProgressHistoryLimit {
+		history = append(history[:0:0], history[len(history)-ConnectProgressHistoryLimit:]...)
+	}
+	return history
+}
+
 // StartSpec describes a Session to open. Command empty asks the transport
 // adapter for its platform's default shell. SSH Sessions use HostID to read
 // the saved credential and Hostname, Port, and Username to reach the endpoint;
@@ -581,6 +678,10 @@ type StartSpec struct {
 	// EncodingScope is the persisted preference key. Empty derives "local" or
 	// "host:<id>" from Kind and HostID.
 	EncodingScope string
+	// OnConnectProgress, when non-nil, receives the dial's stages while the
+	// transport opens. It runs on the goroutine opening the Session and must
+	// not block. It reports only the initial open, not an automatic reconnect.
+	OnConnectProgress func(ConnectProgress)
 }
 
 // ConnectionEvent reports one completed connection attempt. Err is nil when a
@@ -1273,6 +1374,10 @@ func (s *Service) Open(ctx context.Context, spec StartSpec) (*Session, error) {
 	if s.highlightPolicy != nil {
 		highlightEnabled, highlightRules = s.highlightPolicy()
 	}
+	// The initial open has finished. Progress belongs to the attempt that
+	// produced this Session, so an automatic reconnect must not retain the
+	// callback (and with it whatever view asked for the progress).
+	spec.OnConnectProgress = nil
 	session := &Session{
 		id:                      id,
 		ctx:                     sessionCtx,

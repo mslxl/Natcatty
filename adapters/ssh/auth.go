@@ -30,6 +30,9 @@ type authMachine struct {
 	hostname string
 	agent    AgentDialFunc
 	keys     appconnection.SecurityKeyService
+	// progress reports the method being tried and the prompts and factors
+	// around it. It runs on the handshake goroutine and must not block.
+	progress func(appconnection.ChainStatus, string)
 
 	agentConn   interface{ Close() error }
 	agentClient agent.ExtendedAgent
@@ -40,6 +43,7 @@ type authMachine struct {
 	succeeded map[string]bool
 
 	last         *appconnection.AuthCandidate
+	authStarted  bool
 	partialSeen  int
 	kiSuccess    int
 	passwordOK   bool
@@ -59,7 +63,8 @@ type authMachine struct {
 // maxKeyboardInteractiveFactors matches the original's two-factor bound.
 const maxKeyboardInteractiveFactors = 2
 
-func newAuthMachine(ctx context.Context, plan appconnection.AuthPlan, prompter appconnection.AuthPrompter, hostname string, dial AgentDialFunc, keys appconnection.SecurityKeyService) *authMachine {
+func newAuthMachine(ctx context.Context, plan appconnection.AuthPlan, prompter appconnection.AuthPrompter, hostname string, dial AgentDialFunc, keys appconnection.SecurityKeyService,
+	progress func(appconnection.ChainStatus, string)) *authMachine {
 	if dial == nil {
 		dial = defaultAgentDial
 	}
@@ -70,6 +75,7 @@ func newAuthMachine(ctx context.Context, plan appconnection.AuthPlan, prompter a
 		hostname:  hostname,
 		agent:     dial,
 		keys:      keys,
+		progress:  progress,
 		signers:   make(map[string]xssh.Signer),
 		attempted: make(map[string]bool),
 		failed:    make(map[string]bool),
@@ -197,6 +203,9 @@ func (m *authMachine) updatePhase(state *xssh.ClientAuthContext) {
 		if m.last != nil {
 			m.succeeded[m.last.ID] = true
 		}
+		if m.progress != nil {
+			m.progress(appconnection.ChainAuthFactor, "")
+		}
 		m.partialSeen = len(state.PartialSuccessMethods)
 		m.kiSuccess = countMethod(state.PartialSuccessMethods, "keyboard-interactive")
 		m.passwordOK = countMethod(state.PartialSuccessMethods, "password") > 0
@@ -258,6 +267,9 @@ func (m *authMachine) passwordCredential() (string, error) {
 	if !ok || prompter == nil {
 		return "", nil
 	}
+	if m.progress != nil {
+		m.progress(appconnection.ChainAuthPrompt, string(appconnection.AuthKindPassword))
+	}
 	decision, err := prompter.Password(m.ctx, appconnection.PasswordRequest{
 		HostID:   m.plan.HostID,
 		Hostname: m.hostname,
@@ -287,6 +299,13 @@ func (m *authMachine) chooseCandidate(candidate *appconnection.AuthCandidate, me
 	m.last = candidate
 	if candidate.Kind != appconnection.AuthKindAgent {
 		m.otherAttempted = true
+	}
+	if m.progress != nil {
+		if !m.authStarted {
+			m.authStarted = true
+			m.progress(appconnection.ChainAuthenticating, "")
+		}
+		m.progress(appconnection.ChainAuthMethod, string(candidate.Kind))
 	}
 	return method, nil
 }
@@ -490,6 +509,9 @@ func (m *authMachine) challenge(name, instruction string, questions []string, ec
 	}
 	if answers, ok := m.autoFillTOTP(name, instruction, questions, echos); ok {
 		return answers, nil
+	}
+	if m.progress != nil {
+		m.progress(appconnection.ChainAuthPrompt, string(appconnection.AuthKindKeyboardInteractive))
 	}
 
 	prompts := make([]appconnection.KeyboardInteractivePrompt, len(questions))
