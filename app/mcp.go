@@ -124,6 +124,11 @@ func (b *mcpReadBridge) Handle(ctx context.Context, method string, params json.R
 	return b.Call(ctx, method, arguments)
 }
 
+// attachmentsUnavailableMessage is the stable reason both attachment tools
+// report. Natcatty ships no AI chat attachment store, so neither tool has a
+// successful result.
+const attachmentsUnavailableMessage = "Attachments are not available in Natcatty: there is no AI chat attachment store."
+
 // Call executes one read RPC. Application-level failures are returned as
 // {ok:false,error}, matching the original bridge, so the stdio layer renders
 // them as tool errors rather than transport errors.
@@ -134,11 +139,15 @@ func (b *mcpReadBridge) Call(ctx context.Context, method string, params map[stri
 	case "netcatty/readContext":
 		return b.terminalContext(params), nil
 	case "netcatty/listAttachments":
-		// The native app has no AI chat attachment store yet, so the deterministic
-		// answer is an empty list rather than an error.
-		return map[string]any{"ok": true, "attachments": []any{}}, nil
+		// Natcatty has no AI chat attachment store, and the external catalog has
+		// no tool that could populate one. Report the explicit unavailable
+		// contract instead of implying an empty store.
+		return appmcp.Result(appmcp.ToolUnavailableError("list_attachments", attachmentsUnavailableMessage)), nil
 	case "netcatty/readAttachment":
-		return mcpFailure("Attachment was not found."), nil
+		// filePath and filename are ignored: neither is resolved, stat'ed,
+		// canonicalized, or opened, so a hostile path cannot probe the
+		// filesystem.
+		return appmcp.Result(appmcp.ToolUnavailableError("read_attachment", attachmentsUnavailableMessage)), nil
 	case "netcatty/jobPoll":
 		return mcpFailure("Background jobs are not available in this build."), nil
 	case "netcatty/sftp/list":
