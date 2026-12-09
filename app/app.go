@@ -1169,8 +1169,16 @@ func run(options runOptions) error {
 	mcpBridge := newMCPReadBridge(vaultService, forwardingManager, sessions, transferService)
 	// Script runs execute in a supervised worker process re-executing this
 	// executable; the app performs every Session write the worker asks for.
+	// nct.dialog is a modal in the native shell, bridged to the blocking host
+	// call the same way the host-key prompt is.
+	scriptDialogHost := sessionui.NewScriptDialogHost(
+		sessionui.WithScriptDialogRedrawRequest(invalidate),
+		sessionui.WithScriptDialogWindow(func() bool {
+			return mainWindow != nil && !mainWindow.IsDestroyed()
+		}),
+	)
 	scriptRuntime := nctruntime.New(nctruntime.Options{
-		Host: newScriptScreenHost(sessions),
+		Host: newScriptScreenHost(sessions, scriptDialogHost),
 	})
 	mcpBridge.SetScriptRuntime(scriptRuntime)
 	mcpMode := newMCPModeState(externalMCPDiscoveryPath(userData))
@@ -1646,6 +1654,7 @@ func run(options runOptions) error {
 		state.WithTrustPrompt(trustPrompt),
 		state.WithAuthPrompt(authPrompt),
 		state.WithVNCPlaintextPrompt(plaintextPrompt),
+		state.WithScriptDialog(scriptDialogHost),
 		// The shell clears a stale ET pair when no live Session owns it: a
 		// restored Pane a legacy server refuses to reattach, or one closed
 		// while its Open never produced a Session.

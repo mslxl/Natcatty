@@ -202,6 +202,11 @@ func (r *Runtime) hostCall(run *Run, method string, params json.RawMessage) (any
 	case "screen.waitFor", "screen.waitForText", "screen.waitForRegex",
 		"screen.waitForAny", "screen.waitForPrompt", "screen.getText":
 		return r.screenCall(run, method, params)
+	case "dialog.alert", "dialog.confirm", "dialog.prompt", "dialog.form":
+		// Dialog is interactive, not a terminal write, so observer mode does
+		// not block it; the MCP layer already refuses scripts in observer
+		// mode.
+		return r.dialogCall(run, method, params)
 	case "screen.send", "screen.sendLine", "screen.clear",
 		"session.metadata", "session.startLog", "session.stopLog", "session.disconnect",
 		"progress.start", "progress.set", "progress.step", "progress.done",

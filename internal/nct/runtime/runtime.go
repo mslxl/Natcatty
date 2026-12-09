@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mslxl/natcatty/internal/nct/screen"
 	"github.com/mslxl/natcatty/internal/nct/worker"
 )
 
@@ -207,6 +208,9 @@ type Options struct {
 	Context context.Context
 	// Now is the clock; nil means time.Now. Tests inject a deterministic one.
 	Now func() time.Time
+	// Clock supplies the dialog timeout timer. Nil means wall time; tests
+	// inject a deterministic clock so the 120 s timeout never sleeps.
+	Clock screen.Clock
 	// NewRunID creates a unique run id; nil means crypto-random hex.
 	NewRunID func() string
 	// StallTimeout is how long JavaScript may run without yielding. Zero means
@@ -240,6 +244,7 @@ type Runtime struct {
 	mu       sync.Mutex
 	host     Host
 	now      func() time.Time
+	clock    screen.Clock
 	newRunID func() string
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -292,6 +297,10 @@ func New(opts Options) *Runtime {
 	if newID == nil {
 		newID = randomRunID
 	}
+	timers := opts.Clock
+	if timers == nil {
+		timers = screen.SystemClock()
+	}
 	stall := opts.StallTimeout
 	if stall <= 0 {
 		stall = DefaultStallTimeout
@@ -323,6 +332,7 @@ func New(opts Options) *Runtime {
 	instance := &Runtime{
 		host:              opts.Host,
 		now:               clock,
+		clock:             timers,
 		newRunID:          newID,
 		ctx:               ctx,
 		cancel:            cancel,

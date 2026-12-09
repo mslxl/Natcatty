@@ -3961,5 +3961,13 @@
   "settingsWallpaperUsingGlobal": "正在使用全局默认",
   "settingsWallpaperUseGlobal": "使用全局默认",
   "settingsWallpaperThisHost": "壁纸（此主机）",
-  "settingsWallpaperLocalSession": "本地会话使用全局壁纸。"
+  "settingsWallpaperLocalSession": "本地会话使用全局壁纸。",
+  "scriptDialogTitle": "自动化脚本",
+  "scriptDialogOK": "确定",
+  "scriptDialogCancel": "取消",
+  "scriptDialogSubmit": "提交",
+  "scriptDialogWaitTimeoutTitle": "等待超时",
+  "scriptDialogRetry": "重试",
+  "scriptDialogSkip": "跳过",
+  "scriptDialogAbort": "中止"
 }

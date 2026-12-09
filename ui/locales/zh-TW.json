@@ -3961,5 +3961,13 @@
   "settingsWallpaperUsingGlobal": "正在使用全域預設",
   "settingsWallpaperUseGlobal": "使用全域預設",
   "settingsWallpaperThisHost": "桌布（此主機）",
-  "settingsWallpaperLocalSession": "本機會話使用全域桌布。"
+  "settingsWallpaperLocalSession": "本機會話使用全域桌布。",
+  "scriptDialogTitle": "自動化腳本",
+  "scriptDialogOK": "確定",
+  "scriptDialogCancel": "取消",
+  "scriptDialogSubmit": "提交",
+  "scriptDialogWaitTimeoutTitle": "等待逾時",
+  "scriptDialogRetry": "重試",
+  "scriptDialogSkip": "略過",
+  "scriptDialogAbort": "中止"
 }

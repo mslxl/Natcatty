@@ -131,7 +131,7 @@ async function main() {
 	err = engine.New(engine.Options{}).RunScript(context.Background(), `
 throw new Error("boom");
 `, nil)
-	if err == nil || !strings.Contains(err.Error(), "boom") {
+	if err == nil || err.Error() != "boom" {
 		t.Fatalf("RunScript(throwing) error = %v, want boom", err)
 	}
 }

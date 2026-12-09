@@ -5993,5 +5993,13 @@
   "settingsWallpaperUsingGlobal": "Using global default",
   "settingsWallpaperUseGlobal": "Use Global Default",
   "settingsWallpaperThisHost": "Wallpaper (this Host)",
-  "settingsWallpaperLocalSession": "Local sessions use the app-wide wallpaper."
+  "settingsWallpaperLocalSession": "Local sessions use the app-wide wallpaper.",
+  "scriptDialogTitle": "Automation script",
+  "scriptDialogOK": "OK",
+  "scriptDialogCancel": "Cancel",
+  "scriptDialogSubmit": "Submit",
+  "scriptDialogWaitTimeoutTitle": "Wait timed out",
+  "scriptDialogRetry": "Retry",
+  "scriptDialogSkip": "Skip",
+  "scriptDialogAbort": "Abort"
 }

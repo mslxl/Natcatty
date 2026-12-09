@@ -326,6 +326,10 @@ func skipResult(kind WaitKind) WaitResult {
 	return WaitResult{Value: ""}
 }
 
+// SystemClock returns the wall-clock timer source. The runtime's dialog
+// timeout reuses it; tests inject their own Clock instead.
+func SystemClock() Clock { return systemClock{} }
+
 type systemClock struct{}
 
 func (systemClock) NewTimer(d time.Duration) Timer {

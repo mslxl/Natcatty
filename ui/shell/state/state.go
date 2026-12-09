@@ -310,10 +310,11 @@ type State struct {
 	// localShell resolves the custom shell a local Session starts: the argv
 	// and whether the configured path was unusable, so the OS login shell
 	// opened instead. Nil asks the OS directly.
-	localShell  func() (command []string, fallback bool)
-	surfaces    SurfaceFactory
-	trustPrompt *sessionui.TrustPrompt
-	authPrompt  *sessionui.AuthPrompt
+	localShell   func() (command []string, fallback bool)
+	surfaces     SurfaceFactory
+	trustPrompt  *sessionui.TrustPrompt
+	scriptDialog *sessionui.ScriptDialogHost
+	authPrompt   *sessionui.AuthPrompt
 	// plaintextPrompt asks the user to accept an unencrypted VNC connection
 	// before an unrouted Host dials. It is the same prompt the VNC transport
 	// factory waits on.
@@ -678,6 +679,15 @@ func (s *State) SearchState() *uisearch.State { return s.searchState }
 func WithTrustPrompt(prompt *sessionui.TrustPrompt) Option {
 	return func(s *State) { s.trustPrompt = prompt }
 }
+
+// WithScriptDialog gives the shell the nct.dialog host to render. The same
+// host blocks the script's host call until the user answers.
+func WithScriptDialog(dialogs *sessionui.ScriptDialogHost) Option {
+	return func(s *State) { s.scriptDialog = dialogs }
+}
+
+// ScriptDialog returns the nct.dialog host the app supplied, or nil.
+func (s *State) ScriptDialog() *sessionui.ScriptDialogHost { return s.scriptDialog }
 
 // WithAuthPrompt gives the shell the passphrase and keyboard-interactive
 // prompt to render. The same prompt is the SSH connection manager's

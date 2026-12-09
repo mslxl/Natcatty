@@ -4,13 +4,24 @@ package app
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	appsession "github.com/mslxl/natcatty/application/session"
 	"github.com/mslxl/natcatty/domain/model"
+	nctdialog "github.com/mslxl/natcatty/internal/nct/dialog"
 	nctscreen "github.com/mslxl/natcatty/internal/nct/screen"
 )
+
+// scriptDialogPresenter is the native dialog surface the screen host shares
+// with the runtime. The shell's ScriptDialogHost implements it; tests inject a
+// fake.
+type scriptDialogPresenter interface {
+	ShowDialog(ctx context.Context, request nctdialog.Request) (nctdialog.Answer, error)
+}
 
 // scriptScreenHost is the app's implementation of the runtime's screen host:
 // it owns one bounded output buffer per Session, feeds it from the Session's
@@ -22,17 +33,63 @@ import (
 type scriptScreenHost struct {
 	appScriptHost
 	screens *nctscreen.Manager
+	dialogs scriptDialogPresenter
 
 	mu            sync.Mutex
 	subscriptions map[model.SessionID]func()
 }
 
-func newScriptScreenHost(sessions *appsession.Service) *scriptScreenHost {
-	return &scriptScreenHost{
+func newScriptScreenHost(sessions *appsession.Service,
+	dialogs scriptDialogPresenter) *scriptScreenHost {
+	host := &scriptScreenHost{
 		appScriptHost: appScriptHost{sessions: sessions},
-		screens:       nctscreen.NewManager(nil, nil),
+		dialogs:       dialogs,
 		subscriptions: map[model.SessionID]func(){},
 	}
+	host.screens = nctscreen.NewManager(nil, host.waitTimeoutDialog)
+	return host
+}
+
+// waitTimeoutDialog bridges a timed-out wait to the same native dialog host as
+// nct.dialog. A missing host or window takes upstream's Abort default;
+// dismissing the prompt fails the run with "Dialog cancelled".
+func (h *scriptScreenHost) waitTimeoutDialog(ctx context.Context,
+	label string, timeout time.Duration) (nctscreen.Action, error) {
+	if h.dialogs == nil {
+		return nctscreen.ActionAbort, nil
+	}
+	answer, err := h.dialogs.ShowDialog(ctx, nctdialog.Request{
+		Kind:    nctdialog.KindWaitTimeout,
+		Message: fmt.Sprintf("Timed out waiting for \"%s\" after %dms", label, timeout.Milliseconds()),
+	})
+	if errors.Is(err, nctdialog.ErrNoWindow) {
+		return nctscreen.ActionAbort, nil
+	}
+	if err != nil {
+		return nctscreen.ActionAbort, err
+	}
+	if answer.Canceled {
+		return nctscreen.ActionAbort, errors.New(nctdialog.CancelledMessage)
+	}
+	switch answer.Text {
+	case "retry":
+		return nctscreen.ActionRetry, nil
+	case "skip":
+		return nctscreen.ActionSkip, nil
+	default:
+		return nctscreen.ActionAbort, nil
+	}
+}
+
+// ShowDialog presents an nct.dialog request with a native desktop dialog. A
+// host without a window reports ErrNoWindow, which the runtime turns into the
+// upstream no-renderer defaults.
+func (h *scriptScreenHost) ShowDialog(ctx context.Context,
+	request nctdialog.Request) (nctdialog.Answer, error) {
+	if h.dialogs == nil {
+		return nctdialog.Answer{}, nctdialog.ErrNoWindow
+	}
+	return h.dialogs.ShowDialog(ctx, request)
 }
 
 // ensure subscribes once per Session. A placeholder keeps concurrent callers
@@ -96,9 +153,9 @@ func (h *scriptScreenHost) ConsumeThroughAbsolute(sessionID string, absolute int
 	h.screens.Buffer(sessionID).ConsumeThroughAbsolute(absolute)
 }
 
-// Wait runs one wait against the Session buffer. The Manager owns the
-// timeout and Retry/Skip/Abort seam; no dialog is wired yet, so a timeout
-// defaults to Abort exactly as a no-window call does upstream.
+// Wait runs one wait against the Session buffer. The Manager owns the timeout
+// seam and asks waitTimeoutDialog, which uses the same native dialog host as
+// nct.dialog.
 func (h *scriptScreenHost) Wait(ctx context.Context, sessionID string,
 	request nctscreen.WaitRequest) (nctscreen.WaitResult, error) {
 	return h.screens.Wait(ctx, sessionID, request)

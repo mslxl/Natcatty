@@ -22,8 +22,8 @@ import (
 type HostFunc func(method, value string) (any, error)
 
 // nctPrelude installs the nct surface before the user source runs. Waits and
-// dialogs belong to later tickets and are deliberately absent; the API
-// reference still documents them because it mirrors the upstream reference.
+// dialogs are added by nctWaitPrelude and nctDialogPrelude; the API reference
+// documents them because it mirrors the upstream reference.
 //
 // __NCT_VERSION__ is replaced with the quoted runtime version. Progress and
 // session metadata are synchronous host calls: the API reference calls
@@ -125,7 +125,7 @@ func wrapScriptSource(source, version string) (string, error) {
 		return "", errors.New("Script content is empty")
 	}
 	prelude := strings.ReplaceAll(nctPrelude, "__NCT_VERSION__", strconv.Quote(version))
-	prelude += "\n" + nctWaitPrelude
+	prelude += "\n" + nctWaitPrelude + "\n" + nctDialogPrelude
 	if asyncIIFEStart.MatchString(trimmed) {
 		return prelude + "\n" + source, nil
 	}
@@ -299,10 +299,12 @@ func (e *Engine) nctSync(host HostFunc) moejs.NativeFunc {
 func rejectedScriptError(rt *moejs.Runtime, value moejs.Value) error {
 	if !value.IsUndefined() && !value.IsNull() {
 		if message, err := rt.Get(value, "message"); err == nil && !message.IsUndefined() {
-			// Keep the error class: an EvalError from the dynamic-code ban is
-			// otherwise indistinguishable from a generic script failure.
+			// Keep a distinct error class: an EvalError from the dynamic-code
+			// ban is otherwise indistinguishable from a generic script
+			// failure. A plain Error's message is the run failure upstream
+			// records (for example "Dialog timed out").
 			if name, nameErr := rt.Get(value, "name"); nameErr == nil &&
-				!name.IsUndefined() && name.String() != "" {
+				!name.IsUndefined() && name.String() != "" && name.String() != "Error" {
 				return fmt.Errorf("%s: %s", name.String(), message.String())
 			}
 			return errors.New(message.String())
