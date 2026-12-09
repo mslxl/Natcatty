@@ -14,14 +14,14 @@ import (
 // from that size. It used to be wrapped in a hardcoded "monospace" at the UI
 // theme's size, so a block's text changed typeface and size next to the grid.
 func TestLensViewUsesTheTerminalFont(t *testing.T) {
-	t.Cleanup(func() { surface.SetTerminalFont("", 0) })
-	surface.SetTerminalFont("Menlo, monospace", 17)
+	t.Cleanup(func() { surface.SetTerminalFont("", 0, nil) })
+	surface.SetTerminalFont("Menlo, monospace", 17, nil)
 	if got := monoFamily(); got != "Menlo, monospace" {
 		t.Errorf("monoFamily() = %q, want the configured terminal family", got)
 	}
 
 	height := func(size float32) float32 {
-		surface.SetTerminalFont("Menlo, monospace", size)
+		surface.SetTerminalFont("Menlo, monospace", size, nil)
 		tester := ui.NewTester(func(c *ui.Context) {
 			RenderScoped(c, lens.Text{Spans: []lens.Span{{Text: "hello"}}}, "font-test")
 		}, 400, 200)
@@ -36,7 +36,7 @@ func TestLensViewUsesTheTerminalFont(t *testing.T) {
 		t.Fatalf("the lens body did not follow the terminal size: 11pt %.1f, 22pt %.1f", small, large)
 	}
 
-	surface.SetTerminalFont("Menlo, monospace", 17)
+	surface.SetTerminalFont("Menlo, monospace", 17, nil)
 	var s style
 	tester := ui.NewTester(func(c *ui.Context) { s = styleFor(c) }, 400, 200)
 	tester.Frame()

@@ -22,7 +22,7 @@ func TestLiveRowsStayPutAcrossCommandMarks(t *testing.T) {
 	surface, transport := newScriptedSurface(t, WithTerminalFont(func() terminal.Font {
 		return terminal.Font{Family: "Menlo, monospace", Size: 13}
 	}))
-	t.Cleanup(func() { terminalsurface.SetTerminalFont("", 0) })
+	t.Cleanup(func() { terminalsurface.SetTerminalFont("", 0, nil) })
 	tester := ui.NewTester(func(c *ui.Context) { surfaceFrame(c, surface, true) }, 1100, 720)
 	tester.SetLocale("en")
 	for i := 0; i < 4; i++ {

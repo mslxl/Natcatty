@@ -22,8 +22,8 @@ func nativeLens(t *testing.T, theme *ui.Theme, n lens.Node) (*ui.Tester, *transc
 
 func nativeLensAt(t *testing.T, theme *ui.Theme, n lens.Node, w, h int) (*ui.Tester, *transcript.Selection) {
 	t.Helper()
-	surface.SetTerminalFont("monospace", 14)
-	t.Cleanup(func() { surface.SetTerminalFont("", 0) })
+	surface.SetTerminalFont("monospace", 14, nil)
+	t.Cleanup(func() { surface.SetTerminalFont("", 0, nil) })
 	if theme == nil {
 		theme = ui.LightTheme()
 		theme.FontSize = 14
@@ -56,8 +56,8 @@ func plainLens(t *testing.T, n lens.Node) *ui.Tester {
 
 func plainLensAt(t *testing.T, n lens.Node, w, h int) *ui.Tester {
 	t.Helper()
-	surface.SetTerminalFont("monospace", 14)
-	t.Cleanup(func() { surface.SetTerminalFont("", 0) })
+	surface.SetTerminalFont("monospace", 14, nil)
+	t.Cleanup(func() { surface.SetTerminalFont("", 0, nil) })
 	theme := ui.LightTheme()
 	theme.FontSize = 14
 	tester := ui.NewTester(func(c *ui.Context) {
@@ -479,8 +479,8 @@ func TestNativeLensTextMatchesThePlainFrame(t *testing.T) {
 // takes no selection of its own.
 func referenceLens(t *testing.T, theme *ui.Theme, build func(c *ui.Context)) *ui.Tester {
 	t.Helper()
-	surface.SetTerminalFont("monospace", 14)
-	t.Cleanup(func() { surface.SetTerminalFont("", 0) })
+	surface.SetTerminalFont("monospace", 14, nil)
+	t.Cleanup(func() { surface.SetTerminalFont("", 0, nil) })
 	if theme == nil {
 		theme = ui.LightTheme()
 		theme.FontSize = 14

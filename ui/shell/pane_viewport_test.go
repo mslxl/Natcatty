@@ -183,8 +183,8 @@ func TestFontChangeRecomputesTheGrid(t *testing.T) {
 	surface := surfaces[0]
 	before := surface.Grid()
 	calls := surface.GridForCalls()
-	t.Cleanup(func() { terminalsurface.SetTerminalFont("", 0) })
-	terminalsurface.SetTerminalFont("monospace", 20)
+	t.Cleanup(func() { terminalsurface.SetTerminalFont("", 0, nil) })
+	terminalsurface.SetTerminalFont("monospace", 20, nil)
 	pumpUntil(t, tt, "the grid to follow the font", func() bool {
 		return surface.Grid() != before && surface.GridForCalls() > calls
 	})

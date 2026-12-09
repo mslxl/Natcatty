@@ -186,9 +186,10 @@ func renderBlock(c *ui.Context, store *model.Store, engine *lens.Engine, b *mode
 				raw = partial
 			}
 			if p := promptTail(raw, true); p != "" {
-				family, size := terminalTextFont(c)
+				family, size, features := terminalTextFont(c)
 				ui.Row(c).Gap(8).Children(func() {
-					ui.Text(c, p).Font(family).FontSize(size).TextColor(t.Accent).SingleLine()
+					ui.Text(c, p).Font(family).FontSize(size).FontFeatures(features).
+						TextColor(t.Accent).SingleLine()
 					ui.Badge(c, "waiting for input").Background(t.Surface).TextColor(t.TextMuted)
 				})
 			}
@@ -496,8 +497,8 @@ func renderBody(c *ui.Context, store *model.Store, b *model.Block, native lens.N
 // The view's own controls still take their presses; a press the view leaves
 // alone feeds the transcript (nativePointer).
 func renderNative(c *ui.Context, store *model.Store, b *model.Block, native lens.Node, engine *lens.Engine, menu func(*ui.Menu), selection *Selection) {
-	family, size := terminalTextFont(c)
-	font, dir := ui.Font{Family: family, Size: size}, c.Direction()
+	family, size, features := terminalTextFont(c)
+	font, dir := ui.Font{Family: family, Size: size, Features: features}, c.Direction()
 	lines := linesWithoutBinary(store, b)
 	blanks := leadingBlankRows(lines)
 	var tr *transcript.Selection
@@ -747,8 +748,9 @@ func monoFamily() string {
 // and size rather than the UI theme's: otherwise every glyph changes width and
 // the text shifts when a command moves into a block. The fallbacks match
 // appview's cell measurement.
-func terminalTextFont(c *ui.Context) (family string, size float32) {
+func terminalTextFont(c *ui.Context) (family string, size float32, features string) {
 	family, size = surface.TerminalFont()
+	features = surface.TerminalFontFeatures()
 	if family == "" {
 		family = "monospace" // the terminal plugin's own default
 	}
@@ -758,7 +760,7 @@ func terminalTextFont(c *ui.Context) (family string, size float32) {
 			size = t.FontSize
 		}
 	}
-	return family, size
+	return family, size, features
 }
 
 // outputRows uses the grid's row pitch so a command ending does not move the
@@ -768,8 +770,8 @@ func terminalTextFont(c *ui.Context) (family string, size float32) {
 // rather than the drawn one (a blank line is a space so the flow keeps its
 // height).
 func outputRows(c *ui.Context, b *model.Block, lines []string, selection *Selection) {
-	family, size := terminalTextFont(c)
-	font := ui.Font{Family: family, Size: size}
+	family, size, features := terminalTextFont(c)
+	font := ui.Font{Family: family, Size: size, Features: features}
 	dir := c.Direction()
 	var tr *transcript.Selection
 	if selection != nil {

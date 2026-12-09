@@ -94,6 +94,17 @@ func TerminalFontFamily(setting string) string {
 	return setting + ", monospace"
 }
 
+// TerminalFontFeatures returns the OpenType features that honor the ligatures
+// setting. Coding fonts build most ligatures with calt and the rest with liga;
+// turning both off disables them, while an empty list keeps the font's own
+// defaults.
+func TerminalFontFeatures(ligatures bool) []string {
+	if ligatures {
+		return nil
+	}
+	return []string{"calt=0", "liga=0"}
+}
+
 // DefaultTerminalFontFor returns the default terminal font ID for goos.
 // Natcatty bundles Maple Mono NF on every desktop and phone target, and its
 // family stack still falls back to monospace when unavailable.

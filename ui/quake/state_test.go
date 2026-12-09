@@ -162,7 +162,7 @@ func (s *recordingSurface) View(c *ui.Context) ui.Element {
 
 func (s *recordingSurface) Close() { s.closed++ }
 
-func (s *recordingSurface) SetTerminalFont(family string, size float32) {
+func (s *recordingSurface) SetTerminalFont(family string, size float32, features []string) {
 	s.fontFamily, s.fontSize = family, size
 }
 
@@ -794,7 +794,7 @@ func TestTerminalSettingsReachEverySurface(t *testing.T) {
 
 	theme := domaintheme.TerminalTheme{Name: "Quake Test"}
 	state.SetTerminalTheme(theme)
-	state.SetTerminalFont("Test Mono", 15)
+	state.SetTerminalFont("Test Mono", 15, nil)
 	state.SetTerminalCursor(domainpreferences.CursorBar, false)
 	anim := terminal.CursorAnimation{
 		Enabled:   false,

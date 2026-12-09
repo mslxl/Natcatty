@@ -135,10 +135,14 @@ func renderProjection(c *ui.Context, n lens.Node, rs *renderState, menu func(*ui
 	if size <= 0 {
 		size = c.Theme().FontSize
 	}
-	rs.font = ui.Font{Family: family, Size: size}
+	features := surface.TerminalFontFeatures()
+	rs.font = ui.Font{Family: family, Size: size, Features: features}
 	col := ui.Column(c).Unselectable().Font(family)
 	if size > 0 {
 		col = col.FontSize(size)
+	}
+	if features != "" {
+		col = col.FontFeatures(features)
 	}
 	if menu != nil {
 		col = col.ContextMenu(menu)

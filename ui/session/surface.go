@@ -556,7 +556,7 @@ func New(session *appsession.Session, optionList ...Option) (*Surface, error) {
 	// configured font. A Surface with no font option reports the empty font,
 	// which resets the shared setting to the fallback.
 	font := surface.terminalFont()
-	terminalsurface.SetTerminalFont(font.Family, font.Size)
+	terminalsurface.SetTerminalFont(font.Family, font.Size, font.Features)
 	surface.flow.setPromptTheme(surface.terminalTheme())
 	if options.LogDefaults != nil {
 		if defaults := options.LogDefaults(); validLogFormat(defaults.Format) {
@@ -818,8 +818,8 @@ func (s *Surface) handlePasteChord(c *ui.Context, mods ui.Modifiers, key ui.Key)
 
 // SetTerminalFont restyles a live terminal without recreating its Session. It
 // is what applies the Appearance settings while Sessions are open.
-func (s *Surface) SetTerminalFont(family string, size float32) {
-	font := terminal.Font{Family: family, Size: size}
+func (s *Surface) SetTerminalFont(family string, size float32, features []string) {
+	font := terminal.Font{Family: family, Size: size, Features: features}
 	if s.terminal != nil {
 		s.terminal.SetFont(font)
 	}
@@ -829,7 +829,7 @@ func (s *Surface) SetTerminalFont(family string, size float32) {
 	// The app's own terminal rows (live grid, finished command rows, lens
 	// views) follow the same setting, so text does not change font when it
 	// moves out of the terminal plugin's grid into a block.
-	terminalsurface.SetTerminalFont(family, size)
+	terminalsurface.SetTerminalFont(family, size, features)
 }
 
 // SetTerminalCursor applies a cursor shape and blink change to a live terminal

@@ -45,7 +45,7 @@ type FocusedSurface interface {
 // TerminalFontSetter is implemented by a Surface whose terminal restyles
 // without being recreated.
 type TerminalFontSetter interface {
-	SetTerminalFont(family string, size float32)
+	SetTerminalFont(family string, size float32, features []string)
 }
 
 // TerminalCursorSetter is implemented by a Surface whose terminal takes a new
@@ -838,10 +838,10 @@ func (s *State) Shutdown() {
 }
 
 // SetTerminalFont applies a live font change to every open Quake terminal.
-func (s *State) SetTerminalFont(family string, size float32) {
+func (s *State) SetTerminalFont(family string, size float32, features []string) {
 	s.eachSurface(func(surface Surface) {
 		if setter, ok := surface.(TerminalFontSetter); ok {
-			setter.SetTerminalFont(family, size)
+			setter.SetTerminalFont(family, size, features)
 		}
 	})
 }
