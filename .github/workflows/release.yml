@@ -236,6 +236,24 @@ jobs:
           test -s resources/winconpty/conpty.dll
           test -s resources/winconpty/OpenConsole.exe
 
+      - name: Stage the MCP stdio helper
+        # MyGo copies resources/<goos>-<arch>/ into the matching artifact, so
+        # the helper must exist before the app is packaged. The same version is
+        # stamped into both binaries; the discovery file carries it so a stale
+        # helper refuses to connect.
+        run: |
+          set -euo pipefail
+          case "${{ matrix.artifact }}" in
+            darwin) platforms=(darwin/arm64 darwin/amd64) ;;
+            windows-amd64) platforms=(windows/amd64) ;;
+            linux) platforms=(linux/amd64 linux/arm64) ;;
+          esac
+          arguments=()
+          for target in "${platforms[@]}"; do
+            arguments+=(--platform "${target}")
+          done
+          bash scripts/build-mcp-helper.sh --version "${NATCATTY_VERSION}" "${arguments[@]}"
+
       - name: Build with MyGo
         run: |
           set -euo pipefail
@@ -313,7 +331,24 @@ jobs:
               test -s "dist/linux-arm64/${entry}"
             done
           fi
-          echo "layout, version, and resources verified"
+          # The helper rides inside each artifact, so every target's unpacked
+          # tree must hold an executable copy before packaging is verified.
+          case "${{ matrix.artifact }}" in
+            darwin)
+              for arch in arm64 amd64; do
+                test -x "dist/darwin-${arch}/Natcatty.app/Contents/Resources/natcatty-mcp"
+              done
+              ;;
+            windows-amd64)
+              test -s dist/windows-amd64/natcatty-mcp.exe
+              ;;
+            linux)
+              for arch in amd64 arm64; do
+                test -x "dist/linux-${arch}/natcatty-mcp"
+              done
+              ;;
+          esac
+          echo "layout, version, resources, and MCP helper verified"
 
       - name: Verify the macOS disk images
         if: matrix.artifact == 'darwin'
@@ -445,6 +480,89 @@ jobs:
             grep -q "\"version\": \"${NATCATTY_VERSION}\"" "${extracted}/mygo.json"
             echo "linux/${arch} deb and tar.gz carry the app, legal documents, and resources"
           done
+
+      - name: Verify the packaged MCP stdio helper
+        # Run the helper extracted from the produced artifact, not the build
+        # tree: the stub answers auth/verify, then the tool drives initialize,
+        # loads every toolset, asserts tools/list returns 70 tools, checks
+        # --version, and requires a clean exit when stdin closes.
+        #
+        # A runner can execute only its own instruction set. The other slice or
+        # architecture is verified statically (presence, permissions, file type,
+        # macOS slice and signature); release CI never silently depends on
+        # Rosetta or qemu.
+        run: |
+          set -euo pipefail
+          case "${{ matrix.artifact }}" in
+            darwin)
+              case "$(uname -m)" in
+                arm64) native=arm64 ;;
+                x86_64) native=amd64 ;;
+                *) echo "unsupported macOS runner architecture $(uname -m)" >&2; exit 1 ;;
+              esac
+              for arch in arm64 amd64; do
+                dmg="dist/darwin-${arch}/natcatty-${NATCATTY_VERSION}-macos-${arch}.dmg"
+                mount="$(mktemp -d)"
+                hdiutil attach -nobrowse -readonly -mountpoint "${mount}" "${dmg}" >/dev/null
+                helper="${mount}/Natcatty.app/Contents/Resources/natcatty-mcp"
+                test -x "${helper}"
+                slice="arm64"
+                if [ "${arch}" = "amd64" ]; then slice="x86_64"; fi
+                lipo -archs "${helper}" | grep -qw "${slice}"
+                if [ "${arch}" = "${native}" ]; then
+                  go run ./internal/tools/mcphandshake -helper "${helper}" \
+                    -expect-version "${NATCATTY_VERSION}" -expect-tools 70
+                else
+                  codesign --verify --strict "${helper}"
+                  echo "darwin/${arch}: helper verified statically (non-native slice)"
+                fi
+                hdiutil detach "${mount}" >/dev/null
+              done
+              ;;
+            windows-amd64)
+              sevenzip="$(command -v 7z || echo '/c/Program Files/7-Zip/7z.exe')"
+              portable="dist/natcatty-${NATCATTY_VERSION}-windows-amd64-portable.zip"
+              rm -rf portable-extracted
+              "${sevenzip}" x -y -o"portable-extracted" "${portable}" >/dev/null
+              for helper in nsis-extracted/natcatty-mcp.exe portable-extracted/natcatty-mcp.exe; do
+                test -s "${helper}"
+                go run ./internal/tools/mcphandshake -helper "${helper}" \
+                  -expect-version "${NATCATTY_VERSION}" -expect-tools 70
+              done
+              ;;
+            linux)
+              case "$(uname -m)" in
+                x86_64) native=amd64 ;;
+                aarch64) native=arm64 ;;
+                *) echo "unsupported Linux runner architecture $(uname -m)" >&2; exit 1 ;;
+              esac
+              for arch in amd64 arm64; do
+                release="extract-${arch}/natcatty-mcp"
+                test -x "${release}"
+                debdir="${RUNNER_TEMP}/deb-${arch}"
+                rm -rf "${debdir}"
+                dpkg-deb -x "dist/linux-${arch}/natcatty-${NATCATTY_VERSION}-linux-${arch}.deb" "${debdir}"
+                deb="${debdir}/opt/natcatty/natcatty-mcp"
+                test -x "${deb}"
+                if [ "${arch}" = "${native}" ]; then
+                  for helper in "${release}" "${deb}"; do
+                    go run ./internal/tools/mcphandshake -helper "${helper}" \
+                      -expect-version "${NATCATTY_VERSION}" -expect-tools 70
+                  done
+                else
+                  if [ "${arch}" = "arm64" ]; then
+                    file "${release}" | grep -q 'ARM aarch64'
+                    file "${deb}" | grep -q 'ARM aarch64'
+                  else
+                    file "${release}" | grep -q 'x86-64'
+                    file "${deb}" | grep -q 'x86-64'
+                  fi
+                  echo "linux/${arch}: helper verified statically (non-native architecture)"
+                fi
+              done
+              ;;
+          esac
+          echo "the packaged MCP stdio helper completes the handshake"
 
       - name: Upload artifacts
         uses: actions/upload-artifact@v4

@@ -20,6 +20,12 @@ test: prepare-mygo
 dev: prepare-mygo
     go run .
 
+# Stage the natcatty-mcp stdio helper for every desktop target. The helper is
+# not committed; it rides inside each artifact's resource tree. Pass the release
+# version to stamp it, e.g. `just mcp-helper 0.2.19`.
+mcp-helper version="dev":
+    scripts/build-mcp-helper.sh --version "{{version}}"
+
 # Package the app for the current operating system and architecture in build/.
-build: prepare-mygo
+build: prepare-mygo mcp-helper
     go tool mygo build
