@@ -660,3 +660,92 @@ func hostIDs(hosts []domainvault.Host) []string {
 	}
 	return out
 }
+
+// TestStateRunsMultiplePanelsConcurrentlyAndKeepsRunningAcrossSwitch proves
+// Monitoring follows the original Netcatty runtime model: starting panel A,
+// switching to panel B, and starting panel B keeps both running, Stop stops
+// only the active panel, Activate does not restart unchanged running panels,
+// and StopAll stops every panel.
+func TestStateRunsMultiplePanelsConcurrentlyAndKeepsRunningAcrossSwitch(t *testing.T) {
+	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
+	prefs := newFakePrefs(domainpreferences.Monitor{
+		Panels: []domainpreferences.MonitorPanel{
+			{
+				ID: "ops", Name: "Operations", HostIDs: []string{"h1"},
+				View: domainpreferences.MonitorViewList, Interval: 5,
+				Range: 15, Sort: domainpreferences.MonitorSortManual,
+			},
+			{
+				ID: "dev", Name: "Staging", HostIDs: []string{"h2"},
+				View: domainpreferences.MonitorViewList, Interval: 10,
+				Range: 15, Sort: domainpreferences.MonitorSortManual,
+			},
+		},
+	})
+	hosts := &fakeHosts{items: []domainvault.Host{
+		testHost("h1", "Alpha", "alpha.example", "prod"),
+		testHost("h2", "Beta", "beta.example", "dev"),
+	}}
+	service := newFakeService()
+	state := NewState(service, hosts, prefs, nil, WithClock(func() time.Time { return now }))
+	defer state.Close()
+	state.Activate()
+
+	if state.RunningCount() != 0 {
+		t.Fatalf("initial RunningCount = %d, want 0", state.RunningCount())
+	}
+	state.Start()
+	if !state.Running() || state.RunningCount() != 1 {
+		t.Fatalf("after starting ops: Running=%v RunningCount=%d, want true/1", state.Running(), state.RunningCount())
+	}
+
+	// Switching to dev leaves ops running in the background.
+	state.SetPanel("dev")
+	if state.Running() {
+		t.Fatal("dev reports running before Start")
+	}
+	if state.RunningCount() != 1 || !state.AnyStarted() {
+		t.Fatalf("after switching to dev: RunningCount=%d AnyStarted=%v, want 1/true",
+			state.RunningCount(), state.AnyStarted())
+	}
+	service.mu.Lock()
+	stopsAfterSwitch := len(service.stops)
+	service.mu.Unlock()
+	if stopsAfterSwitch != 0 {
+		t.Fatalf("SetPanel stopped a running panel: stops=%v", service.stops)
+	}
+
+	// Starting dev runs both concurrently.
+	state.Start()
+	if !state.Running() || state.RunningCount() != 2 {
+		t.Fatalf("after starting dev: Running=%v RunningCount=%d, want true/2", state.Running(), state.RunningCount())
+	}
+
+	// Re-entering Monitoring (Activate) without Host/config changes does not
+	// restart either running panel.
+	service.mu.Lock()
+	startsBeforeReactivate := len(service.starts)
+	service.mu.Unlock()
+	state.Activate()
+	service.mu.Lock()
+	startsAfterReactivate := len(service.starts)
+	service.mu.Unlock()
+	if startsAfterReactivate != startsBeforeReactivate {
+		t.Fatalf("Activate restarted unchanged running panels: starts %d -> %d",
+			startsBeforeReactivate, startsAfterReactivate)
+	}
+
+	// Stopping dev leaves ops running.
+	state.Stop()
+	if state.Running() || state.RunningCount() != 1 || !state.AnyStarted() {
+		t.Fatalf("after stopping dev: Running=%v RunningCount=%d AnyStarted=%v, want false/1/true",
+			state.Running(), state.RunningCount(), state.AnyStarted())
+	}
+
+	// StopAll stops the remaining panel.
+	state.StopAll()
+	if state.RunningCount() != 0 || state.AnyStarted() {
+		t.Fatalf("after StopAll: RunningCount=%d AnyStarted=%v, want 0/false",
+			state.RunningCount(), state.AnyStarted())
+	}
+}

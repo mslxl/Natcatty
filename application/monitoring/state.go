@@ -127,11 +127,17 @@ type State struct {
 	deleteID     string
 	detailID     string
 
-	// started is the panels the user started. Only the displayed one samples;
-	// leaving the surface pauses it and coming back resumes it.
-	started      map[string]bool
-	runningPanel string
-	snapshot     domainmonitor.Snapshot
+	// started is the panels the user started. running is the subset currently
+	// sampling in the service, together with the Host IDs and cadence each
+	// started with so Activate avoids restarting unchanged panels. On desktop,
+	// started panels keep sampling in the background across navigation and
+	// panel switches until Stop, StopAll, or App Lock; on mobile, Deactivate
+	// pauses running panels while keeping started so Activate resumes them.
+	started         map[string]bool
+	running         map[string]bool
+	runningHosts    map[string][]string
+	runningInterval map[string]int
+	snapshot        domainmonitor.Snapshot
 	// samplingInterval overrides the active panel's cadence when a caller
 	// needs a cadence the saved panel does not carry. The phone page uses it
 	// for its own 1/5/15 second choices; zero keeps the panel's value.
@@ -166,8 +172,11 @@ func NewState(service Service, hosts Hosts, prefs Preferences, open OpenTerminal
 		hidden:       make(map[string]bool),
 		widths:       make(map[string]int),
 		dragging:     make(map[string]float32),
-		formHosts:    make(map[string]bool),
-		started:      make(map[string]bool),
+		formHosts:       make(map[string]bool),
+		started:         make(map[string]bool),
+		running:         make(map[string]bool),
+		runningHosts:    make(map[string][]string),
+		runningInterval: make(map[string]int),
 		snapshot: domainmonitor.Snapshot{
 			Hosts:     make(map[string]domainmonitor.HostState),
 			Running:   make(map[string]bool),
@@ -245,18 +254,20 @@ func (s *State) Close() {
 	if s.service != nil {
 		s.service.StopAll()
 	}
-	s.runningPanel = ""
+	s.started = make(map[string]bool)
+	s.running = make(map[string]bool)
+	s.runningHosts = make(map[string][]string)
+	s.runningInterval = make(map[string]int)
 }
 
-// Activate reloads Vault Hosts and the persisted configuration, then resumes
-// the displayed panel if the user started it. The shell calls it when the
-// surface becomes visible. Saving or opening a panel never connects by
-// itself: sampling starts with Start, as in the original.
+// Activate reloads Vault Hosts and the persisted configuration, then
+// reconciles started panels (starting any that were paused and refreshing any
+// whose Hosts or cadence changed, without resetting unchanged running panels).
+// Saving or opening a panel never connects by itself: sampling starts with
+// Start, as in the original.
 func (s *State) Activate() {
 	s.Reload()
-	if s.started[s.activeID] {
-		s.startActive()
-	}
+	s.reconcileRunning()
 	s.requestRedraw()
 }
 
@@ -280,10 +291,13 @@ func (s *State) Reload() {
 	s.requestRedraw()
 }
 
-// Deactivate pauses sampling. The shell calls it when another surface shows;
-// the started panel resumes on the next Activate.
+// Deactivate pauses running panels while keeping the user's start intent so
+// Activate can resume them (used by mobile backgrounding and off-screen
+// suspension; desktop panels keep sampling in the background).
 func (s *State) Deactivate() {
-	s.stopActive()
+	for id := range s.running {
+		s.stopPanel(id)
+	}
 	s.requestRedraw()
 }
 
@@ -340,18 +354,18 @@ func (s *State) ActivePanel() (domainpreferences.MonitorPanel, bool) {
 	return s.findPanel(s.activeID)
 }
 
-// SetPanel displays another panel. The previous one pauses; the new one
-// samples only if the user started it.
+// SetPanel displays another panel. Previously started panels keep sampling in
+// the background; if the newly displayed panel was started and paused, it
+// resumes.
 func (s *State) SetPanel(id string) {
 	if _, ok := s.findPanel(id); !ok || id == s.activeID {
 		return
 	}
-	s.stopActive()
 	s.activeID = id
 	s.detailID = ""
 	s.closeEditor()
-	if s.started[id] {
-		s.startActive()
+	if s.started[id] && !s.running[id] {
+		s.startPanel(id)
 	}
 	s.requestRedraw()
 }
@@ -497,14 +511,17 @@ func (s *State) LoadingError() error { return s.loadErr }
 // Running reports whether sampling is active for the displayed panel.
 func (s *State) Running() bool {
 	panel, ok := s.findPanel(s.activeID)
-	return ok && s.runningPanel == panel.ID
+	return ok && s.running[panel.ID]
 }
+
+// RunningCount returns how many panels are currently sampling.
+func (s *State) RunningCount() int { return len(s.running) }
 
 // Started reports whether the user started the displayed panel.
 func (s *State) Started() bool { return s.started[s.activeID] }
 
 // AnyStarted reports whether any panel was started, for Stop all.
-func (s *State) AnyStarted() bool { return len(s.started) > 0 || s.runningPanel != "" }
+func (s *State) AnyStarted() bool { return len(s.started) > 0 || len(s.running) > 0 }
 
 // AddHost appends a sampling-capable Host to the displayed panel, ignoring a
 // duplicate. It resamples a started panel so the new Host reports promptly.
@@ -528,7 +545,7 @@ func (s *State) AddHost(id string) bool {
 	panel.HostIDs = append(append([]string(nil), panel.HostIDs...), id)
 	s.applyPanelChange(panel)
 	if s.started[panel.ID] {
-		s.restartActive()
+		s.restartPanel(panel.ID)
 	}
 	s.requestRedraw()
 	return true
@@ -553,9 +570,9 @@ func (s *State) RemoveHost(id string) {
 	panel.HostIDs = kept
 	s.applyPanelChange(panel)
 	if len(kept) == 0 {
-		s.stopActive()
+		s.stopPanel(panel.ID)
 	} else if s.started[panel.ID] {
-		s.restartActive()
+		s.restartPanel(panel.ID)
 	}
 	s.requestRedraw()
 }
@@ -582,8 +599,8 @@ func (s *State) SetSamplingInterval(seconds int) {
 		return
 	}
 	s.samplingInterval = seconds
-	if s.Running() {
-		s.restartActive()
+	for id := range s.running {
+		s.startPanel(id)
 	}
 	s.requestRedraw()
 }
@@ -604,7 +621,8 @@ func (s *State) panelInterval(panel domainpreferences.MonitorPanel) int {
 	return panel.Interval
 }
 
-// Start begins sampling the displayed panel.
+// Start begins sampling the displayed panel without stopping other running
+// panels.
 func (s *State) Start() {
 	if _, ok := s.findPanel(s.activeID); !ok {
 		s.problem = ProblemNoPanel
@@ -612,17 +630,18 @@ func (s *State) Start() {
 		return
 	}
 	s.started[s.activeID] = true
-	s.startActive()
-	if !s.Running() {
+	s.startPanel(s.activeID)
+	if !s.running[s.activeID] {
 		delete(s.started, s.activeID)
 	}
 	s.requestRedraw()
 }
 
-// Stop ends sampling of the displayed panel.
+// Stop ends sampling of the displayed panel. Other running panels keep
+// sampling.
 func (s *State) Stop() {
 	delete(s.started, s.activeID)
-	s.stopActive()
+	s.stopPanel(s.activeID)
 	s.detailID = ""
 	s.requestRedraw()
 }
@@ -630,10 +649,12 @@ func (s *State) Stop() {
 // StopAll ends sampling of every panel.
 func (s *State) StopAll() {
 	s.started = make(map[string]bool)
+	s.running = make(map[string]bool)
+	s.runningHosts = make(map[string][]string)
+	s.runningInterval = make(map[string]int)
 	if s.service != nil {
 		s.service.StopAll()
 	}
-	s.runningPanel = ""
 	s.detailID = ""
 	s.requestRedraw()
 }
@@ -973,7 +994,7 @@ func (s *State) SavePanel() {
 	}
 	s.closeEditor()
 	s.problem = ProblemNone
-	s.restartActive()
+	s.restartPanel(panel.ID)
 	s.requestRedraw()
 }
 
@@ -1015,8 +1036,9 @@ func (s *State) nameTaken(name string) bool {
 	return false
 }
 
-// commitPanels persists next and displays active, pausing the previous
-// panel. It restores the previous configuration when the store fails.
+// commitPanels persists next and displays active. Other running panels keep
+// sampling in the background. It restores the previous configuration when the
+// store fails.
 func (s *State) commitPanels(next []domainpreferences.MonitorPanel, active string) bool {
 	previous := append([]domainpreferences.MonitorPanel(nil), s.panels...)
 	previousActive := s.activeID
@@ -1028,9 +1050,6 @@ func (s *State) commitPanels(next []domainpreferences.MonitorPanel, active strin
 		s.problem = ProblemSave
 		s.requestRedraw()
 		return false
-	}
-	if previousActive != active {
-		s.stopRunning()
 	}
 	return true
 }
@@ -1080,21 +1099,16 @@ func (s *State) ConfirmDeletePanel() {
 			active = next[0].ID
 		}
 	}
-	if panel.ID == s.runningPanel {
-		s.stopRunning()
-	}
 	if !s.commitPanels(next, active) {
 		return
 	}
 	delete(s.started, panel.ID)
-	if s.service != nil {
-		s.service.Stop(panel.ID)
-	}
+	s.stopPanel(panel.ID)
 	s.closeEditor()
 	s.detailID = ""
 	s.problem = ProblemNone
-	if s.started[s.activeID] && !s.Running() {
-		s.startActive()
+	if s.started[s.activeID] && !s.running[s.activeID] {
+		s.startPanel(s.activeID)
 	}
 	s.requestRedraw()
 }
@@ -1108,7 +1122,7 @@ func (s *State) UpdatePanelInterval(seconds int) {
 	}
 	panel.Interval = seconds
 	s.applyPanelChange(panel)
-	s.restartActive()
+	s.restartPanel(panel.ID)
 	s.requestRedraw()
 }
 
@@ -1205,55 +1219,110 @@ func (s *State) replacePanel(panel domainpreferences.MonitorPanel) []domainprefe
 	return out
 }
 
-func (s *State) startActive() {
-	panel, ok := s.findPanel(s.activeID)
-	if !ok || s.service == nil {
-		s.stopActive()
-		return
-	}
+func (s *State) panelHosts(panel domainpreferences.MonitorPanel) ([]domainvault.Host, []string) {
 	hosts := make([]domainvault.Host, 0, len(panel.HostIDs))
+	ids := make([]string, 0, len(panel.HostIDs))
 	for _, id := range panel.HostIDs {
 		if host, ok := s.hostByID[id]; ok {
 			hosts = append(hosts, host)
+			ids = append(ids, id)
 		}
 	}
-	s.stopActive()
-	if len(hosts) == 0 {
+	return hosts, ids
+}
+
+func (s *State) startPanel(panelID string) {
+	panel, ok := s.findPanel(panelID)
+	if !ok || s.service == nil {
+		s.stopPanel(panelID)
 		return
 	}
-	interval := time.Duration(s.panelInterval(panel)) * time.Second
-	if err := s.service.Start(panel.ID, hosts, interval); err != nil {
+	hosts, hostIDs := s.panelHosts(panel)
+	if len(hosts) == 0 {
+		s.stopPanel(panelID)
+		return
+	}
+	interval := s.panelInterval(panel)
+	if err := s.service.Start(panel.ID, hosts, time.Duration(interval)*time.Second); err != nil {
 		if errors.Is(err, domainmonitor.ErrTooManyHosts) {
 			s.problem = ProblemTooManyHosts
 		} else {
 			s.problem = ProblemInternal
 		}
-		s.runningPanel = ""
+		delete(s.running, panel.ID)
+		delete(s.runningHosts, panel.ID)
+		delete(s.runningInterval, panel.ID)
 		return
 	}
 	if s.problem == ProblemTooManyHosts || s.problem == ProblemInternal {
 		s.problem = ProblemNone
 	}
-	s.runningPanel = panel.ID
+	s.running[panel.ID] = true
+	s.runningHosts[panel.ID] = hostIDs
+	s.runningInterval[panel.ID] = interval
 }
 
-func (s *State) stopActive() { s.stopRunning() }
-
-// stopRunning ends whichever panel samples, the displayed one or one just
-// replaced by another.
-func (s *State) stopRunning() {
-	if s.service != nil && s.runningPanel != "" {
-		s.service.Stop(s.runningPanel)
+func (s *State) stopPanel(panelID string) {
+	if panelID == "" {
+		return
 	}
-	s.runningPanel = ""
+	if s.running[panelID] {
+		if s.service != nil {
+			s.service.Stop(panelID)
+		}
+		delete(s.running, panelID)
+		delete(s.runningHosts, panelID)
+		delete(s.runningInterval, panelID)
+	}
 }
 
-// restartActive resamples the displayed panel when the user started it.
-func (s *State) restartActive() {
-	s.stopRunning()
-	if s.started[s.activeID] {
-		s.startActive()
+// restartPanel resamples panelID when the user started it.
+func (s *State) restartPanel(panelID string) {
+	if s.started[panelID] {
+		s.startPanel(panelID)
+		return
 	}
+	s.stopPanel(panelID)
+}
+
+// reconcileRunning aligns running panels with the reloaded configuration and
+// Vault Host list without restarting unchanged panels.
+func (s *State) reconcileRunning() {
+	for id := range s.running {
+		if _, ok := s.findPanel(id); !ok {
+			s.stopPanel(id)
+			delete(s.started, id)
+		}
+	}
+	for id := range s.started {
+		panel, ok := s.findPanel(id)
+		if !ok {
+			delete(s.started, id)
+			s.stopPanel(id)
+			continue
+		}
+		if !s.running[id] {
+			s.startPanel(id)
+			continue
+		}
+		_, hostIDs := s.panelHosts(panel)
+		interval := s.panelInterval(panel)
+		if !sameStringSlice(s.runningHosts[id], hostIDs) || s.runningInterval[id] != interval {
+			s.startPanel(id)
+		}
+	}
+}
+
+func sameStringSlice(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 func (s *State) findPanel(id string) (domainpreferences.MonitorPanel, bool) {
