@@ -989,6 +989,10 @@ func run(options runOptions) error {
 		}
 	}
 
+	// The onOutput trigger coordinator is constructed after the Session
+	// service and the script runtime. The hooks below run only after the app
+	// is ready, so the late assignment is safe.
+	var outputTriggers *outputTriggerCoordinator
 	sessions = appsession.NewService(newTransportFactory(
 		localpty.Factory{}, adapterserial.Factory{},
 		newTelnetFactory(adapterstnet.Factory{}, routes, networkProviders, connections), connections, routes,
@@ -1078,6 +1082,17 @@ func run(options runOptions) error {
 				// need no window-focus special case here.
 				shellState.NoteSessionInput(id, data)
 			}
+			// Local keystrokes are remembered so their echo is not mistaken
+			// for server output by an onOutput trigger.
+			if outputTriggers != nil {
+				outputTriggers.NoteInput(string(id), data)
+			}
+		}),
+		// Every Session's decoded output feeds the onOutput trigger scanner.
+		appsession.WithOutputHook(func(id model.SessionID, data []byte) {
+			if outputTriggers != nil {
+				outputTriggers.ObserveOutput(string(id), data)
+			}
 		}),
 		// Every connect attempt, successful or failed, becomes one connection
 		// log row. Failures record the error so the Logs surface can explain
@@ -1165,6 +1180,12 @@ func run(options runOptions) error {
 	// user auto behavior.
 	scriptTriggers = newOnConnectTriggers(scriptRuntime, vaultService, mcpMode.Get,
 		onConnectOptions{})
+	// onOutput triggers scan Session output in the app process and launch
+	// matching scripts through the same Session FIFO as manual runs. They use
+	// the stored MCP permission mode, so observer mode also blocks automated
+	// writes.
+	outputTriggers = newOutputTriggerCoordinator(context.Background(), sessions,
+		vaultService, scriptRuntime, mcpMode.Get, realOutputTriggerClock{})
 	// The live-Session scope mirrors the original useExternalMcpSessionSync:
 	// every Session the shell has open is shared while the External MCP
 	// sharing switch is on. The launch-time NETCATTY_MCP_SESSION_IDS value, when
@@ -2096,6 +2117,9 @@ func run(options runOptions) error {
 			// fresh Session starts with an empty run queue.
 			if snapshot.Status != appsession.StatusRunning {
 				scriptRuntime.SessionClosed(string(snapshot.ID))
+				if outputTriggers != nil {
+					outputTriggers.SessionClosed(string(snapshot.ID))
+				}
 			}
 			gate.RecordActivity()
 			shellState.NoteSessionActivity(snapshot.ID)

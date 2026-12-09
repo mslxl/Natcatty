@@ -856,6 +856,7 @@ type Session struct {
 	onNotification      func(model.SessionID, TerminalNotification)
 	onTransfer          func(model.SessionID, TransferState)
 	onInput             func(model.SessionID, []byte)
+	onOutput            func(model.SessionID, []byte)
 	onCommandCompletion func(CommandEvent)
 	onBell              func(model.SessionID)
 
@@ -934,6 +935,7 @@ type Service struct {
 	onNotification        func(model.SessionID, TerminalNotification)
 	onTransfer            func(model.SessionID, TransferState)
 	onInput               func(model.SessionID, []byte)
+	onOutput              func(model.SessionID, []byte)
 	onCommandCompletion   func(CommandEvent)
 	onBell                func(model.SessionID)
 	onConnection          func(ConnectionEvent)
@@ -1325,6 +1327,7 @@ func (s *Service) Open(ctx context.Context, spec StartSpec) (*Session, error) {
 		onNotification:          s.onNotification,
 		onTransfer:              s.onTransfer,
 		onInput:                 s.onInput,
+		onOutput:                s.onOutput,
 		onCommandCompletion:     s.onCommandCompletion,
 		onBell:                  s.onBell,
 		snapshot: Snapshot{
@@ -2535,6 +2538,12 @@ func (s *Session) readLoop(generation int, transport Transport) {
 		if n > 0 {
 			now := time.Now()
 			decoded := s.decodeOutput(buffer[:n])
+			// The service output hook sees the decoded stream first, so an
+			// output-trigger scan observes the same server bytes the terminal
+			// receives without consuming them.
+			if s.onOutput != nil {
+				s.onOutput(s.id, decoded)
+			}
 			// Observers such as the command-lens surface see the complete
 			// decoded stream while the Session still owns ordering. Registered
 			// output filters (such as a binary-capturing image lens) strip
