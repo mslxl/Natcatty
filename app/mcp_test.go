@@ -82,6 +82,16 @@ func (f fakeVault) ListSnippets(context.Context) ([]domainvault.Snippet, error) 
 	return f.snippets, f.err
 }
 
+func (f fakeVault) ListScripts(context.Context) ([]domainvault.Snippet, error) {
+	scripts := make([]domainvault.Snippet, 0)
+	for _, snippet := range f.snippets {
+		if snippet.IsScript() {
+			scripts = append(scripts, snippet)
+		}
+	}
+	return scripts, f.err
+}
+
 type fakeSessions struct {
 	descriptions []appsession.SessionDescription
 	screens      map[model.SessionID]appsession.ScreenTextSnapshot

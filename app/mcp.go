@@ -62,6 +62,7 @@ type mcpVaultReader interface {
 	ListProxyProfiles(context.Context) ([]domainvault.ProxyProfile, error)
 	ListGroups(context.Context) ([]domainvault.Group, error)
 	ListSnippets(context.Context) ([]domainvault.Snippet, error)
+	ListScripts(context.Context) ([]domainvault.Snippet, error)
 }
 
 // mcpSessionReader is the read-only Session surface the bridge consumes.
@@ -179,11 +180,9 @@ func (b *mcpReadBridge) Call(ctx context.Context, method string, params map[stri
 	case "public/vault/snippets/get":
 		return b.snippet(ctx, params), nil
 	case "public/vault/scripts/list":
-		// Scripts are stored as script-kind snippets in the original. This build
-		// has no script subsystem yet, so the list is deterministically empty.
-		return map[string]any{"ok": true, "scripts": []any{}}, nil
+		return b.scripts(ctx), nil
 	case "public/vault/scripts/get":
-		return mcpFailure(fmt.Sprintf("Script %q was not found.", stringParam(params, "scriptId"))), nil
+		return b.script(ctx, params), nil
 	case "public/vault/scripts/reference":
 		return mcpFailure("Scripts are not available in this build."), nil
 	case "public/vault/scripts/runs/list":
@@ -716,6 +715,9 @@ func (b *mcpReadBridge) snippets(ctx context.Context) map[string]any {
 	}
 	records := make([]any, 0, len(snippets))
 	for _, snippet := range snippets {
+		if snippet.IsScript() {
+			continue
+		}
 		records = append(records, serializeSnippet(snippet, false))
 	}
 	return map[string]any{"ok": true, "snippets": records}
@@ -728,15 +730,45 @@ func (b *mcpReadBridge) snippet(ctx context.Context, params map[string]any) map[
 		return mcpFailure(err.Error())
 	}
 	for _, snippet := range snippets {
-		if snippet.ID == snippetID {
+		if snippet.ID == snippetID && !snippet.IsScript() {
 			return map[string]any{"ok": true, "snippet": serializeSnippet(snippet, true)}
 		}
 	}
 	return mcpFailure(fmt.Sprintf("Snippet %q was not found.", snippetID))
 }
 
-// serializeSnippet matches the original agent serializer. This build has no
-// script-kind Snippets, so kind is always "snippet".
+func (b *mcpReadBridge) scripts(ctx context.Context) map[string]any {
+	scripts, err := b.vault.ListScripts(ctx)
+	if err != nil {
+		return appmcp.Result(appmcp.ToolUnavailableError("scripts_list", err.Error()))
+	}
+	records := make([]any, 0, len(scripts))
+	for _, script := range scripts {
+		records = append(records, serializeScript(script, false))
+	}
+	return map[string]any{"ok": true, "scripts": records}
+}
+
+func (b *mcpReadBridge) script(ctx context.Context, params map[string]any) map[string]any {
+	scriptID := stringParam(params, "scriptId")
+	if strings.TrimSpace(scriptID) == "" {
+		return appmcp.Result(appmcp.InvalidArgumentError("scripts_get", "scriptId is required."))
+	}
+	scripts, err := b.vault.ListScripts(ctx)
+	if err != nil {
+		return appmcp.Result(appmcp.ToolUnavailableError("scripts_get", err.Error()))
+	}
+	for _, script := range scripts {
+		if script.ID == scriptID {
+			return map[string]any{"ok": true, "script": serializeScript(script, true)}
+		}
+	}
+	return appmcp.Result(appmcp.NotFoundError("scripts_get",
+		fmt.Sprintf("Script %q was not found.", scriptID)))
+}
+
+// serializeSnippet matches the original agent serializer. Text Snippets are
+// the only kind it is given, so kind is always "snippet".
 func serializeSnippet(snippet domainvault.Snippet, includeCommand bool) map[string]any {
 	targets := make([]any, 0, len(snippet.Targets))
 	for _, target := range snippet.Targets {
@@ -758,6 +790,34 @@ func serializeSnippet(snippet domainvault.Snippet, includeCommand bool) map[stri
 	}
 	if includeCommand {
 		record["command"] = snippet.Command
+	}
+	return record
+}
+
+// serializeScript is the automation-script shape: the list omits source, and
+// get adds it as "command". Script rows always carry every field so a client
+// does not branch on a missing optional key.
+func serializeScript(script domainvault.Snippet, includeCommand bool) map[string]any {
+	targets := make([]any, 0, len(script.Targets))
+	for _, target := range script.Targets {
+		targets = append(targets, string(target))
+	}
+	record := map[string]any{
+		"id":              script.ID,
+		"label":           script.Label,
+		"kind":            string(domainvault.SnippetKindScript),
+		"tags":            stringSlice(script.Tags),
+		"targets":         targets,
+		"targetGroups":    stringSlice(script.TargetGroups),
+		"targetsAllHosts": script.TargetsAllHosts,
+		"package":         script.Package,
+		"language":        string(script.EffectiveLanguage()),
+		"description":     script.Description,
+		"trigger":         string(script.EffectiveTrigger()),
+		"triggerPattern":  script.TriggerPattern,
+	}
+	if includeCommand {
+		record["command"] = script.Command
 	}
 	return record
 }

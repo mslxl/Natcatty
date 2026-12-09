@@ -412,6 +412,7 @@ func (writeFakeConnector) Connect(context.Context, model.HostID) (appforwarding.
 type mcpWriteFixture struct {
 	ctx      context.Context
 	vault    *appvault.Service
+	database *store.Store
 	sessions *appsession.Service
 	policy   *appmcp.Service
 	executor *mcpWriteExecutor
@@ -513,6 +514,7 @@ func newMCPWriteFixture(t *testing.T) *mcpWriteFixture {
 
 	fixture.ctx = ctx
 	fixture.vault = vault
+	fixture.database = database
 	fixture.sessions = sessions
 	fixture.policy = policy
 	fixture.executor = executor
@@ -572,12 +574,18 @@ func requireMCPWriteCode(t *testing.T, toolName string, result map[string]any, c
 }
 
 // ticket58UnavailableWrites is the exact set with no application behavior in
-// this build: the JavaScript script subsystem and its host trigger binding.
+// this build: the JavaScript run lifecycle and its host trigger binding.
+// scripts_create and scripts_delete are backed by the Vault record space.
 var ticket58UnavailableWrites = map[string]bool{
-	"scripts_create": true, "scripts_update": true, "scripts_delete": true,
-	"scripts_run": true, "scripts_run_stop": true, "scripts_run_pause": true,
-	"scripts_run_resume": true, "scripts_targets_set": true,
-	"host_connect_scripts_set": true,
+	"scripts_update": true, "scripts_run": true, "scripts_run_stop": true,
+	"scripts_run_pause": true, "scripts_run_resume": true,
+	"scripts_targets_set": true, "host_connect_scripts_set": true,
+}
+
+// ticket58MappedScriptWrites are the script tools implemented against the
+// Vault record space.
+var ticket58MappedScriptWrites = map[string]bool{
+	"scripts_create": true, "scripts_delete": true,
 }
 
 func TestMCPWriteCatalogEveryWriteMapsOrIsExplicitlyUnavailable(t *testing.T) {
@@ -606,15 +614,16 @@ func TestMCPWriteCatalogEveryWriteMapsOrIsExplicitlyUnavailable(t *testing.T) {
 	// asserted by the mapping tests below; here the catalog is pinned so a new
 	// write tool cannot be added without a ticket-58 decision.
 	for _, name := range writeTools {
-		if ticket58UnavailableWrites[name] || name == "session_close" {
+		if ticket58UnavailableWrites[name] || ticket58MappedScriptWrites[name] ||
+			name == "session_close" {
 			continue
 		}
 		if strings.HasPrefix(name, "scripts_") || name == "host_connect_scripts_set" {
-			t.Fatalf("script tool %q is missing from the unavailable set", name)
+			t.Fatalf("script tool %q is neither mapped nor unavailable", name)
 		}
 	}
-	if len(ticket58UnavailableWrites) != 9 {
-		t.Fatalf("unavailable writes = %d, want 9", len(ticket58UnavailableWrites))
+	if len(ticket58UnavailableWrites) != 7 {
+		t.Fatalf("unavailable writes = %d, want 7", len(ticket58UnavailableWrites))
 	}
 }
 

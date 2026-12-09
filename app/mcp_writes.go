@@ -99,7 +99,9 @@ func (e *mcpWriteExecutor) execute(ctx context.Context, toolName string,
 	arguments map[string]any, decision appmcp.Decision) (map[string]any, error) {
 
 	switch toolName {
-	case "scripts_create", "scripts_update", "scripts_delete", "scripts_run",
+	case "scripts_create", "scripts_delete":
+		return e.executeScripts(ctx, toolName, arguments)
+	case "scripts_update", "scripts_run",
 		"scripts_run_stop", "scripts_run_pause", "scripts_run_resume",
 		"scripts_targets_set", "host_connect_scripts_set":
 		return nil, appmcp.ToolUnavailableError(toolName,

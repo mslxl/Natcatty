@@ -899,6 +899,10 @@ func (e *mcpWriteExecutor) executeSnippets(ctx context.Context, tool string,
 		if err != nil {
 			return nil, e.vaultToolError(tool, err)
 		}
+		if existing.IsScript() {
+			return nil, appmcp.NotFoundError(tool,
+				fmt.Sprintf("Snippet %q was not found.", snippetID))
+		}
 		draft := domainvault.SnippetDraft{
 			Label: existing.Label, Command: existing.Command, Package: existing.Package,
 			Tags: existing.Tags, Targets: existing.Targets, TargetGroups: existing.TargetGroups,

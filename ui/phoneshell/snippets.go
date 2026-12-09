@@ -178,7 +178,16 @@ func (p *snippetPages) reload(ctx context.Context) error {
 		p.status, p.problem = vaultFailed, "Could not load Snippet packages."
 		return err
 	}
-	p.snippets, p.packages, p.status, p.problem = snippets, packages, vaultReady, ""
+	// Scripts share the Vault Snippet record space but have no phone runner;
+	// never offer one to the text-send path.
+	text := make([]domainvault.Snippet, 0, len(snippets))
+	for _, snippet := range snippets {
+		if snippet.IsScript() {
+			continue
+		}
+		text = append(text, snippet)
+	}
+	p.snippets, p.packages, p.status, p.problem = text, packages, vaultReady, ""
 	return nil
 }
 
@@ -640,6 +649,10 @@ func (p *snippetPages) deletePackage(ctx context.Context, path string) {
 // so the user chooses the destination and, for Hosts, exactly which Hosts the
 // command reaches.
 func (p *snippetPages) beginRun(snippet domainvault.Snippet) {
+	if snippet.IsScript() {
+		p.runProblem = "Scripts run only through External MCP."
+		return
+	}
 	defs := domainvault.ParseSnippetVariables(snippet.Command)
 	variables := make([]snippetRunVariable, 0, len(defs))
 	for _, def := range defs {

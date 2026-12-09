@@ -3,9 +3,10 @@ package app
 // Ticket 58's real-client evidence. The test builds cmd/natcatty-mcp, starts
 // the production authenticated loopback listener on the real write graph, and
 // drives every executable catalog write through the stdio MCP process. Script
-// tools return the typed unavailable result, a blocked command never reaches
-// the shell, and a confirm-mode write is approved with its nested credential
-// redacted from the prompt.
+// run tools return the typed unavailable result while create and delete manage
+// real Vault records, a blocked command never reaches the shell, and a
+// confirm-mode write is approved with its nested credential redacted from the
+// prompt.
 
 import (
 	"context"
@@ -438,12 +439,11 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 	}
 	e2eToolOK(t, client, "vault_hosts_delete", map[string]any{"hostId": hostID})
 
-	// The nine script tools are explicitly unavailable, never the old generic
-	// fallback, and are never advertised as executable by the app.
+	// The remaining script tools are explicitly unavailable, never the old
+	// generic fallback, and are never advertised as executable by the app.
+	// scripts_create and scripts_delete now run against the Vault record space.
 	unavailable := map[string]map[string]any{
-		"scripts_create":           {"label": "x", "content": "x"},
 		"scripts_update":           {"scriptId": "x", "content": "x"},
-		"scripts_delete":           {"scriptId": "x"},
 		"scripts_run":              {"scriptId": "x"},
 		"scripts_run_stop":         {"runId": "x"},
 		"scripts_run_pause":        {"runId": "x"},

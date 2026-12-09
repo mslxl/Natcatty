@@ -1482,7 +1482,10 @@ func (s *State) load() error {
 			s.problem = ProblemInternal
 			return err
 		}
-		s.snippetItems = snippets
+		// Scripts share the Vault Snippet record space but are managed only
+		// through External MCP; the Snippets surface must never offer one to
+		// the text-send path.
+		s.snippetItems = textSnippets(snippets)
 		packages, err := s.snippets.ListSnippetPackages(context.Background())
 		if err != nil {
 			s.problem = ProblemInternal

@@ -610,8 +610,10 @@ func applyDraft(host domainvault.Host, draft domainvault.Draft, groupID string) 
 	edited.CreatedAt = host.CreatedAt
 	edited.UpdatedAt = host.UpdatedAt
 	edited.GroupID = groupID
-	// Connection telemetry is not editable and must survive every save.
+	// Connection telemetry and the onConnect script queue are not editable
+	// through the Host form and must survive every save.
 	edited.LastConnectedAt = host.LastConnectedAt
+	edited.ConnectScriptIDs = append([]string(nil), host.ConnectScriptIDs...)
 	if groupID == "" {
 		edited.Group = ""
 	}

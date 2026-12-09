@@ -204,6 +204,11 @@ type jsonSnippet struct {
 	NoAutoRun       bool              `json:"noAutoRun"`
 	MultiLineMode   string            `json:"multiLineRunMode"`
 	VariableValues  map[string]string `json:"variableValues"`
+	Kind            string            `json:"kind"`
+	Language        string            `json:"language"`
+	Description     string            `json:"description"`
+	Trigger         string            `json:"trigger"`
+	TriggerPattern  string            `json:"triggerPattern"`
 }
 
 type jsonNote struct {
@@ -444,6 +449,9 @@ func familyFromJSON(document jsonDocument) *Family {
 			TargetsAllHosts: snippet.TargetsAllHosts, NoAutoRun: snippet.NoAutoRun,
 			MultiLineMode:  snippet.MultiLineMode,
 			VariableValues: cloneStringMap(snippet.VariableValues),
+			Kind:           snippet.Kind, Language: snippet.Language,
+			Description: snippet.Description, Trigger: snippet.Trigger,
+			TriggerPattern: snippet.TriggerPattern,
 		})
 	}
 	for _, note := range document.Notes {

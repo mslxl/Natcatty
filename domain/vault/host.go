@@ -423,6 +423,10 @@ type Host struct {
 	// StartupCommand is typed once after a Session to this Host is ready and
 	// replayed after every reconnect. Empty means none.
 	StartupCommand string `json:"startupCommand,omitempty"`
+	// ConnectScriptIDs is this Host's ordered onConnect script queue. It holds
+	// script-kind Snippet ids and is written only by the External MCP
+	// host_connect_scripts_set tool; deleting a script removes its id here.
+	ConnectScriptIDs []string `json:"connectScriptIds,omitempty"`
 	// HasPassword reports that an encrypted password exists for this Host.
 	// The ciphertext lives in secret_values, never in this record.
 	HasPassword bool `json:"hasPassword,omitempty"`
@@ -529,6 +533,29 @@ type Host struct {
 	OrderKey        int64     `json:"orderKey"`
 	CreatedAt       time.Time `json:"createdAt"`
 	UpdatedAt       time.Time `json:"updatedAt"`
+}
+
+// RemoveConnectScriptID drops an id from a Host's ordered onConnect queue. It
+// reports whether the queue changed.
+func RemoveConnectScriptID(host Host, scriptID string) (Host, bool) {
+	if scriptID == "" || len(host.ConnectScriptIDs) == 0 {
+		return host, false
+	}
+	kept := make([]string, 0, len(host.ConnectScriptIDs))
+	for _, id := range host.ConnectScriptIDs {
+		if id != scriptID {
+			kept = append(kept, id)
+		}
+	}
+	if len(kept) == len(host.ConnectScriptIDs) {
+		return host, false
+	}
+	if len(kept) == 0 {
+		host.ConnectScriptIDs = nil
+	} else {
+		host.ConnectScriptIDs = kept
+	}
+	return host, true
 }
 
 // Draft is the editable part of a Host: what a create or edit form supplies.
@@ -668,10 +695,14 @@ const (
 	// FieldStartupCommand names the command replayed on every connection.
 	FieldStartupCommand Field = "startup_command"
 	// FieldSnippet, FieldSnippetCommand, and FieldSnippetPackage name the
-	// parts of a Snippet a validation error concerns.
-	FieldSnippet        Field = "snippet"
-	FieldSnippetCommand Field = "snippet_command"
-	FieldSnippetPackage Field = "snippet_package"
+	// parts of a Snippet a validation error concerns. The script fields name
+	// the language, trigger, and output pattern of a script-kind row.
+	FieldSnippet               Field = "snippet"
+	FieldSnippetCommand        Field = "snippet_command"
+	FieldSnippetPackage        Field = "snippet_package"
+	FieldSnippetLanguage       Field = "snippet_language"
+	FieldSnippetTrigger        Field = "snippet_trigger"
+	FieldSnippetTriggerPattern Field = "snippet_trigger_pattern"
 	// FieldNote, FieldNoteContent, and FieldNoteGroup name the parts of a
 	// Vault Note a validation error concerns.
 	FieldNote        Field = "note"

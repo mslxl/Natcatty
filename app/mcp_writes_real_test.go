@@ -653,20 +653,33 @@ func TestMCPWriteEveryExecutableToolWithRealTransportsAndDynamicScope(t *testing
 		return !ok
 	})
 
-	// The unavailable script tools are side-effect free over the real client:
-	// the per-tool typed-unavailable matrix lives in the stdio e2e, while this
-	// evidence pins the postconditions a real deployment relies on.
-	beforeSnippets, _ := fixture.vault.ListSnippets(fixture.ctx)
-	e2eToolErrorContains(t, client, "scripts_create", map[string]any{
-		"label": "x", "content": "x",
-	}, "mcp_tool_unavailable", "not available in this build")
+	// Script create/list/get/delete are real over the deployed client, while
+	// the run lifecycle and host binding remain explicitly unavailable.
+	createdScript := e2eToolOK(t, client, "scripts_create", map[string]any{
+		"label": "e2e script", "content": "nct.log('hello')",
+	})
+	createdDetail, _ := createdScript["script"].(map[string]any)
+	if createdDetail == nil {
+		t.Fatalf("scripts_create = %#v, want the nested script", createdScript)
+	}
+	scriptID := e2eField(t, createdDetail, "id")
+	scriptList := e2eToolOK(t, client, "scripts_list", nil)
+	scripts, _ := scriptList["scripts"].([]any)
+	if len(scripts) != 1 {
+		t.Fatalf("scripts_list = %#v, want the created script", scriptList)
+	}
+	gotScript := e2eToolOK(t, client, "scripts_get", map[string]any{"scriptId": scriptID})
+	record, _ := gotScript["script"].(map[string]any)
+	if record == nil || record["command"] != "nct.log('hello')" {
+		t.Fatalf("scripts_get = %#v, want the source", gotScript)
+	}
+	deletedScript := e2eToolOK(t, client, "scripts_delete", map[string]any{"scriptId": scriptID})
+	if deletedScript["scriptId"] != scriptID {
+		t.Fatalf("scripts_delete = %#v", deletedScript)
+	}
 	e2eToolErrorContains(t, client, "host_connect_scripts_set", map[string]any{
 		"hostId": string(fixture.host.ID), "scriptIds": "[]",
 	}, "mcp_tool_unavailable", "not available in this build")
-	afterSnippets, _ := fixture.vault.ListSnippets(fixture.ctx)
-	if len(afterSnippets) != len(beforeSnippets) {
-		t.Fatalf("an unavailable tool changed Snippets: %d -> %d", len(beforeSnippets), len(afterSnippets))
-	}
 	// The unavailability is side-effect free: reading the Host's connect
 	// script queue back through the same real client shows it still empty.
 	bindings := e2eToolPayload(t, client, "host_connect_scripts_list", map[string]any{
