@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	appsysmanager "github.com/mslxl/natcatty/application/sysmanager"
-	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
@@ -29,32 +28,6 @@ const surfaceGap float32 = 4
 // coreListMaxHeight bounds the per-core list so a many-core Host keeps the
 // rest of the resource card in view; the list scrolls past this height.
 const coreListMaxHeight float32 = 240
-
-// View returns the System manager surface. It is one flex column that takes
-// the height its parent leaves, so the list of every tab can scroll above its
-// pinned action bar instead of running past the window at the minimum size.
-func View(s *State) func(*ui.Context) {
-	return func(c *ui.Context) {
-		s.Flush()
-		m := locales.In(c.Locale())
-		t := c.Theme()
-
-		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Gap(surfaceGap).Children(func() {
-			header(c, s, m, t)
-			if len(s.Hosts()) == 0 {
-				emptyState(c, m.SysManagerNoHosts(), t)
-				return
-			}
-			if _, ok := s.CurrentHost(); !ok {
-				emptyState(c, m.SysManagerNoHostSelected(), t)
-				return
-			}
-			tabs(c, s, m)
-			tabContent(c, s, m, t)
-		})
-		confirmation(c, s, m)
-	}
-}
 
 // listTab is the scrolling body of a tab with rows: the table takes the
 // height left above the pinned action bar, so the bar's height and the gap
@@ -77,102 +50,6 @@ const actionBarHeight float32 = 32
 func actionBar(c *ui.Context, body func()) {
 	ui.Row(c).FillWidth().Height(actionBarHeight).AlignItems(ui.Center).Gap(6).
 		Children(body)
-}
-
-func header(c *ui.Context, s *State, m locales.Messages, t *ui.Theme) {
-	state := s.TabState(s.Tab())
-	// The title shares its row with the refresh controls, which wraps below
-	// it where the content is narrow: below the window's Tab bar, a row
-	// apiece left the minimum window three of a tab's four list rows.
-	ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Center).Children(func() {
-		ui.Row(c).Grow(1).Gap(8).AlignItems(ui.Center).Children(func() {
-			ui.Text(c, m.SysManagerTitle()).FontSize(kit.M(c).Font.Title).FontWeight(600).SingleLine()
-			// Every other status fills the body as the status panel, so the
-			// title names only a live connection.
-			if state.Status == appsysmanager.StatusLive {
-				text, _ := statusText(m, state, t)
-				kit.StatusDot(c, t.Success)
-				ui.Text(c, text).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted).NoWrap()
-			}
-		})
-		if len(s.Hosts()) > 0 {
-			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() { refreshControls(c, s, m) })
-		}
-	})
-
-	if len(s.Hosts()) == 0 {
-		return
-	}
-	ui.Row(c).FillWidth().Gap(8).Children(func() {
-		labels, byLabel := hostOptions(s)
-		selected := ""
-		if host, ok := s.CurrentHost(); ok {
-			selected = s.HostLabel(host)
-			if _, duplicate := byLabel[selected]; duplicate {
-				selected = selected + " — " + host.Hostname
-			}
-		}
-		chosen := selected
-		ui.Select(c, &chosen, labels).Grow(1).MinWidth(120).Label(m.SysManagerHost())
-		if chosen != selected {
-			if id, ok := byLabel[chosen]; ok {
-				s.SetHost(id)
-				c.Invalidate()
-			}
-		}
-		// The age and latency share the Host row instead of trailing a
-		// flexible spacer in the control row, where the refresh interval, its
-		// button, and the tab-layout menu left them no room at the 704-DIP
-		// client: acceptance at a2d30004 measured the English Latency text 42
-		// DIPs past the client. They may shrink with an ellipsis rather than
-		// push either edge out.
-		if state.Status == appsysmanager.StatusLive && !state.At.IsZero() {
-			age := s.now().Sub(state.At)
-			if age < 2*time.Second {
-				age = 0
-			}
-			ui.Text(c, m.SysManagerUpdatedSeconds(int(age/time.Second))).
-				FontSize(kit.M(c).Font.Caption).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
-			if state.Latency > 0 {
-				ui.Text(c, m.SysManagerLatency()+" "+m.SysManagerLatencyValue(int(state.Latency/time.Millisecond))).
-					FontSize(kit.M(c).Font.Caption).TextColor(t.TextMuted).SingleLine().Shrink(1).MinWidth(0)
-			}
-		}
-	})
-
-	if problem := problemText(m, s.Problem()); problem != "" {
-		ui.Text(c, problem).FontSize(kit.M(c).Font.Footnote).TextColor(uitheme.DangerText(t))
-	}
-	if notice := actionNotice(s, m); notice != "" {
-		ui.Text(c, notice).FontSize(kit.M(c).Font.Footnote).TextColor(actionNoticeColor(s, t))
-	}
-}
-
-// refreshControls are the refresh interval, Refresh now, and the tab-layout
-// menu.
-func refreshControls(c *ui.Context, s *State, m locales.Messages) {
-	choices := make([]string, 0, len(domainpreferences.SysManagerIntervalChoices))
-	for _, seconds := range domainpreferences.SysManagerIntervalChoices {
-		choices = append(choices, m.SysManagerSeconds(seconds))
-	}
-	current := m.SysManagerSeconds(s.Interval())
-	chosen := current
-	ui.Select(c, &chosen, choices).Width(84).MinWidth(84).Label(m.SysManagerRefresh())
-	if chosen != current {
-		for index, label := range choices {
-			if label == chosen {
-				s.SetInterval(domainpreferences.SysManagerIntervalChoices[index])
-				break
-			}
-		}
-		c.Invalidate()
-	}
-	c.Key("sysmanager-refresh")
-	if kit.GhostButton(c, icons.RefreshCw, m.SysManagerRefreshNow()).Clicked() {
-		s.Refresh()
-		c.Invalidate()
-	}
-	tabsMenu(c, s, m)
 }
 
 // tabsMenu exposes the persisted tab layout: show or hide a tab, and move the
@@ -209,25 +86,6 @@ func tabsMenu(c *ui.Context, s *State, m locales.Messages) {
 			s.MoveTab(1)
 		}
 	})
-}
-
-func hostOptions(s *State) ([]string, map[string]string) {
-	labels := make([]string, 0, len(s.Hosts()))
-	byLabel := make(map[string]string, len(s.Hosts()))
-	seen := make(map[string]int, len(s.Hosts()))
-	for _, host := range s.Hosts() {
-		label := s.HostLabel(host)
-		seen[label]++
-	}
-	for _, host := range s.Hosts() {
-		label := s.HostLabel(host)
-		if seen[label] > 1 {
-			label = label + " — " + host.Hostname
-		}
-		labels = append(labels, label)
-		byLabel[label] = string(host.ID)
-	}
-	return labels, byLabel
 }
 
 // tabStripHeight is the height of the scrolling tab strip: a tab's line plus

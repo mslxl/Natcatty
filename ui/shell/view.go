@@ -1,6 +1,8 @@
 package shell
 
 import (
+	"strconv"
+
 	"github.com/egoist/mygo/ui"
 
 	appsession "github.com/mslxl/natcatty/application/session"
@@ -289,8 +291,8 @@ func placeholder(c *ui.Context, icon, title, description string) {
 }
 
 // homeSidebar is the home Tab's navigation, as the original's Vault sidebar:
-// the brand, the Vault's pages with monitoring, System manager, and Logs
-// among them, and Settings at the foot.
+// the brand, the Vault's pages with monitoring and Logs among them, and
+// Settings at the foot.
 func homeSidebar(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme) layout.SidebarSlots {
 	nav := func(key, icon, label string, active bool, show func()) {
 		if kit.NavItem(c, kit.NavHome, key, icon, label, active).Clicked() {
@@ -306,8 +308,13 @@ func homeSidebar(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme)
 					func() { s.ShowVaultSection(page) })
 			}
 			vaultPage(section.Hosts)
-			nav("nav-monitor", icons.Gauge, m.NavMonitor(), s.MonitorVisible(), s.ShowMonitor)
-			nav("nav-sysmanager", icons.MonitorCog, m.NavSysManager(), s.SysManagerVisible(), s.ShowSystemManager)
+			badge := ""
+			if count := s.MonitorRunningCount(); count > 0 {
+				badge = strconv.Itoa(count)
+			}
+			if kit.NavItemBadge(c, kit.NavHome, "nav-monitor", icons.Gauge, m.NavMonitor(), badge, s.MonitorVisible()).Clicked() {
+				s.ShowMonitor()
+			}
 			for _, page := range section.Pages() {
 				if page != section.Hosts {
 					vaultPage(page)
@@ -362,12 +369,6 @@ func homeSurface(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme)
 			return
 		}
 		placeholder(c, icons.Gauge, m.NavMonitor(), "")
-	case s.SysManagerVisible():
-		if view := s.SysManagerView(); view != nil {
-			view(c)
-			return
-		}
-		placeholder(c, icons.MonitorCog, m.NavSysManager(), "")
 	default:
 		if view := s.VaultView(); view != nil {
 			view(c)

@@ -237,7 +237,7 @@ func TestSysManagerExtendedLastRowsClearTheActionBar(t *testing.T) {
 				// viewport. Wheel over the list body, below the toolbar and
 				// above the pinned bar.
 				for range scrollToEndSteps {
-					tester.Scroll(sysManagerMinimumWidth/2+80, 300, 0, 4000)
+					tester.Scroll(sysManagerMinimumWidth/2, 300, 0, 4000)
 					tester.Frame()
 				}
 				barTop := actionBarTop(t, tester, test.hint(m), name+" scrolled")
@@ -410,8 +410,9 @@ func TestSysManagerGPUAndHeaderFitTheContentAtMinimumWindow(t *testing.T) {
 			what string
 			text string
 		}{
-			{"updated-at", m.SysManagerUpdatedSeconds(3600)},
-			{"latency", m.SysManagerLatency() + " " + m.SysManagerLatencyValue(12)},
+			{"live status", m.SysManagerStatusLive()},
+			{"refresh now", m.SysManagerRefreshNow()},
+			{"tab layout menu", m.SysManagerTabsLayout()},
 			{"GPU card", m.SysManagerGPUDevice(0, "NVIDIA RTX 4090")},
 			{"GPU driver", m.SysManagerGPUDriver() + " 555.85"},
 		}

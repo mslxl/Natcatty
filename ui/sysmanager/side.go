@@ -61,9 +61,8 @@ func SideView(s *State) func(*ui.Context) {
 				return
 			}
 			state := s.TabState(s.Tab())
-			// One row however narrow the panel: the status, the interval, and
-			// Refresh as an icon. The tab layout stays on the System manager
-			// page, which owns it.
+			// One row however narrow the panel: the status, the interval,
+			// Refresh as an icon, and the persisted tab-layout menu.
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
 				text, color := statusText(m, state, t)
 				dot := color
@@ -87,8 +86,8 @@ func SideView(s *State) func(*ui.Context) {
 	}
 }
 
-// sideRefreshControls are the refresh interval and Refresh now, compact for
-// the side panel.
+// sideRefreshControls are the refresh interval, Refresh now, and the tab-layout
+// menu, compact for the side panel.
 func sideRefreshControls(c *ui.Context, s *State, m locales.Messages) {
 	choices := make([]string, 0, len(domainpreferences.SysManagerIntervalChoices))
 	for _, seconds := range domainpreferences.SysManagerIntervalChoices {
@@ -111,4 +110,5 @@ func sideRefreshControls(c *ui.Context, s *State, m locales.Messages) {
 		s.Refresh()
 		c.Invalidate()
 	}
+	tabsMenu(c, s, m)
 }

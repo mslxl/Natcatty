@@ -697,7 +697,6 @@ func (s *State) SelectTab(index int) {
 	s.activateTab(index)
 	s.tabs[index].Dirty = false
 	s.leaveMonitor()
-	s.leaveSystemManager()
 	s.vaultVisible = false
 	s.logsVisible = false
 	s.sftpVisible = false

@@ -266,8 +266,8 @@ type State struct {
 	// the keyboard after the chord shows it, so the same chord can hide it.
 	hostListChord        func() (ui.Modifiers, ui.Key, bool)
 	hostListFocusPending bool
-	// home is the page of the home Tab shown last: the Vault, Logs,
-	// monitoring, or System manager. Choosing the home Tab returns to it.
+	// home is the page of the home Tab shown last: the Vault, Logs, or
+	// monitoring. Choosing the home Tab returns to it.
 	home        HomePage
 	vaultView   func(*ui.Context)
 	logsVisible bool
@@ -300,18 +300,13 @@ type State struct {
 	sideDrawn  map[RenderOwner]SideToolID
 	sideLast   map[RenderOwner]SideToolID
 	sideHidden map[SideToolID]bool
-	// monitorVisible shows the Host monitoring surface. activate starts the
-	// active panel and deactivate stops sampling when another surface shows.
-	monitorVisible    bool
-	monitorView       func(*ui.Context)
-	monitorActivate   func()
-	monitorDeactivate func()
-	// sysManagerVisible shows the System manager surface. activate starts the
-	// selected tab and deactivate stops sampling when another surface shows.
-	sysManagerVisible    bool
-	sysManagerView       func(*ui.Context)
-	sysManagerActivate   func()
-	sysManagerDeactivate func()
+	// monitorVisible shows the Host monitoring surface. activate reloads Vault
+	// Hosts and panel configuration when the surface opens; started panels keep
+	// sampling in the background when the user navigates away.
+	monitorVisible      bool
+	monitorView         func(*ui.Context)
+	monitorActivate     func()
+	monitorRunningCount func() int
 	// editorView renders the internal editor and its conflict, unsaved, and
 	// upload-failure prompts above every surface.
 	editorView func(*ui.Context)
@@ -641,25 +636,14 @@ func WithSFTPTabShown(shown func() bool) Option {
 	return func(s *State) { s.sftpTabShown = shown }
 }
 
-// WithMonitor gives the shell the Host monitoring surface. activate starts
-// the active panel's sampling; deactivate stops it when the surface is left,
-// so hiding monitoring never leaves metric commands running.
-func WithMonitor(view func(*ui.Context), activate, deactivate func()) Option {
+// WithMonitor gives the shell the Host monitoring surface. activate reloads
+// Vault Hosts and panel configuration when the surface opens; runningCount
+// reports how many panels are sampling in the background for the sidebar badge.
+func WithMonitor(view func(*ui.Context), activate func(), runningCount func() int) Option {
 	return func(s *State) {
 		s.monitorView = view
 		s.monitorActivate = activate
-		s.monitorDeactivate = deactivate
-	}
-}
-
-// WithSystemManager gives the shell the System manager surface. activate
-// starts the selected tab; deactivate stops it when the surface is left, so
-// hiding the manager never leaves ps, ss, or systemctl running.
-func WithSystemManager(view func(*ui.Context), activate, deactivate func()) Option {
-	return func(s *State) {
-		s.sysManagerView = view
-		s.sysManagerActivate = activate
-		s.sysManagerDeactivate = deactivate
+		s.monitorRunningCount = runningCount
 	}
 }
 
@@ -1064,14 +1048,12 @@ const (
 	HomeLogs
 	// HomeMonitor is Host monitoring.
 	HomeMonitor
-	// HomeSystem is System manager.
-	HomeSystem
 )
 
 // HomeVisible reports whether the home Tab is the visible one: the Vault or
 // one of the pages its sidebar lists.
 func (s *State) HomeVisible() bool {
-	return s.vaultVisible || s.logsVisible || s.monitorVisible || s.sysManagerVisible
+	return s.vaultVisible || s.logsVisible || s.monitorVisible
 }
 
 // ShowHome shows the home Tab at the page it showed last.
@@ -1081,8 +1063,6 @@ func (s *State) ShowHome() {
 		s.ShowLogs()
 	case HomeMonitor:
 		s.ShowMonitor()
-	case HomeSystem:
-		s.ShowSystemManager()
 	default:
 		s.ShowVault()
 	}
@@ -1145,7 +1125,6 @@ func (s *State) ShowVault() {
 	s.releaseActiveInput()
 	s.home = HomeVault
 	s.leaveMonitor()
-	s.leaveSystemManager()
 	s.vaultVisible = true
 	s.logsVisible = false
 	s.sftpVisible = false
@@ -1166,7 +1145,6 @@ func (s *State) ShowLogs() {
 	s.releaseActiveInput()
 	s.home = HomeLogs
 	s.leaveMonitor()
-	s.leaveSystemManager()
 	s.logsVisible = true
 	s.vaultVisible = false
 	s.sftpVisible = false
@@ -1193,7 +1171,6 @@ func (s *State) ShowSFTP() {
 	}
 	s.releaseActiveInput()
 	s.leaveMonitor()
-	s.leaveSystemManager()
 	s.sftpVisible = true
 	s.vaultVisible = false
 	s.logsVisible = false
@@ -1206,12 +1183,20 @@ func (s *State) MonitorVisible() bool { return s.monitorVisible }
 // MonitorView returns the monitoring surface the app supplied, or nil.
 func (s *State) MonitorView() func(*ui.Context) { return s.monitorView }
 
-// ShowMonitor makes the Host monitoring surface visible and asks it to start
-// sampling. The work Tab strip stays over it like Logs and SFTP.
+// MonitorRunningCount returns how many monitoring panels are sampling in the
+// background, for the Vault sidebar badge.
+func (s *State) MonitorRunningCount() int {
+	if s.monitorRunningCount == nil {
+		return 0
+	}
+	return s.monitorRunningCount()
+}
+
+// ShowMonitor makes the Host monitoring surface visible and refreshes its
+// Hosts and configuration. The work Tab strip stays over it like Logs and SFTP.
 func (s *State) ShowMonitor() {
 	s.releaseActiveInput()
 	s.home = HomeMonitor
-	s.leaveSystemManager()
 	s.monitorVisible = true
 	s.vaultVisible = false
 	s.logsVisible = false
@@ -1222,50 +1207,10 @@ func (s *State) ShowMonitor() {
 	s.RequestRedraw()
 }
 
-// leaveMonitor hides monitoring and stops its samplers. It is a no-op when
-// monitoring is already hidden.
+// leaveMonitor hides the monitoring surface. Started panels keep sampling in
+// the background until the user stops them or App Lock engages.
 func (s *State) leaveMonitor() {
-	if !s.monitorVisible {
-		return
-	}
 	s.monitorVisible = false
-	if s.monitorDeactivate != nil {
-		s.monitorDeactivate()
-	}
-}
-
-// SysManagerVisible reports whether the main window shows System manager.
-func (s *State) SysManagerVisible() bool { return s.sysManagerVisible }
-
-// SysManagerView returns the System manager surface the app supplied, or nil.
-func (s *State) SysManagerView() func(*ui.Context) { return s.sysManagerView }
-
-// ShowSystemManager makes the System manager visible and asks it to start
-// sampling. The work Tab strip stays over it like Logs and SFTP.
-func (s *State) ShowSystemManager() {
-	s.releaseActiveInput()
-	s.home = HomeSystem
-	s.leaveMonitor()
-	s.sysManagerVisible = true
-	s.vaultVisible = false
-	s.logsVisible = false
-	s.sftpVisible = false
-	if s.sysManagerActivate != nil {
-		s.sysManagerActivate()
-	}
-	s.RequestRedraw()
-}
-
-// leaveSystemManager hides System manager and stops its samplers. It is a
-// no-op when the surface is already hidden.
-func (s *State) leaveSystemManager() {
-	if !s.sysManagerVisible {
-		return
-	}
-	s.sysManagerVisible = false
-	if s.sysManagerDeactivate != nil {
-		s.sysManagerDeactivate()
-	}
 }
 
 // NewTab opens a local shell Session, builds its terminal surface, appends it
