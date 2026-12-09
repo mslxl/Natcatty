@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 
 	"github.com/MoeForge/moejs"
@@ -11,15 +13,21 @@ import (
 )
 
 // HostFunc handles one nct host call. method is the dotted nct method name
-// ("screen.send", "screen.sendLine", "log", "console.log") and value is the
-// single string argument the script passed. The returned value is converted
-// back to JavaScript; the minimal ticket-09 surface ignores it. An error
-// rejects the script's promise, which fails the run.
+// ("screen.send", "session.metadata", "progress.start", ...) and value is the
+// single string argument the script passed. Methods with several arguments
+// encode them as JSON, which the app decodes. The returned value is converted
+// back to JavaScript. An error rejects the script's promise, which fails the
+// run.
 type HostFunc func(method, value string) (any, error)
 
-// nctPrelude installs the minimal nct surface before the user source runs.
-// Only the methods ticket 09 needs are present; later tickets extend this
-// prelude without changing the worker protocol.
+// nctPrelude installs the nct surface before the user source runs. Waits and
+// dialogs belong to later tickets and are deliberately absent; the API
+// reference still documents them because it mirrors the upstream reference.
+//
+// __NCT_VERSION__ is replaced with the quoted runtime version. Progress and
+// session metadata are synchronous host calls: the API reference calls
+// progress without awaiting it, and the metadata properties are plain getters,
+// so both must take effect before JavaScript continues.
 const nctPrelude = `
 globalThis.nct = {
   screen: {
@@ -29,33 +37,102 @@ globalThis.nct = {
     sendLine(data) {
       return __nctCall("screen.sendLine", data === undefined ? "" : String(data));
     },
+    clear() {
+      return __nctCall("screen.clear", "");
+    },
+  },
+  session: {
+    get connected() { return Boolean(__nctCallSync("session.metadata", "connected")); },
+    get name() { return __nctStr(__nctCallSync("session.metadata", "name")); },
+    get hostname() { return __nctStr(__nctCallSync("session.metadata", "hostname")); },
+    get username() { return __nctStr(__nctCallSync("session.metadata", "username")); },
+    sleep(ms) { return __nctSleep(ms); },
+    startLog(path) {
+      return __nctCall("session.startLog", path === undefined ? "" : String(path));
+    },
+    stopLog() {
+      return __nctCall("session.stopLog", "");
+    },
+    disconnect() {
+      return __nctCall("session.disconnect", "");
+    },
+  },
+  progress: {
+    start(label, total) {
+      return __nctCallSync("progress.start", JSON.stringify({
+        label: label === undefined ? "" : String(label),
+        total: Number(total) || 0,
+      }));
+    },
+    set(current, detail) {
+      return __nctCallSync("progress.set", JSON.stringify({
+        current: Number(current) || 0,
+        detail: detail === undefined ? "" : String(detail),
+      }));
+    },
+    step(detail) {
+      return __nctCallSync("progress.step", JSON.stringify({
+        detail: detail === undefined ? "" : String(detail),
+      }));
+    },
+    done() {
+      return __nctCallSync("progress.done", "");
+    },
   },
   log(message) {
     return __nctCall("log", message === undefined ? "" : String(message));
   },
-  sleep(ms) {
-    const delay = Number(ms);
-    return new Promise((resolve) => setTimeout(resolve, Number.isFinite(delay) && delay > 0 ? delay : 0));
-  },
-  version: "natcatty-go",
+  sleep(ms) { return __nctSleep(ms); },
+  version: __NCT_VERSION__,
 };
 globalThis.console = globalThis.console || {};
 globalThis.console.log = function (message) {
   return __nctCall("console.log", message === undefined ? "" : String(message));
 };
+function __nctStr(value) {
+  return (value === undefined || value === null) ? "" : String(value);
+}
+function __nctSleep(ms) {
+  const delay = Number(ms);
+  return new Promise((resolve) => setTimeout(resolve, Number.isFinite(delay) && delay > 0 ? delay : 0));
+}
 `
 
-// wrapScriptSource follows the upstream rules closely enough for the minimal
-// runtime: an async IIFE runs as-is; everything else runs inside an async
-// wrapper that also awaits a top-level main function when the script defines
-// one. The wrapper's promise is the script's result.
-func wrapScriptSource(source string) string {
+// The upstream source-wrapping rules. An async IIFE at the start runs exactly
+// as written; a script that defines main is wrapped with an appended await;
+// everything else is wrapped as bare statements.
+var (
+	asyncIIFEStart = regexp.MustCompile(`^\s*\(async\s*(?:\(\s*\)\s*=>|function\s*\(\s*\)\s*\{)`)
+	mainFunction   = regexp.MustCompile(`(?m)(?:^|\n)\s*(async\s+)?function\s+main\s*\(`)
+	asyncMain      = regexp.MustCompile(`(?m)(?:^|\n)\s*async\s+function\s+main\s*\(`)
+	// Only a wait that is truly last is stripped: it must start at the start of
+	// the text or after a statement boundary, and only whitespace or comments
+	// may follow it. The boundary is kept in the replacement.
+	trailingMain = regexp.MustCompile(
+		`(?s)(^|[;{}\n])\s*await\s+main\s*\(\s*\)\s*;?\s*(?:(?://[^\n]*(?:\n|$))|(?:/\*.*?\*/))*\s*$`)
+)
+
+// wrapScriptSource applies the upstream rules and prepends the nct prelude.
+// Empty or whitespace-only source is rejected before a wrapper is built. The
+// resulting script's last expression is a promise the event loop awaits.
+func wrapScriptSource(source, version string) (string, error) {
 	trimmed := strings.TrimSpace(source)
-	if strings.HasPrefix(trimmed, "(async") || strings.HasPrefix(trimmed, "( async") {
-		return nctPrelude + "\n" + source
+	if trimmed == "" {
+		return "", errors.New("Script content is empty")
 	}
-	return nctPrelude + "\n(async () => {\n" + source +
-		"\nif (typeof main === \"function\") { await main(); }\n})()"
+	prelude := strings.ReplaceAll(nctPrelude, "__NCT_VERSION__", strconv.Quote(version))
+	if asyncIIFEStart.MatchString(trimmed) {
+		return prelude + "\n" + source, nil
+	}
+	if mainFunction.MatchString(trimmed) {
+		body := trailingMain.ReplaceAllString(trimmed, "$1")
+		await := "await main();"
+		if !asyncMain.MatchString(trimmed) {
+			await = "await Promise.resolve(main());"
+		}
+		return prelude + "\n(async () => {\n" + body + "\n" + await + "\n})()", nil
+	}
+	return prelude + "\n(async () => {\n" + source + "\n})()", nil
 }
 
 // RunScript runs source with the nct prelude installed and the supplied host
@@ -73,7 +150,14 @@ func (e *Engine) RunScript(ctx context.Context, source string, host HostFunc) er
 	if err := e.runtime.SetGlobal("__nctCall", e.nctCall(loop, host)); err != nil {
 		return err
 	}
-	script, err := moejs.CompileScript("nct", wrapScriptSource(source))
+	if err := e.runtime.SetGlobal("__nctCallSync", e.nctSync(host)); err != nil {
+		return err
+	}
+	wrapped, err := wrapScriptSource(source, e.version)
+	if err != nil {
+		return err
+	}
+	script, err := moejs.CompileScript("nct", wrapped)
 	if err != nil {
 		return err
 	}
@@ -146,6 +230,26 @@ func (e *Engine) nctCall(loop *eventloop.Loop, host HostFunc) moejs.NativeFunc {
 			})
 		}()
 		return promise, nil
+	}
+}
+
+// nctSync makes the JavaScript bridge function for calls that must take effect
+// before JavaScript continues: the nct.session metadata getters and the
+// progress updates. It blocks the script's goroutine on the host answer, which
+// is safe because the worker's RPC loop runs on another goroutine.
+func (e *Engine) nctSync(host HostFunc) moejs.NativeFunc {
+	return func(realm *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		method := moejs.Arg(args, 0).String()
+		value := moejs.Arg(args, 1).String()
+		var result any
+		var err error
+		if host != nil {
+			result, err = host(method, value)
+		}
+		if err != nil {
+			return moejs.Undefined(), err
+		}
+		return realm.FromGo(result)
 	}
 }
 

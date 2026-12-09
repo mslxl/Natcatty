@@ -41,6 +41,9 @@ type Options struct {
 	// EvalError instead of compiling source at run time. It must stay true for
 	// nct scripts, matching Electron's codeGeneration.strings = false.
 	DisableDynamicCode bool
+	// Version is what nct.version reports. Empty means "0.0.0", matching the
+	// original runtime's fallback when the app version is unavailable.
+	Version string
 }
 
 // Engine is one JavaScript global environment. It must be used from one
@@ -51,6 +54,7 @@ type Options struct {
 // exposed here.
 type Engine struct {
 	runtime *moejs.Runtime
+	version string
 	// mu guards runLoop, which RunScript installs while the event loop runs so
 	// Interrupt can wake an idle loop instead of only interrupting JavaScript.
 	mu      sync.Mutex
@@ -63,10 +67,17 @@ func New(opts Options) *Engine {
 	if limit == 0 {
 		limit = DefaultMemoryLimit
 	}
-	return &Engine{runtime: moejs.NewRuntime(moejs.Options{
-		MemoryLimit:        limit,
-		DisableDynamicCode: opts.DisableDynamicCode,
-	})}
+	version := opts.Version
+	if version == "" {
+		version = "0.0.0"
+	}
+	return &Engine{
+		runtime: moejs.NewRuntime(moejs.Options{
+			MemoryLimit:        limit,
+			DisableDynamicCode: opts.DisableDynamicCode,
+		}),
+		version: version,
+	}
 }
 
 // Run compiles and runs source as a classic script. Cancelling ctx interrupts

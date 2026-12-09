@@ -60,6 +60,14 @@ type LogEntry struct {
 	Message string
 }
 
+// SessionMetadata is the projection nct.session exposes to a running script.
+type SessionMetadata struct {
+	Connected bool
+	Name      string
+	Hostname  string
+	Username  string
+}
+
 // Run is one script run's record. Source is kept internally so a queued or
 // running run keeps the snapshot taken at submission; it is never serialized.
 type Run struct {
@@ -84,6 +92,21 @@ type Run struct {
 	// successful cancellation.
 	Invalidated bool
 
+	// Observer marks a run whose write methods must be blocked. The app sets
+	// it from the permission mode in force when the run was submitted.
+	Observer bool
+
+	// Progress fields mirror the original run record. Activity is the default
+	// mode; nct.progress.start switches to determinate.
+	StepIndex       int
+	TotalSteps      int
+	ProgressMode    string
+	ActivityLabel   string
+	ProgressLabel   string
+	ProgressCurrent int
+	ProgressTotal   int
+	WaitingFor      string
+
 	ctx     context.Context
 	cancel  context.CancelFunc
 	stopped bool
@@ -99,6 +122,9 @@ type SubmitRequest struct {
 	ScriptLabel string
 	Language    string
 	Source      string
+	// Observer blocks screen writes, clear, startLog, and disconnect while
+	// leaving reads and the other nct APIs usable.
+	Observer bool
 }
 
 // Event is emitted when a run reaches a terminal state. It is a test and
@@ -110,11 +136,28 @@ type Event struct {
 	Error     string
 }
 
-// Host is the app-side capability surface the worker may call. Write is the
-// only capability ticket 09 exposes; later tickets add screen reads, dialogs,
-// and Session metadata.
+// Host is the app-side capability surface the worker may call. Write is
+// required; the remaining capabilities are optional interfaces so a host that
+// only writes (or a test fake) stays valid.
 type Host interface {
 	Write(sessionID string, data []byte) error
+}
+
+// MetadataHost supplies nct.session's connected/name/hostname/username
+// getters.
+type MetadataHost interface {
+	Metadata(sessionID string) (SessionMetadata, error)
+}
+
+// LogHost starts and stops the run's raw Session log.
+type LogHost interface {
+	StartLog(sessionID, path string) (string, error)
+	StopLog(sessionID string) error
+}
+
+// DisconnectHost closes a Session for nct.session.disconnect.
+type DisconnectHost interface {
+	Disconnect(sessionID string) error
 }
 
 // Options configure a Runtime. Host is required.
@@ -215,17 +258,19 @@ func (r *Runtime) Submit(ctx context.Context, request SubmitRequest) (Run, error
 		return Run{}, errors.New("script runtime is closed")
 	}
 	run := &Run{
-		ID:          r.uniqueIDLocked(),
-		ScriptID:    request.ScriptID,
-		SnippetID:   request.SnippetID,
-		SessionID:   request.SessionID,
-		HostID:      request.HostID,
-		ScriptLabel: request.ScriptLabel,
-		Kind:        "script",
-		Language:    request.Language,
-		Source:      request.Source,
-		Status:      StatusQueued,
-		done:        make(chan struct{}),
+		ID:           r.uniqueIDLocked(),
+		ScriptID:     request.ScriptID,
+		SnippetID:    request.SnippetID,
+		SessionID:    request.SessionID,
+		HostID:       request.HostID,
+		ScriptLabel:  request.ScriptLabel,
+		Kind:         "script",
+		Language:     request.Language,
+		Source:       request.Source,
+		Status:       StatusQueued,
+		Observer:     request.Observer,
+		ProgressMode: "activity",
+		done:         make(chan struct{}),
 	}
 	r.runs[run.ID] = run
 	queue := r.sessionLocked(run.SessionID)
@@ -538,11 +583,14 @@ func (r *Runtime) finish(run *Run, status Status, message string) {
 	}
 }
 
-func (r *Runtime) recordLog(runID, message string) {
+func (r *Runtime) recordLog(runID, message string, step bool) {
 	r.mu.Lock()
 	run := r.runs[runID]
 	if run != nil {
 		run.Logs = append(run.Logs, LogEntry{At: r.now(), Message: message})
+		if step {
+			run.StepIndex++
+		}
 		if len(run.Logs) > logEntryLimit {
 			run.Logs = append([]LogEntry(nil), run.Logs[len(run.Logs)-logEntryLimit:]...)
 		}

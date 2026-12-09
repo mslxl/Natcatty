@@ -2,6 +2,9 @@ package session
 
 import (
 	"errors"
+	"fmt"
+
+	"github.com/mslxl/natcatty/domain/model"
 )
 
 // Logging returns the current Session log state.
@@ -15,7 +18,7 @@ func (s *Session) StartLogging(options LogOptions) error {
 		// none.
 		return ErrNoByteStream
 	}
-	if options.Directory == "" {
+	if options.Directory == "" && options.Path == "" {
 		return errNoLogDirectory
 	}
 	if options.Label == "" {
@@ -59,6 +62,32 @@ func (s *Session) StopLogging() LogStatus {
 	status := s.finishLogging()
 	s.publishLogStatus()
 	return status
+}
+
+// StartLogging starts one Session's log by ID. It resolves the live Session
+// under the service lock and delegates to the Session, so the desktop script
+// runtime can start a log through nct.session.startLog.
+func (s *Service) StartLogging(id model.SessionID, options LogOptions) error {
+	s.mu.Lock()
+	session, ok := s.sessions[id]
+	s.mu.Unlock()
+	if !ok {
+		return fmt.Errorf("session %q is not available", id)
+	}
+	return session.StartLogging(options)
+}
+
+// StopLogging stops one Session's log by ID. A Session that already closed
+// has no log to stop, so that case is a no-op.
+func (s *Service) StopLogging(id model.SessionID) error {
+	s.mu.Lock()
+	session, ok := s.sessions[id]
+	s.mu.Unlock()
+	if !ok {
+		return nil
+	}
+	session.StopLogging()
+	return nil
 }
 
 // startAutoLog installs the Settings-driven log before the read loop starts,

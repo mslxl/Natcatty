@@ -25,6 +25,7 @@ import (
 	"sync"
 	"sync/atomic"
 
+	"github.com/mslxl/natcatty/internal/buildinfo"
 	"github.com/mslxl/natcatty/internal/nct/engine"
 )
 
@@ -143,14 +144,20 @@ func (r *runner) forget(key string) {
 	r.pendingMu.Unlock()
 }
 
-func (r *runner) deliver(id json.RawMessage, rpcErr *RPCError) {
+func (r *runner) deliver(id json.RawMessage, result json.RawMessage, rpcErr *RPCError) {
 	key := string(id)
 	r.pendingMu.Lock()
 	waiter := r.pending[key]
 	delete(r.pending, key)
 	r.pendingMu.Unlock()
 	if waiter != nil {
-		waiter <- Response{ID: id, Error: rpcErr}
+		var value any
+		if len(result) > 0 {
+			// Keep the raw JSON so the engine converts it exactly as the app
+			// encoded it: strings stay strings and objects stay objects.
+			value = result
+		}
+		waiter <- Response{ID: id, Result: value, Error: rpcErr}
 	}
 }
 
@@ -176,6 +183,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			ID     json.RawMessage `json:"id,omitempty"`
 			Method string          `json:"method,omitempty"`
 			Params json.RawMessage `json:"params,omitempty"`
+			Result json.RawMessage `json:"result,omitempty"`
 			Error  *RPCError       `json:"error,omitempty"`
 		}
 		if err := decoder.Decode(&frame); err != nil {
@@ -185,7 +193,7 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 			return fmt.Errorf("worker: decode request: %w", err)
 		}
 		if frame.Method == "" {
-			r.deliver(frame.ID, frame.Error)
+			r.deliver(frame.ID, frame.Result, frame.Error)
 			continue
 		}
 		switch frame.Method {
@@ -236,7 +244,10 @@ func runScript(ctx context.Context, raw json.RawMessage, r *runner) error {
 	if request.Language != "" && request.Language != "javascript" {
 		return fmt.Errorf("unsupported script language %q", request.Language)
 	}
-	script := engine.New(engine.Options{DisableDynamicCode: true})
+	script := engine.New(engine.Options{
+		DisableDynamicCode: true,
+		Version:            buildinfo.Version,
+	})
 	return script.RunScript(ctx, request.Source, r.call)
 }
 

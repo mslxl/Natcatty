@@ -40,7 +40,7 @@ func (e *mcpWriteExecutor) executeScripts(ctx context.Context, tool string,
 	case "host_connect_scripts_set":
 		return e.setHostConnectScripts(ctx, tool, arguments)
 	case "scripts_run":
-		return e.runScript(ctx, tool, arguments)
+		return e.runScript(ctx, tool, arguments, decision)
 	case "scripts_run_stop":
 		return e.stopScriptRun(tool, arguments, decision)
 	case "scripts_run_pause", "scripts_run_resume":
@@ -105,7 +105,7 @@ func (e *mcpWriteExecutor) deleteScript(ctx context.Context, tool string,
 // queue until the run is terminal, or until the caller's own deadline expires
 // while the run keeps going.
 func (e *mcpWriteExecutor) runScript(ctx context.Context, tool string,
-	arguments map[string]any) (map[string]any, error) {
+	arguments map[string]any, decision appmcp.Decision) (map[string]any, error) {
 
 	if e.scriptRuntime == nil {
 		return nil, appmcp.ToolUnavailableError(tool,
@@ -164,6 +164,7 @@ func (e *mcpWriteExecutor) runScript(ctx context.Context, tool string,
 		ScriptLabel: script.Label,
 		Language:    string(script.EffectiveLanguage()),
 		Source:      script.Command,
+		Observer:    decision.Mode == appmcp.ModeObserver,
 	})
 	if err != nil {
 		return nil, appmcp.ToolUnavailableError(tool, err.Error())
@@ -392,15 +393,15 @@ func serializeScriptRun(run nctruntime.Run) map[string]any {
 		"status":          string(run.Status),
 		"startedAt":       formatScriptRunTime(run.StartedAt),
 		"endedAt":         formatScriptRunTime(run.EndedAt),
-		"stepIndex":       0,
-		"totalSteps":      0,
-		"progressMode":    "",
-		"activityLabel":   "",
-		"progressLabel":   "",
-		"progressCurrent": 0,
-		"progressTotal":   0,
+		"stepIndex":       run.StepIndex,
+		"totalSteps":      run.TotalSteps,
+		"progressMode":    run.ProgressMode,
+		"activityLabel":   run.ActivityLabel,
+		"progressLabel":   run.ProgressLabel,
+		"progressCurrent": run.ProgressCurrent,
+		"progressTotal":   run.ProgressTotal,
 		"elapsedMs":       elapsed,
-		"waitingFor":      "",
+		"waitingFor":      run.WaitingFor,
 		"logs":            logs,
 		"error":           run.Error,
 	}

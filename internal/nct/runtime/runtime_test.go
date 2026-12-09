@@ -2,6 +2,7 @@ package runtime
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"strings"
@@ -29,8 +30,11 @@ type writeEvent struct {
 // fakeHost records Session writes and can block one write so a test can hold a
 // run open deterministically.
 type fakeHost struct {
-	writes chan writeEvent
-	before func(writeEvent)
+	writes      chan writeEvent
+	before      func(writeEvent)
+	logs        chan string
+	disconnects chan string
+	meta        SessionMetadata
 }
 
 func (h *fakeHost) Write(sessionID string, data []byte) error {
@@ -38,6 +42,31 @@ func (h *fakeHost) Write(sessionID string, data []byte) error {
 	h.writes <- event
 	if h.before != nil {
 		h.before(event)
+	}
+	return nil
+}
+
+func (h *fakeHost) Metadata(string) (SessionMetadata, error) {
+	return h.meta, nil
+}
+
+func (h *fakeHost) StartLog(_, path string) (string, error) {
+	if h.logs != nil {
+		h.logs <- "start:" + path
+	}
+	return path, nil
+}
+
+func (h *fakeHost) StopLog(string) error {
+	if h.logs != nil {
+		h.logs <- "stop"
+	}
+	return nil
+}
+
+func (h *fakeHost) Disconnect(string) error {
+	if h.disconnects != nil {
+		h.disconnects <- "closed"
 	}
 	return nil
 }
@@ -74,6 +103,17 @@ func awaitWrite(t *testing.T, writes <-chan writeEvent, want string) writeEvent 
 	case <-time.After(20 * time.Second):
 		t.Fatalf("timed out waiting for write %q", want)
 		return writeEvent{}
+	}
+}
+
+func awaitString(t *testing.T, values <-chan string) string {
+	t.Helper()
+	select {
+	case value := <-values:
+		return value
+	case <-time.After(20 * time.Second):
+		t.Fatal("timed out waiting for a host call")
+		return ""
 	}
 }
 
@@ -355,4 +395,129 @@ func TestRunsAreNewestFirstAndRetentionKeepsNewest200(t *testing.T) {
 	if records[0].ID != "run-204" || records[len(records)-1].ID != "run-005" {
 		t.Fatalf("order = %s..%s, want newest first", records[0].ID, records[len(records)-1].ID)
 	}
+}
+
+// TestScriptRunRemainingAPIsReachTheAppAndUpdateProgress runs the extended nct
+// surface through the real worker: metadata and progress touch the run record,
+// clear writes the reset sequence, and logging/disconnect reach the host.
+func TestScriptRunRemainingAPIsReachTheAppAndUpdateProgress(t *testing.T) {
+	host := &fakeHost{
+		writes:      make(chan writeEvent, 8),
+		logs:        make(chan string, 8),
+		disconnects: make(chan string, 2),
+		meta: SessionMetadata{
+			Connected: true, Name: "Session A",
+			Hostname: "host.example", Username: "alice",
+		},
+	}
+	instance := newRuntime(t, host, Options{})
+
+	run := submit(t, instance, "session-a", `
+		await nct.screen.send(nct.session.name);
+		await nct.screen.clear();
+		await nct.session.startLog("/tmp/run.log");
+		await nct.session.stopLog();
+		await nct.session.disconnect();
+		nct.progress.start("steps", 4);
+		nct.progress.set(2, "half");
+		nct.progress.step("more");
+		nct.progress.done();
+	`)
+	awaitWrite(t, host.writes, "Session A")
+	awaitWrite(t, host.writes, "\x1b[2J\x1b[H")
+	if got := awaitString(t, host.logs); got != "start:/tmp/run.log" {
+		t.Fatalf("startLog = %q", got)
+	}
+	if got := awaitString(t, host.logs); got != "stop" {
+		t.Fatalf("stopLog = %q", got)
+	}
+	if got := awaitString(t, host.disconnects); got != "closed" {
+		t.Fatalf("disconnect = %q", got)
+	}
+	event := awaitEvent(t, instance.Events(), run.ID)
+	if event.Status != StatusCompleted {
+		t.Fatalf("event = %#v, want completed", event)
+	}
+
+	records := instance.Runs("session-a")
+	if len(records) != 1 {
+		t.Fatalf("runs = %#v, want one", records)
+	}
+	record := records[0]
+	if record.ProgressMode != "determinate" || record.ProgressLabel != "steps" ||
+		record.ProgressTotal != 4 || record.ProgressCurrent != 4 ||
+		record.StepIndex != 4 || record.TotalSteps != 4 ||
+		record.ActivityLabel != "more" {
+		t.Fatalf("progress record = %#v", record)
+	}
+}
+
+// TestObserverModeBlocksWriteMethodsButAllowsTheRest pins the app-side observer
+// enforcement. The five write methods are rejected before touching the host;
+// metadata reads, stopLog, logging, and progress still run.
+func TestObserverModeBlocksWriteMethodsButAllowsTheRest(t *testing.T) {
+	host := &fakeHost{
+		writes:      make(chan writeEvent, 4),
+		logs:        make(chan string, 4),
+		disconnects: make(chan string, 2),
+	}
+	instance := newRuntime(t, host, Options{})
+	run := &Run{
+		ID: "run-observer", SessionID: "session-a",
+		Status: StatusRunning, Observer: true, ProgressMode: "activity",
+	}
+	instance.mu.Lock()
+	instance.runs[run.ID] = run
+	instance.mu.Unlock()
+
+	for _, method := range []string{
+		"screen.send", "screen.sendLine", "screen.clear",
+		"session.startLog", "session.disconnect",
+	} {
+		_, err := instance.hostCall(run, method, json.RawMessage(`{"value":"x"}`))
+		if err == nil || !strings.Contains(err.Error(),
+			"Observer mode: "+method+" is disabled") {
+			t.Fatalf("%s error = %v, want an observer block", method, err)
+		}
+	}
+	select {
+	case event := <-host.writes:
+		t.Fatalf("an observer-blocked method wrote %#v", event)
+	default:
+	}
+	select {
+	case write := <-host.logs:
+		t.Fatalf("an observer-blocked method logged %q", write)
+	default:
+	}
+	select {
+	case <-host.disconnects:
+		t.Fatal("an observer-blocked method disconnected the Session")
+	default:
+	}
+
+	for _, call := range []struct{ method, value string }{
+		{"session.metadata", "name"},
+		{"session.stopLog", ""},
+		{"log", "allowed"},
+		{"console.log", "allowed"},
+		{"progress.step", `{"detail":"allowed"}`},
+	} {
+		if _, err := instance.hostCall(run, call.method, mustParams(t, call.value)); err != nil {
+			t.Fatalf("%s = %v, want it allowed in observer mode", call.method, err)
+		}
+	}
+	if record := instance.Runs("session-a"); len(record) != 1 ||
+		record[0].ProgressCurrent != 1 {
+		t.Fatalf("progress was not recorded in observer mode: %#v", record)
+	}
+}
+
+func mustParams(t *testing.T, value string) json.RawMessage {
+	t.Helper()
+	encoded, err := json.Marshal(map[string]string{"value": value})
+	if err != nil {
+		t.Fatalf("marshal params: %v", err)
+	}
+	return encoded
 }

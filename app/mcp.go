@@ -235,7 +235,7 @@ func (b *mcpReadBridge) Call(ctx context.Context, method string, params map[stri
 	case "public/vault/scripts/get":
 		return b.script(ctx, params), nil
 	case "public/vault/scripts/reference":
-		return mcpFailure("Scripts are not available in this build."), nil
+		return map[string]any{"ok": true, "reference": scriptAPIReference()}, nil
 	case "public/vault/scripts/runs/list":
 		return map[string]any{"ok": true, "runs": []any{}}, nil
 	case "public/vault/hostConnectScripts/list":

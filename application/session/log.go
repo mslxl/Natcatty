@@ -14,9 +14,12 @@ import (
 
 // LogOptions describes one Session log. Directory is the root; the logger
 // creates Directory/<safe label>/<local timestamp>.<ext>, matching the
-// original. An empty Directory produces no log.
+// original. Path, when set, names the exact file instead, which is how an
+// automation script's nct.session.startLog(path) targets a chosen location.
+// One of Directory or Path must be set.
 type LogOptions struct {
 	Directory  string
+	Path       string
 	Format     domainterminal.LogFormat
 	Timestamps bool
 	Label      string
@@ -57,7 +60,7 @@ type sessionLogger struct {
 }
 
 func newSessionLogger(options LogOptions) (*sessionLogger, error) {
-	if options.Directory == "" {
+	if options.Directory == "" && options.Path == "" {
 		return nil, fmt.Errorf("session log: no directory")
 	}
 	options.Format = normalizeLogFormat(options.Format)
@@ -69,18 +72,25 @@ func newSessionLogger(options LogOptions) (*sessionLogger, error) {
 		label = "session"
 	}
 	started := options.Clock()
-	hostDir := filepath.Join(options.Directory, safePathSegment(label))
-	if err := os.MkdirAll(hostDir, 0o755); err != nil {
-		return nil, fmt.Errorf("session log: create %s: %w", hostDir, err)
+	path := options.Path
+	if path == "" {
+		hostDir := filepath.Join(options.Directory, safePathSegment(label))
+		if err := os.MkdirAll(hostDir, 0o755); err != nil {
+			return nil, fmt.Errorf("session log: create %s: %w", hostDir, err)
+		}
+		extension := "txt"
+		switch options.Format {
+		case domainterminal.LogFormatRaw:
+			extension = "log"
+		case domainterminal.LogFormatHTML:
+			extension = "html"
+		}
+		path = filepath.Join(hostDir, localLogTimestamp(started)+"."+extension)
+	} else if parent := filepath.Dir(path); parent != "" && parent != "." {
+		if err := os.MkdirAll(parent, 0o755); err != nil {
+			return nil, fmt.Errorf("session log: create %s: %w", parent, err)
+		}
 	}
-	extension := "txt"
-	switch options.Format {
-	case domainterminal.LogFormatRaw:
-		extension = "log"
-	case domainterminal.LogFormatHTML:
-		extension = "html"
-	}
-	path := filepath.Join(hostDir, localLogTimestamp(started)+"."+extension)
 
 	logger := &sessionLogger{
 		options: options,
