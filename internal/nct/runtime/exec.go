@@ -7,9 +7,24 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
+	"github.com/mslxl/natcatty/internal/nct/engine"
 	"github.com/mslxl/natcatty/internal/nct/worker"
 )
+
+// workerFrame is one newline-delimited JSON message from the worker: either a
+// host call (Method set, ID set), a lifecycle notification (Method set, no
+// ID), or the response to the run request (Method empty).
+type workerFrame struct {
+	ID     json.RawMessage  `json:"id,omitempty"`
+	Method string           `json:"method,omitempty"`
+	Params json.RawMessage  `json:"params,omitempty"`
+	Result json.RawMessage  `json:"result,omitempty"`
+	Error  *worker.RPCError `json:"error,omitempty"`
+	RunID  string           `json:"runId,omitempty"`
+	Token  string           `json:"token,omitempty"`
+}
 
 // execute runs one active run on its own worker process. The caller launches
 // it in a goroutine; finish publishes the terminal state and starts the next
@@ -28,10 +43,15 @@ func (r *Runtime) execute(run *Run) {
 }
 
 // runWorker starts the re-executed app in hidden worker mode, hands it the
-// source snapshot, and answers its nct host calls until the run finishes or the
-// process dies.
+// source snapshot, and answers its calls until the run finishes or the process
+// dies. Host calls run concurrently: a send blocked by pause must not hold up
+// a log or any other nct call, and a blocked write must never stop the
+// supervisor from reading an idle notification and suspending the watchdog.
 func (r *Runtime) runWorker(ctx context.Context, run *Run) (Status, string) {
-	command, err := worker.Command(ctx)
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	command, err := r.command(runCtx)
 	if err != nil {
 		return StatusFailed, err.Error()
 	}
@@ -54,42 +74,62 @@ func (r *Runtime) runWorker(ctx context.Context, run *Run) (Status, string) {
 	}()
 
 	encoder := json.NewEncoder(stdin)
-	// Host calls are answered concurrently: a send blocked by pause must not
-	// hold up a log or any other nct call the script issued alongside it. The
-	// encoder is shared, so writes are serialized.
+	// The encoder is shared by the run request and every concurrent host
+	// reply, so writes are serialized.
 	var encodeMu sync.Mutex
 	encode := func(value any) error {
 		encodeMu.Lock()
 		defer encodeMu.Unlock()
 		return encoder.Encode(value)
 	}
+
+	// The first failure wins. Cancelling runCtx makes CommandContext kill the
+	// worker, so every path that sets a failure also unblocks the decoder.
+	var failure atomic.Pointer[string]
+	fail := func(message string) {
+		if failure.CompareAndSwap(nil, &message) {
+			cancel()
+		}
+	}
+
+	var startOnce sync.Once
+	stall := newWatchdog(r.schedule, func() { fail(ScriptExecutionTimeout) })
+	start := newWatchdog(r.schedule, func() { fail(workerStartTimeoutMessage) })
+	start.Arm(r.startTimeout)
+	defer stall.Stop()
+	defer start.Stop()
+
 	request := map[string]any{
 		"id":     run.ID,
 		"method": "run",
 		"params": map[string]string{
 			"source":   run.Source,
 			"language": run.Language,
+			"runId":    run.ID,
+			"token":    run.token,
 		},
 	}
 	if err := encode(request); err != nil {
+		if message := failure.Load(); message != nil {
+			return StatusFailed, *message
+		}
 		return StatusFailed, err.Error()
 	}
 
+	var pending atomic.Int64
 	decoder := json.NewDecoder(stdout)
 	for {
-		var frame struct {
-			ID     json.RawMessage  `json:"id,omitempty"`
-			Method string           `json:"method,omitempty"`
-			Params json.RawMessage  `json:"params,omitempty"`
-			Result json.RawMessage  `json:"result,omitempty"`
-			Error  *worker.RPCError `json:"error,omitempty"`
-		}
+		var frame workerFrame
 		if err := decoder.Decode(&frame); err != nil {
+			if message := failure.Load(); message != nil {
+				return StatusFailed, *message
+			}
 			if r.stopped(run) {
 				return StatusFailed, "Stopped by user"
 			}
 			return StatusFailed, "Script worker exited unexpectedly."
 		}
+
 		if frame.Method == "" {
 			if frame.Error != nil {
 				return StatusFailed, frame.Error.Message
@@ -97,10 +137,38 @@ func (r *Runtime) runWorker(ctx context.Context, run *Run) (Status, string) {
 			return StatusCompleted, ""
 		}
 
+		// Every message, including heartbeats, must belong to this run and
+		// this Session generation.
+		if err := r.authorize(run, frame.RunID, frame.Token); err != nil {
+			fail(err.Error())
+			return StatusFailed, err.Error()
+		}
+
+		switch frame.Method {
+		case "heartbeat":
+			startOnce.Do(func() { start.Stop() })
+			stall.Arm(r.stallTimeout + r.heartbeatInterval)
+			continue
+		case "idle":
+			stall.Stop()
+			continue
+		}
+
+		if pending.Add(1) > int64(engine.MaxPendingRPCs) {
+			pending.Add(-1)
+			limit := &engine.LimitError{Resource: "pending RPC", Limit: engine.MaxPendingRPCs}
+			fail(limit.Error())
+			return StatusFailed, limit.Error()
+		}
 		go func(id json.RawMessage, method string, params json.RawMessage) {
+			defer pending.Add(-1)
 			reply := map[string]any{"id": id}
 			result, callErr := r.hostCall(run, method, params)
 			if callErr != nil {
+				var limit *NotificationLimitError
+				if errors.As(callErr, &limit) {
+					fail(limit.Error())
+				}
 				reply["error"] = &worker.RPCError{
 					Code: worker.CodeExecution, Message: callErr.Error(),
 				}
@@ -123,7 +191,7 @@ func (r *Runtime) hostCall(run *Run, method string, params json.RawMessage) (any
 		"progress.start", "progress.set", "progress.step", "progress.done",
 		"log", "console.log":
 	default:
-		return nil, fmt.Errorf("nct: method %q is not allowed", method)
+		return nil, fmt.Errorf("Unsupported script API method: %s", method)
 	}
 	if run.Observer && observerBlocked(method) {
 		return nil, fmt.Errorf(
@@ -143,10 +211,17 @@ func (r *Runtime) hostCall(run *Run, method string, params json.RawMessage) (any
 	case "log":
 		// Logging is not gated by pause, matching upstream: a paused script
 		// keeps producing its run log. nct.log advances the step index;
-		// console.log only writes a log line.
+		// console.log only writes a log line. The notification budgets still
+		// apply to both.
+		if err := r.admitNotification(run.ID, true); err != nil {
+			return nil, err
+		}
 		r.recordLog(run.ID, payload.Value, true)
 		return map[string]any{"ok": true}, nil
 	case "console.log":
+		if err := r.admitNotification(run.ID, true); err != nil {
+			return nil, err
+		}
 		r.recordLog(run.ID, payload.Value, false)
 		return map[string]any{"ok": true}, nil
 	case "progress.start", "progress.set", "progress.step", "progress.done":

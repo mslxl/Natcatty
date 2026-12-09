@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync/atomic"
 
 	"github.com/MoeForge/moejs"
 	"github.com/MoeForge/moejs/eventloop"
@@ -85,9 +86,12 @@ globalThis.nct = {
   sleep(ms) { return __nctSleep(ms); },
   version: __NCT_VERSION__,
 };
-globalThis.console = globalThis.console || {};
-globalThis.console.log = function (message) {
-  return __nctCall("console.log", message === undefined ? "" : String(message));
+// console exposes log only, matching the upstream surface. Other console
+// methods are absent rather than silent no-ops.
+globalThis.console = {
+  log(message) {
+    return __nctCall("console.log", message === undefined ? "" : String(message));
+  },
 };
 function __nctStr(value) {
   return (value === undefined || value === null) ? "" : String(value);
@@ -143,11 +147,15 @@ func wrapScriptSource(source, version string) (string, error) {
 // RunScript is the worker-side entry point; the host process never evaluates
 // script source.
 func (e *Engine) RunScript(ctx context.Context, source string, host HostFunc) error {
-	loop, err := eventloop.New(e.runtime, eventloop.Options{})
+	loop, err := eventloop.New(e.runtime, eventloop.Options{
+		OnIdle: e.onIdle,
+		OnWake: e.onWake,
+	})
 	if err != nil {
 		return err
 	}
-	if err := e.runtime.SetGlobal("__nctCall", e.nctCall(loop, host)); err != nil {
+	var limitErr atomic.Pointer[LimitError]
+	if err := e.runtime.SetGlobal("__nctCall", e.nctCall(loop, host, &limitErr)); err != nil {
 		return err
 	}
 	if err := e.runtime.SetGlobal("__nctCallSync", e.nctSync(host)); err != nil {
@@ -187,6 +195,11 @@ func (e *Engine) RunScript(ctx context.Context, source string, host HostFunc) er
 		return err
 	})
 	close(stopWatch)
+	if limit := limitErr.Load(); limit != nil {
+		// The limit interrupted the loop; report the typed breach rather than
+		// the generic interruption that stopped it.
+		return limit
+	}
 	if err != nil {
 		return err
 	}
@@ -208,12 +221,23 @@ func (e *Engine) RunScript(ctx context.Context, source string, host HostFunc) er
 // nctCall makes the JavaScript bridge function. Each call returns a promise
 // that the event loop settles once the host answers, so JavaScript keeps
 // running while the app writes to the Session or records a log.
-func (e *Engine) nctCall(loop *eventloop.Loop, host HostFunc) moejs.NativeFunc {
+func (e *Engine) nctCall(loop *eventloop.Loop, host HostFunc, limitErr *atomic.Pointer[LimitError]) moejs.NativeFunc {
+	var pending atomic.Int64
 	return func(_ *moejs.Realm, _ moejs.Value, args []moejs.Value) (moejs.Value, error) {
+		if pending.Add(1) > MaxPendingRPCs {
+			pending.Add(-1)
+			limit := &LimitError{Resource: "pending RPC", Limit: MaxPendingRPCs}
+			limitErr.CompareAndSwap(nil, limit)
+			// An interrupt stops the whole run even if the script would catch
+			// the thrown error and continue issuing calls.
+			loop.Interrupt(limit.Error())
+			return moejs.Undefined(), limit
+		}
 		method := moejs.Arg(args, 0).String()
 		value := moejs.Arg(args, 1).String()
 		promise, settle := loop.NewPromise()
 		go func() {
+			defer pending.Add(-1)
 			var result any
 			var err error
 			if host != nil {
@@ -259,6 +283,12 @@ func (e *Engine) nctSync(host HostFunc) moejs.NativeFunc {
 func rejectedScriptError(rt *moejs.Runtime, value moejs.Value) error {
 	if !value.IsUndefined() && !value.IsNull() {
 		if message, err := rt.Get(value, "message"); err == nil && !message.IsUndefined() {
+			// Keep the error class: an EvalError from the dynamic-code ban is
+			// otherwise indistinguishable from a generic script failure.
+			if name, nameErr := rt.Get(value, "name"); nameErr == nil &&
+				!name.IsUndefined() && name.String() != "" {
+				return fmt.Errorf("%s: %s", name.String(), message.String())
+			}
 			return errors.New(message.String())
 		}
 	}

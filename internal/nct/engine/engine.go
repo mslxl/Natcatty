@@ -20,6 +20,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"strconv"
 	"sync"
 
 	"github.com/MoeForge/moejs"
@@ -31,6 +32,23 @@ import (
 // enforces an OS-level cap, so this is the cooperative limit the engine can
 // enforce before the process itself is killed.
 const DefaultMemoryLimit int64 = 64 << 20
+
+// MaxPendingRPCs is the number of host calls one run may have outstanding at
+// once. A script that starts more before any settles fails the run instead of
+// exhausting the worker or the app.
+const MaxPendingRPCs = 128
+
+// LimitError is a script abuse limit hit. It is a typed failure so the caller
+// can tell a limit breach from an ordinary script exception.
+type LimitError struct {
+	Resource string
+	Limit    int
+}
+
+// Error implements error.
+func (e *LimitError) Error() string {
+	return "Script exceeded the " + strconv.Itoa(e.Limit) + " " + e.Resource + " limit."
+}
 
 // Options configure one Engine.
 type Options struct {
@@ -44,6 +62,13 @@ type Options struct {
 	// Version is what nct.version reports. Empty means "0.0.0", matching the
 	// original runtime's fallback when the app version is unavailable.
 	Version string
+	// OnIdle is called when the event loop has nothing to run and is about to
+	// wait, such as while a host call is outstanding or a timer is pending.
+	// A supervisor suspends its stall watchdog there.
+	OnIdle func()
+	// OnWake is called when the event loop resumes with JavaScript to run,
+	// before it runs it. A supervisor restarts its stall watchdog there.
+	OnWake func() error
 }
 
 // Engine is one JavaScript global environment. It must be used from one
@@ -55,6 +80,8 @@ type Options struct {
 type Engine struct {
 	runtime *moejs.Runtime
 	version string
+	onIdle  func()
+	onWake  func() error
 	// mu guards runLoop, which RunScript installs while the event loop runs so
 	// Interrupt can wake an idle loop instead of only interrupting JavaScript.
 	mu      sync.Mutex
@@ -77,6 +104,8 @@ func New(opts Options) *Engine {
 			DisableDynamicCode: opts.DisableDynamicCode,
 		}),
 		version: version,
+		onIdle:  opts.OnIdle,
+		onWake:  opts.OnWake,
 	}
 }
 

@@ -269,6 +269,70 @@ func TestRunScriptRejectsEmptySource(t *testing.T) {
 	}
 }
 
+// TestRunScriptReportsIdleAndWake proves the engine tells the worker when the
+// loop waits for a host call (so the supervisor suspends the stall watchdog)
+// and when it resumes JavaScript (so the watchdog restarts).
+func TestRunScriptReportsIdleAndWake(t *testing.T) {
+	release := make(chan struct{})
+	idle := make(chan struct{}, 4)
+	wake := make(chan struct{}, 4)
+	done := make(chan error, 1)
+	go func() {
+		done <- engine.New(engine.Options{
+			OnIdle: func() { idle <- struct{}{} },
+			OnWake: func() error {
+				wake <- struct{}{}
+				return nil
+			},
+		}).RunScript(context.Background(), `await nct.log("hold");`,
+			func(string, string) (any, error) {
+				<-release
+				return nil, nil
+			})
+	}()
+
+	select {
+	case <-idle:
+	case <-time.After(10 * time.Second):
+		t.Fatal("engine never reported idle while the host call was outstanding")
+	}
+	close(release)
+	select {
+	case <-wake:
+	case <-time.After(10 * time.Second):
+		t.Fatal("engine never reported wake after the host call settled")
+	}
+	if err := <-done; err != nil {
+		t.Fatalf("RunScript: %v", err)
+	}
+}
+
+// TestRunScriptExposesNoHostOrNodeGlobals proves the only ambient APIs are the
+// nct surface, setTimeout, and console.log. A script cannot reach a filesystem,
+// network, process, or module loader.
+func TestRunScriptExposesNoHostOrNodeGlobals(t *testing.T) {
+	source := `
+		const denied = [
+			"require", "process", "module", "exports", "Buffer",
+			"__dirname", "__filename", "fetch", "XMLHttpRequest",
+			"WebSocket", "Deno", "Bun", "window", "document", "global",
+		];
+		for (const name of denied) {
+			if (typeof globalThis[name] !== "undefined") {
+				throw new Error(name + " is exposed");
+			}
+		}
+		const consoleMethods = Object.keys(console).join(",");
+		if (consoleMethods !== "log") {
+			throw new Error("console exposes " + consoleMethods);
+		}
+	`
+	if err := engine.New(engine.Options{DisableDynamicCode: true}).
+		RunScript(context.Background(), source, nil); err != nil {
+		t.Fatalf("RunScript(sandbox check): %v", err)
+	}
+}
+
 func TestCatastrophicRegexIsInterruptible(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 200*time.Millisecond)
 	defer cancel()

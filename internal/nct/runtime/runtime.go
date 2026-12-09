@@ -18,9 +18,13 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"os/exec"
 	"sort"
+	"strconv"
 	"sync"
 	"time"
+
+	"github.com/mslxl/natcatty/internal/nct/worker"
 )
 
 // Status is a run's exposed state. StatusQueued is internal: a queued run has
@@ -53,6 +57,34 @@ var (
 // errRunInactive rejects a host call that was waiting at a send point when the
 // run stopped, failed, or completed.
 var errRunInactive = errors.New("script run is no longer active")
+
+// Defaults for the untrusted-worker limits. They match the original runtime.
+const (
+	DefaultStallTimeout      = time.Second
+	DefaultHeartbeatInterval = 50 * time.Millisecond
+	DefaultStartTimeout      = 10 * time.Second
+	DefaultLogLimit          = 512
+	DefaultNotificationLimit = 20000
+)
+
+// ScriptExecutionTimeout is the exact failure a stalled run reports.
+const ScriptExecutionTimeout = "Script execution timed out after 1000ms"
+
+// workerStartTimeoutMessage is the failure when the worker never reports that
+// it began JavaScript.
+const workerStartTimeoutMessage = "Script worker did not start within 10s."
+
+// NotificationLimitError is a script exceeding a notification budget. It is a
+// typed failure so callers can tell an abuse limit from a script exception.
+type NotificationLimitError struct {
+	Kind  string
+	Limit int
+}
+
+// Error implements error.
+func (e *NotificationLimitError) Error() string {
+	return "Script exceeded the " + strconv.Itoa(e.Limit) + " " + e.Kind + " limit."
+}
 
 // LogEntry is one line a script logged through nct.log or console.log.
 type LogEntry struct {
@@ -111,6 +143,14 @@ type Run struct {
 	cancel  context.CancelFunc
 	stopped bool
 	done    chan struct{}
+	// token is the secret the worker must echo on every call, and generation
+	// is the Session generation the run was started in. Both are unexported
+	// and never serialized.
+	token      string
+	generation uint64
+
+	logNotifications   int
+	totalNotifications int
 }
 
 // SubmitRequest is one run submission with the source snapshot already taken.
@@ -169,6 +209,25 @@ type Options struct {
 	Now func() time.Time
 	// NewRunID creates a unique run id; nil means crypto-random hex.
 	NewRunID func() string
+	// StallTimeout is how long JavaScript may run without yielding. Zero means
+	// DefaultStallTimeout; the effective window adds HeartbeatInterval.
+	StallTimeout time.Duration
+	// HeartbeatInterval is the grace added to StallTimeout. Zero means
+	// DefaultHeartbeatInterval.
+	HeartbeatInterval time.Duration
+	// StartTimeout is how long the worker may take to report its first
+	// heartbeat. Zero means DefaultStartTimeout.
+	StartTimeout time.Duration
+	// LogLimit and NotificationLimit cap per-run notifications. Zero means the
+	// defaults (512 log notifications, 20000 notifications in total).
+	LogLimit          int
+	NotificationLimit int
+	// Schedule creates the watchdog timers. Nil means real timers; tests
+	// inject a deterministic scheduler.
+	Schedule ScheduleFunc
+	// Command starts the worker process. Nil re-executes this executable in
+	// hidden worker mode. Tests use it to simulate a crash or a slow start.
+	Command func(context.Context) (*exec.Cmd, error)
 }
 
 type sessionQueue struct {
@@ -186,6 +245,14 @@ type Runtime struct {
 	cancel   context.CancelFunc
 	closed   bool
 
+	stallTimeout      time.Duration
+	heartbeatInterval time.Duration
+	startTimeout      time.Duration
+	logLimit          int
+	notificationLimit int
+	schedule          ScheduleFunc
+	command           func(context.Context) (*exec.Cmd, error)
+
 	sessions map[string]*sessionQueue
 	runs     map[string]*Run
 	terminal []*Run
@@ -198,6 +265,14 @@ type Runtime struct {
 	// paused wakes host calls waiting at a send point when a run is resumed,
 	// stopped, closed, or finishes. It shares mu with the run state.
 	paused *sync.Cond
+
+	// generations advances when a Session is closed or replaced, so a worker
+	// from an old connection can never act on the replacement.
+	generations map[string]uint64
+	// settlements holds pending dialog and screen-snapshot resolvers keyed by
+	// run. Stop, SessionClosed, Close, and every terminal transition must
+	// settle them.
+	settlements map[string][]func()
 
 	events chan Event
 }
@@ -217,19 +292,61 @@ func New(opts Options) *Runtime {
 	if newID == nil {
 		newID = randomRunID
 	}
+	stall := opts.StallTimeout
+	if stall <= 0 {
+		stall = DefaultStallTimeout
+	}
+	heartbeat := opts.HeartbeatInterval
+	if heartbeat <= 0 {
+		heartbeat = DefaultHeartbeatInterval
+	}
+	start := opts.StartTimeout
+	if start <= 0 {
+		start = DefaultStartTimeout
+	}
+	logLimit := opts.LogLimit
+	if logLimit <= 0 {
+		logLimit = DefaultLogLimit
+	}
+	notificationLimit := opts.NotificationLimit
+	if notificationLimit <= 0 {
+		notificationLimit = DefaultNotificationLimit
+	}
+	schedule := opts.Schedule
+	if schedule == nil {
+		schedule = defaultSchedule
+	}
+	command := opts.Command
+	if command == nil {
+		command = workerCommand
+	}
 	instance := &Runtime{
-		host:        opts.Host,
-		now:         clock,
-		newRunID:    newID,
-		ctx:         ctx,
-		cancel:      cancel,
-		sessions:    map[string]*sessionQueue{},
-		runs:        map[string]*Run{},
-		invalidated: map[string]*Run{},
-		events:      make(chan Event, 256),
+		host:              opts.Host,
+		now:               clock,
+		newRunID:          newID,
+		ctx:               ctx,
+		cancel:            cancel,
+		stallTimeout:      stall,
+		heartbeatInterval: heartbeat,
+		startTimeout:      start,
+		logLimit:          logLimit,
+		notificationLimit: notificationLimit,
+		schedule:          schedule,
+		command:           command,
+		sessions:          map[string]*sessionQueue{},
+		runs:              map[string]*Run{},
+		invalidated:       map[string]*Run{},
+		generations:       map[string]uint64{},
+		settlements:       map[string][]func(){},
+		events:            make(chan Event, 256),
 	}
 	instance.paused = sync.NewCond(&instance.mu)
 	return instance
+}
+
+// workerCommand re-executes this executable in hidden worker mode.
+func workerCommand(ctx context.Context) (*exec.Cmd, error) {
+	return worker.Command(ctx)
 }
 
 // Events exposes terminal transitions for tests and later trigger wiring. The
@@ -271,6 +388,8 @@ func (r *Runtime) Submit(ctx context.Context, request SubmitRequest) (Run, error
 		Observer:     request.Observer,
 		ProgressMode: "activity",
 		done:         make(chan struct{}),
+		token:        randomToken(),
+		generation:   r.generations[request.SessionID],
 	}
 	r.runs[run.ID] = run
 	queue := r.sessionLocked(run.SessionID)
@@ -395,10 +514,12 @@ func (r *Runtime) Stop(id string) error {
 			next = r.startHeadLocked(queue)
 		}
 		r.markTerminalLocked(run)
+		settlements := r.takeSettlementsLocked(run.ID)
 		event := eventFor(run)
 		closeRunDone(run)
 		r.paused.Broadcast()
 		r.mu.Unlock()
+		settleAll(settlements)
 		r.emit(event)
 		if next != nil {
 			go r.execute(next)
@@ -472,12 +593,15 @@ func (r *Runtime) waitIfPaused(run *Run) error {
 // next submission for that Session starts a fresh FIFO.
 func (r *Runtime) SessionClosed(sessionID string) {
 	r.mu.Lock()
+	// A run from this generation must never reach the replacement Session.
+	r.generations[sessionID]++
 	queue := r.sessions[sessionID]
 	if queue == nil {
 		r.mu.Unlock()
 		return
 	}
 	var events []Event
+	var settlements []func()
 	if queue.active != nil {
 		run := queue.active
 		run.Status = StatusFailed
@@ -490,6 +614,7 @@ func (r *Runtime) SessionClosed(sessionID string) {
 		queue.active = nil
 		r.markTerminalLocked(run)
 		closeRunDone(run)
+		settlements = r.takeSettlementsLocked(run.ID)
 		events = append(events, eventFor(run))
 	}
 	for _, run := range queue.queue {
@@ -497,11 +622,13 @@ func (r *Runtime) SessionClosed(sessionID string) {
 		closeRunDone(run)
 		r.rememberInvalidatedLocked(run)
 		delete(r.runs, run.ID)
+		delete(r.settlements, run.ID)
 	}
 	queue.queue = nil
 	delete(r.sessions, sessionID)
 	r.paused.Broadcast()
 	r.mu.Unlock()
+	settleAll(settlements)
 	for _, event := range events {
 		r.emit(event)
 	}
@@ -519,6 +646,11 @@ func (r *Runtime) Close() {
 		return
 	}
 	r.closed = true
+	var settlements []func()
+	for runID, pending := range r.settlements {
+		settlements = append(settlements, pending...)
+		delete(r.settlements, runID)
+	}
 	for _, run := range r.runs {
 		if run.Status == StatusRunning || run.Status == StatusPaused {
 			run.stopped = true
@@ -530,6 +662,7 @@ func (r *Runtime) Close() {
 	r.cancel()
 	r.paused.Broadcast()
 	r.mu.Unlock()
+	settleAll(settlements)
 }
 
 func (r *Runtime) startHeadLocked(queue *sessionQueue) *Run {
@@ -572,14 +705,49 @@ func (r *Runtime) finish(run *Run, status Status, message string) {
 		next = r.startHeadLocked(queue)
 	}
 	r.markTerminalLocked(run)
+	settlements := r.takeSettlementsLocked(run.ID)
 	event := eventFor(run)
 	closeRunDone(run)
 	r.paused.Broadcast()
 	r.mu.Unlock()
 
+	settleAll(settlements)
 	r.emit(event)
 	if next != nil {
 		go r.execute(next)
+	}
+}
+
+// RegisterPendingSettlement records a resolver for a pending dialog or screen
+// snapshot. A run that is already terminal settles it immediately, so a late
+// registration can never leak. The runtime does not interpret the resolver;
+// the dialog and snapshot tickets supply the default answer.
+func (r *Runtime) RegisterPendingSettlement(runID string, settle func()) {
+	if settle == nil {
+		return
+	}
+	r.mu.Lock()
+	run, ok := r.runs[runID]
+	active := ok && !run.stopped &&
+		(run.Status == StatusRunning || run.Status == StatusPaused)
+	if active {
+		r.settlements[runID] = append(r.settlements[runID], settle)
+	}
+	r.mu.Unlock()
+	if !active {
+		settle()
+	}
+}
+
+func (r *Runtime) takeSettlementsLocked(runID string) []func() {
+	settlements := r.settlements[runID]
+	delete(r.settlements, runID)
+	return settlements
+}
+
+func settleAll(settlements []func()) {
+	for _, settle := range settlements {
+		settle()
 	}
 }
 
@@ -596,6 +764,51 @@ func (r *Runtime) recordLog(runID, message string, step bool) {
 		}
 	}
 	r.mu.Unlock()
+}
+
+// admitNotification charges one notification to a run. isLog distinguishes
+// nct.log/console.log, which have their own lower cap, from other
+// notifications (progress, later). The first N are allowed; the N+1th fails.
+func (r *Runtime) admitNotification(runID string, isLog bool) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run := r.runs[runID]
+	if run == nil {
+		return ErrNotFound
+	}
+	run.totalNotifications++
+	if run.totalNotifications > r.notificationLimit {
+		return &NotificationLimitError{Kind: "notification", Limit: r.notificationLimit}
+	}
+	if isLog {
+		run.logNotifications++
+		if run.logNotifications > r.logLimit {
+			return &NotificationLimitError{Kind: "log notification", Limit: r.logLimit}
+		}
+	}
+	return nil
+}
+
+// authorize enforces run ownership and Session generation on every worker
+// message. It runs under the same lock that publishes run state, so a
+// replacement Session or a terminal run can never be acted on.
+func (r *Runtime) authorize(run *Run, runID, token string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	current, ok := r.runs[run.ID]
+	if !ok || current != run {
+		return errors.New("nct: run is no longer active")
+	}
+	if run.stopped || (run.Status != StatusRunning && run.Status != StatusPaused) {
+		return errors.New("nct: run is no longer active")
+	}
+	if runID != run.ID || token != run.token {
+		return errors.New("nct: request does not belong to this run")
+	}
+	if r.generations[run.SessionID] != run.generation {
+		return errors.New("nct: Session generation has been replaced")
+	}
+	return nil
 }
 
 func (r *Runtime) markTerminalLocked(run *Run) {
@@ -642,6 +855,7 @@ func cloneRun(run *Run) Run {
 	copied.ctx = nil
 	copied.cancel = nil
 	copied.done = nil
+	copied.token = ""
 	copied.Logs = append([]LogEntry(nil), run.Logs...)
 	return copied
 }
@@ -715,4 +929,13 @@ func randomRunID() string {
 		return "run-" + time.Now().UTC().Format("20060102150405.000000000")
 	}
 	return "run-" + hex.EncodeToString(raw[:])
+}
+
+// randomToken creates the per-run secret a worker must echo on every message.
+func randomToken() string {
+	var raw [32]byte
+	if _, err := rand.Read(raw[:]); err != nil {
+		return randomRunID()
+	}
+	return hex.EncodeToString(raw[:])
 }

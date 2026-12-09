@@ -58,11 +58,16 @@ func Command(ctx context.Context) (*exec.Cmd, error) {
 	return exec.CommandContext(ctx, executable, ModeArgument), nil
 }
 
-// Request is one newline-delimited JSON RPC request.
+// Request is one newline-delimited JSON RPC request or notification. A
+// request carries an ID and waits for a Response; a notification has no ID.
+// RunID and Token identify the run that owns the call so the app can reject a
+// worker acting for any other run.
 type Request struct {
 	ID     json.RawMessage `json:"id,omitempty"`
 	Method string          `json:"method"`
 	Params json.RawMessage `json:"params,omitempty"`
+	RunID  string          `json:"runId,omitempty"`
+	Token  string          `json:"token,omitempty"`
 }
 
 // Response is the reply to one Request.
@@ -98,6 +103,11 @@ type runner struct {
 
 	runMu   sync.Mutex
 	runDone context.CancelFunc
+
+	// runID and token are bound from the run request before the engine starts
+	// and never change afterwards, so reads from engine hooks need no lock.
+	runID string
+	token string
 }
 
 func newRunner(out io.Writer) *runner {
@@ -127,7 +137,11 @@ func (r *runner) call(method, value string) (any, error) {
 		r.forget(key)
 		return nil, err
 	}
-	if err := r.write(Request{ID: json.RawMessage(id), Method: method, Params: params}); err != nil {
+	request := Request{
+		ID: json.RawMessage(id), Method: method, Params: params,
+		RunID: r.runID, Token: r.token,
+	}
+	if err := r.write(request); err != nil {
 		r.forget(key)
 		return nil, err
 	}
@@ -136,6 +150,19 @@ func (r *runner) call(method, value string) (any, error) {
 		return nil, errors.New(reply.Error.Message)
 	}
 	return reply.Result, nil
+}
+
+// bind ties every later notification and host call to one run.
+func (r *runner) bind(runID, token string) {
+	r.runID = runID
+	r.token = token
+}
+
+// notify sends a one-way lifecycle notification. Heartbeats mean JavaScript is
+// running; idle means the event loop is waiting, so a host call or timer is
+// outstanding and the app must suspend its stall watchdog.
+func (r *runner) notify(method string) error {
+	return r.write(Request{Method: method, RunID: r.runID, Token: r.token})
 }
 
 func (r *runner) forget(key string) {
@@ -237,6 +264,8 @@ func runScript(ctx context.Context, raw json.RawMessage, r *runner) error {
 	var request struct {
 		Source   string `json:"source"`
 		Language string `json:"language"`
+		RunID    string `json:"runId"`
+		Token    string `json:"token"`
 	}
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return fmt.Errorf("worker: decode run request: %w", err)
@@ -244,11 +273,26 @@ func runScript(ctx context.Context, raw json.RawMessage, r *runner) error {
 	if request.Language != "" && request.Language != "javascript" {
 		return fmt.Errorf("unsupported script language %q", request.Language)
 	}
+	if request.RunID == "" {
+		return errors.New("worker: run request has no run id")
+	}
+	r.bind(request.RunID, request.Token)
+	// The first heartbeat starts the app's stall watchdog; without it a worker
+	// that never reaches JavaScript would wait for the start limit instead.
+	if err := r.notify("heartbeat"); err != nil {
+		return err
+	}
 	script := engine.New(engine.Options{
 		DisableDynamicCode: true,
 		Version:            buildinfo.Version,
+		OnIdle:             func() { _ = r.notify("idle") },
+		OnWake:             func() error { return r.notify("heartbeat") },
 	})
-	return script.RunScript(ctx, request.Source, r.call)
+	err := script.RunScript(ctx, request.Source, r.call)
+	if engine.IsMemoryLimit(err) {
+		return errors.New("Script exceeded the 64 MiB memory limit.")
+	}
+	return err
 }
 
 // Main runs worker mode over the supplied streams and returns the process exit

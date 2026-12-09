@@ -16,6 +16,16 @@ import (
 // re-executes it with the hidden argument, mirroring how main dispatches
 // worker mode before the desktop app starts.
 func TestMain(m *testing.M) {
+	if os.Getenv("NATCATTY_TEST_WORKER_BLOCK") == "1" {
+		// The start-limit test needs a process that starts but never reports a
+		// heartbeat. A long timer keeps the Go runtime from declaring a
+		// deadlock before the supervisor kills it.
+		<-time.After(time.Hour)
+		os.Exit(0)
+	}
+	if os.Getenv("NATCATTY_TEST_WORKER_CRASH") == "1" {
+		os.Exit(3)
+	}
 	if worker.IsInvocation(os.Args) {
 		os.Exit(worker.Main(context.Background(), os.Stdin, os.Stdout))
 	}
