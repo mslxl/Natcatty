@@ -44,7 +44,12 @@ const (
 
 // Discovery is the runtime pointer an MCP client reads to find the app.
 type Discovery struct {
+	// Version is the discovery file-format version. AppVersion is the
+	// Natcatty release version; the natcatty-mcp helper refuses to connect
+	// when it has its own version and this field differs. Keeping the two
+	// separate lets an older app omit AppVersion without changing Version.
 	Version        int    `json:"version"`
+	AppVersion     string `json:"appVersion,omitempty"`
 	Host           string `json:"host"`
 	Port           int    `json:"port"`
 	Token          string `json:"token"`

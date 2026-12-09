@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
+	"github.com/mslxl/natcatty/internal/buildinfo"
 	"github.com/mslxl/natcatty/internal/mcp/catalog"
 )
 
@@ -103,10 +104,16 @@ func startAppBridge(t *testing.T, token string) (port int, stop func()) {
 
 func writeAppDiscovery(t *testing.T, path string, port int, token string) {
 	t.Helper()
+	writeAppDiscoveryVersion(t, path, port, token, "")
+}
+
+func writeAppDiscoveryVersion(t *testing.T, path string, port int, token, appVersion string) {
+	t.Helper()
 	if _, err := mcprpc.WriteDiscovery(path, mcprpc.Discovery{
-		Host:  "127.0.0.1",
-		Port:  port,
-		Token: token,
+		AppVersion: appVersion,
+		Host:       "127.0.0.1",
+		Port:       port,
+		Token:      token,
 	}); err != nil {
 		t.Fatalf("write discovery: %v", err)
 	}
@@ -195,13 +202,107 @@ func TestRunAuthenticatesThenServesMCPOverStdio(t *testing.T) {
 // override still bypasses the discovery file.
 func TestRunUsesTheExplicitPortAndTokenOverrides(t *testing.T) {
 	port, _ := startAppBridge(t, "env-token")
-	t.Setenv(mcprpc.EnvDiscoveryFile, filepath.Join(t.TempDir(), "absent.json"))
+	// A mismatched discovery file is present, but the explicit launch target
+	// wins and skips the version check.
+	discoveryPath := filepath.Join(t.TempDir(), "mismatched.json")
+	writeAppDiscoveryVersion(t, discoveryPath, port, "ignored-token", "0.0.1-other")
+	t.Setenv(mcprpc.EnvDiscoveryFile, discoveryPath)
 	t.Setenv(mcprpc.EnvPort, strconv.Itoa(port))
 	t.Setenv(mcprpc.EnvToken, "env-token")
 
 	var stdout, stderr bytes.Buffer
 	input := requestLine(1, "ping", nil) + "\n"
 	if err := run(context.Background(), strings.NewReader(input), &stdout, &stderr); err != nil {
+		t.Fatalf("run: %v\nstderr: %s", err, stderr.String())
+	}
+	messages := decodeStdout(t, stdout.String())
+	if len(messages) != 1 || messages[0]["id"].(float64) != 1 {
+		t.Fatalf("responses = %v", messages)
+	}
+}
+
+// TestPrintVersion covers the flag itself: it must report the linked version
+// and leave other invocations alone.
+func TestPrintVersion(t *testing.T) {
+	for _, arg := range []string{"--version", "-version"} {
+		var stdout bytes.Buffer
+		if !printVersion([]string{arg}, &stdout) {
+			t.Fatalf("%s was not recognised", arg)
+		}
+		want := "natcatty-mcp " + buildinfo.Version + "\n"
+		if stdout.String() != want {
+			t.Fatalf("%s stdout = %q, want %q", arg, stdout.String(), want)
+		}
+	}
+	var stdout bytes.Buffer
+	if printVersion([]string{"serve"}, &stdout) {
+		t.Fatal("a normal launch was treated as --version")
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("a normal launch printed %q", stdout.String())
+	}
+}
+
+// TestRunRejectsAMismatchedAppVersion pins the skew guard: the helper refuses
+// before it dials, so the client sees the version message instead of a
+// half-working tool list.
+func TestRunRejectsAMismatchedAppVersion(t *testing.T) {
+	port, _ := startAppBridge(t, "secret-token")
+	discoveryPath := filepath.Join(t.TempDir(), "discovery.json")
+	writeAppDiscoveryVersion(t, discoveryPath, port, "secret-token", "0.0.1-other")
+	t.Setenv(mcprpc.EnvDiscoveryFile, discoveryPath)
+	t.Setenv(mcprpc.EnvPort, "")
+	t.Setenv(mcprpc.EnvToken, "")
+
+	var stdout, stderr bytes.Buffer
+	err := run(context.Background(), strings.NewReader(""), &stdout, &stderr)
+	if err == nil {
+		t.Fatal("a mismatched helper connected")
+	}
+	want := "natcatty-mcp " + buildinfo.Version + " does not match Natcatty 0.0.1-other"
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("error = %v, want %q", err, want)
+	}
+	if !strings.Contains(err.Error(), "use the helper installed with this app") {
+		t.Fatalf("error lacks the remediation: %v", err)
+	}
+	if stdout.Len() != 0 {
+		t.Fatalf("stdout = %q, want nothing before the check", stdout.String())
+	}
+}
+
+// TestRunAcceptsAMatchingAppVersion is the same path with equal versions: the
+// discovery pointer is honoured and the handshake proceeds.
+func TestRunAcceptsAMatchingAppVersion(t *testing.T) {
+	port, _ := startAppBridge(t, "secret-token")
+	discoveryPath := filepath.Join(t.TempDir(), "discovery.json")
+	writeAppDiscoveryVersion(t, discoveryPath, port, "secret-token", buildinfo.Version)
+	t.Setenv(mcprpc.EnvDiscoveryFile, discoveryPath)
+	t.Setenv(mcprpc.EnvPort, "")
+	t.Setenv(mcprpc.EnvToken, "")
+
+	var stdout, stderr bytes.Buffer
+	if err := run(context.Background(), strings.NewReader(requestLine(1, "ping", nil)+"\n"), &stdout, &stderr); err != nil {
+		t.Fatalf("run: %v\nstderr: %s", err, stderr.String())
+	}
+	messages := decodeStdout(t, stdout.String())
+	if len(messages) != 1 || messages[0]["id"].(float64) != 1 {
+		t.Fatalf("responses = %v", messages)
+	}
+}
+
+// TestRunToleratesAMissingAppVersion keeps an older app's discovery file
+// (written before the field existed) working.
+func TestRunToleratesAMissingAppVersion(t *testing.T) {
+	port, _ := startAppBridge(t, "secret-token")
+	discoveryPath := filepath.Join(t.TempDir(), "discovery.json")
+	writeAppDiscoveryVersion(t, discoveryPath, port, "secret-token", "")
+	t.Setenv(mcprpc.EnvDiscoveryFile, discoveryPath)
+	t.Setenv(mcprpc.EnvPort, "")
+	t.Setenv(mcprpc.EnvToken, "")
+
+	var stdout, stderr bytes.Buffer
+	if err := run(context.Background(), strings.NewReader(requestLine(1, "ping", nil)+"\n"), &stdout, &stderr); err != nil {
 		t.Fatalf("run: %v\nstderr: %s", err, stderr.String())
 	}
 	messages := decodeStdout(t, stdout.String())

@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
+	"github.com/mslxl/natcatty/internal/buildinfo"
 	"github.com/mslxl/natcatty/internal/mcp"
 )
 
@@ -25,12 +26,27 @@ import (
 const connectTimeout = 10 * time.Second
 
 func main() {
+	if printVersion(os.Args[1:], os.Stdout) {
+		return
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	if err := run(ctx, os.Stdin, os.Stdout, os.Stderr); err != nil {
 		fmt.Fprintf(os.Stderr, "natcatty-mcp: %v\n", err)
 		os.Exit(1)
 	}
+}
+
+// printVersion writes the build's version and reports whether the caller asked
+// for it, so --version exits 0 without requiring a running app.
+func printVersion(args []string, stdout io.Writer) bool {
+	for _, arg := range args {
+		if arg == "--version" || arg == "-version" {
+			fmt.Fprintf(stdout, "natcatty-mcp %s\n", buildinfo.Version)
+			return true
+		}
+	}
+	return false
 }
 
 // run is main's testable body.
@@ -93,6 +109,14 @@ func resolveTarget() (mcprpc.Discovery, error) {
 	discovery, err := mcprpc.ReadDiscovery(path)
 	if err != nil {
 		return mcprpc.Discovery{}, fmt.Errorf("%w (is Netcatty running with External MCP enabled?)", err)
+	}
+	// An app built before appVersion existed omits the field; only a present,
+	// different version is a mismatch. Explicit PORT/TOKEN launches returned
+	// above and so always skip this check.
+	if discovery.AppVersion != "" && discovery.AppVersion != buildinfo.Version {
+		return mcprpc.Discovery{}, fmt.Errorf(
+			"natcatty-mcp %s does not match Natcatty %s; use the helper installed with this app",
+			buildinfo.Version, discovery.AppVersion)
 	}
 	return discovery, nil
 }

@@ -36,6 +36,7 @@ import (
 	domainsftp "github.com/mslxl/natcatty/domain/transfer"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
+	"github.com/mslxl/natcatty/internal/buildinfo"
 	"github.com/mslxl/natcatty/internal/mcp/catalog"
 )
 
@@ -953,6 +954,7 @@ func startExternalMCP(parent context.Context, bridge *mcpReadBridge,
 		mode = string(config.mode.Get())
 	}
 	if _, err := mcprpc.WriteDiscovery(discoveryPath, mcprpc.Discovery{
+		AppVersion:     buildinfo.Version,
 		Host:           "127.0.0.1",
 		Port:           port,
 		Token:          token,

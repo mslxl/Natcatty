@@ -12,9 +12,10 @@ func TestDiscoveryRoundTripsAndFillsDefaults(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "external-mcp", "discovery.json")
 	written, err := WriteDiscovery(path, Discovery{
-		Port:  45678,
-		Token: "secret-token",
-		PID:   1234,
+		AppVersion: "0.2.10",
+		Port:       45678,
+		Token:      "secret-token",
+		PID:        1234,
 	})
 	if err != nil {
 		t.Fatalf("write discovery: %v", err)
@@ -32,6 +33,10 @@ func TestDiscoveryRoundTripsAndFillsDefaults(t *testing.T) {
 	}
 	if read.Host != "127.0.0.1" || read.ChatSessionID != ExternalScope {
 		t.Fatalf("read defaults = %+v", read)
+	}
+	// The release version and the file-format version stay separate.
+	if read.AppVersion != "0.2.10" || read.Version != 1 {
+		t.Fatalf("versions = app %q, file %d", read.AppVersion, read.Version)
 	}
 	if runtime.GOOS != "windows" {
 		info, err := os.Stat(path)
@@ -63,6 +68,26 @@ func TestDiscoveryRejectsMissingPortOrToken(t *testing.T) {
 	}
 	if _, err := ReadDiscovery(filepath.Join(dir, "missing.json")); err == nil {
 		t.Fatal("missing discovery was accepted")
+	}
+}
+
+// An app built before appVersion existed writes no such field; the file must
+// still load, with an empty version meaning "no version to compare".
+func TestDiscoveryToleratesAMissingAppVersion(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "discovery.json")
+	body := `{"version": 1, "host": "127.0.0.1", "port": 4321, "token": "abc"}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	discovery, err := ReadDiscovery(path)
+	if err != nil {
+		t.Fatalf("read discovery: %v", err)
+	}
+	if discovery.AppVersion != "" {
+		t.Fatalf("AppVersion = %q, want empty", discovery.AppVersion)
+	}
+	if discovery.Version != 1 {
+		t.Fatalf("Version = %d, want the file-format version 1", discovery.Version)
 	}
 }
 

@@ -186,6 +186,9 @@ jobs:
       NATCATTY_TAG: ${{ needs.validate.outputs.tag }}
       # Ship the pure-Go WebP decoder, never a system libwebp.
       GOFLAGS: -tags=nodynamic
+      # MyGo appends MYGO_LDFLAGS to its own flags, so the app reports the
+      # manifest version and publishes it as appVersion in the discovery file.
+      MYGO_LDFLAGS: -X github.com/mslxl/natcatty/internal/buildinfo.Version=${{ needs.validate.outputs.version }}
     strategy:
       fail-fast: false
       matrix:

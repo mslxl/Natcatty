@@ -21,6 +21,7 @@ import (
 	domainsftp "github.com/mslxl/natcatty/domain/transfer"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
+	"github.com/mslxl/natcatty/internal/buildinfo"
 )
 
 type fakeVault struct {
@@ -217,6 +218,9 @@ func TestExternalMCPAuthenticatesAndAnswersReadTools(t *testing.T) {
 	}
 	if discovery.PermissionMode != "confirm" || discovery.ChatSessionID != mcprpc.ExternalScope {
 		t.Fatalf("discovery defaults = %+v", discovery)
+	}
+	if discovery.AppVersion != buildinfo.Version {
+		t.Fatalf("discovery appVersion = %q, want the linked %q", discovery.AppVersion, buildinfo.Version)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
