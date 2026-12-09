@@ -2057,6 +2057,13 @@ func run(options runOptions) error {
 		var mcpObserveMu sync.Mutex
 		mcpObserved := ""
 		sessions.SetChangeHook(func(snapshot appsession.Snapshot) {
+			// A Session that ended or was closed under a Host replacement
+			// fails its active script run and invalidates its queue. The
+			// external scope's ownership generation advances separately; a
+			// fresh Session starts with an empty run queue.
+			if snapshot.Status != appsession.StatusRunning {
+				scriptRuntime.SessionClosed(string(snapshot.ID))
+			}
 			gate.RecordActivity()
 			shellState.NoteSessionActivity(snapshot.ID)
 			windows.InvalidateAll()

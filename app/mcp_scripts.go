@@ -17,9 +17,14 @@ import (
 	nctruntime "github.com/mslxl/natcatty/internal/nct/runtime"
 )
 
+// scriptRunWaitDeadline is the caller's own bound on scripts_run wait=true:
+// 3,605,000 ms, matching the original renderer. Expiry is a command timeout
+// for the caller only; the run keeps going.
+const scriptRunWaitDeadline = 3605 * time.Second
+
 // executeScripts implements the script tools that share the Vault record space
-// with Snippets. Ticket 09 adds the asynchronous run and stop paths; pause and
-// resume stay unavailable for later tickets.
+// with Snippets: record management, target edits, Host connect bindings, and
+// the full run lifecycle (submission, waiting, pause, resume, stop).
 func (e *mcpWriteExecutor) executeScripts(ctx context.Context, tool string,
 	arguments map[string]any, decision appmcp.Decision) (map[string]any, error) {
 
@@ -38,6 +43,12 @@ func (e *mcpWriteExecutor) executeScripts(ctx context.Context, tool string,
 		return e.runScript(ctx, tool, arguments)
 	case "scripts_run_stop":
 		return e.stopScriptRun(tool, arguments, decision)
+	case "scripts_run_pause", "scripts_run_resume":
+		if e.scriptRuntime == nil {
+			return nil, appmcp.ToolUnavailableError(tool,
+				"Script execution is not available in this build.")
+		}
+		return e.controlScriptRun(tool, arguments, decision)
 	}
 	return nil, appmcp.ToolUnavailableError(tool, "Unsupported script write.")
 }
@@ -88,10 +99,11 @@ func (e *mcpWriteExecutor) deleteScript(ctx context.Context, tool string,
 	return map[string]any{"ok": true, "scriptId": scriptID}, nil
 }
 
-// runScript implements scripts_run with the ticket-09 contract: resolve a
-// script-kind Vault record and a live in-scope Session, snapshot the source,
-// and enqueue on the Session's FIFO. wait=false returns the ids immediately.
-// wait=true belongs to a later ticket and is reported unavailable.
+// runScript implements scripts_run: resolve a script-kind Vault record and a
+// live in-scope Session, snapshot the source, and enqueue on the Session's
+// FIFO. wait=false returns the ids immediately; wait=true blocks through the
+// queue until the run is terminal, or until the caller's own deadline expires
+// while the run keeps going.
 func (e *mcpWriteExecutor) runScript(ctx context.Context, tool string,
 	arguments map[string]any) (map[string]any, error) {
 
@@ -110,10 +122,6 @@ func (e *mcpWriteExecutor) runScript(ctx context.Context, tool string,
 	wait, err := boolArg(arguments, "wait")
 	if err != nil {
 		return nil, appmcp.InvalidArgumentError(tool, err.Error())
-	}
-	if wait {
-		return nil, appmcp.ToolUnavailableError(tool,
-			"Waiting for a script run is not available in this build.")
 	}
 	if e.vault == nil {
 		return nil, appmcp.ToolUnavailableError(tool,
@@ -160,14 +168,92 @@ func (e *mcpWriteExecutor) runScript(ctx context.Context, tool string,
 	if err != nil {
 		return nil, appmcp.ToolUnavailableError(tool, err.Error())
 	}
+	if wait {
+		return e.waitScriptRun(ctx, tool, run.ID)
+	}
+	return scriptRunIDs(run), nil
+}
+
+// scriptRunIDs is the immediate scripts_run result shape.
+func scriptRunIDs(run nctruntime.Run) map[string]any {
 	return map[string]any{
 		"ok":        true,
-		"sessionId": sessionID,
-		"scriptId":  script.ID,
-		"snippetId": script.ID,
+		"sessionId": run.SessionID,
+		"scriptId":  run.ScriptID,
+		"snippetId": run.SnippetID,
 		"runId":     run.ID,
 		"kind":      "script",
-	}, nil
+	}
+}
+
+// waitScriptRun blocks through the Session FIFO until the run is terminal, a
+// queued run is invalidated, or the caller's 3,605,000 ms deadline expires.
+// The deadline cancels only the waiter; the run keeps going. A failed run is
+// an ok:false result carrying the run error, not a typed run-control error.
+func (e *mcpWriteExecutor) waitScriptRun(ctx context.Context, tool string,
+	runID string) (map[string]any, error) {
+
+	waitCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	outcome := make(chan struct {
+		run nctruntime.Run
+		err error
+	}, 1)
+	go func() {
+		run, err := e.scriptRuntime.Wait(waitCtx, runID)
+		outcome <- struct {
+			run nctruntime.Run
+			err error
+		}{run, err}
+	}()
+
+	deadline := e.scriptWaitDeadline
+	if deadline <= 0 {
+		deadline = scriptRunWaitDeadline
+	}
+	waitAfter := e.scriptWaitAfter
+	if waitAfter == nil {
+		waitAfter = time.After
+	}
+	select {
+	case result := <-outcome:
+		if result.err != nil {
+			switch {
+			case errors.Is(result.err, nctruntime.ErrNotFound):
+				return nil, appmcp.NotFoundError(tool,
+					fmt.Sprintf("Script run %q was not found.", runID))
+			case errors.Is(result.err, context.Canceled),
+				errors.Is(result.err, context.DeadlineExceeded):
+				return nil, appmcp.ToolUnavailableError(tool,
+					"The script run wait was cancelled.")
+			default:
+				return nil, appmcp.ToolUnavailableError(tool, result.err.Error())
+			}
+		}
+		return scriptRunTerminalResult(result.run), nil
+	case <-waitAfter(deadline):
+		return nil, appmcp.CommandTimeoutError(tool, deadline)
+	case <-ctx.Done():
+		return nil, appmcp.ToolUnavailableError(tool,
+			"The script run wait was cancelled.")
+	}
+}
+
+// scriptRunTerminalResult renders a terminal run. A queued run cancelled
+// before it started has no exposed status, so it is a plain success. A failed
+// or user-stopped run is ok:false with the run's error, as the contract asks.
+func scriptRunTerminalResult(run nctruntime.Run) map[string]any {
+	result := scriptRunIDs(run)
+	if run.Invalidated {
+		return result
+	}
+	result["status"] = string(run.Status)
+	result["error"] = run.Error
+	if run.Status == nctruntime.StatusFailed {
+		result["ok"] = false
+	}
+	return result
 }
 
 // stopScriptRun resolves the run before checking its Session, exactly as the
@@ -184,23 +270,8 @@ func (e *mcpWriteExecutor) stopScriptRun(tool string, arguments map[string]any,
 	if runID == "" {
 		return nil, appmcp.InvalidArgumentError(tool, "runId is required.")
 	}
-	run, ok := e.scriptRuntime.Lookup(runID)
-	if !ok {
-		return nil, appmcp.NotFoundError(tool,
-			fmt.Sprintf("Script run %q was not found.", runID))
-	}
-	if run.SessionID != "" && !appmcp.SessionAllowed(decision.Sessions, run.SessionID) {
-		return nil, &appmcp.Error{
-			Code: appmcp.CodeSessionOutOfScope,
-			Tool: tool,
-			Message: fmt.Sprintf(
-				"Session %q is outside the external MCP scope.", run.SessionID),
-		}
-	}
-	if run.SessionID != "" {
-		if err := e.scriptOwnership(tool, run.SessionID); err != nil {
-			return nil, err
-		}
+	if _, err := e.resolveScriptRun(tool, runID, decision); err != nil {
+		return nil, err
 	}
 	if err := e.scriptRuntime.Stop(runID); err != nil {
 		switch {
@@ -215,6 +286,71 @@ func (e *mcpWriteExecutor) stopScriptRun(tool string, arguments map[string]any,
 		}
 	}
 	return map[string]any{"ok": true, "runId": runID}, nil
+}
+
+// controlScriptRun implements scripts_run_pause and scripts_run_resume: the
+// same resolve-then-scope rule as stop, then the runtime transition. Wrong
+// state (queued or terminal) is mcp_conflict; an unknown run is mcp_not_found.
+func (e *mcpWriteExecutor) controlScriptRun(tool string, arguments map[string]any,
+	decision appmcp.Decision) (map[string]any, error) {
+
+	runID := strings.TrimSpace(stringParam(arguments, "runId"))
+	if runID == "" {
+		return nil, appmcp.InvalidArgumentError(tool, "runId is required.")
+	}
+	if _, err := e.resolveScriptRun(tool, runID, decision); err != nil {
+		return nil, err
+	}
+	var control func(string) error
+	conflictMessage := fmt.Sprintf(
+		"Script run %q was not found or could not be paused.", runID)
+	switch tool {
+	case "scripts_run_pause":
+		control = e.scriptRuntime.Pause
+	case "scripts_run_resume":
+		control = e.scriptRuntime.Resume
+		conflictMessage = fmt.Sprintf("Script run %q is not paused.", runID)
+	default:
+		return nil, appmcp.ToolUnavailableError(tool, "Unsupported run control.")
+	}
+	if err := control(runID); err != nil {
+		switch {
+		case errors.Is(err, nctruntime.ErrNotFound):
+			return nil, appmcp.NotFoundError(tool,
+				fmt.Sprintf("Script run %q was not found.", runID))
+		case errors.Is(err, nctruntime.ErrConflict):
+			return nil, appmcp.ConflictError(tool, conflictMessage)
+		default:
+			return nil, appmcp.ToolUnavailableError(tool, err.Error())
+		}
+	}
+	return map[string]any{"ok": true, "runId": runID}, nil
+}
+
+// resolveScriptRun looks up the run first, then applies the same scope and
+// ownership generation check as terminal_execute to that run's Session.
+func (e *mcpWriteExecutor) resolveScriptRun(tool, runID string,
+	decision appmcp.Decision) (nctruntime.Run, error) {
+
+	run, ok := e.scriptRuntime.Lookup(runID)
+	if !ok {
+		return nctruntime.Run{}, appmcp.NotFoundError(tool,
+			fmt.Sprintf("Script run %q was not found.", runID))
+	}
+	if run.SessionID != "" && !appmcp.SessionAllowed(decision.Sessions, run.SessionID) {
+		return nctruntime.Run{}, &appmcp.Error{
+			Code: appmcp.CodeSessionOutOfScope,
+			Tool: tool,
+			Message: fmt.Sprintf(
+				"Session %q is outside the external MCP scope.", run.SessionID),
+		}
+	}
+	if run.SessionID != "" {
+		if err := e.scriptOwnership(tool, run.SessionID); err != nil {
+			return nctruntime.Run{}, err
+		}
+	}
+	return run, nil
 }
 
 // scriptOwnership mirrors terminal_execute's generation behavior: only a stale

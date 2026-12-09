@@ -20,6 +20,7 @@ type scriptRuntime interface {
 	Stop(string) error
 	Pause(string) error
 	Resume(string) error
+	Wait(context.Context, string) (nctruntime.Run, error)
 	Lookup(string) (nctruntime.Run, bool)
 	Runs(string) []nctruntime.Run
 	SessionClosed(string)

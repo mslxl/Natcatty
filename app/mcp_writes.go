@@ -47,6 +47,11 @@ type mcpWriteExecutor struct {
 	// scriptRuntime is the script execution port. A build without a runtime
 	// keeps the typed unavailable result for every run tool.
 	scriptRuntime scriptRuntime
+	// scriptWaitDeadline bounds scripts_run wait=true. waitAfter is the clock
+	// seam the tests replace, so the 3,605,000 ms caller deadline is
+	// deterministic without sleeping.
+	scriptWaitDeadline time.Duration
+	scriptWaitAfter    func(time.Duration) <-chan time.Time
 
 	toolTimeout time.Duration
 }
@@ -55,14 +60,16 @@ func newMCPWriteExecutor(policy *appmcp.Service, sessions *appsession.Service,
 	vault *appvault.Service, forwarding *appforwarding.Manager,
 	transfer *apptransfer.Service, opener mcpHostOpener) *mcpWriteExecutor {
 	return &mcpWriteExecutor{
-		policy:      policy,
-		sessions:    sessions,
-		vault:       vault,
-		forwarding:  forwarding,
-		transfer:    transfer,
-		jobs:        newMCPJobManager(sessions),
-		openHost:    opener,
-		toolTimeout: appmcp.DefaultToolTimeout,
+		policy:             policy,
+		sessions:           sessions,
+		vault:              vault,
+		forwarding:         forwarding,
+		transfer:           transfer,
+		jobs:               newMCPJobManager(sessions),
+		openHost:           opener,
+		scriptWaitDeadline: scriptRunWaitDeadline,
+		scriptWaitAfter:    time.After,
+		toolTimeout:        appmcp.DefaultToolTimeout,
 	}
 }
 
@@ -90,7 +97,9 @@ func (e *mcpWriteExecutor) Execute(ctx context.Context, toolName string,
 	callCtx := ctx
 	cancel := func() {}
 	switch toolName {
-	case "terminal_execute", "terminal_start", "snippets_run":
+	case "terminal_execute", "terminal_start", "snippets_run", "scripts_run":
+		// scripts_run applies its own 3,605,000 ms deadline for wait=true; the
+		// generic 60 s write deadline would cut a legitimate wait short.
 	default:
 		callCtx, cancel = e.bounded(ctx)
 	}
@@ -110,11 +119,9 @@ func (e *mcpWriteExecutor) execute(ctx context.Context, toolName string,
 	switch toolName {
 	case "scripts_create", "scripts_update", "scripts_delete",
 		"scripts_targets_set", "host_connect_scripts_set",
-		"scripts_run", "scripts_run_stop":
+		"scripts_run", "scripts_run_stop",
+		"scripts_run_pause", "scripts_run_resume":
 		return e.executeScripts(ctx, toolName, arguments, decision)
-	case "scripts_run_pause", "scripts_run_resume":
-		return nil, appmcp.ToolUnavailableError(toolName,
-			"Script execution is not available in this build.")
 	case "terminal_execute":
 		return e.executeCommand(ctx, toolName, arguments)
 	case "terminal_start":

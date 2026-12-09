@@ -25,13 +25,37 @@ type fakeScriptRuntime struct {
 	submitted []nctruntime.SubmitRequest
 	runs      map[string]nctruntime.Run
 	order     []string
+	done      map[string]chan struct{}
 	next      int
 	stopErr   error
 	submitErr error
+	// onSubmit runs after a submission, so a wait=true test can drive the run
+	// to its terminal state without sleeping.
+	onSubmit func(nctruntime.Run)
 }
 
 func newFakeScriptRuntime() *fakeScriptRuntime {
-	return &fakeScriptRuntime{runs: map[string]nctruntime.Run{}}
+	return &fakeScriptRuntime{
+		runs: map[string]nctruntime.Run{},
+		done: map[string]chan struct{}{},
+	}
+}
+
+// doneLocked returns the terminal signal for one run, creating it on demand.
+func (f *fakeScriptRuntime) doneLocked(runID string) chan struct{} {
+	if f.done[runID] == nil {
+		f.done[runID] = make(chan struct{})
+	}
+	return f.done[runID]
+}
+
+func (f *fakeScriptRuntime) closeDoneLocked(runID string) {
+	done := f.doneLocked(runID)
+	select {
+	case <-done:
+	default:
+		close(done)
+	}
 }
 
 func (f *fakeScriptRuntime) Submit(_ context.Context,
@@ -57,7 +81,11 @@ func (f *fakeScriptRuntime) Submit(_ context.Context,
 	}
 	f.runs[run.ID] = run
 	f.order = append(f.order, run.ID)
+	f.doneLocked(run.ID)
 	f.submitted = append(f.submitted, request)
+	if f.onSubmit != nil {
+		go f.onSubmit(run)
+	}
 	return run, nil
 }
 
@@ -74,20 +102,84 @@ func (f *fakeScriptRuntime) Stop(runID string) error {
 	switch run.Status {
 	case nctruntime.StatusQueued:
 		delete(f.runs, runID)
+		f.closeDoneLocked(runID)
 		return nil
 	case nctruntime.StatusRunning, nctruntime.StatusPaused:
 		run.Status = nctruntime.StatusFailed
 		run.Error = "Stopped by user"
 		run.EndedAt = run.StartedAt.Add(time.Second)
 		f.runs[runID] = run
+		f.closeDoneLocked(runID)
 		return nil
 	default:
 		return nctruntime.ErrConflict
 	}
 }
 
-func (f *fakeScriptRuntime) Pause(string) error  { return nctruntime.ErrUnsupported }
-func (f *fakeScriptRuntime) Resume(string) error { return nctruntime.ErrUnsupported }
+func (f *fakeScriptRuntime) Pause(runID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	run, ok := f.runs[runID]
+	if !ok {
+		return nctruntime.ErrNotFound
+	}
+	switch run.Status {
+	case nctruntime.StatusRunning:
+		run.Status = nctruntime.StatusPaused
+		f.runs[runID] = run
+		return nil
+	case nctruntime.StatusPaused:
+		return nil
+	default:
+		return nctruntime.ErrConflict
+	}
+}
+
+func (f *fakeScriptRuntime) Resume(runID string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	run, ok := f.runs[runID]
+	if !ok {
+		return nctruntime.ErrNotFound
+	}
+	switch run.Status {
+	case nctruntime.StatusPaused:
+		run.Status = nctruntime.StatusRunning
+		f.runs[runID] = run
+		return nil
+	case nctruntime.StatusRunning:
+		return nil
+	default:
+		return nctruntime.ErrConflict
+	}
+}
+
+func (f *fakeScriptRuntime) Wait(ctx context.Context, runID string) (nctruntime.Run, error) {
+	f.mu.Lock()
+	run, ok := f.runs[runID]
+	if !ok {
+		f.mu.Unlock()
+		return nctruntime.Run{}, nctruntime.ErrNotFound
+	}
+	done := f.doneLocked(runID)
+	f.mu.Unlock()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return nctruntime.Run{}, ctx.Err()
+	}
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	finished, ok := f.runs[runID]
+	if !ok {
+		// A queued run was invalidated before it started.
+		run.Invalidated = true
+		return run, nil
+	}
+	return finished, nil
+}
 
 func (f *fakeScriptRuntime) Lookup(runID string) (nctruntime.Run, bool) {
 	f.mu.Lock()
@@ -120,6 +212,7 @@ func (f *fakeScriptRuntime) addRun(run nctruntime.Run) {
 	f.mu.Lock()
 	f.runs[run.ID] = run
 	f.order = append(f.order, run.ID)
+	f.doneLocked(run.ID)
 	f.mu.Unlock()
 }
 
@@ -129,6 +222,18 @@ func (f *fakeScriptRuntime) complete(runID string) {
 	run.Status = nctruntime.StatusCompleted
 	run.EndedAt = run.StartedAt.Add(time.Second)
 	f.runs[runID] = run
+	f.closeDoneLocked(runID)
+	f.mu.Unlock()
+}
+
+func (f *fakeScriptRuntime) fail(runID, message string) {
+	f.mu.Lock()
+	run := f.runs[runID]
+	run.Status = nctruntime.StatusFailed
+	run.Error = message
+	run.EndedAt = run.StartedAt.Add(time.Second)
+	f.runs[runID] = run
+	f.closeDoneLocked(runID)
 	f.mu.Unlock()
 }
 
@@ -281,11 +386,44 @@ func TestMCPScriptsRunErrors(t *testing.T) {
 		})
 		requireMCPWriteCode(t, "scripts_run", result, appmcp.CodeInvalidArgument)
 	})
-	t.Run("wait true is unavailable", func(t *testing.T) {
+	t.Run("wait true returns the terminal status", func(t *testing.T) {
+		runtime.onSubmit = func(run nctruntime.Run) { runtime.complete(run.ID) }
+		defer func() { runtime.onSubmit = nil }()
 		result := callMCPTool(t, fixture, "scripts_run", map[string]any{
 			"scriptId": script.ID, "sessionId": sessionID, "wait": "true",
 		})
-		requireMCPWriteCode(t, "scripts_run", result, appmcp.CodeToolUnavailable)
+		requireMCPWriteOK(t, "scripts_run", result)
+		if result["status"] != "completed" || result["runId"] == "" {
+			t.Fatalf("waited run = %#v", result)
+		}
+	})
+	t.Run("wait true reports a failed run as ok false", func(t *testing.T) {
+		runtime.onSubmit = func(run nctruntime.Run) {
+			runtime.fail(run.ID, "waitForText timed out after 30000ms")
+		}
+		defer func() { runtime.onSubmit = nil }()
+		result := callMCPTool(t, fixture, "scripts_run", map[string]any{
+			"scriptId": script.ID, "sessionId": sessionID, "wait": "true",
+		})
+		if result["ok"] != false || result["status"] != "failed" ||
+			result["error"] != "waitForText timed out after 30000ms" {
+			t.Fatalf("failed waited run = %#v", result)
+		}
+	})
+	t.Run("wait true deadline is a command timeout and the run continues", func(t *testing.T) {
+		before := len(runtime.submissions())
+		deadline := make(chan time.Time)
+		close(deadline)
+		fixture.executor.scriptWaitAfter = func(time.Duration) <-chan time.Time { return deadline }
+		defer func() { fixture.executor.scriptWaitAfter = time.After }()
+		result := callMCPTool(t, fixture, "scripts_run", map[string]any{
+			"scriptId": script.ID, "sessionId": sessionID, "wait": "true",
+		})
+		requireMCPWriteCode(t, "scripts_run", result, appmcp.CodeCommandTimeout)
+		runID := fmt.Sprintf("run-%d", before+1)
+		if run, ok := runtime.Lookup(runID); !ok || run.Status != nctruntime.StatusRunning {
+			t.Fatalf("timed-out run = %#v, ok=%v; want still running", run, ok)
+		}
 	})
 	t.Run("observer denies the write", func(t *testing.T) {
 		fixture.setMode(appmcp.ModeObserver)
@@ -386,6 +524,151 @@ func TestMCPScriptsRunStopStates(t *testing.T) {
 			"runId": "run-observer",
 		})
 		requireMCPWriteCode(t, "scripts_run_stop", result, appmcp.CodePermissionDenied)
+	})
+}
+
+// TestMCPScriptsRunSnapshotsSourceBeforeDelete proves the run keeps the source
+// captured at submission: deleting the Vault record afterwards does not change
+// the queued or running run.
+func TestMCPScriptsRunSnapshotsSourceBeforeDelete(t *testing.T) {
+	fixture := newMCPWriteFixture(t)
+	runtime := newFakeScriptRuntime()
+	attachFakeScriptRuntime(fixture, runtime)
+	source := `await nct.screen.send("snapshot")`
+	script := createRunScript(t, fixture, domainvault.ScriptLanguageJavaScript, source)
+
+	result := callMCPTool(t, fixture, "scripts_run", map[string]any{
+		"scriptId":  script.ID,
+		"sessionId": string(fixture.sshSession),
+	})
+	requireMCPWriteOK(t, "scripts_run", result)
+	runID, _ := result["runId"].(string)
+
+	deleted := callMCPTool(t, fixture, "scripts_delete", map[string]any{
+		"scriptId": script.ID,
+	})
+	requireMCPWriteOK(t, "scripts_delete", deleted)
+
+	submitted := runtime.submissions()
+	if len(submitted) != 1 || submitted[0].Source != source {
+		t.Fatalf("submissions = %#v, want the original source snapshot", submitted)
+	}
+	run, ok := runtime.Lookup(runID)
+	if !ok || run.Source != source {
+		t.Fatalf("run = %#v, ok=%v; want the original source snapshot", run, ok)
+	}
+}
+
+func TestMCPScriptsRunPauseResumeStates(t *testing.T) {
+	fixture := newMCPWriteFixture(t)
+	runtime := newFakeScriptRuntime()
+	attachFakeScriptRuntime(fixture, runtime)
+	local := string(fixture.localSession)
+	ssh := string(fixture.sshSession)
+	base := time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC)
+
+	t.Run("missing runId", func(t *testing.T) {
+		for _, tool := range []string{"scripts_run_pause", "scripts_run_resume"} {
+			result := callMCPTool(t, fixture, tool, nil)
+			requireMCPWriteCode(t, tool, result, appmcp.CodeInvalidArgument)
+		}
+	})
+	t.Run("unknown run", func(t *testing.T) {
+		for _, tool := range []string{"scripts_run_pause", "scripts_run_resume"} {
+			result := callMCPTool(t, fixture, tool, map[string]any{"runId": "missing"})
+			requireMCPWriteCode(t, tool, result, appmcp.CodeNotFound)
+		}
+	})
+	t.Run("running pause resume and idempotence", func(t *testing.T) {
+		runtime.addRun(nctruntime.Run{
+			ID: "run-control", SessionID: ssh, Status: nctruntime.StatusRunning,
+			StartedAt: base,
+		})
+		paused := callMCPTool(t, fixture, "scripts_run_pause", map[string]any{
+			"runId": "run-control",
+		})
+		requireMCPWriteOK(t, "scripts_run_pause", paused)
+		if run, _ := runtime.Lookup("run-control"); run.Status != nctruntime.StatusPaused {
+			t.Fatalf("pause left status %q", run.Status)
+		}
+		again := callMCPTool(t, fixture, "scripts_run_pause", map[string]any{
+			"runId": "run-control",
+		})
+		requireMCPWriteOK(t, "scripts_run_pause", again)
+		resumed := callMCPTool(t, fixture, "scripts_run_resume", map[string]any{
+			"runId": "run-control",
+		})
+		requireMCPWriteOK(t, "scripts_run_resume", resumed)
+		if run, _ := runtime.Lookup("run-control"); run.Status != nctruntime.StatusRunning {
+			t.Fatalf("resume left status %q", run.Status)
+		}
+		again = callMCPTool(t, fixture, "scripts_run_resume", map[string]any{
+			"runId": "run-control",
+		})
+		requireMCPWriteOK(t, "scripts_run_resume", again)
+	})
+	t.Run("queued is a conflict", func(t *testing.T) {
+		runtime.addRun(nctruntime.Run{
+			ID: "run-queued-control", SessionID: ssh, Status: nctruntime.StatusQueued,
+		})
+		for _, tool := range []string{"scripts_run_pause", "scripts_run_resume"} {
+			result := callMCPTool(t, fixture, tool, map[string]any{
+				"runId": "run-queued-control",
+			})
+			requireMCPWriteCode(t, tool, result, appmcp.CodeConflict)
+		}
+	})
+	t.Run("terminal is a conflict", func(t *testing.T) {
+		runtime.addRun(nctruntime.Run{
+			ID: "run-terminal-control", SessionID: ssh,
+			Status: nctruntime.StatusCompleted, StartedAt: base, EndedAt: base,
+		})
+		for _, tool := range []string{"scripts_run_pause", "scripts_run_resume"} {
+			result := callMCPTool(t, fixture, tool, map[string]any{
+				"runId": "run-terminal-control",
+			})
+			requireMCPWriteCode(t, tool, result, appmcp.CodeConflict)
+		}
+	})
+	t.Run("out of scope run", func(t *testing.T) {
+		runtime.addRun(nctruntime.Run{
+			ID: "run-outside-control", SessionID: "outside",
+			Status: nctruntime.StatusRunning,
+		})
+		for _, tool := range []string{"scripts_run_pause", "scripts_run_resume"} {
+			result := callMCPTool(t, fixture, tool, map[string]any{
+				"runId": "run-outside-control",
+			})
+			requireMCPWriteCode(t, tool, result, appmcp.CodeSessionOutOfScope)
+		}
+	})
+	t.Run("stale generation", func(t *testing.T) {
+		fixture.policy.GrantOwnedSession(local, "")
+		fixture.policy.InvalidateOwnership()
+		runtime.addRun(nctruntime.Run{
+			ID: "run-stale-control", SessionID: local,
+			Status: nctruntime.StatusRunning,
+		})
+		for _, tool := range []string{"scripts_run_pause", "scripts_run_resume"} {
+			result := callMCPTool(t, fixture, tool, map[string]any{
+				"runId": "run-stale-control",
+			})
+			requireMCPWriteCode(t, tool, result, appmcp.CodeStaleGeneration)
+		}
+	})
+	t.Run("observer denies the write", func(t *testing.T) {
+		runtime.addRun(nctruntime.Run{
+			ID: "run-observer-control", SessionID: ssh,
+			Status: nctruntime.StatusRunning,
+		})
+		fixture.setMode(appmcp.ModeObserver)
+		defer fixture.setMode(appmcp.ModeAuto)
+		for _, tool := range []string{"scripts_run_pause", "scripts_run_resume"} {
+			result := callMCPTool(t, fixture, tool, map[string]any{
+				"runId": "run-observer-control",
+			})
+			requireMCPWriteCode(t, tool, result, appmcp.CodePermissionDenied)
+		}
 	})
 }
 

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/mslxl/natcatty/internal/nct/worker"
 )
@@ -53,6 +54,15 @@ func (r *Runtime) runWorker(ctx context.Context, run *Run) (Status, string) {
 	}()
 
 	encoder := json.NewEncoder(stdin)
+	// Host calls are answered concurrently: a send blocked by pause must not
+	// hold up a log or any other nct call the script issued alongside it. The
+	// encoder is shared, so writes are serialized.
+	var encodeMu sync.Mutex
+	encode := func(value any) error {
+		encodeMu.Lock()
+		defer encodeMu.Unlock()
+		return encoder.Encode(value)
+	}
 	request := map[string]any{
 		"id":     run.ID,
 		"method": "run",
@@ -61,7 +71,7 @@ func (r *Runtime) runWorker(ctx context.Context, run *Run) (Status, string) {
 			"language": run.Language,
 		},
 	}
-	if err := encoder.Encode(request); err != nil {
+	if err := encode(request); err != nil {
 		return StatusFailed, err.Error()
 	}
 
@@ -87,18 +97,19 @@ func (r *Runtime) runWorker(ctx context.Context, run *Run) (Status, string) {
 			return StatusCompleted, ""
 		}
 
-		reply := map[string]any{"id": frame.ID}
-		result, callErr := r.hostCall(run, frame.Method, frame.Params)
-		if callErr != nil {
-			reply["error"] = &worker.RPCError{
-				Code: worker.CodeExecution, Message: callErr.Error(),
+		go func(id json.RawMessage, method string, params json.RawMessage) {
+			reply := map[string]any{"id": id}
+			result, callErr := r.hostCall(run, method, params)
+			if callErr != nil {
+				reply["error"] = &worker.RPCError{
+					Code: worker.CodeExecution, Message: callErr.Error(),
+				}
+			} else {
+				reply["result"] = result
 			}
-		} else {
-			reply["result"] = result
-		}
-		if err := encoder.Encode(reply); err != nil {
-			return StatusFailed, err.Error()
-		}
+			// A closed stdin means the run ended; the decode loop reports it.
+			_ = encode(reply)
+		}(frame.ID, frame.Method, frame.Params)
 	}
 }
 
@@ -122,20 +133,35 @@ func (r *Runtime) hostCall(run *Run, method string, params json.RawMessage) (any
 
 	switch method {
 	case "log", "console.log":
+		// Logging is not gated by pause, matching upstream: a paused script
+		// keeps producing its run log.
 		r.recordLog(run.ID, payload.Value)
 		return map[string]any{"ok": true}, nil
 	case "screen.sendLine":
+		if err := r.waitIfPaused(run); err != nil {
+			return nil, err
+		}
 		return r.writeSession(run, append([]byte(payload.Value), '\r'))
 	default: // screen.send
+		if err := r.waitIfPaused(run); err != nil {
+			return nil, err
+		}
 		return r.writeSession(run, []byte(payload.Value))
 	}
 }
 
 func (r *Runtime) writeSession(run *Run, data []byte) (any, error) {
+	r.mu.Lock()
+	inactive := run.stopped || run.Status == StatusFailed || run.Status == StatusCompleted
+	sessionID := run.SessionID
+	r.mu.Unlock()
+	if inactive {
+		return nil, errRunInactive
+	}
 	if r.host == nil {
 		return nil, errors.New("nct: no Session host is available")
 	}
-	if err := r.host.Write(run.SessionID, data); err != nil {
+	if err := r.host.Write(sessionID, data); err != nil {
 		return nil, err
 	}
 	return map[string]any{"ok": true}, nil

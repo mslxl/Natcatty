@@ -50,6 +50,10 @@ var (
 	ErrUnsupported = errors.New("script run operation is not supported")
 )
 
+// errRunInactive rejects a host call that was waiting at a send point when the
+// run stopped, failed, or completed.
+var errRunInactive = errors.New("script run is no longer active")
+
 // LogEntry is one line a script logged through nct.log or console.log.
 type LogEntry struct {
 	At      time.Time
@@ -75,9 +79,15 @@ type Run struct {
 	Error     string
 	Logs      []LogEntry
 
+	// Invalidated reports that a queued run was cancelled before it started.
+	// Such a run has no record and no exposed status; a waiting caller sees a
+	// successful cancellation.
+	Invalidated bool
+
 	ctx     context.Context
 	cancel  context.CancelFunc
 	stopped bool
+	done    chan struct{}
 }
 
 // SubmitRequest is one run submission with the source snapshot already taken.
@@ -136,6 +146,15 @@ type Runtime struct {
 	sessions map[string]*sessionQueue
 	runs     map[string]*Run
 	terminal []*Run
+	// invalidated keeps cancelled queued runs long enough for an in-flight
+	// waiter to observe the cancellation. They are not records: Lookup and
+	// Runs never return them.
+	invalidated      map[string]*Run
+	invalidatedOrder []string
+
+	// paused wakes host calls waiting at a send point when a run is resumed,
+	// stopped, closed, or finishes. It shares mu with the run state.
+	paused *sync.Cond
 
 	events chan Event
 }
@@ -155,16 +174,19 @@ func New(opts Options) *Runtime {
 	if newID == nil {
 		newID = randomRunID
 	}
-	return &Runtime{
-		host:     opts.Host,
-		now:      clock,
-		newRunID: newID,
-		ctx:      ctx,
-		cancel:   cancel,
-		sessions: map[string]*sessionQueue{},
-		runs:     map[string]*Run{},
-		events:   make(chan Event, 256),
+	instance := &Runtime{
+		host:        opts.Host,
+		now:         clock,
+		newRunID:    newID,
+		ctx:         ctx,
+		cancel:      cancel,
+		sessions:    map[string]*sessionQueue{},
+		runs:        map[string]*Run{},
+		invalidated: map[string]*Run{},
+		events:      make(chan Event, 256),
 	}
+	instance.paused = sync.NewCond(&instance.mu)
+	return instance
 }
 
 // Events exposes terminal transitions for tests and later trigger wiring. The
@@ -203,6 +225,7 @@ func (r *Runtime) Submit(ctx context.Context, request SubmitRequest) (Run, error
 		Language:    request.Language,
 		Source:      request.Source,
 		Status:      StatusQueued,
+		done:        make(chan struct{}),
 	}
 	r.runs[run.ID] = run
 	queue := r.sessionLocked(run.SessionID)
@@ -232,6 +255,37 @@ func (r *Runtime) Lookup(id string) (Run, bool) {
 		return Run{}, false
 	}
 	return cloneRun(run), true
+}
+
+// Wait blocks through the Session's FIFO until the run reaches a terminal
+// state or is invalidated while queued. The caller's context bounds the wait:
+// cancelling it leaves the run untouched, which is how scripts_run's own
+// deadline gives up while the run keeps going. An unknown id is ErrNotFound.
+func (r *Runtime) Wait(ctx context.Context, id string) (Run, error) {
+	r.mu.Lock()
+	run, ok := r.runs[id]
+	if !ok {
+		// A queued run cancelled before it started has no record, but an
+		// in-flight waiter still observes the cancellation.
+		run, ok = r.invalidated[id]
+	}
+	if !ok {
+		r.mu.Unlock()
+		return Run{}, ErrNotFound
+	}
+	done := run.done
+	r.mu.Unlock()
+
+	select {
+	case <-done:
+	case <-ctx.Done():
+		return Run{}, ctx.Err()
+	}
+
+	r.mu.Lock()
+	snapshot := cloneRun(run)
+	r.mu.Unlock()
+	return snapshot, nil
 }
 
 // Runs returns the exposed run records, optionally filtered by Session, newest
@@ -271,6 +325,11 @@ func (r *Runtime) Stop(id string) error {
 		if queue != nil {
 			removeQueued(queue, run)
 		}
+		// A queued run has no record, but a waiting caller still learns that
+		// its run was cancelled before it started.
+		run.Invalidated = true
+		closeRunDone(run)
+		r.rememberInvalidatedLocked(run)
 		delete(r.runs, id)
 		r.mu.Unlock()
 		return nil
@@ -292,6 +351,8 @@ func (r *Runtime) Stop(id string) error {
 		}
 		r.markTerminalLocked(run)
 		event := eventFor(run)
+		closeRunDone(run)
+		r.paused.Broadcast()
 		r.mu.Unlock()
 		r.emit(event)
 		if next != nil {
@@ -304,11 +365,63 @@ func (r *Runtime) Stop(id string) error {
 	}
 }
 
-// Pause and Resume are part of the runtime port but their full cooperative
-// semantics belong to a later ticket. The MCP tools stay unavailable until
-// then.
-func (r *Runtime) Pause(string) error  { return ErrUnsupported }
-func (r *Runtime) Resume(string) error { return ErrUnsupported }
+// Pause sets a running run to paused immediately. The runtime only blocks at
+// screen.send and screen.sendLine; sleep, waits, dialogs, logging, and Session
+// metadata keep running. Pausing an already-paused run is idempotent; a queued
+// (no record) or terminal run is a conflict.
+func (r *Runtime) Pause(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run, ok := r.runs[id]
+	if !ok {
+		return ErrNotFound
+	}
+	switch run.Status {
+	case StatusRunning:
+		run.Status = StatusPaused
+		return nil
+	case StatusPaused:
+		return nil
+	default:
+		return ErrConflict
+	}
+}
+
+// Resume clears pause. A paused run returns to running; resuming a running run
+// is idempotent; a queued or terminal run is a conflict.
+func (r *Runtime) Resume(id string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	run, ok := r.runs[id]
+	if !ok {
+		return ErrNotFound
+	}
+	switch run.Status {
+	case StatusPaused:
+		run.Status = StatusRunning
+		r.paused.Broadcast()
+		return nil
+	case StatusRunning:
+		return nil
+	default:
+		return ErrConflict
+	}
+}
+
+// waitIfPaused blocks a send until the run is resumed. It is called only for
+// screen.send and screen.sendLine, so the rest of the nct surface is never
+// gated. A stop, Session close, or completion wakes the wait and fails it.
+func (r *Runtime) waitIfPaused(run *Run) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for run.Status == StatusPaused && !run.stopped {
+		r.paused.Wait()
+	}
+	if run.stopped || run.Status == StatusFailed || run.Status == StatusCompleted {
+		return errRunInactive
+	}
+	return nil
+}
 
 // SessionClosed fails the Session's active run and invalidates its queue. The
 // next submission for that Session starts a fresh FIFO.
@@ -331,13 +444,18 @@ func (r *Runtime) SessionClosed(sessionID string) {
 		}
 		queue.active = nil
 		r.markTerminalLocked(run)
+		closeRunDone(run)
 		events = append(events, eventFor(run))
 	}
 	for _, run := range queue.queue {
+		run.Invalidated = true
+		closeRunDone(run)
+		r.rememberInvalidatedLocked(run)
 		delete(r.runs, run.ID)
 	}
 	queue.queue = nil
 	delete(r.sessions, sessionID)
+	r.paused.Broadcast()
 	r.mu.Unlock()
 	for _, event := range events {
 		r.emit(event)
@@ -365,6 +483,7 @@ func (r *Runtime) Close() {
 		}
 	}
 	r.cancel()
+	r.paused.Broadcast()
 	r.mu.Unlock()
 }
 
@@ -409,6 +528,8 @@ func (r *Runtime) finish(run *Run, status Status, message string) {
 	}
 	r.markTerminalLocked(run)
 	event := eventFor(run)
+	closeRunDone(run)
+	r.paused.Broadcast()
 	r.mu.Unlock()
 
 	r.emit(event)
@@ -472,8 +593,39 @@ func cloneRun(run *Run) Run {
 	copied := *run
 	copied.ctx = nil
 	copied.cancel = nil
+	copied.done = nil
 	copied.Logs = append([]LogEntry(nil), run.Logs...)
 	return copied
+}
+
+// rememberInvalidatedLocked keeps a cancelled queued run's cancellation
+// observable to a waiter. The bounded order stops the map from growing without
+// limit; an id older than the newest terminalRunLimit cancellations is
+// indistinguishable from an unknown id, exactly like a pruned run record.
+func (r *Runtime) rememberInvalidatedLocked(run *Run) {
+	if _, exists := r.invalidated[run.ID]; exists {
+		return
+	}
+	r.invalidated[run.ID] = run
+	r.invalidatedOrder = append(r.invalidatedOrder, run.ID)
+	for len(r.invalidatedOrder) > terminalRunLimit {
+		oldest := r.invalidatedOrder[0]
+		r.invalidatedOrder = r.invalidatedOrder[1:]
+		delete(r.invalidated, oldest)
+	}
+}
+
+// closeRunDone releases every Wait on one run. It is idempotent: a run can be
+// stopped and then also observed finishing by its worker.
+func closeRunDone(run *Run) {
+	if run.done == nil {
+		return
+	}
+	select {
+	case <-run.done:
+	default:
+		close(run.done)
+	}
 }
 
 func removeQueued(queue *sessionQueue, target *Run) {
