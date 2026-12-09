@@ -1340,7 +1340,17 @@ func splitShellParts(command string) []shellPart {
 			flushWord()
 		default:
 			switch character {
-			case ';', '&', '|', '\n', '\r':
+			case '&':
+				// A fd-duplication redirection (`2>&1`, `<&0`) keeps the
+				// ampersand inside its word; anywhere else it separates
+				// background jobs or joins `&&`.
+				if current := word.String(); inWord &&
+					(strings.HasSuffix(current, ">") || strings.HasSuffix(current, "<")) {
+					word.WriteRune(character)
+					continue
+				}
+				flushSegment(character)
+			case ';', '|', '\n', '\r':
 				flushSegment(character)
 			default:
 				word.WriteRune(character)
@@ -1370,7 +1380,8 @@ func matchPipeToShell(command string) bool {
 // wrappers the fail-closed check understands.
 func pipeCommandIsShell(words []string) bool {
 	for index := 0; index < len(words); {
-		word := strings.TrimLeft(words[index], "({!")
+		raw := words[index]
+		word := strings.TrimLeft(raw, "({!")
 		word = strings.TrimRight(word, ");")
 		if word == "" {
 			index++
@@ -1380,8 +1391,8 @@ func pipeCommandIsShell(words []string) bool {
 			index++
 			continue
 		}
-		if isRedirectionWord(word) {
-			if isBareRedirection(word) && index+1 < len(words) {
+		if redirect := redirectionWord(raw, word); redirect != "" {
+			if isBareRedirection(redirect) && index+1 < len(words) {
 				index += 2
 			} else {
 				index++
@@ -1481,7 +1492,8 @@ func segmentHasDynamicCommandWord(words []string, shell ShellKind) bool {
 		}
 	}
 	for index := 0; index < len(words); {
-		word := strings.TrimLeft(words[index], "({!")
+		raw := words[index]
+		word := strings.TrimLeft(raw, "({!")
 		word = strings.TrimRight(word, ");")
 		if word == "" {
 			index++
@@ -1491,8 +1503,8 @@ func segmentHasDynamicCommandWord(words []string, shell ShellKind) bool {
 			index++
 			continue
 		}
-		if isRedirectionWord(word) {
-			if isBareRedirection(word) {
+		if redirect := redirectionWord(raw, word); redirect != "" {
+			if isBareRedirection(redirect) {
 				index += 2
 			} else {
 				index++
@@ -1727,21 +1739,125 @@ func isAssignmentWord(word string) bool {
 	return true
 }
 
-func isRedirectionWord(word string) bool {
-	if word == "" {
-		return false
-	}
+// redirectionFDIndex returns the index just past an optional leading file
+// descriptor: a digit run or a bash `{name}` varredir (`{fd}>&1`). It returns
+// -1 when the word starts with a brace that is not a valid varredir name, so
+// brace expansion is not mistaken for a redirection.
+func redirectionFDIndex(word string) int {
 	runes := []rune(word)
+	if len(runes) == 0 {
+		return -1
+	}
+	if runes[0] == '{' {
+		close := -1
+		for index := 1; index < len(runes); index++ {
+			if runes[index] == '}' {
+				close = index
+				break
+			}
+		}
+		if close < 2 {
+			return -1
+		}
+		for index, character := range runes[1:close] {
+			if index == 0 {
+				if !isIdentifierStart(character) {
+					return -1
+				}
+				continue
+			}
+			if !isIdentifierRune(character) {
+				return -1
+			}
+		}
+		return close + 1
+	}
 	index := 0
 	for index < len(runes) && runes[index] >= '0' && runes[index] <= '9' {
 		index++
 	}
-	return index < len(runes) && (runes[index] == '>' || runes[index] == '<')
+	return index
 }
 
+func isRedirectionWord(word string) bool {
+	runes := []rune(word)
+	index := redirectionFDIndex(word)
+	if index < 0 || index >= len(runes) {
+		return false
+	}
+	return runes[index] == '>' || runes[index] == '<'
+}
+
+// isBareRedirection reports whether a redirection word still needs its target
+// from the next word. An optional file descriptor (digits or a bash `{name}`
+// varredir) followed by redirection operators is bare, including a word that
+// stops at `&` (`2>&`, `{fd}>&`, `<&`, `>&`), because bash accepts the target
+// separated by whitespace (`2>& 1 bash`, `{fd}>& 1 bash`). A fd-duplication
+// target (`2>&1`, `{fd}>&1`) or an attached path (`2>/tmp/out`,
+// `{fd}>/tmp/out`) is a complete redirection and must not consume the next
+// word, which is then a command position.
 func isBareRedirection(word string) bool {
-	trimmed := strings.TrimRight(word, "><&0123456789")
-	return trimmed == ""
+	runes := []rune(word)
+	index := redirectionFDIndex(word)
+	if index < 0 || index >= len(runes) {
+		return false
+	}
+	for ; index < len(runes); index++ {
+		switch runes[index] {
+		case '>', '<':
+		case '&':
+			// Only a trailing `&` separates the operator from its target; an
+			// attached fd (`2>&1`, `>&-`) is already complete.
+			return index == len(runes)-1
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// groupedVarredirWord returns the suffix after a leading grouping run (`(`,
+// `{`, `!`) when that suffix is a bash `{name}` varredir redirection. It is the
+// raw-word fallback for `({fd}>&1`: the grouping trim removes both the opening
+// `(` and the varredir's `{`, leaving `fd}>&1`, which is not a redirection.
+// A brace-expansion lookalike such as `{a,b}>/tmp/out` does not survive the
+// varredir name validation, so it is not treated as one.
+func groupedVarredirWord(word string) (string, bool) {
+	index := 0
+	for index < len(word) {
+		switch word[index] {
+		case '{':
+			// A brace here may open the varredir or be grouping. Only a valid
+			// `{name}>` continuation is a varredir; otherwise keep stripping.
+			if candidate := word[index:]; isRedirectionWord(candidate) {
+				return candidate, true
+			}
+			index++
+		case '(', '!':
+			index++
+		default:
+			return "", false
+		}
+	}
+	return "", false
+}
+
+// redirectionWord picks the word form to judge as a redirection. The command
+// walk trims grouping characters first, which also removes a bash `{name}`
+// varredir's leading brace (`{fd}>&1` becomes `fd}>&1`), so a raw word that is
+// itself a varredir redirection, or one behind a grouping run, is accepted as
+// a fallback.
+func redirectionWord(raw, trimmed string) string {
+	if isRedirectionWord(trimmed) {
+		return trimmed
+	}
+	if isRedirectionWord(raw) {
+		return raw
+	}
+	if candidate, ok := groupedVarredirWord(raw); ok {
+		return candidate
+	}
+	return ""
 }
 
 func hasPercentVariable(word string) bool {
