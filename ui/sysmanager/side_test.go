@@ -65,7 +65,7 @@ func TestSideViewShowsTheTabsWithoutAHostPicker(t *testing.T) {
 	tt := ui.NewTester(SideView(state), 360, 600)
 	tt.SetLocale("en")
 	tt.Frame()
-	for _, want := range []string{m.SysManagerTabOverview(), m.SysManagerTabProcesses(), m.SysManagerRefreshNow()} {
+	for _, want := range []string{m.SysManagerTabOverview(), m.SysManagerTabProcesses(), m.SysManagerRefreshNow(), m.SysManagerTabsLayout()} {
 		if !tt.HasText(want) {
 			t.Errorf("the System tool lacks %q, texts %q", want, tt.Texts())
 		}

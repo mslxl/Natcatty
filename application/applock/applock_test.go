@@ -248,6 +248,49 @@ func TestManualLockNeedsEnabledAppLock(t *testing.T) {
 	}
 }
 
+func TestOnLockFiresOnManualAndIdleTransitions(t *testing.T) {
+	repo := newFakeRepository()
+	service, clock := newTestService(t, repo)
+	if err := service.Enable(context.Background(), "s3cret"); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.SetTimeout(context.Background(), 1); err != nil {
+		t.Fatal(err)
+	}
+	locks := 0
+	unsub := service.OnLock(func() { locks++ })
+	defer unsub()
+
+	if err := service.Lock(ReasonManual); err != nil {
+		t.Fatalf("manual Lock: %v", err)
+	}
+	if locks != 1 {
+		t.Fatalf("OnLock count after manual Lock = %d, want 1", locks)
+	}
+	// Locking again while already locked must not fire a second transition.
+	if err := service.Lock(ReasonManual); err != nil {
+		t.Fatalf("repeat Lock: %v", err)
+	}
+	if locks != 1 {
+		t.Fatalf("OnLock count after repeat Lock = %d, want 1", locks)
+	}
+
+	if err := service.Unlock("s3cret"); err != nil {
+		t.Fatalf("Unlock: %v", err)
+	}
+	if locks != 1 {
+		t.Fatalf("OnLock fired on Unlock: %d", locks)
+	}
+
+	clock.Advance(time.Minute)
+	if !service.LockIfIdle(clock.Now()) {
+		t.Fatal("LockIfIdle did not lock after timeout")
+	}
+	if locks != 2 {
+		t.Fatalf("OnLock count after idle lock = %d, want 2", locks)
+	}
+}
+
 func TestIdleDeadlineIsReportedOnlyWhenItCanLock(t *testing.T) {
 	service, clock := newTestService(t, newFakeRepository())
 	if _, ok := service.IdleDeadline(); ok {

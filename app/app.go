@@ -845,8 +845,9 @@ func run(options runOptions) error {
 
 	// Monitoring samples Hosts through the same Connection Manager and route
 	// source as a Session, so a Host's key must be trusted before its first
-	// metric command. The surface starts and stops sampling as it becomes
-	// visible; the service owns every sampler goroutine.
+	// metric command. Started panels keep sampling in the background across
+	// navigation until the user stops them or App Lock engages; the service
+	// owns every sampler goroutine.
 	monitorService := appmonitor.NewService(monitorConnector{
 		routes:      routes,
 		connections: connections,
@@ -863,32 +864,13 @@ func run(options runOptions) error {
 		},
 		uimonitoring.WithRedrawRequest(invalidate),
 	)
+	unsubMonitorLock := appLock.OnLock(monitorState.StopAll)
 
-	// The System manager samples and acts through the same Connection Manager
-	// and route source as a Session. Every exec and every confirmed kill or
-	// systemctl call opens a trusted channel lease, so a Host's key must be
-	// accepted before any system command runs.
-	sysManagerService := appsysmanager.NewService(sysmanagerConnector{
-		routes:      routes,
-		connections: connections,
-	})
-	sysManagerState := uisysmanager.NewState(
-		sysManagerService,
-		vaultService,
-		preferenceService,
-		uisysmanager.WithRedrawRequest(invalidate),
-		// tmux attach opens a terminal Tab against the same Host and sends
-		// the attach command once the Session is connected.
-		uisysmanager.WithTerminalOpener(func(host domainvault.Host, command string) error {
-			if shellState == nil {
-				return errors.New("sysmanager: the shell is not ready")
-			}
-			preview := appsession.TransformCompose(command, appsession.ComposeOptions{})
-			return shellState.OpenHostWithStartup(host, state.StartupInput{Chunks: preview.Chunks})
-		}),
-	)
-	// The side panel's System tool samples the Session's own Host, so it has
-	// a sampler apart from the System manager page's, which keeps its own.
+	// The side panel's System tool samples and acts on the focused Session's
+	// Host (or this computer for a local Session) through the same Connection
+	// Manager and route source as a Session. Every exec and every confirmed
+	// kill or systemctl call opens a trusted channel lease, so a Host's key
+	// must be accepted before any system command runs.
 	sideSystemService := appsysmanager.NewService(sysmanagerConnector{
 		routes:      routes,
 		connections: connections,
@@ -898,6 +880,8 @@ func run(options runOptions) error {
 		withThisComputer{vaultService},
 		preferenceService,
 		uisysmanager.WithRedrawRequest(invalidate),
+		// tmux attach opens a terminal Tab against the same Host and sends
+		// the attach command once the Session is connected.
 		uisysmanager.WithTerminalOpener(func(host domainvault.Host, command string) error {
 			if shellState == nil {
 				return errors.New("sysmanager: the shell is not ready")
@@ -1533,9 +1517,7 @@ func run(options runOptions) error {
 				}
 			}))),
 		state.WithMonitor(uimonitoring.View(monitorState),
-			monitorState.Activate, monitorState.Deactivate),
-		state.WithSystemManager(uisysmanager.View(sysManagerState),
-			sysManagerState.Activate, sysManagerState.Deactivate),
+			monitorState.Activate, monitorState.RunningCount),
 		state.WithLogs(logsui.View(logsState)),
 		state.WithSFTP(transferui.View(transferState)),
 		state.WithSFTPTabShown(func() bool {
@@ -2004,10 +1986,10 @@ func run(options runOptions) error {
 		closeForwarding(forwardingManager, forwardingState)
 		// Monitoring leases are connection channels; release them before the
 		// manager closes every remaining transport.
+		unsubMonitorLock()
 		closeMonitoring(monitorState, monitorService)
 		// System manager leases are channel leases too; release confirmed
 		// actions and samplers before the manager closes every transport.
-		closeSystemManager(sysManagerState, sysManagerService)
 		closeSystemManager(sideSystemState, sideSystemService)
 		desktopCtl.Shutdown()
 		// Stop the queue before the surface closes the Tab filesystems its
@@ -2247,10 +2229,6 @@ func newRegistry(shellState *state.State, quit func(), lockApp func() error,
 	})
 	register(command.OpenMonitor, func(context.Context) error {
 		shellState.ShowMonitor()
-		return nil
-	})
-	register(command.OpenSystemManager, func(context.Context) error {
-		shellState.ShowSystemManager()
 		return nil
 	})
 	register(command.OpenBackups, func(context.Context) error {

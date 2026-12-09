@@ -94,6 +94,16 @@ const navTile float32 = 22
 // NavItemWith is a NavItem whose glyph the macOS style shows on a tile of
 // tint, as System Settings' sidebar does; Classic ignores the tint.
 func NavItemWith(c *ui.Context, role NavRole, key, icon, label string, active bool, tint Tint) ui.Element {
+	return navItem(c, role, key, icon, label, "", active, tint)
+}
+
+// NavItemBadge is a NavItem that shows a trailing count badge when badge is
+// non-empty, such as the count of running monitoring panels.
+func NavItemBadge(c *ui.Context, role NavRole, key, icon, label, badge string, active bool) ui.Element {
+	return navItem(c, role, key, icon, label, badge, active, TintNone)
+}
+
+func navItem(c *ui.Context, role NavRole, key, icon, label, badge string, active bool, tint Tint) ui.Element {
 	if role == NavSettings && CurrentStyle().Native() {
 		return tiledNavItem(c, key, icon, label, active, tint)
 	}
@@ -134,6 +144,13 @@ func NavItemWith(c *ui.Context, role NavRole, key, icon, label string, active bo
 		text.Grow(1)
 		if active {
 			text.FontWeight(500)
+		}
+		if badge != "" {
+			ui.Box(c).Padding(1, 6).Radius(M(c).Radius.Pill).
+				Background(t.Accent.Alpha(0.14)).TextColor(t.Accent).Shrink(0).
+				Children(func() {
+					ui.Text(c, badge).FontSize(M(c).Font.Caption).FontWeight(600).NoWrap()
+				})
 		}
 	})
 	return item

@@ -63,6 +63,8 @@ type Service struct {
 	now          func() time.Time
 	random       io.Reader
 	notify       func()
+	onLock       map[int]func()
+	nextOnLock   int
 }
 
 // Option customizes a Service.
@@ -118,6 +120,7 @@ func (s *Service) Load(ctx context.Context) error {
 	now := s.now()
 
 	s.mu.Lock()
+	wasLocked := s.locked
 	s.settings = domainapplock.NormalizeSettings(settings)
 	s.lastActivity = now
 	s.locked = s.settings.CanLock()
@@ -125,9 +128,35 @@ func (s *Service) Load(ctx context.Context) error {
 	if s.locked {
 		s.reason = ReasonStartup
 	}
+	lockedNow := !wasLocked && s.locked
 	s.mu.Unlock()
+	if lockedNow {
+		s.fireLocked()
+	}
 	s.changed()
 	return nil
+}
+
+// OnLock registers a callback invoked whenever App Lock transitions from
+// unlocked to locked (startup, manual, idle, or background). It returns an
+// unsubscribe function.
+func (s *Service) OnLock(fn func()) func() {
+	if fn == nil {
+		return func() {}
+	}
+	s.mu.Lock()
+	if s.onLock == nil {
+		s.onLock = make(map[int]func())
+	}
+	id := s.nextOnLock
+	s.nextOnLock++
+	s.onLock[id] = fn
+	s.mu.Unlock()
+	return func() {
+		s.mu.Lock()
+		delete(s.onLock, id)
+		s.mu.Unlock()
+	}
 }
 
 // Snapshot returns the current state.
@@ -243,9 +272,13 @@ func (s *Service) Lock(reason Reason) error {
 		s.mu.Unlock()
 		return ErrLockDisabled
 	}
+	wasLocked := s.locked
 	s.locked = true
 	s.reason = reason
 	s.mu.Unlock()
+	if !wasLocked {
+		s.fireLocked()
+	}
 	s.changed()
 	return nil
 }
@@ -303,6 +336,7 @@ func (s *Service) LockIfIdle(now time.Time) bool {
 	s.locked = true
 	s.reason = ReasonIdle
 	s.mu.Unlock()
+	s.fireLocked()
 	s.changed()
 	return true
 }
@@ -315,6 +349,22 @@ func (s *Service) IdleDeadline() (time.Time, bool) {
 		return time.Time{}, false
 	}
 	return s.lastActivity.Add(time.Duration(s.settings.TimeoutMinutes) * time.Minute), true
+}
+
+func (s *Service) fireLocked() {
+	s.mu.Lock()
+	if len(s.onLock) == 0 {
+		s.mu.Unlock()
+		return
+	}
+	callbacks := make([]func(), 0, len(s.onLock))
+	for _, fn := range s.onLock {
+		callbacks = append(callbacks, fn)
+	}
+	s.mu.Unlock()
+	for _, fn := range callbacks {
+		fn()
+	}
 }
 
 func (s *Service) changed() {

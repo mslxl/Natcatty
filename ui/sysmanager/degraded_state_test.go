@@ -9,11 +9,12 @@ import (
 	appsysmanager "github.com/mslxl/natcatty/application/sysmanager"
 )
 
-// renderSurface lays out the manager once so tests can ask what a user can
-// reach in a degraded state. Two frames let controls settle their layout.
+// renderSurface lays out the side-panel manager once so tests can ask what a
+// user can reach in a degraded state. Two frames let controls settle their
+// layout.
 func renderSurface(t *testing.T, state *State) *ui.Tester {
 	t.Helper()
-	tester := ui.NewTester(View(state), 1100, 720)
+	tester := ui.NewTester(SideView(state), 440, 720)
 	tester.SetLocale("en")
 	tester.Frame()
 	tester.Frame()

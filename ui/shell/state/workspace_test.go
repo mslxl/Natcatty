@@ -1968,7 +1968,6 @@ func TestKeyboardGrabFollowsTheLiveVisiblePane(t *testing.T) {
 		{name: "Vault", show: graph.state.ShowVault},
 		{name: "Logs", show: graph.state.ShowLogs},
 		{name: "Monitor", show: graph.state.ShowMonitor},
-		{name: "System Manager", show: graph.state.ShowSystemManager},
 		{name: "SFTP", show: graph.state.ShowSFTP},
 	} {
 		page.show()

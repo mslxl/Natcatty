@@ -16,18 +16,15 @@ import (
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/locales"
-	"github.com/mslxl/natcatty/ui/shell/state"
 	uisysmanager "github.com/mslxl/natcatty/ui/sysmanager"
 )
 
-// The app enforces a 720x480 minimum window. A real window of that size has a
-// 704x421 client area once the border and the title bar take their space, and
-// the 232-DIP sidebar takes another 232 from the width. A standalone 720x480
-// surface is 59 DIPs taller, which is why the ticket's own frames at 480 DIPs
-// showed all four service rows and hid the clipped fourth row that independent
-// acceptance measured in the real window.
+// The side panel's System tool runs in a narrow drawer beside the terminal.
+// 440x421 matches the tightest column the layout tests measure: narrow enough
+// to make the seven-tab strip scroll and short enough to exercise the pinned
+// action bar under every list tab.
 const (
-	sysManagerMinimumWidth  = 704
+	sysManagerMinimumWidth  = 440
 	sysManagerMinimumHeight = 421
 )
 
@@ -266,14 +263,11 @@ func newSysManagerLayoutTesterWithPrefs(t *testing.T, width, height int, locale 
 	service := &sysManagerLayoutService{snapshot: sysManagerLayoutFixture(rows)}
 	manager := uisysmanager.NewState(service, sysManagerLayoutHosts{items: hosts}, prefs,
 		uisysmanager.WithClock(func() time.Time { return sysManagerLayoutNow }))
-	shellState := state.NewState(state.WithSystemManager(
-		uisysmanager.View(manager), manager.Activate, manager.Deactivate))
-	shellState.ShowSystemManager()
+	manager.ShowHost("h1")
 	t.Cleanup(func() {
 		manager.Close()
-		shellState.Shutdown()
 	})
-	tester := ui.NewTester(View(shellState), width, height)
+	tester := ui.NewTester(uisysmanager.SideView(manager), width, height)
 	tester.SetLocale(locale)
 	tester.Frame()
 	if tab != appsysmanager.TabOverview {
@@ -309,9 +303,10 @@ func TestSysManagerListRowsClearThePinnedActionBarAtMinimumWindow(t *testing.T) 
 			name := fmt.Sprintf("%s %s", locale, test.tab)
 			barTop := actionBarTop(t, tester, test.hint(m), name)
 			rows := listRows(t, tester, test.tab, 4, name)
+			left, right := sysManagerContentBounds(sysManagerMinimumWidth)
 			for index, row := range rows {
-				if row.rect.X < sidebarWidth ||
-					row.rect.X+row.rect.W > sysManagerMinimumWidth {
+				if row.rect.X < left-0.5 ||
+					row.rect.X+row.rect.W > right+0.5 {
 					t.Fatalf("%s: row %d %q is outside the content column: %+v",
 						name, index, row.label, row.rect)
 				}
@@ -367,7 +362,7 @@ func TestSysManagerLastRowScrollsClearOfTheActionBar(t *testing.T) {
 			name := fmt.Sprintf("%s %s (8 rows)", locale, test.tab)
 			actionBarTop(t, tester, test.hint(m), name)
 			// Wheel over the list body, below the toolbar and above the bar.
-			tester.Scroll(sysManagerMinimumWidth/2+80, 300, 0, 2000)
+			tester.Scroll(sysManagerMinimumWidth/2, 300, 0, 2000)
 			tester.Frame()
 			barTop := actionBarTop(t, tester, test.hint(m), name+" scrolled")
 			label := lastRowLabel(test.tab, 8)
@@ -512,12 +507,10 @@ func selectedBarLabel(t *testing.T, m locales.Messages, manager *uisysmanager.St
 	return ""
 }
 
-// sysManagerContentBounds returns the content column's left and right edges in
-// tester coordinates at width: inside the content card, right of the home
-// sidebar.
+// sysManagerContentBounds returns the side panel's padded content edges in
+// tester coordinates at width.
 func sysManagerContentBounds(width int) (left, right float32) {
-	content := homeContent(float32(width), 0)
-	return content.X, content.X + content.W
+	return 8, float32(width) - 8
 }
 
 // sysManagerTabLabels names every visible tab in a locale.
@@ -709,10 +702,7 @@ func TestSysManagerHeaderAndStatusFitTheContentAtMinimumWindow(t *testing.T) {
 				what string
 				text string
 			}{
-				{"title", m.SysManagerTitle()},
 				{"live status", m.SysManagerStatusLive()},
-				{"updated-at", m.SysManagerUpdatedSeconds(3600)},
-				{"latency", m.SysManagerLatency() + " " + m.SysManagerLatencyValue(12)},
 				{"refresh interval", m.SysManagerRefresh()},
 				{"refresh now", m.SysManagerRefreshNow()},
 				{"tab layout menu", m.SysManagerTabsLayout()},

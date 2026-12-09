@@ -127,7 +127,7 @@ func newMonitorLayoutTesterFor(t *testing.T, width, height int, now time.Time,
 	shellState := state.NewState(state.WithMonitor(
 		uimonitoring.View(monitorState),
 		monitorState.Activate,
-		monitorState.Deactivate,
+		monitorState.RunningCount,
 	))
 	shellState.ShowMonitor()
 	t.Cleanup(func() {
@@ -270,6 +270,40 @@ func TestMonitorChartsKeepMetricsWholeAtDefaultWindow(t *testing.T) {
 		}
 	}
 	assertMonitorInside(t, tester, 1100, 720, m.MonitoringOpenTerminal())
+}
+
+// TestVaultSidebarOmitsSystemAndShowsMonitorRunningBadge proves the Vault
+// sidebar matches original Netcatty: no standalone System page entry, started
+// Monitoring panels keep running when leaving Monitoring, and the Monitoring
+// sidebar item displays the running count badge until stopped.
+func TestVaultSidebarOmitsSystemAndShowsMonitorRunningBadge(t *testing.T) {
+	m := locales.In("en")
+	tester, monitorState, shellState := newMonitorLayoutTester(t, 1100, 720)
+
+	if tester.HasText(m.NavSysManager()) {
+		t.Fatalf("Vault sidebar still shows standalone System nav item: %v", tester.Texts())
+	}
+
+	// Start Monitoring, then navigate away to Vault Hosts: panel keeps running
+	// and the sidebar shows the running panel count badge "1".
+	monitorState.Start()
+	shellState.ShowVault()
+	tester.Frame()
+
+	if !monitorState.Running() || monitorState.RunningCount() != 1 {
+		t.Fatalf("leaving Monitoring stopped the running panel: running=%v count=%d",
+			monitorState.Running(), monitorState.RunningCount())
+	}
+	if !tester.HasText("1") {
+		t.Fatalf("Monitoring sidebar item lacks running count badge \"1\": %v", tester.Texts())
+	}
+
+	// StopAll clears the running count badge.
+	monitorState.StopAll()
+	tester.Frame()
+	if monitorState.RunningCount() != 0 {
+		t.Fatalf("StopAll left RunningCount=%d, want 0", monitorState.RunningCount())
+	}
 }
 
 func assertMonitorInside(t *testing.T, tester *ui.Tester, width, height int, text string) ui.Rect {

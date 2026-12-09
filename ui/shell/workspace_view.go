@@ -434,7 +434,7 @@ const tabRadius float32 = 6
 // surface rather than one of the root surfaces.
 func terminalVisible(s *state.State) bool {
 	return s.TabCount() > 0 && !s.VaultVisible() && !s.LogsVisible() &&
-		!s.MonitorVisible() && !s.SysManagerVisible() && !s.SFTPVisible()
+		!s.MonitorVisible() && !s.SFTPVisible()
 }
 
 // tabInsertionStripWidth is the horizontal room one insertion target takes in

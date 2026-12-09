@@ -57,10 +57,13 @@ func WithRedrawRequest(fn func()) Option { return appmonitoring.WithRedrawReques
 func WithClock(now func() time.Time) Option { return appmonitoring.WithClock(now) }
 
 // State is the desktop monitoring surface: the shared application state plus
-// the table grid's keyboard focus, which only the desktop list uses.
+// the table grid's keyboard focus and measured list viewport width, which only
+// the desktop views use.
 type State struct {
 	*appmonitoring.State
-	grid ui.GridState
+	grid         ui.GridState
+	listViewport float32
+	listWindowW  float32
 }
 
 // NewState returns a monitoring surface over its ports.
