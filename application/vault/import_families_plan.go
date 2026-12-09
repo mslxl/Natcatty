@@ -544,7 +544,7 @@ func (s *Service) commitFamilySnippets(ctx context.Context, preview ImportPrevie
 				return internal(err)
 			}
 		}
-		normalized, err := domainvault.NormalizeSnippetDraft(domainvault.SnippetDraft{
+		base := domainvault.SnippetDraft{
 			Label:            item.Label,
 			Command:          item.Command,
 			Package:          item.Package,
@@ -554,7 +554,23 @@ func (s *Service) commitFamilySnippets(ctx context.Context, preview ImportPrevie
 			TargetsAllHosts:  item.TargetsAllHosts,
 			NoAutoRun:        item.NoAutoRun,
 			MultiLineRunMode: domainvault.SnippetMultiLineRunMode(item.MultiLineMode),
-		})
+		}
+		var normalized domainvault.SnippetDraft
+		var script domainvault.ScriptDraft
+		var err error
+		kind := domainvault.SnippetKind(item.Kind)
+		if kind == domainvault.SnippetKindScript {
+			script, err = domainvault.NormalizeScriptDraft(domainvault.ScriptDraft{
+				SnippetDraft:   base,
+				Language:       domainvault.ScriptLanguage(item.Language),
+				Description:    item.Description,
+				Trigger:        domainvault.ScriptTrigger(item.Trigger),
+				TriggerPattern: item.TriggerPattern,
+			})
+			normalized = script.SnippetDraft
+		} else {
+			normalized, err = domainvault.NormalizeSnippetDraft(base)
+		}
 		if err != nil {
 			result.FamilySkipped++
 			continue
@@ -564,6 +580,7 @@ func (s *Service) commitFamilySnippets(ctx context.Context, preview ImportPrevie
 			ID:               s.newSnippetID(),
 			Label:            normalized.Label,
 			Command:          normalized.Command,
+			Kind:             kind,
 			Package:          normalized.Package,
 			Tags:             normalized.Tags,
 			Targets:          normalized.Targets,
@@ -575,6 +592,12 @@ func (s *Service) commitFamilySnippets(ctx context.Context, preview ImportPrevie
 			OrderKey:         order,
 			CreatedAt:        now,
 			UpdatedAt:        now,
+		}
+		if kind == domainvault.SnippetKindScript {
+			snippet.Language = script.Language
+			snippet.Description = script.Description
+			snippet.Trigger = script.Trigger
+			snippet.TriggerPattern = script.TriggerPattern
 		}
 		if err := s.snippets.SaveSnippet(ctx, snippet); err != nil {
 			return internal(err)

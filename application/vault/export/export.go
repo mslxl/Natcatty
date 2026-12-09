@@ -380,6 +380,13 @@ type jsonSnippet struct {
 	NoAutoRun       bool                                `json:"noAutoRun,omitempty"`
 	MultiLineMode   domainvault.SnippetMultiLineRunMode `json:"multiLineRunMode,omitempty"`
 	VariableValues  map[string]string                   `json:"variableValues,omitempty"`
+	// Script-kind fields ride the same Snippet record so an export restores
+	// automation scripts beside text Snippets.
+	Kind           domainvault.SnippetKind    `json:"kind,omitempty"`
+	Language       domainvault.ScriptLanguage `json:"language,omitempty"`
+	Description    string                     `json:"description,omitempty"`
+	Trigger        domainvault.ScriptTrigger  `json:"trigger,omitempty"`
+	TriggerPattern string                     `json:"triggerPattern,omitempty"`
 }
 
 func exportJSON(d Dataset, opts Options) ([]byte, error) {
@@ -815,6 +822,11 @@ func snippetDocuments(snippets []domainvault.Snippet) []jsonSnippet {
 			NoAutoRun:      snippet.NoAutoRun,
 			MultiLineMode:  snippet.MultiLineRunMode,
 			VariableValues: cloneStringMap(snippet.VariableValues),
+			Kind:           snippet.Kind,
+			Language:       snippet.Language,
+			Description:    snippet.Description,
+			Trigger:        snippet.Trigger,
+			TriggerPattern: snippet.TriggerPattern,
 		}
 		if snippet.TargetsAllHosts {
 			entry.TargetsAllHosts = true

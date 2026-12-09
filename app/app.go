@@ -82,6 +82,7 @@ import (
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	domainworkspace "github.com/mslxl/natcatty/domain/workspace"
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
+	nctruntime "github.com/mslxl/natcatty/internal/nct/runtime"
 	platformsecrets "github.com/mslxl/natcatty/platform/secrets"
 	uiapplock "github.com/mslxl/natcatty/ui/applock"
 	editorui "github.com/mslxl/natcatty/ui/editor"
@@ -190,6 +191,9 @@ func run(options runOptions) error {
 	var atuinState *settings.AtuinState
 	var logsState *logsui.State
 	var sessions *appsession.Service
+	// scriptTriggers is built after the Session service (it needs the runtime
+	// and the MCP mode) and is read through the connect hook registered below.
+	var scriptTriggers *onConnectTriggers
 	var externalMCPRuntime *externalMCPEndpoints
 	var desktopCtl *desktopController
 	var ready bool
@@ -969,6 +973,10 @@ func run(options runOptions) error {
 		}
 	}
 
+	// The onOutput trigger coordinator is constructed after the Session
+	// service and the script runtime. The hooks below run only after the app
+	// is ready, so the late assignment is safe.
+	var outputTriggers *outputTriggerCoordinator
 	sessions = appsession.NewService(newTransportFactory(
 		localpty.Factory{}, adapterserial.Factory{},
 		newTelnetFactory(adapterstnet.Factory{}, routes, networkProviders, connections), connections, routes,
@@ -983,6 +991,21 @@ func run(options runOptions) error {
 			Sessions: adapteret.SecretSessionStore{Secrets: secretStore},
 		},
 	).withPreferences(preferenceService).withTerminalSettings(terminalService),
+		// Every transport activation is a connect for automation purposes. The
+		// coordinator is built after this service, so the hook tolerates the
+		// brief nil window; no Session opens during construction.
+		appsession.WithConnectHook(func(event appsession.ConnectEvent) {
+			if scriptTriggers == nil {
+				return
+			}
+			scriptTriggers.Observe(scriptConnectEvent{
+				SessionID:       string(event.SessionID),
+				HostID:          string(event.HostID),
+				Status:          appsession.StatusRunning,
+				Connection:      appsession.ConnectionStatusActive,
+				ManualReconnect: event.ManualReconnect,
+			})
+		}),
 		// Automatic logging starts with the Session, as the original's
 		// configured log did. An empty directory keeps it off.
 		appsession.WithAutoLogging(func(spec appsession.StartSpec) *appsession.LogOptions {
@@ -1042,6 +1065,17 @@ func run(options runOptions) error {
 				// delivers to main-window recipients, so detached windows
 				// need no window-focus special case here.
 				shellState.NoteSessionInput(id, data)
+			}
+			// Local keystrokes are remembered so their echo is not mistaken
+			// for server output by an onOutput trigger.
+			if outputTriggers != nil {
+				outputTriggers.NoteInput(string(id), data)
+			}
+		}),
+		// Every Session's decoded output feeds the onOutput trigger scanner.
+		appsession.WithOutputHook(func(id model.SessionID, data []byte) {
+			if outputTriggers != nil {
+				outputTriggers.ObserveOutput(string(id), data)
 			}
 		}),
 		// Every connect attempt, successful or failed, becomes one connection
@@ -1117,7 +1151,33 @@ func run(options runOptions) error {
 	// permission mode before any read runs or any action starts. A bind or
 	// discovery failure is reported without blocking startup.
 	mcpBridge := newMCPReadBridge(vaultService, forwardingManager, sessions, transferService)
+	// Script runs execute in a supervised worker process re-executing this
+	// executable; the app performs every Session write the worker asks for.
+	// nct.dialog is a modal in the native shell, bridged to the blocking host
+	// call the same way the host-key prompt is.
+	scriptDialogHost := sessionui.NewScriptDialogHost(
+		sessionui.WithScriptDialogRedrawRequest(invalidate),
+		sessionui.WithScriptDialogWindow(func() bool {
+			return mainWindow != nil && !mainWindow.IsDestroyed()
+		}),
+	)
+	scriptRuntime := nctruntime.New(nctruntime.Options{
+		Host: newScriptScreenHost(sessions, scriptDialogHost),
+	})
+	mcpBridge.SetScriptRuntime(scriptRuntime)
 	mcpMode := newMCPModeState(externalMCPDiscoveryPath(userData))
+	// onConnect triggers resolve the Vault sequence when a Session reaches
+	// connected and run it through the same Session FIFO. They read the stored
+	// MCP permission mode, so an observer-mode connection does not get direct
+	// user auto behavior.
+	scriptTriggers = newOnConnectTriggers(scriptRuntime, vaultService, mcpMode.Get,
+		onConnectOptions{})
+	// onOutput triggers scan Session output in the app process and launch
+	// matching scripts through the same Session FIFO as manual runs. They use
+	// the stored MCP permission mode, so observer mode also blocks automated
+	// writes.
+	outputTriggers = newOutputTriggerCoordinator(context.Background(), sessions,
+		vaultService, scriptRuntime, mcpMode.Get, realOutputTriggerClock{})
 	// The live-Session scope mirrors the original useExternalMcpSessionSync:
 	// every Session the shell has open is shared while the External MCP
 	// sharing switch is on. The launch-time NETCATTY_MCP_SESSION_IDS value, when
@@ -1591,6 +1651,7 @@ func run(options runOptions) error {
 		state.WithTrustPrompt(trustPrompt),
 		state.WithAuthPrompt(authPrompt),
 		state.WithVNCPlaintextPrompt(plaintextPrompt),
+		state.WithScriptDialog(scriptDialogHost),
 		// The shell clears a stale ET pair when no live Session owns it: a
 		// restored Pane a legacy server refuses to reattach, or one closed
 		// while its Open never produced a Session.
@@ -1631,6 +1692,7 @@ func run(options runOptions) error {
 			return shellState.OpenHostForMCP(ctx, host)
 		},
 	)
+	mcpWrites.SetScriptRuntime(scriptRuntime)
 	// An MCP write bypasses the Vault surface, so it releases a deleted Host's
 	// Wallpaper override here and marks the listed families stale. A deleted
 	// Host must leave the Vault, including its Recently Connected shortcut,
@@ -2059,6 +2121,25 @@ func run(options runOptions) error {
 		var mcpObserveMu sync.Mutex
 		mcpObserved := ""
 		sessions.SetChangeHook(func(snapshot appsession.Snapshot) {
+			// Successful activations arrive through the dedicated connect hook.
+			// Here only a reconnect in flight or a terminal status matters:
+			// cancelling the trigger batch before the run runtime sees a lost
+			// Session stops any later script from being submitted into the old
+			// generation.
+			if snapshot.Status != appsession.StatusRunning ||
+				snapshot.Connection != appsession.ConnectionStatusActive {
+				scriptTriggers.Observe(scriptConnectEventFromSnapshot(sessions, snapshot))
+			}
+			// A Session that ended or was closed under a Host replacement
+			// fails its active script run and invalidates its queue. The
+			// external scope's ownership generation advances separately; a
+			// fresh Session starts with an empty run queue.
+			if snapshot.Status != appsession.StatusRunning {
+				scriptRuntime.SessionClosed(string(snapshot.ID))
+				if outputTriggers != nil {
+					outputTriggers.SessionClosed(string(snapshot.ID))
+				}
+			}
 			gate.RecordActivity()
 			shellState.NoteSessionActivity(snapshot.ID)
 			windows.InvalidateAll()

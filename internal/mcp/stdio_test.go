@@ -154,7 +154,7 @@ func TestLoaderExposesAToolsetAndNotifiesListChanged(t *testing.T) {
 	if payload["loadedCatalogToolCount"].(float64) != 20 || payload["visibleToolCount"].(float64) != 21 {
 		t.Fatalf("loader counts = %v", payload)
 	}
-	if payload["remainingCatalogToolCount"].(float64) != 49 {
+	if payload["remainingCatalogToolCount"].(float64) != 47 {
 		t.Fatalf("remaining = %v", payload["remainingCatalogToolCount"])
 	}
 
@@ -167,7 +167,7 @@ func TestLoaderExposesAToolsetAndNotifiesListChanged(t *testing.T) {
 	}
 }
 
-func TestLoaderAllExposesSeventyTools(t *testing.T) {
+func TestLoaderAllExposesEveryTool(t *testing.T) {
 	messages := runScript(t, &fakeCaller{},
 		request(1, "tools/call", map[string]any{
 			"name":      catalog.LoaderName,
@@ -176,8 +176,8 @@ func TestLoaderAllExposesSeventyTools(t *testing.T) {
 		request(2, "tools/list", nil),
 	)
 	names := toolNames(t, resultOf(t, messages, 2))
-	if len(names) != 70 {
-		t.Fatalf("visible tools = %d, want 70", len(names))
+	if len(names) != 68 {
+		t.Fatalf("visible tools = %d, want 68", len(names))
 	}
 	for _, tool := range catalog.All() {
 		if !contains(names, tool.Name) {
@@ -336,6 +336,20 @@ func TestHiddenToolCannotBeCalledBeforeLoading(t *testing.T) {
 	}
 }
 
+func TestTypedResourceCodesReachToolErrorText(t *testing.T) {
+	for _, code := range []string{"mcp_not_found", "mcp_conflict"} {
+		text, isError := formatToolResult(map[string]any{
+			"ok": false, "code": code, "error": "boom",
+		})
+		if !isError {
+			t.Fatalf("%s result was not an error", code)
+		}
+		if want := "Error: boom (code: " + code + ")"; text != want {
+			t.Fatalf("text = %q, want %q", text, want)
+		}
+	}
+}
+
 func findMessage(messages []map[string]any, id int) map[string]any {
 	for _, message := range messages {
 		if number, ok := message["id"].(float64); ok && int(number) == id {
@@ -352,4 +366,86 @@ func contains(values []string, want string) bool {
 		}
 	}
 	return false
+}
+
+// TestMalformedJSONIsAProtocolErrorAndTheStreamContinues covers the parse-error
+// branch without treating one bad line as the end of the MCP session.
+func TestMalformedJSONIsAProtocolErrorAndTheStreamContinues(t *testing.T) {
+	messages := runScript(t, &fakeCaller{},
+		`{"jsonrpc":"2.0","id":1,"method":"ping"`,
+		request(2, "ping", nil),
+		request(3, "tools/list", nil),
+	)
+	if len(messages) != 3 {
+		t.Fatalf("messages = %d, want 3: %v", len(messages), messages)
+	}
+
+	parse := messages[0]
+	if id, present := parse["id"]; !present || id != nil {
+		t.Fatalf("parse error id = %v, want null", id)
+	}
+	errorBody, ok := parse["error"].(map[string]any)
+	if !ok {
+		t.Fatalf("parse error response = %v", parse)
+	}
+	if code, _ := errorBody["code"].(float64); code != -32602 {
+		t.Fatalf("parse error code = %v, want -32602", errorBody["code"])
+	}
+	if message, _ := errorBody["message"].(string); message != "Parse error" {
+		t.Fatalf("parse error message = %q", message)
+	}
+
+	// Both later requests were served on the same stream.
+	resultOf(t, messages, 2)
+	if names := toolNames(t, resultOf(t, messages, 3)); len(names) != 15 {
+		t.Fatalf("tools after the parse error = %d, want 15", len(names))
+	}
+}
+
+// TestResourcesReadErrorsKeepTheConnectionOpen covers the malformed-params and
+// unknown-URI branches, then proves the same session still serves a valid read,
+// a ping, and a tool call.
+func TestResourcesReadErrorsKeepTheConnectionOpen(t *testing.T) {
+	caller := &fakeCaller{results: map[string]any{
+		"netcatty/getContext": map[string]any{"environment": "netcatty-terminal"},
+	}}
+	messages := runScript(t, caller,
+		request(1, "resources/read", map[string]any{"uri": "netcatty://unknown"}),
+		request(2, "resources/read", "not-an-object"),
+		request(3, "resources/read", map[string]any{"uri": ContextResourceURI}),
+		request(4, "ping", nil),
+		request(5, "tools/call", map[string]any{
+			"name": "get_environment", "arguments": map[string]any{},
+		}),
+	)
+	if len(messages) != 5 {
+		t.Fatalf("messages = %d, want 5: %v", len(messages), messages)
+	}
+
+	for _, id := range []int{1, 2} {
+		errorBody, ok := findMessage(messages, id)["error"].(map[string]any)
+		if !ok {
+			t.Fatalf("request %d was not a protocol error: %v", id, findMessage(messages, id))
+		}
+		if code, _ := errorBody["code"].(float64); code != -32602 {
+			t.Fatalf("request %d error code = %v, want -32602", id, errorBody["code"])
+		}
+		if message, _ := errorBody["message"].(string); message != "Unknown resource" {
+			t.Fatalf("request %d error message = %q", id, message)
+		}
+	}
+
+	read := resultOf(t, messages, 3)
+	contents, _ := read["contents"].([]any)
+	if len(contents) != 1 {
+		t.Fatalf("resources/read contents = %v", read)
+	}
+	if text, _ := contents[0].(map[string]any)["text"].(string); !strings.Contains(text, "netcatty-terminal") {
+		t.Fatalf("resources/read text = %q", text)
+	}
+	resultOf(t, messages, 4)
+	resultOf(t, messages, 5)
+	if len(caller.calls) != 2 {
+		t.Fatalf("caller calls = %+v, want the valid read and the tool call", caller.calls)
+	}
 }

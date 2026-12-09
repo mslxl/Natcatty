@@ -21,6 +21,7 @@ import (
 	domainsftp "github.com/mslxl/natcatty/domain/transfer"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
+	"github.com/mslxl/natcatty/internal/buildinfo"
 )
 
 type fakeVault struct {
@@ -79,6 +80,16 @@ func (f fakeVault) ListGroups(context.Context) ([]domainvault.Group, error) {
 
 func (f fakeVault) ListSnippets(context.Context) ([]domainvault.Snippet, error) {
 	return f.snippets, f.err
+}
+
+func (f fakeVault) ListScripts(context.Context) ([]domainvault.Snippet, error) {
+	scripts := make([]domainvault.Snippet, 0)
+	for _, snippet := range f.snippets {
+		if snippet.IsScript() {
+			scripts = append(scripts, snippet)
+		}
+	}
+	return scripts, f.err
 }
 
 type fakeSessions struct {
@@ -217,6 +228,9 @@ func TestExternalMCPAuthenticatesAndAnswersReadTools(t *testing.T) {
 	}
 	if discovery.PermissionMode != "confirm" || discovery.ChatSessionID != mcprpc.ExternalScope {
 		t.Fatalf("discovery defaults = %+v", discovery)
+	}
+	if discovery.AppVersion != buildinfo.Version {
+		t.Fatalf("discovery appVersion = %q, want the linked %q", discovery.AppVersion, buildinfo.Version)
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -430,10 +444,6 @@ func TestMCPWriteToolsAndUnavailableSubsystemsAreExplicit(t *testing.T) {
 		t.Fatal("an unknown method was accepted")
 	}
 
-	attachments := mustOK(t, callMap(t, bridge, "netcatty/listAttachments", nil))
-	if len(attachments["attachments"].([]any)) != 0 {
-		t.Fatalf("attachments = %v", attachments)
-	}
 	scripts := mustOK(t, callMap(t, bridge, "public/vault/scripts/list", nil))
 	if len(scripts["scripts"].([]any)) != 0 {
 		t.Fatalf("scripts = %v", scripts)

@@ -130,7 +130,7 @@ Netcatty Native 是 [binaricat/Netcatty](https://github.com/binaricat/Netcatty) 
 
 <br>
 
-为准确描述能力范围，以下功能在当前版本中**明确不受支持**：插件运行时与插件同步源、内置 AI 助手、Electron 数据迁移、自定义 CSS、终端内容搜索 / 选区导出、行内图片、第二个实时终端视图、终端无障碍树、按主机隔离 Cookie、SSH 压缩及部分传统算法，以及 Windows arm64。详见 [`docs/parity/limitations.md`](docs/parity/limitations.md)。
+为准确描述能力范围，以下功能在当前版本中**明确不受支持**：插件运行时与插件同步源、内置 AI 助手、自定义 CSS、终端内容搜索 / 选区导出、行内图片、第二个实时终端视图、终端无障碍树、按主机隔离 Cookie、SSH 压缩及部分传统算法，以及 Windows arm64。详见 [`docs/parity/limitations.md`](docs/parity/limitations.md)。
 
 </details>
 

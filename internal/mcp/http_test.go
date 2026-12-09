@@ -13,6 +13,7 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -254,7 +255,7 @@ func TestStreamableHTTPServesInitializeListAndCall(t *testing.T) {
 		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
 		"params": map[string]any{
 			"name":      "load_netcatty_tools",
-			"arguments": map[string]any{"toolset": "attachments"},
+			"arguments": map[string]any{"toolset": "sftp_advanced"},
 		},
 	}, session, fixture.token, "")
 	loadedResult := httpResult(t, loaded, 4)
@@ -270,7 +271,7 @@ func TestStreamableHTTPServesInitializeListAndCall(t *testing.T) {
 		"jsonrpc": "2.0", "id": 5, "method": "tools/list",
 	}, session, fixture.token, "")
 	afterNames := toolNames(t, httpResult(t, after, 5))
-	if !hasName(afterNames, "list_attachments") {
+	if !hasName(afterNames, "sftp_stat") {
 		t.Fatalf("tools/list after the loader = %v", afterNames)
 	}
 }
@@ -490,5 +491,208 @@ func TestHTTPClientURLKeepsWildcardBindsUnreachable(t *testing.T) {
 	}
 	if got := clientURL("::1", 47391, ""); got != "http://[::1]:47391/mcp" {
 		t.Fatalf("IPv6 URL = %q", got)
+	}
+}
+
+func (f *httpFixture) sessionCount() int {
+	f.transport.mu.Lock()
+	handler := f.transport.handler
+	f.transport.mu.Unlock()
+	if handler == nil {
+		return 0
+	}
+	handler.mu.Lock()
+	defer handler.mu.Unlock()
+	return len(handler.sessions)
+}
+
+// TestStreamableHTTPErrorAndEdgeBranches pins every refusal path that must not
+// create or discard a session: a wrong path, an unsupported method, an
+// oversized body, empty or malformed JSON, and DELETE without a session or for
+// an unknown one.
+func TestStreamableHTTPErrorAndEdgeBranches(t *testing.T) {
+	fixture := startHTTPFixture(t, &fakeCaller{}, HTTPConfig{})
+	base := fmt.Sprintf("http://127.0.0.1:%d", fixture.state.Port)
+
+	noLeakedSession := func(name string, reply httpReply) {
+		t.Helper()
+		if reply.header.Get("Mcp-Session-Id") != "" {
+			t.Fatalf("%s answered with a session id", name)
+		}
+	}
+	request := func(method, target string, body io.Reader, contentType string) httpReply {
+		t.Helper()
+		req, err := http.NewRequest(method, target, body)
+		if err != nil {
+			t.Fatalf("build the %s request: %v", method, err)
+		}
+		req.Header.Set("Authorization", "Bearer "+fixture.token)
+		req.Header.Set("Accept", "application/json, text/event-stream")
+		if contentType != "" {
+			req.Header.Set("Content-Type", contentType)
+		}
+		return fixture.do(req)
+	}
+
+	if before := fixture.sessionCount(); before != 0 {
+		t.Fatalf("the fixture started with %d sessions", before)
+	}
+
+	wrongPath := request(http.MethodPost, base+"/not-the-mcp-endpoint",
+		strings.NewReader("{}"), "application/json")
+	if wrongPath.status != http.StatusNotFound {
+		t.Fatalf("wrong path status = %d, want 404 (body %s)", wrongPath.status, wrongPath.body)
+	}
+	noLeakedSession("the wrong path", wrongPath)
+
+	// PUT exercises the default method branch; GET is covered elsewhere.
+	put := request(http.MethodPut, base+HTTPPath, strings.NewReader("{}"), "application/json")
+	if put.status != http.StatusMethodNotAllowed {
+		t.Fatalf("PUT status = %d, want 405", put.status)
+	}
+	if allow := put.header.Get("Allow"); allow != "POST, DELETE" {
+		t.Fatalf("PUT Allow = %q, want POST, DELETE", allow)
+	}
+	noLeakedSession("PUT", put)
+
+	oversized := request(http.MethodPost, base+HTTPPath,
+		bytes.NewReader(bytes.Repeat([]byte("x"), maxHTTPBodyBytes+1)), "application/json")
+	if oversized.status != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized body status = %d, want 413 (body %s)", oversized.status, oversized.body)
+	}
+	noLeakedSession("the oversized body", oversized)
+
+	empty := request(http.MethodPost, base+HTTPPath, strings.NewReader(""), "application/json")
+	if empty.status != http.StatusBadRequest {
+		t.Fatalf("empty body status = %d, want 400", empty.status)
+	}
+	if code := httpRPCErrorCode(t, empty); code != -32602 {
+		t.Fatalf("empty body error code = %d, want -32602", code)
+	}
+	noLeakedSession("the empty body", empty)
+
+	invalid := request(http.MethodPost, base+HTTPPath,
+		strings.NewReader(`{"jsonrpc":`), "application/json")
+	if invalid.status != http.StatusBadRequest {
+		t.Fatalf("invalid JSON status = %d, want 400", invalid.status)
+	}
+	if code := httpRPCErrorCode(t, invalid); code != -32602 {
+		t.Fatalf("invalid JSON error code = %d, want -32602", code)
+	}
+	noLeakedSession("invalid JSON", invalid)
+
+	missingDelete := request(http.MethodDelete, base+HTTPPath, nil, "")
+	if missingDelete.status != http.StatusBadRequest {
+		t.Fatalf("DELETE without a session status = %d, want 400", missingDelete.status)
+	}
+	noLeakedSession("DELETE without a session", missingDelete)
+
+	if got := fixture.sessionCount(); got != 0 {
+		t.Fatalf("refused requests created %d sessions", got)
+	}
+
+	session := fixture.initialize()
+	if live := fixture.sessionCount(); live != 1 {
+		t.Fatalf("live sessions = %d, want 1", live)
+	}
+
+	unknownDelete, err := http.NewRequest(http.MethodDelete, base+HTTPPath, nil)
+	if err != nil {
+		t.Fatalf("build the unknown DELETE: %v", err)
+	}
+	unknownDelete.Header.Set("Authorization", "Bearer "+fixture.token)
+	unknownDelete.Header.Set("Mcp-Session-Id", "does-not-exist")
+	if reply := fixture.do(unknownDelete); reply.status != http.StatusNotFound {
+		t.Fatalf("unknown DELETE status = %d, want 404", reply.status)
+	}
+	if got := fixture.sessionCount(); got != 1 {
+		t.Fatalf("unknown DELETE changed the session table to %d entries", got)
+	}
+
+	// The unknown DELETE did not disturb the live session.
+	list := fixture.post(map[string]any{"jsonrpc": "2.0", "id": 9, "method": "tools/list"},
+		session, fixture.token, "")
+	httpResult(t, list, 9)
+}
+
+// rotatingBody rotates the live bearer token after the first chunk of the body
+// is read: the header check already passed, the body is not complete yet.
+type rotatingBody struct {
+	data    []byte
+	offset  int
+	rotated bool
+	rotate  func()
+}
+
+func (b *rotatingBody) Read(p []byte) (int, error) {
+	if !b.rotated {
+		b.rotated = true
+		n := copy(p, b.data[:len(b.data)/2])
+		b.offset = n
+		b.rotate()
+		return n, nil
+	}
+	if b.offset >= len(b.data) {
+		return 0, io.EOF
+	}
+	n := copy(p, b.data[b.offset:])
+	b.offset += n
+	return n, nil
+}
+
+func (b *rotatingBody) Close() error { return nil }
+
+// TestStreamableHTTPRotatesTokenDuringRequestBody proves the half-open POST
+// re-reads the token after the body arrives, so a rotation cannot slip a
+// request past the header check.
+func TestStreamableHTTPRotatesTokenDuringRequestBody(t *testing.T) {
+	var current atomic.Value
+	current.Store(httpTestToken)
+	transport := NewHTTPTransport()
+	defer transport.Stop()
+	state, err := transport.Apply(HTTPConfig{
+		Enabled:       true,
+		ListenAddress: "127.0.0.1",
+		Port:          0,
+		TokenProvider: func() string { return current.Load().(string) },
+		Logf:          t.Logf,
+	}, &fakeCaller{})
+	if err != nil {
+		t.Fatalf("start: %v", err)
+	}
+	fixture := &httpFixture{
+		t: t, transport: transport, state: state,
+		base:  fmt.Sprintf("http://127.0.0.1:%d%s", state.Port, HTTPPath),
+		token: httpTestToken, client: &http.Client{Timeout: 5 * time.Second},
+	}
+
+	body := &rotatingBody{
+		data: []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize",` +
+			`"params":{"protocolVersion":"2025-06-18","capabilities":{}}}`),
+		rotate: func() { current.Store("rotated-mid-body") },
+	}
+	request, err := http.NewRequest(http.MethodPost, fixture.base, body)
+	if err != nil {
+		t.Fatalf("build the rotating request: %v", err)
+	}
+	request.Header.Set("Content-Type", "application/json")
+	request.Header.Set("Accept", "application/json")
+	request.Header.Set("Authorization", "Bearer "+httpTestToken)
+
+	reply := fixture.do(request)
+	if reply.status != http.StatusUnauthorized {
+		t.Fatalf("mid-body rotation status = %d, want 401 (body %s)", reply.status, reply.body)
+	}
+	if reply.header.Get("Mcp-Session-Id") != "" {
+		t.Fatal("the rejected half-open request created a session")
+	}
+
+	// The rotated token is live without rebinding.
+	fresh := fixture.post(map[string]any{
+		"jsonrpc": "2.0", "id": 2, "method": "initialize",
+		"params": map[string]any{"protocolVersion": "2025-06-18", "capabilities": map[string]any{}},
+	}, "", "rotated-mid-body", "")
+	if fresh.status != http.StatusOK {
+		t.Fatalf("rotated token status = %d, want 200 (body %s)", fresh.status, fresh.body)
 	}
 }

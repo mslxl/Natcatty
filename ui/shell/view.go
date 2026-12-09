@@ -149,6 +149,9 @@ func shellLayout(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme,
 	if prompt := s.VNCPlaintextPrompt(); prompt != nil {
 		sessionui.VNCPlaintextView(prompt)(c)
 	}
+	if dialogs := s.ScriptDialog(); dialogs != nil {
+		sessionui.ScriptDialogView(dialogs)(c)
+	}
 	if serial := s.SerialView(); serial != nil {
 		serial(c)
 	}

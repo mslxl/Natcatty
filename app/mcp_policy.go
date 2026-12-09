@@ -214,6 +214,15 @@ func (h *mcpPolicyHandler) Handle(ctx context.Context, method string, params jso
 			offset, _ := intArg(arguments, "offset")
 			return writes.PollJob(jobID, offset), nil
 		}
+	case "public/vault/scripts/runs/list":
+		if sessionID := stringParam(arguments, "sessionId"); sessionID != "" {
+			var typed *appmcp.Error
+			if err := h.policy.ValidateOwnership(sessionID); errors.As(err, &typed) &&
+				typed.Code == appmcp.CodeStaleGeneration {
+				return mcpPolicyFailure(err, tool.Name), nil
+			}
+		}
+		return h.bridge.scriptRuns(arguments, decision.Sessions), nil
 	case "public/vault/hosts/open":
 		if writes != nil {
 			return writes.OpenHost(ctx, arguments, decision), nil
@@ -372,7 +381,11 @@ func (h *mcpPolicyHandler) openHost(arguments map[string]any, decision appmcp.De
 	if hostID == "" {
 		return mcpFailure("hostId is required.")
 	}
-	if newTab, _ := arguments["newTab"].(string); strings.EqualFold(strings.TrimSpace(newTab), "true") {
+	newTab, err := boolArg(arguments, "newTab")
+	if err != nil {
+		return appmcp.Result(appmcp.InvalidArgumentError("host_open", err.Error()))
+	}
+	if newTab {
 		return mcpFailure("Opening a new Host tab is not available in this build; omit newTab to adopt an existing scoped Session.")
 	}
 	candidates := make([]appsession.SessionDescription, 0, 1)

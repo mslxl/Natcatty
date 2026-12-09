@@ -31201,3 +31201,83 @@ func SettingsWallpaperLocalSession() string { return In(i18n.Locale()).SettingsW
 func (msgs Messages) SettingsWallpaperLocalSession() string {
 	return Catalog.Format(msgs.locale, "settingsWallpaperLocalSession", nil)
 }
+
+// ScriptDialogTitle says "Automation script"
+// in the language the app shows.
+func ScriptDialogTitle() string { return In(i18n.Locale()).ScriptDialogTitle() }
+
+// ScriptDialogTitle says "Automation script"
+// in the language of msgs.
+func (msgs Messages) ScriptDialogTitle() string {
+	return Catalog.Format(msgs.locale, "scriptDialogTitle", nil)
+}
+
+// ScriptDialogOK says "OK"
+// in the language the app shows.
+func ScriptDialogOK() string { return In(i18n.Locale()).ScriptDialogOK() }
+
+// ScriptDialogOK says "OK"
+// in the language of msgs.
+func (msgs Messages) ScriptDialogOK() string {
+	return Catalog.Format(msgs.locale, "scriptDialogOK", nil)
+}
+
+// ScriptDialogCancel says "Cancel"
+// in the language the app shows.
+func ScriptDialogCancel() string { return In(i18n.Locale()).ScriptDialogCancel() }
+
+// ScriptDialogCancel says "Cancel"
+// in the language of msgs.
+func (msgs Messages) ScriptDialogCancel() string {
+	return Catalog.Format(msgs.locale, "scriptDialogCancel", nil)
+}
+
+// ScriptDialogSubmit says "Submit"
+// in the language the app shows.
+func ScriptDialogSubmit() string { return In(i18n.Locale()).ScriptDialogSubmit() }
+
+// ScriptDialogSubmit says "Submit"
+// in the language of msgs.
+func (msgs Messages) ScriptDialogSubmit() string {
+	return Catalog.Format(msgs.locale, "scriptDialogSubmit", nil)
+}
+
+// ScriptDialogWaitTimeoutTitle says "Wait timed out"
+// in the language the app shows.
+func ScriptDialogWaitTimeoutTitle() string { return In(i18n.Locale()).ScriptDialogWaitTimeoutTitle() }
+
+// ScriptDialogWaitTimeoutTitle says "Wait timed out"
+// in the language of msgs.
+func (msgs Messages) ScriptDialogWaitTimeoutTitle() string {
+	return Catalog.Format(msgs.locale, "scriptDialogWaitTimeoutTitle", nil)
+}
+
+// ScriptDialogRetry says "Retry"
+// in the language the app shows.
+func ScriptDialogRetry() string { return In(i18n.Locale()).ScriptDialogRetry() }
+
+// ScriptDialogRetry says "Retry"
+// in the language of msgs.
+func (msgs Messages) ScriptDialogRetry() string {
+	return Catalog.Format(msgs.locale, "scriptDialogRetry", nil)
+}
+
+// ScriptDialogSkip says "Skip"
+// in the language the app shows.
+func ScriptDialogSkip() string { return In(i18n.Locale()).ScriptDialogSkip() }
+
+// ScriptDialogSkip says "Skip"
+// in the language of msgs.
+func (msgs Messages) ScriptDialogSkip() string {
+	return Catalog.Format(msgs.locale, "scriptDialogSkip", nil)
+}
+
+// ScriptDialogAbort says "Abort"
+// in the language the app shows.
+func ScriptDialogAbort() string { return In(i18n.Locale()).ScriptDialogAbort() }
+
+// ScriptDialogAbort says "Abort"
+// in the language of msgs.
+func (msgs Messages) ScriptDialogAbort() string {
+	return Catalog.Format(msgs.locale, "scriptDialogAbort", nil)
+}

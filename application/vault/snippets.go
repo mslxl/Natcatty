@@ -115,6 +115,10 @@ func (s *Service) UpdateSnippet(ctx context.Context, id string, draft domainvaul
 	if err != nil {
 		return domainvault.Snippet{}, internal(err)
 	}
+	if existing.IsScript() {
+		// Text-Snippet updates never mutate a script-kind row.
+		return domainvault.Snippet{}, ErrNotFound
+	}
 	normalized, err := domainvault.NormalizeSnippetDraft(draft)
 	if err != nil {
 		return domainvault.Snippet{}, invalid(err)
@@ -194,6 +198,12 @@ func (s *Service) PrepareSnippet(ctx context.Context, id string, values map[stri
 	}
 	if err != nil {
 		return SnippetRun{}, internal(err)
+	}
+	if snippet.IsScript() {
+		// The text-Snippet run path never sends a script's source as input.
+		return SnippetRun{}, invalid(&domainvault.ValidationError{
+			Field: domainvault.FieldSnippet, Rule: domainvault.RuleUnsupported,
+		})
 	}
 
 	command, missing := domainvault.ApplySnippetVariables(snippet.Command, values)

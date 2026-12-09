@@ -3991,5 +3991,13 @@
   "settingsWallpaperUsingGlobal": "Используется глобальное значение",
   "settingsWallpaperUseGlobal": "Использовать глобальное значение",
   "settingsWallpaperThisHost": "Обои (этот хост)",
-  "settingsWallpaperLocalSession": "В локальных сеансах используются общие обои."
+  "settingsWallpaperLocalSession": "В локальных сеансах используются общие обои.",
+  "scriptDialogTitle": "Сценарий автоматизации",
+  "scriptDialogOK": "ОК",
+  "scriptDialogCancel": "Отмена",
+  "scriptDialogSubmit": "Отправить",
+  "scriptDialogWaitTimeoutTitle": "Время ожидания истекло",
+  "scriptDialogRetry": "Повторить",
+  "scriptDialogSkip": "Пропустить",
+  "scriptDialogAbort": "Прервать"
 }

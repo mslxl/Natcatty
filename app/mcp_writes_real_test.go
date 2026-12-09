@@ -40,7 +40,6 @@ import (
 	"github.com/mslxl/natcatty/domain/model"
 	domainstransfer "github.com/mslxl/natcatty/domain/transfer"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
-	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
 )
 
 // realWriteNetwork starts a fresh fakessh peer for every physical SSH dial.
@@ -323,59 +322,7 @@ func newMCPRealWriteFixture(t *testing.T) *mcpRealWriteFixture {
 // authenticated listener and initializes the MCP session.
 func realStdioClient(t *testing.T, fixture *mcpRealWriteFixture) (*stdioMCPClient, func()) {
 	t.Helper()
-	root := policyModuleRoot(t)
-	buildContext, cancelBuild := context.WithTimeout(context.Background(), 180*time.Second)
-	defer cancelBuild()
-	binaryName := "natcatty-mcp"
-	if runtime.GOOS == "windows" {
-		binaryName += ".exe"
-	}
-	binaryPath := filepath.Join(t.TempDir(), binaryName)
-	build := exec.CommandContext(buildContext, "go", "build", "-o", binaryPath, "./cmd/natcatty-mcp")
-	build.Dir = root
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build cmd/natcatty-mcp: %v\n%s", err, output)
-	}
-
-	discoveryPath := filepath.Join(t.TempDir(), "discovery.json")
-	listenerContext, cancelListener := context.WithCancel(context.Background())
-	listener, err := startExternalMCP(listenerContext, fixture.bridge, discoveryPath, nil,
-		withMCPHandler(fixture.handler))
-	if err != nil {
-		cancelListener()
-		t.Fatalf("start the external MCP listener: %v", err)
-	}
-
-	commandContext, cancelCommand := context.WithTimeout(context.Background(), 240*time.Second)
-	command := exec.CommandContext(commandContext, binaryPath)
-	command.Dir = root
-	command.Env = append(os.Environ(),
-		mcprpc.EnvDiscoveryFile+"="+discoveryPath,
-		mcprpc.EnvPort+"=",
-		mcprpc.EnvToken+"=",
-	)
-	stdin, err := command.StdinPipe()
-	if err != nil {
-		t.Fatalf("stdin: %v", err)
-	}
-	stdout, err := command.StdoutPipe()
-	if err != nil {
-		t.Fatalf("stdout: %v", err)
-	}
-	var stderr strings.Builder
-	command.Stderr = &stderr
-	if err := command.Start(); err != nil {
-		t.Fatalf("start natcatty-mcp: %v", err)
-	}
-	client := newStdioMCPClient(stdin, stdout)
-	response := client.request(t, "initialize", map[string]any{
-		"protocolVersion": "2024-11-05",
-		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "ticket58-real", "version": "1.0"},
-	})
-	if response.Error != nil {
-		t.Fatalf("initialize: %+v", response.Error)
-	}
+	client, cleanup := startCompiledStdioClient(t, fixture.bridge, fixture.handler, "ticket58-real")
 	// The progressive surface starts with the core tools; loading all is the
 	// same call a real client makes before using a Vault write.
 	loaderID := client.send("tools/call", map[string]any{
@@ -383,20 +330,6 @@ func realStdioClient(t *testing.T, fixture *mcpRealWriteFixture) (*stdioMCPClien
 	})
 	if _, isError := toolCallResult(t, client.receiveID(t, loaderID)); isError {
 		t.Fatalf("load all tools failed")
-	}
-	cleanup := func() {
-		_ = stdin.Close()
-		waitDone := make(chan error, 1)
-		go func() { waitDone <- command.Wait() }()
-		select {
-		case <-waitDone:
-		case <-time.After(30 * time.Second):
-			t.Errorf("natcatty-mcp did not exit after stdin closed: %s", stderr.String())
-			_ = command.Process.Kill()
-		}
-		cancelCommand()
-		listener.Close()
-		cancelListener()
 	}
 	return client, cleanup
 }
@@ -653,27 +586,57 @@ func TestMCPWriteEveryExecutableToolWithRealTransportsAndDynamicScope(t *testing
 		return !ok
 	})
 
-	// The unavailable script tools are side-effect free over the real client:
-	// the per-tool typed-unavailable matrix lives in the stdio e2e, while this
-	// evidence pins the postconditions a real deployment relies on.
-	beforeSnippets, _ := fixture.vault.ListSnippets(fixture.ctx)
-	e2eToolErrorContains(t, client, "scripts_create", map[string]any{
-		"label": "x", "content": "x",
-	}, "mcp_tool_unavailable", "not available in this build")
-	e2eToolErrorContains(t, client, "host_connect_scripts_set", map[string]any{
-		"hostId": string(fixture.host.ID), "scriptIds": "[]",
-	}, "mcp_tool_unavailable", "not available in this build")
-	afterSnippets, _ := fixture.vault.ListSnippets(fixture.ctx)
-	if len(afterSnippets) != len(beforeSnippets) {
-		t.Fatalf("an unavailable tool changed Snippets: %d -> %d", len(beforeSnippets), len(afterSnippets))
+	// Script record management, target edits, and Host connect bindings are
+	// real over the deployed client; only the run lifecycle stays unavailable.
+	createdScript := e2eToolOK(t, client, "scripts_create", map[string]any{
+		"label": "e2e script", "content": "nct.log('hello')",
+	})
+	createdDetail, _ := createdScript["script"].(map[string]any)
+	if createdDetail == nil {
+		t.Fatalf("scripts_create = %#v, want the nested script", createdScript)
 	}
-	// The unavailability is side-effect free: reading the Host's connect
-	// script queue back through the same real client shows it still empty.
-	bindings := e2eToolPayload(t, client, "host_connect_scripts_list", map[string]any{
-		"hostId": string(fixture.host.ID),
+	scriptID := e2eField(t, createdDetail, "id")
+	scriptList := e2eToolOK(t, client, "scripts_list", nil)
+	scripts, _ := scriptList["scripts"].([]any)
+	if len(scripts) != 1 {
+		t.Fatalf("scripts_list = %#v, want the created script", scriptList)
+	}
+	gotScript := e2eToolOK(t, client, "scripts_get", map[string]any{"scriptId": scriptID})
+	record, _ := gotScript["script"].(map[string]any)
+	if record == nil || record["command"] != "nct.log('hello')" {
+		t.Fatalf("scripts_get = %#v, want the source", gotScript)
+	}
+	updatedScript := e2eToolOK(t, client, "scripts_update", map[string]any{
+		"scriptId": scriptID, "label": "e2e updated",
+	})
+	if updated, _ := updatedScript["script"].(map[string]any); updated["label"] != "e2e updated" ||
+		updated["command"] != "nct.log('hello')" {
+		t.Fatalf("scripts_update = %#v", updatedScript)
+	}
+	retargeted := e2eToolOK(t, client, "scripts_targets_set", map[string]any{
+		"scriptId": scriptID, "targets": `[]`,
+	})
+	retargetedScript, _ := retargeted["script"].(map[string]any)
+	if targets, _ := retargetedScript["targets"].([]any); len(targets) != 0 {
+		t.Fatalf("scripts_targets_set = %#v", retargeted)
+	}
+	bindings := e2eToolOK(t, client, "host_connect_scripts_set", map[string]any{
+		"hostId": string(fixture.host.ID), "scriptIds": "[]",
 	})
 	if ids, _ := bindings["connectScriptIds"].([]any); len(ids) != 0 {
 		t.Fatalf("host connection scripts were written: %#v", bindings)
+	}
+	// Reading the Host's connect queue and resolved sequence back through the
+	// same real client starts empty.
+	listedBindings := e2eToolOK(t, client, "host_connect_scripts_list", map[string]any{
+		"hostId": string(fixture.host.ID),
+	})
+	if ids, _ := listedBindings["connectScriptIds"].([]any); len(ids) != 0 {
+		t.Fatalf("host connection scripts = %#v, want empty", listedBindings)
+	}
+	deletedScript := e2eToolOK(t, client, "scripts_delete", map[string]any{"scriptId": scriptID})
+	if deletedScript["scriptId"] != scriptID {
+		t.Fatalf("scripts_delete = %#v", deletedScript)
 	}
 	// get_environment still lists the live Sessions after the close: the
 	// dynamic scope has no stale id from the opened Session.

@@ -62,6 +62,9 @@ func parseSnippetsJSON(text string) Result {
 			TargetsAllHosts: snippet.TargetsAllHosts, NoAutoRun: snippet.NoAutoRun,
 			MultiLineMode:  snippet.MultiLineMode,
 			VariableValues: cloneStringMap(snippet.VariableValues),
+			Kind:           snippet.Kind, Language: snippet.Language,
+			Description: snippet.Description, Trigger: snippet.Trigger,
+			TriggerPattern: snippet.TriggerPattern,
 		})
 	}
 	result.Family = family

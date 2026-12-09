@@ -289,6 +289,13 @@ type FamilySnippet struct {
 	NoAutoRun       bool
 	MultiLineMode   string
 	VariableValues  map[string]string
+	// Kind, Language, Description, Trigger, and TriggerPattern carry an
+	// automation script; they are empty for a text Snippet.
+	Kind           string
+	Language       string
+	Description    string
+	Trigger        string
+	TriggerPattern string
 }
 
 // FamilyNote is one portable Vault Note.

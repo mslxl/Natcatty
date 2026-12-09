@@ -417,6 +417,7 @@ func (writeFakeConnector) Connect(context.Context, model.HostID) (appforwarding.
 type mcpWriteFixture struct {
 	ctx      context.Context
 	vault    *appvault.Service
+	database *store.Store
 	sessions *appsession.Service
 	policy   *appmcp.Service
 	executor *mcpWriteExecutor
@@ -442,8 +443,18 @@ func (f *mcpWriteFixture) setMode(mode appmcp.Mode) {
 	f.modeMu.Unlock()
 }
 
-func newMCPWriteFixture(t *testing.T) *mcpWriteFixture {
+// mcpWriteFixtureConfig lets a test widen the static Session allowlist without
+// opening a Session, which is how the unknown-Session contract is exercised.
+type mcpWriteFixtureConfig struct {
+	extraAllowlist []string
+}
+
+func newMCPWriteFixture(t *testing.T, options ...func(*mcpWriteFixtureConfig)) *mcpWriteFixture {
 	t.Helper()
+	config := mcpWriteFixtureConfig{}
+	for _, option := range options {
+		option(&config)
+	}
 	ctx := context.Background()
 	database, err := store.Open(ctx, filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
@@ -504,9 +515,11 @@ func newMCPWriteFixture(t *testing.T) *mcpWriteFixture {
 		defer fixture.modeMu.Unlock()
 		return fixture.mode
 	}
+	allowlist := []string{string(localSession.ID()), string(sshSession.ID())}
+	allowlist = append(allowlist, config.extraAllowlist...)
 	policy := appmcp.NewService(appmcp.Config{
 		ForcedChatSessionID: "external-chat",
-		Allowlist:           []string{string(localSession.ID()), string(sshSession.ID())},
+		Allowlist:           allowlist,
 		Mode:                mode,
 	})
 	handler := newMCPPolicyHandler(bridge, policy, sessions, sessions, nil)
@@ -518,6 +531,7 @@ func newMCPWriteFixture(t *testing.T) *mcpWriteFixture {
 
 	fixture.ctx = ctx
 	fixture.vault = vault
+	fixture.database = database
 	fixture.sessions = sessions
 	fixture.policy = policy
 	fixture.executor = executor
@@ -577,12 +591,17 @@ func requireMCPWriteCode(t *testing.T, toolName string, result map[string]any, c
 }
 
 // ticket58UnavailableWrites is the exact set with no application behavior in
-// this build: the JavaScript script subsystem and its host trigger binding.
-var ticket58UnavailableWrites = map[string]bool{
+// this build. Every script tool is now implemented: record management, target
+// edits, Host connect bindings, and the run lifecycle.
+var ticket58UnavailableWrites = map[string]bool{}
+
+// ticket58MappedScriptWrites are the script tools implemented against the
+// Vault record space and the run runtime.
+var ticket58MappedScriptWrites = map[string]bool{
 	"scripts_create": true, "scripts_update": true, "scripts_delete": true,
-	"scripts_run": true, "scripts_run_stop": true, "scripts_run_pause": true,
-	"scripts_run_resume": true, "scripts_targets_set": true,
-	"host_connect_scripts_set": true,
+	"scripts_targets_set": true, "host_connect_scripts_set": true,
+	"scripts_run": true, "scripts_run_stop": true,
+	"scripts_run_pause": true, "scripts_run_resume": true,
 }
 
 func TestMCPWriteCatalogEveryWriteMapsOrIsExplicitlyUnavailable(t *testing.T) {
@@ -611,15 +630,16 @@ func TestMCPWriteCatalogEveryWriteMapsOrIsExplicitlyUnavailable(t *testing.T) {
 	// asserted by the mapping tests below; here the catalog is pinned so a new
 	// write tool cannot be added without a ticket-58 decision.
 	for _, name := range writeTools {
-		if ticket58UnavailableWrites[name] || name == "session_close" {
+		if ticket58UnavailableWrites[name] || ticket58MappedScriptWrites[name] ||
+			name == "session_close" {
 			continue
 		}
 		if strings.HasPrefix(name, "scripts_") || name == "host_connect_scripts_set" {
-			t.Fatalf("script tool %q is missing from the unavailable set", name)
+			t.Fatalf("script tool %q is neither mapped nor unavailable", name)
 		}
 	}
-	if len(ticket58UnavailableWrites) != 9 {
-		t.Fatalf("unavailable writes = %d, want 9", len(ticket58UnavailableWrites))
+	if len(ticket58UnavailableWrites) != 0 {
+		t.Fatalf("unavailable writes = %d, want 0", len(ticket58UnavailableWrites))
 	}
 }
 

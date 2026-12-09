@@ -1,10 +1,45 @@
 package vault
 
 import (
+	"regexp"
 	"strings"
 	"time"
 
 	"github.com/mslxl/natcatty/domain/model"
+)
+
+// SnippetKind distinguishes a reusable text command from an automation
+// script. Both live in the same Snippet record space: an empty Kind is a
+// Snippet written before scripts existed.
+type SnippetKind string
+
+const (
+	// SnippetKindSnippet is a text Snippet. It is the zero value for old rows.
+	SnippetKindSnippet SnippetKind = "snippet"
+	// SnippetKindScript is an automation script whose source is Snippet.Command.
+	SnippetKindScript SnippetKind = "script"
+)
+
+// ScriptLanguage is a script's source language. Python is a label only: no
+// Python runtime exists, so scripts_run rejects it.
+type ScriptLanguage string
+
+const (
+	ScriptLanguageJavaScript ScriptLanguage = "javascript"
+	ScriptLanguagePython     ScriptLanguage = "python"
+)
+
+// ScriptTrigger selects when a script runs.
+type ScriptTrigger string
+
+const (
+	// ScriptTriggerManual runs only on demand. It is the default for a script
+	// row written before the trigger field existed.
+	ScriptTriggerManual ScriptTrigger = "manual"
+	// ScriptTriggerOnConnect runs when a Session connects.
+	ScriptTriggerOnConnect ScriptTrigger = "onConnect"
+	// ScriptTriggerOnOutput runs when terminal output matches TriggerPattern.
+	ScriptTriggerOnOutput ScriptTrigger = "onOutput"
 )
 
 // SnippetMultiLineRunMode selects how a multi-line Snippet reaches the shell.
@@ -23,9 +58,23 @@ const (
 // TargetGroups, and TargetsAllHosts describe where it may run; VariableValues
 // remembers the last values the user typed for its {{variables}}.
 type Snippet struct {
-	ID      string `json:"id"`
-	Label   string `json:"label"`
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	// Command is the text command of a Snippet, or the JavaScript source of a
+	// script. The MCP boundary calls this value "content" for scripts.
 	Command string `json:"command"`
+	// Kind is "" or "snippet" for a text Snippet, and "script" for an
+	// automation script. An old row decodes with an empty Kind as a Snippet.
+	Kind SnippetKind `json:"kind,omitempty"`
+	// Language is a script's source language; "" means javascript. It is
+	// empty for a text Snippet.
+	Language ScriptLanguage `json:"language,omitempty"`
+	// Description is the script description shown beside its label.
+	Description string `json:"description,omitempty"`
+	// Trigger selects when a script runs; "" means manual.
+	Trigger ScriptTrigger `json:"trigger,omitempty"`
+	// TriggerPattern is the regular expression an onOutput script matches.
+	TriggerPattern string `json:"triggerPattern,omitempty"`
 	// Package is the slash-separated Snippet package path, or "".
 	Package string   `json:"package,omitempty"`
 	Tags    []string `json:"tags,omitempty"`
@@ -62,6 +111,38 @@ type SnippetDraft struct {
 	TargetsAllHosts  bool
 	NoAutoRun        bool
 	MultiLineRunMode SnippetMultiLineRunMode
+}
+
+// ScriptDraft is the editable part of an automation script. It reuses the
+// Snippet draft for package, tags, and targeting so the Vault service applies
+// the same normalization to both kinds.
+type ScriptDraft struct {
+	SnippetDraft
+	Language       ScriptLanguage
+	Description    string
+	Trigger        ScriptTrigger
+	TriggerPattern string
+}
+
+// IsScript reports whether a row is an automation script.
+func (s Snippet) IsScript() bool { return s.Kind == SnippetKindScript }
+
+// EffectiveLanguage returns the stored language, defaulting an old or empty
+// value to JavaScript.
+func (s Snippet) EffectiveLanguage() ScriptLanguage {
+	if s.Language == "" {
+		return ScriptLanguageJavaScript
+	}
+	return s.Language
+}
+
+// EffectiveTrigger returns the stored trigger, defaulting an old or empty
+// value to manual.
+func (s Snippet) EffectiveTrigger() ScriptTrigger {
+	if s.Trigger == "" {
+		return ScriptTriggerManual
+	}
+	return s.Trigger
 }
 
 // Limits keep a pasted command or a sprawling target list out of the Vault
@@ -110,6 +191,52 @@ func NormalizeSnippetDraft(draft SnippetDraft) (SnippetDraft, error) {
 	}
 	draft.Targets = normalizeSnippetTargets(draft.Targets)
 	draft.TargetGroups = normalizeSnippetTargetGroups(draft.TargetGroups)
+	return draft, nil
+}
+
+// NormalizeScriptDraft trims and validates a script draft. It applies the same
+// label, package, tag, and target rules as a text Snippet, then adds the
+// script-only checks: non-empty source, the language and trigger enums, and a
+// valid regular expression for an onOutput trigger. An empty language and
+// trigger mean their defaults.
+func NormalizeScriptDraft(draft ScriptDraft) (ScriptDraft, error) {
+	base, err := NormalizeSnippetDraft(draft.SnippetDraft)
+	if err != nil {
+		return ScriptDraft{}, err
+	}
+	draft.SnippetDraft = base
+	draft.Description = strings.TrimSpace(draft.Description)
+
+	if strings.TrimSpace(draft.Command) == "" {
+		return ScriptDraft{}, validation(FieldSnippetCommand, RuleRequired)
+	}
+
+	draft.Language = ScriptLanguage(strings.ToLower(strings.TrimSpace(string(draft.Language))))
+	switch draft.Language {
+	case "":
+		draft.Language = ScriptLanguageJavaScript
+	case ScriptLanguageJavaScript, ScriptLanguagePython:
+	default:
+		return ScriptDraft{}, validation(FieldSnippetLanguage, RuleUnsupported)
+	}
+
+	draft.Trigger = ScriptTrigger(strings.TrimSpace(string(draft.Trigger)))
+	switch draft.Trigger {
+	case "":
+		draft.Trigger = ScriptTriggerManual
+	case ScriptTriggerManual, ScriptTriggerOnConnect, ScriptTriggerOnOutput:
+	default:
+		return ScriptDraft{}, validation(FieldSnippetTrigger, RuleUnsupported)
+	}
+
+	if draft.Trigger == ScriptTriggerOnOutput {
+		if strings.TrimSpace(draft.TriggerPattern) == "" {
+			return ScriptDraft{}, validation(FieldSnippetTriggerPattern, RuleRequired)
+		}
+		if _, err := regexp.Compile(draft.TriggerPattern); err != nil {
+			return ScriptDraft{}, validation(FieldSnippetTriggerPattern, RuleInvalid)
+		}
+	}
 	return draft, nil
 }
 

@@ -3991,5 +3991,13 @@
   "settingsWallpaperUsingGlobal": "Usando el valor global",
   "settingsWallpaperUseGlobal": "Usar el valor global",
   "settingsWallpaperThisHost": "Fondo de pantalla (este Host)",
-  "settingsWallpaperLocalSession": "Las sesiones locales usan el fondo de pantalla global."
+  "settingsWallpaperLocalSession": "Las sesiones locales usan el fondo de pantalla global.",
+  "scriptDialogTitle": "Script de automatización",
+  "scriptDialogOK": "Aceptar",
+  "scriptDialogCancel": "Cancelar",
+  "scriptDialogSubmit": "Enviar",
+  "scriptDialogWaitTimeoutTitle": "Se agotó el tiempo de espera",
+  "scriptDialogRetry": "Reintentar",
+  "scriptDialogSkip": "Omitir",
+  "scriptDialogAbort": "Abortar"
 }

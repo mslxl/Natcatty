@@ -128,7 +128,7 @@ Netcatty Native is a **ground-up native rewrite** of [binaricat/Netcatty](https:
 
 <br>
 
-To describe the feature set accurately, the following are **explicitly out of scope** in the current version: a plugin runtime and plugin sync providers, a built-in AI assistant, Electron data migration, custom CSS, terminal content search / selection export, inline images, a second live terminal view, a terminal accessibility tree, per-Host cookie partitioning, SSH compression and several legacy algorithms, and Windows arm64.
+To describe the feature set accurately, the following are **explicitly out of scope** in the current version: a plugin runtime and plugin sync providers, a built-in AI assistant, custom CSS, terminal content search / selection export, inline images, a second live terminal view, a terminal accessibility tree, per-Host cookie partitioning, SSH compression and several legacy algorithms, and Windows arm64.
 
 </details>
 

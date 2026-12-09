@@ -130,6 +130,19 @@ func WithSnippetRunner(runner SnippetRunner) Option {
 	return func(s *State) { s.snippetRunner = runner }
 }
 
+// textSnippets drops script-kind rows: scripts are managed only through
+// External MCP and must never reach the text-Snippet run path.
+func textSnippets(snippets []domainvault.Snippet) []domainvault.Snippet {
+	out := make([]domainvault.Snippet, 0, len(snippets))
+	for _, snippet := range snippets {
+		if snippet.IsScript() {
+			continue
+		}
+		out = append(out, snippet)
+	}
+	return out
+}
+
 // Snippets returns the listed Snippets in repository order.
 func (s *State) Snippets() []domainvault.Snippet { return s.snippetItems }
 
@@ -459,7 +472,7 @@ func (s *State) SnippetRunPreview() string {
 // before anything reaches a Session.
 func (s *State) BeginSnippetRun(id string, destination SnippetDestination) bool {
 	snippet, ok := s.SnippetByID(id)
-	if !ok {
+	if !ok || snippet.IsScript() {
 		s.problem = ProblemNotFound
 		s.redraw()
 		return false
@@ -517,6 +530,12 @@ func (s *State) ConfirmSnippetRun() bool {
 }
 
 func (s *State) executeSnippet(snippet domainvault.Snippet, destination SnippetDestination, values map[string]string) bool {
+	if snippet.IsScript() {
+		s.snippetRunProblem = ProblemNotFound
+		s.problem = ProblemNotFound
+		s.redraw()
+		return false
+	}
 	if s.snippets == nil {
 		s.problem = ProblemInternal
 		s.snippetRunProblem = ProblemInternal

@@ -3,9 +3,10 @@ package app
 // Ticket 58's real-client evidence. The test builds cmd/natcatty-mcp, starts
 // the production authenticated loopback listener on the real write graph, and
 // drives every executable catalog write through the stdio MCP process. Script
-// tools return the typed unavailable result, a blocked command never reaches
-// the shell, and a confirm-mode write is approved with its nested credential
-// redacted from the prompt.
+// run tools return the typed unavailable result while create and delete manage
+// real Vault records, a blocked command never reaches the shell, and a
+// confirm-mode write is approved with its nested credential redacted from the
+// prompt.
 
 import (
 	"context"
@@ -220,7 +221,7 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 	}
 
 	// The initial progressive surface is the original core plus the loader;
-	// loading all exposes the original 69 catalog tools and adds no
+	// loading all exposes the original 67 catalog tools and adds no
 	// secret-store or AI capability.
 	initial := client.request(t, "tools/list", nil)
 	initialTools, _ := initial.Result["tools"].([]any)
@@ -236,8 +237,8 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 	}
 	loaded := client.request(t, "tools/list", nil)
 	allTools, _ := loaded.Result["tools"].([]any)
-	if len(allTools) != 70 {
-		t.Fatalf("loaded tools = %d, want 69 catalog tools plus the loader", len(allTools))
+	if len(allTools) != 68 {
+		t.Fatalf("loaded tools = %d, want 67 catalog tools plus the loader", len(allTools))
 	}
 	// "credentials" appears in the original Vault descriptions as ordinary
 	// prose, so names carry the secret-capability rule while descriptions only
@@ -438,18 +439,14 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 	}
 	e2eToolOK(t, client, "vault_hosts_delete", map[string]any{"hostId": hostID})
 
-	// The nine script tools are explicitly unavailable, never the old generic
-	// fallback, and are never advertised as executable by the app.
+	// The script run lifecycle is explicitly unavailable, never the old
+	// generic fallback, and is never advertised as executable by the app.
+	// Script record management and Host connect bindings run against the Vault.
 	unavailable := map[string]map[string]any{
-		"scripts_create":           {"label": "x", "content": "x"},
-		"scripts_update":           {"scriptId": "x", "content": "x"},
-		"scripts_delete":           {"scriptId": "x"},
-		"scripts_run":              {"scriptId": "x"},
-		"scripts_run_stop":         {"runId": "x"},
-		"scripts_run_pause":        {"runId": "x"},
-		"scripts_run_resume":       {"runId": "x"},
-		"scripts_targets_set":      {"scriptId": "x", "targets": "[]"},
-		"host_connect_scripts_set": {"hostId": hostID, "scriptIds": "[]"},
+		"scripts_run":        {"scriptId": "x"},
+		"scripts_run_stop":   {"runId": "x"},
+		"scripts_run_pause":  {"runId": "x"},
+		"scripts_run_resume": {"runId": "x"},
 	}
 	for name, arguments := range unavailable {
 		e2eToolErrorContains(t, client, name, arguments,

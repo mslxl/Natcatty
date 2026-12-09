@@ -61,6 +61,79 @@ debug-signed APK, which is enough for development.
 No transport client binary needs to be fetched or placed before packaging:
 every Mosh and EternalTerminal Session runs in process.
 
+## MCP stdio helper
+
+Every desktop artifact carries the `natcatty-mcp` stdio server, so an external
+MCP client can launch it without building from source. Release CI cross-builds
+it from `./cmd/natcatty-mcp` with cgo disabled, `-trimpath`, stripped symbols, a
+console subsystem, and the manifest version stamped into
+`internal/buildinfo.Version`, then stages it under `resources/<goos>-<arch>/`
+before `go tool mygo build`. MyGo copies that tree into the app bundle on macOS
+and beside the executable on Windows and Linux. The helper is not a separate
+release asset, is not added to `PATH`, and is not registered with any MCP
+client automatically.
+
+The installed path depends on how the desktop package was installed:
+
+| Platform | Installed path |
+| --- | --- |
+| macOS | `/Applications/Natcatty.app/Contents/Resources/natcatty-mcp` (inside the signed bundle, wherever the app is installed) |
+| Windows (Setup) | `%LOCALAPPDATA%\Programs\Natcatty\natcatty-mcp.exe`, or the folder chosen in the installer |
+| Windows (portable) | `natcatty-mcp.exe` in the extracted archive |
+| Linux | `natcatty-mcp` beside `natcatty`: the tarball extraction root, `~/.local/natcatty.app/` after `install.sh`, and `/opt/natcatty/` from the `.deb` or `.rpm` |
+
+Point an MCP client at the installed path. For example, a client that reads
+`mcpServers` JSON:
+
+```json
+{"mcpServers":{"natcatty":{"command":"/Applications/Natcatty.app/Contents/Resources/natcatty-mcp","args":[]}}}
+```
+
+On Windows, use the `.exe` path:
+
+```json
+{"mcpServers":{"natcatty":{"command":"%LOCALAPPDATA%\\Programs\\Natcatty\\natcatty-mcp.exe","args":[]}}}
+```
+
+The helper writes protocol messages to stdout and diagnostics to stderr. It
+finds the running app through the discovery file or the
+`NETCATTY_MCP_PORT`/`NETCATTY_MCP_TOKEN` overrides, so the app must be running
+with External MCP enabled. `natcatty-mcp --version` prints
+`natcatty-mcp <version>`. The discovery file records the app's release version;
+a helper whose own stamped version differs exits non-zero with a message
+telling the user to use the helper installed with that app. A build from source
+reports `dev`.
+
+### Release verification
+
+The `build` job stages the helper on every desktop matrix row. The
+packaged-layout step checks that the executable exists in each unpacked target
+tree, and `internal/tools/mcphandshake` runs against the helper extracted from
+the produced DMG, portable zip, NSIS installer, tarball, and `.deb`. The tool
+answers the `auth/verify` handshake with a loopback stub, drives MCP
+`initialize`, calls `load_netcatty_tools` with `all`, requires `tools/list` to
+return 68 tools, checks the `--version` output, and requires a clean exit when
+stdin closes. A runner executes only its own instruction set, so the
+non-native macOS slice and the non-native Linux architecture are checked
+statically (presence, permissions, file type, Mach-O slice, and signature).
+
+### Manual desktop smoke test (one per release)
+
+Release automation cannot exercise Gatekeeper or SmartScreen, so run one
+manual check for each release and record the result in the release pull
+request or release notes:
+
+1. On macOS, download the published DMG, install `Natcatty.app`, and run
+   `/Applications/Natcatty.app/Contents/Resources/natcatty-mcp --version`.
+   With Natcatty running and External MCP enabled, complete one
+   `initialize`/`tools/list` handshake from a configured client. Confirm
+   Gatekeeper adds no block beyond the app's existing unsigned-app bypass.
+2. On Windows, download the published portable zip, extract it, and run
+   `natcatty-mcp.exe --version` plus one client handshake. Confirm SmartScreen
+   adds no prompt beyond the one the unsigned `Natcatty.exe` already shows.
+3. Record the date, release version, platform, and result. A failed check
+   should block publication.
+
 ## Release workflow
 
 `.github/workflows/release.yml` runs on `workflow_dispatch` with an explicit
@@ -78,13 +151,17 @@ commit of the pushed tag or the dispatched ref, and `validate` asserts that
    `android.keystore` path, and pins the release commit to `github.sha`.
 2. **build** runs on `macos-latest`, `windows-latest`, and `ubuntu-latest`,
    writes `resources/SOURCE-OFFER.md` for the manifest version with
-   `go run ./internal/tools/sourceoffer`, builds with MyGo, renames every
-   release artifact to its canonical name with
+   `go run ./internal/tools/sourceoffer`, stages the version-stamped
+   `natcatty-mcp` helper for the row's targets with
+   `scripts/build-mcp-helper.sh`, builds with MyGo, renames every release
+   artifact to its canonical name with
    `nu scripts/release.nu rename-assets`, and removes MyGo's standalone Linux
    `install.sh`. Windows also gets the portable archive, built from the app
    directory without the Setup executable by
    `nu scripts/release.nu make-portable`. Every platform then verifies the
-   artifact's layout and required resources:
+   artifact's layout and required resources, including the helper, and runs
+   `internal/tools/mcphandshake` against the helper extracted from the
+   artifact:
    - macOS: `hdiutil verify`, mounts the DMG, checks `Info.plist`, the version,
      the resources (including `CHANGELOG.md` and the legal documents), and
      `codesign -dv` (ad hoc, no `Authority`).

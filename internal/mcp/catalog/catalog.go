@@ -178,8 +178,8 @@ func parse(raw []byte) (*catalogData, error) {
 		return nil, fmt.Errorf("catalog: count %d does not match %d entries",
 			decoded.Count, len(decoded.Tools))
 	}
-	if len(decoded.Tools) != 69 {
-		return nil, fmt.Errorf("catalog: %d tools, want the original 69", len(decoded.Tools))
+	if len(decoded.Tools) != 67 {
+		return nil, fmt.Errorf("catalog: %d tools, want the original 67", len(decoded.Tools))
 	}
 
 	groupByName := map[string]string{}

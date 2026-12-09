@@ -23,6 +23,12 @@ myeasylog.log
 resources/winconpty/*.dll
 resources/winconpty/*.exe
 
+# The natcatty-mcp helper is staged into MyGo's platform resource tree before
+# packaging, never committed. See scripts/build-mcp-helper.sh.
+resources/darwin-*/natcatty-mcp
+resources/linux-*/natcatty-mcp
+resources/windows-*/natcatty-mcp.exe
+
 # direnv's per-checkout cache. The .envrc itself is tracked.
 .direnv/
 

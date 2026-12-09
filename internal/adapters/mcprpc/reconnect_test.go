@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -248,6 +249,37 @@ func TestReconnectingClientRetriesOnlyOnce(t *testing.T) {
 	}
 	if connects != 2 {
 		t.Fatalf("connects = %d, want 2 (initial + exactly one retry)", connects)
+	}
+}
+
+// TestReconnectingClientWrapsReconnectFailures keeps the redial's own failure
+// visible and attributable. The call is not retried again, so a broken
+// discovery target cannot loop a single MCP request.
+func TestReconnectingClientWrapsReconnectFailures(t *testing.T) {
+	reconnectErr := errors.New("discovery points at a dead app")
+	connects := 0
+	connect := func(context.Context) (*Client, error) {
+		connects++
+		if connects == 1 {
+			return snoopClient(&eofAfterWriteConn{}), nil
+		}
+		return nil, reconnectErr
+	}
+	client := NewReconnectingClient(connect)
+	defer client.Close()
+
+	_, err := callWithTimeout(t, client, "echo")
+	if err == nil {
+		t.Fatal("call over a dead socket with a failing reconnect succeeded")
+	}
+	if !errors.Is(err, reconnectErr) {
+		t.Fatalf("error = %v, want it to wrap %v", err, reconnectErr)
+	}
+	if !strings.Contains(err.Error(), "reconnect to the app") {
+		t.Fatalf("error = %v, want reconnect context", err)
+	}
+	if connects != 2 {
+		t.Fatalf("connects = %d, want 2 (initial + exactly one reconnect attempt)", connects)
 	}
 }
 

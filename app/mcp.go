@@ -21,6 +21,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -36,7 +37,9 @@ import (
 	domainsftp "github.com/mslxl/natcatty/domain/transfer"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
+	"github.com/mslxl/natcatty/internal/buildinfo"
 	"github.com/mslxl/natcatty/internal/mcp/catalog"
+	nctruntime "github.com/mslxl/natcatty/internal/nct/runtime"
 )
 
 // Result bounds. The stdio layer also caps one tool result at 256 KiB; these
@@ -61,6 +64,7 @@ type mcpVaultReader interface {
 	ListProxyProfiles(context.Context) ([]domainvault.ProxyProfile, error)
 	ListGroups(context.Context) ([]domainvault.Group, error)
 	ListSnippets(context.Context) ([]domainvault.Snippet, error)
+	ListScripts(context.Context) ([]domainvault.Snippet, error)
 }
 
 // mcpSessionReader is the read-only Session surface the bridge consumes.
@@ -103,6 +107,9 @@ type mcpReadBridge struct {
 	forwarding mcpForwardingReader
 	sessions   mcpSessionReader
 	transfer   mcpTransferReader
+	// scriptRuntime answers scripts_runs_list. Nil keeps the pre-runtime
+	// empty-list result.
+	scriptRuntime scriptRuntime
 }
 
 func newMCPReadBridge(vault mcpVaultReader, forwarding mcpForwardingReader,
@@ -110,6 +117,52 @@ func newMCPReadBridge(vault mcpVaultReader, forwarding mcpForwardingReader,
 	return &mcpReadBridge{
 		vault: vault, forwarding: forwarding, sessions: sessions, transfer: transfer,
 	}
+}
+
+// SetScriptRuntime installs the run-record source for scripts_runs_list. It is
+// set once during composition, before the listener can serve a call.
+func (b *mcpReadBridge) SetScriptRuntime(runtime scriptRuntime) {
+	b.scriptRuntime = runtime
+}
+
+// scriptRuns implements scripts_runs_list. An unfiltered listing keeps only
+// runs whose Session is currently in scope; a filtered listing resolves the
+// Session first so an unknown or closed id is not silently accepted. Ordering
+// is newest start first with ties broken by run id.
+func (b *mcpReadBridge) scriptRuns(params map[string]any, scope []string) map[string]any {
+	const tool = "scripts_runs_list"
+	sessionID := strings.TrimSpace(stringParam(params, "sessionId"))
+	if sessionID != "" {
+		if _, ok := b.sessions.Describe(model.SessionID(sessionID)); !ok {
+			return appmcp.Result(appmcp.NotFoundError(tool,
+				fmt.Sprintf("Session %q was not found.", sessionID)))
+		}
+	}
+	if b.scriptRuntime == nil {
+		return map[string]any{"ok": true, "runs": []any{}}
+	}
+	records := b.scriptRuntime.Runs(sessionID)
+	runs := make([]nctruntime.Run, 0, len(records))
+	for _, run := range records {
+		if run.Status == nctruntime.StatusQueued {
+			continue
+		}
+		if sessionID == "" && !appmcp.SessionAllowed(scope, run.SessionID) {
+			continue
+		}
+		runs = append(runs, run)
+	}
+	sort.SliceStable(runs, func(left, right int) bool {
+		if !runs[left].StartedAt.Equal(runs[right].StartedAt) {
+			return runs[left].StartedAt.After(runs[right].StartedAt)
+		}
+		return runs[left].ID > runs[right].ID
+	})
+	serialized := make([]any, 0, len(runs))
+	for _, run := range runs {
+		serialized = append(serialized, serializeScriptRun(run))
+	}
+	return map[string]any{"ok": true, "runs": serialized}
 }
 
 // Handle is the mcprpc server handler: decode one request's params and run it.
@@ -132,12 +185,6 @@ func (b *mcpReadBridge) Call(ctx context.Context, method string, params map[stri
 		return b.environment(ctx), nil
 	case "netcatty/readContext":
 		return b.terminalContext(params), nil
-	case "netcatty/listAttachments":
-		// The native app has no AI chat attachment store yet, so the deterministic
-		// answer is an empty list rather than an error.
-		return map[string]any{"ok": true, "attachments": []any{}}, nil
-	case "netcatty/readAttachment":
-		return mcpFailure("Attachment was not found."), nil
 	case "netcatty/jobPoll":
 		return mcpFailure("Background jobs are not available in this build."), nil
 	case "netcatty/sftp/list":
@@ -169,13 +216,11 @@ func (b *mcpReadBridge) Call(ctx context.Context, method string, params map[stri
 	case "public/vault/snippets/get":
 		return b.snippet(ctx, params), nil
 	case "public/vault/scripts/list":
-		// Scripts are stored as script-kind snippets in the original. This build
-		// has no script subsystem yet, so the list is deterministically empty.
-		return map[string]any{"ok": true, "scripts": []any{}}, nil
+		return b.scripts(ctx), nil
 	case "public/vault/scripts/get":
-		return mcpFailure(fmt.Sprintf("Script %q was not found.", stringParam(params, "scriptId"))), nil
+		return b.script(ctx, params), nil
 	case "public/vault/scripts/reference":
-		return mcpFailure("Scripts are not available in this build."), nil
+		return map[string]any{"ok": true, "reference": scriptAPIReference()}, nil
 	case "public/vault/scripts/runs/list":
 		return map[string]any{"ok": true, "runs": []any{}}, nil
 	case "public/vault/hostConnectScripts/list":
@@ -215,10 +260,6 @@ func (b *mcpReadBridge) environment(ctx context.Context) map[string]any {
 				"start":   "terminal_start",
 				"poll":    "terminal_poll",
 				"stop":    "terminal_stop",
-			},
-			"attachments": map[string]any{
-				"list": "list_attachments",
-				"read": "read_attachment",
 			},
 			"sftp": map[string]any{
 				"list":     "sftp_list",
@@ -688,6 +729,9 @@ func (b *mcpReadBridge) snippets(ctx context.Context) map[string]any {
 	}
 	records := make([]any, 0, len(snippets))
 	for _, snippet := range snippets {
+		if snippet.IsScript() {
+			continue
+		}
 		records = append(records, serializeSnippet(snippet, false))
 	}
 	return map[string]any{"ok": true, "snippets": records}
@@ -700,15 +744,45 @@ func (b *mcpReadBridge) snippet(ctx context.Context, params map[string]any) map[
 		return mcpFailure(err.Error())
 	}
 	for _, snippet := range snippets {
-		if snippet.ID == snippetID {
+		if snippet.ID == snippetID && !snippet.IsScript() {
 			return map[string]any{"ok": true, "snippet": serializeSnippet(snippet, true)}
 		}
 	}
 	return mcpFailure(fmt.Sprintf("Snippet %q was not found.", snippetID))
 }
 
-// serializeSnippet matches the original agent serializer. This build has no
-// script-kind Snippets, so kind is always "snippet".
+func (b *mcpReadBridge) scripts(ctx context.Context) map[string]any {
+	scripts, err := b.vault.ListScripts(ctx)
+	if err != nil {
+		return appmcp.Result(appmcp.ToolUnavailableError("scripts_list", err.Error()))
+	}
+	records := make([]any, 0, len(scripts))
+	for _, script := range scripts {
+		records = append(records, serializeScript(script, false))
+	}
+	return map[string]any{"ok": true, "scripts": records}
+}
+
+func (b *mcpReadBridge) script(ctx context.Context, params map[string]any) map[string]any {
+	scriptID := stringParam(params, "scriptId")
+	if strings.TrimSpace(scriptID) == "" {
+		return appmcp.Result(appmcp.InvalidArgumentError("scripts_get", "scriptId is required."))
+	}
+	scripts, err := b.vault.ListScripts(ctx)
+	if err != nil {
+		return appmcp.Result(appmcp.ToolUnavailableError("scripts_get", err.Error()))
+	}
+	for _, script := range scripts {
+		if script.ID == scriptID {
+			return map[string]any{"ok": true, "script": serializeScript(script, true)}
+		}
+	}
+	return appmcp.Result(appmcp.NotFoundError("scripts_get",
+		fmt.Sprintf("Script %q was not found.", scriptID)))
+}
+
+// serializeSnippet matches the original agent serializer. Text Snippets are
+// the only kind it is given, so kind is always "snippet".
 func serializeSnippet(snippet domainvault.Snippet, includeCommand bool) map[string]any {
 	targets := make([]any, 0, len(snippet.Targets))
 	for _, target := range snippet.Targets {
@@ -734,20 +808,65 @@ func serializeSnippet(snippet domainvault.Snippet, includeCommand bool) map[stri
 	return record
 }
 
-func (b *mcpReadBridge) hostConnectScripts(ctx context.Context, params map[string]any) map[string]any {
-	hostID := stringParam(params, "hostId")
-	if _, err := b.vault.Get(ctx, model.HostID(hostID)); err != nil {
-		if errors.Is(err, appvault.ErrNotFound) {
-			return mcpFailure(fmt.Sprintf("Host %q was not found.", hostID))
-		}
-		return mcpFailure(err.Error())
+// serializeScript is the automation-script shape: the list omits source, and
+// get adds it as "command". Script rows always carry every field so a client
+// does not branch on a missing optional key.
+func serializeScript(script domainvault.Snippet, includeCommand bool) map[string]any {
+	targets := make([]any, 0, len(script.Targets))
+	for _, target := range script.Targets {
+		targets = append(targets, string(target))
 	}
-	// Connect scripts are script-kind Snippets; this build has none.
+	record := map[string]any{
+		"id":              script.ID,
+		"label":           script.Label,
+		"kind":            string(domainvault.SnippetKindScript),
+		"tags":            stringSlice(script.Tags),
+		"targets":         targets,
+		"targetGroups":    stringSlice(script.TargetGroups),
+		"targetsAllHosts": script.TargetsAllHosts,
+		"package":         script.Package,
+		"language":        string(script.EffectiveLanguage()),
+		"description":     script.Description,
+		"trigger":         string(script.EffectiveTrigger()),
+		"triggerPattern":  script.TriggerPattern,
+	}
+	if includeCommand {
+		record["command"] = script.Command
+	}
+	return record
+}
+
+func (b *mcpReadBridge) hostConnectScripts(ctx context.Context, params map[string]any) map[string]any {
+	hostID := strings.TrimSpace(stringParam(params, "hostId"))
+	if hostID == "" {
+		return appmcp.Result(appmcp.InvalidArgumentError(
+			"host_connect_scripts_list", "hostId is required."))
+	}
+	reader, ok := b.vault.(interface {
+		HostConnectScripts(context.Context, model.HostID) ([]string, []domainvault.Snippet, error)
+	})
+	if !ok {
+		return appmcp.Result(appmcp.ToolUnavailableError(
+			"host_connect_scripts_list", "Scripts are not available in this build."))
+	}
+	queue, resolved, err := reader.HostConnectScripts(ctx, model.HostID(hostID))
+	if err != nil {
+		if errors.Is(err, appvault.ErrNotFound) {
+			return appmcp.Result(appmcp.NotFoundError(
+				"host_connect_scripts_list", fmt.Sprintf("Host %q was not found.", hostID)))
+		}
+		return appmcp.Result(appmcp.ToolUnavailableError(
+			"host_connect_scripts_list", err.Error()))
+	}
+	records := make([]any, 0, len(resolved))
+	for _, script := range resolved {
+		records = append(records, serializeScript(script, false))
+	}
 	return map[string]any{
 		"ok":               true,
 		"hostId":           hostID,
-		"connectScriptIds": []any{},
-		"resolvedScripts":  []any{},
+		"connectScriptIds": stringSlice(queue),
+		"resolvedScripts":  records,
 	}
 }
 
@@ -935,6 +1054,7 @@ func startExternalMCP(parent context.Context, bridge *mcpReadBridge,
 		mode = string(config.mode.Get())
 	}
 	if _, err := mcprpc.WriteDiscovery(discoveryPath, mcprpc.Discovery{
+		AppVersion:     buildinfo.Version,
 		Host:           "127.0.0.1",
 		Port:           port,
 		Token:          token,
