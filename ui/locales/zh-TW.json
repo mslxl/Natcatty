@@ -2020,6 +2020,7 @@
   "settingsTerminalTheme": "終端機主題",
   "settingsTerminalFontFamily": "終端機字型",
   "settingsTerminalFontSize": "終端機字級",
+  "settingsTerminalFontLigatures": "字型連字",
   "settingsTerminalCursorStyle": "游標樣式",
   "settingsTerminalCursorBlock": "方塊",
   "settingsTerminalCursorBar": "豎線",

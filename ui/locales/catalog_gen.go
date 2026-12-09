@@ -16058,6 +16058,16 @@ func (msgs Messages) SettingsTerminalFontSize() string {
 	return Catalog.Format(msgs.locale, "settingsTerminalFontSize", nil)
 }
 
+// SettingsTerminalFontLigatures says "Font ligatures"
+// in the language the app shows.
+func SettingsTerminalFontLigatures() string { return In(i18n.Locale()).SettingsTerminalFontLigatures() }
+
+// SettingsTerminalFontLigatures says "Font ligatures"
+// in the language of msgs.
+func (msgs Messages) SettingsTerminalFontLigatures() string {
+	return Catalog.Format(msgs.locale, "settingsTerminalFontLigatures", nil)
+}
+
 // SettingsTerminalCursorStyle says "Cursor style"
 // in the language the app shows.
 func SettingsTerminalCursorStyle() string { return In(i18n.Locale()).SettingsTerminalCursorStyle() }

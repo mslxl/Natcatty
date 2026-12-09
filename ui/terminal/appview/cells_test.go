@@ -12,9 +12,9 @@ import (
 // not a hardcoded "monospace" and not the UI theme's size: the rows are
 // terminal text, and they must look the same as the plugin's own grid.
 func TestCellSizeFollowsTheTerminalFont(t *testing.T) {
-	t.Cleanup(func() { surface.SetTerminalFont("", 0) })
+	t.Cleanup(func() { surface.SetTerminalFont("", 0, nil) })
 	measure := func(family string, size float32) (w, h float32) {
-		surface.SetTerminalFont(family, size)
+		surface.SetTerminalFont(family, size, nil)
 		tester := ui.NewTester(func(c *ui.Context) { measureCell(c) }, 400, 160)
 		tester.Frame()
 		return CellSize()

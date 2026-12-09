@@ -699,6 +699,10 @@ type Appearance struct {
 	FollowAppTerminalTheme bool    `json:"followAppTerminalTheme"`
 	TerminalFontFamily     string  `json:"terminalFontFamily"`
 	TerminalFontSize       float64 `json:"terminalFontSize"`
+	// TerminalFontLigaturesOff turns off the font's ligatures. It is stored
+	// inverted so a document written before the field existed, which has no
+	// value, keeps the original's ligatures-on default.
+	TerminalFontLigaturesOff bool `json:"terminalFontLigaturesOff"`
 	// TerminalCursorStyle is the shape of the terminal cursor.
 	TerminalCursorStyle CursorStyle `json:"terminalCursorStyle"`
 	// TerminalCursorSteady keeps the cursor from blinking. It is stored
@@ -1290,6 +1294,7 @@ const (
 	FieldFollowAppTerminalTheme        Field = "appearance.followAppTerminalTheme"
 	FieldTerminalFontFamily            Field = "appearance.terminalFontFamily"
 	FieldTerminalFontSize              Field = "appearance.terminalFontSize"
+	FieldTerminalFontLigatures         Field = "appearance.terminalFontLigatures"
 	FieldTerminalCursorStyle           Field = "appearance.terminalCursorStyle"
 	FieldTerminalCursorBlink           Field = "appearance.terminalCursorBlink"
 	FieldTerminalCursorAnimation       Field = "appearance.terminalCursorAnimation"
@@ -1354,7 +1359,7 @@ func Fields() []Field {
 		FieldThemeMode, FieldLightTheme, FieldDarkTheme, FieldAccentMode,
 		FieldAccentColor, FieldAppIcon, FieldUIFont,
 		FieldWindowOpacity, FieldInterfaceStyle, FieldFollowAppTerminalTheme, FieldTerminalTheme, FieldTerminalFontFamily,
-		FieldTerminalFontSize, FieldTerminalCursorStyle, FieldTerminalCursorBlink,
+		FieldTerminalFontSize, FieldTerminalFontLigatures, FieldTerminalCursorStyle, FieldTerminalCursorBlink,
 		FieldTerminalCursorAnimation, FieldTerminalCursorAnimationLength,
 		FieldTerminalCursorTrailSize, FieldTerminalCursorVfx,
 		FieldMotionEnabled, FieldMotionPaneOpen, FieldMotionPaneClose, FieldMotionPaneReorder,
@@ -1387,7 +1392,7 @@ func GroupOf(field Field) (Group, bool) {
 	case FieldThemeMode, FieldLightTheme, FieldDarkTheme, FieldAccentMode,
 		FieldAccentColor, FieldAppIcon, FieldUIFont,
 		FieldWindowOpacity, FieldInterfaceStyle, FieldFollowAppTerminalTheme, FieldTerminalTheme, FieldTerminalFontFamily,
-		FieldTerminalFontSize, FieldTerminalCursorStyle, FieldTerminalCursorBlink,
+		FieldTerminalFontSize, FieldTerminalFontLigatures, FieldTerminalCursorStyle, FieldTerminalCursorBlink,
 		FieldTerminalCursorAnimation, FieldTerminalCursorAnimationLength,
 		FieldTerminalCursorTrailSize, FieldTerminalCursorVfx,
 		FieldMotionEnabled, FieldMotionPaneOpen, FieldMotionPaneClose, FieldMotionPaneReorder,
@@ -1452,6 +1457,8 @@ func ResetField(settings Settings, field Field) Settings {
 		settings.Appearance.TerminalFontFamily = defaults.Appearance.TerminalFontFamily
 	case FieldTerminalFontSize:
 		settings.Appearance.TerminalFontSize = defaults.Appearance.TerminalFontSize
+	case FieldTerminalFontLigatures:
+		settings.Appearance.TerminalFontLigaturesOff = defaults.Appearance.TerminalFontLigaturesOff
 	case FieldTerminalCursorStyle:
 		settings.Appearance.TerminalCursorStyle = defaults.Appearance.TerminalCursorStyle
 	case FieldTerminalCursorBlink:

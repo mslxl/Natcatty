@@ -60,6 +60,7 @@ var (
 	configuredFontMu     sync.Mutex
 	configuredFontFamily string
 	configuredFontSize   float32
+	configuredFeatures   string
 )
 
 // SetTerminalFont records the font the terminal is configured to draw with: the
@@ -72,9 +73,10 @@ var (
 // zero size means nothing has been reported (tests, a view with no terminal);
 // callers fall back to the UI theme for the size and to the terminal plugin's
 // own default ("monospace") for the family.
-func SetTerminalFont(family string, size float32) {
+func SetTerminalFont(family string, size float32, features []string) {
 	configuredFontMu.Lock()
 	configuredFontFamily, configuredFontSize = strings.TrimSpace(family), size
+	configuredFeatures = strings.Join(features, ",")
 	configuredFontMu.Unlock()
 }
 
@@ -85,6 +87,15 @@ func TerminalFont() (family string, size float32) {
 	configuredFontMu.Lock()
 	defer configuredFontMu.Unlock()
 	return configuredFontFamily, configuredFontSize
+}
+
+// TerminalFontFeatures is the OpenType feature list for the configured
+// terminal font, comma separated as ui.Font.Features takes it. Empty keeps the
+// font's own defaults.
+func TerminalFontFeatures() string {
+	configuredFontMu.Lock()
+	defer configuredFontMu.Unlock()
+	return configuredFeatures
 }
 
 // pickFamily is the first installed family of the stack, matched without case or

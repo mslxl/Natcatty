@@ -44,8 +44,9 @@ func TerminalAppearanceFromAppearance(appearance domainpreferences.Appearance,
 
 	return TerminalAppearance{
 		Font: terminal.Font{
-			Family: domainpreferences.TerminalFontFamily(appearance.TerminalFontFamily),
-			Size:   float32(appearance.TerminalFontSize),
+			Family:   domainpreferences.TerminalFontFamily(appearance.TerminalFontFamily),
+			Size:     float32(appearance.TerminalFontSize),
+			Features: domainpreferences.TerminalFontFeatures(!appearance.TerminalFontLigaturesOff),
 		},
 		Theme:  phoneTerminalTheme(appearance, systemDark),
 		Cursor: phoneCursor(appearance.TerminalCursorStyle),

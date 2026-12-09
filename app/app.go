@@ -1304,8 +1304,9 @@ func run(options runOptions) error {
 			sessionui.WithTerminalFont(func() terminal.Font {
 				appearance := preferenceService.Settings().Appearance
 				return terminal.Font{
-					Family: domainpreferences.TerminalFontFamily(appearance.TerminalFontFamily),
-					Size:   float32(appearance.TerminalFontSize),
+					Family:   domainpreferences.TerminalFontFamily(appearance.TerminalFontFamily),
+					Size:     float32(appearance.TerminalFontSize),
+					Features: domainpreferences.TerminalFontFeatures(!appearance.TerminalFontLigaturesOff),
 				}
 			}),
 			sessionui.WithTerminalCursor(func() (domainpreferences.CursorStyle, bool) {
@@ -1883,7 +1884,8 @@ func run(options runOptions) error {
 		}
 		if shellState != nil {
 			shellState.SetTerminalFont(domainpreferences.TerminalFontFamily(current.Appearance.TerminalFontFamily),
-				float32(current.Appearance.TerminalFontSize))
+				float32(current.Appearance.TerminalFontSize),
+				domainpreferences.TerminalFontFeatures(!current.Appearance.TerminalFontLigaturesOff))
 			shellState.SetTerminalCursor(current.Appearance.TerminalCursorStyle,
 				!current.Appearance.TerminalCursorSteady)
 			shellState.SetTerminalCursorAnimation(cursorAnimationFrom(
@@ -1893,7 +1895,8 @@ func run(options runOptions) error {
 		// or scheme change must reach them without reopening the Panel.
 		if quakeState != nil {
 			quakeState.SetTerminalFont(domainpreferences.TerminalFontFamily(current.Appearance.TerminalFontFamily),
-				float32(current.Appearance.TerminalFontSize))
+				float32(current.Appearance.TerminalFontSize),
+				domainpreferences.TerminalFontFeatures(!current.Appearance.TerminalFontLigaturesOff))
 			quakeState.SetTerminalCursor(current.Appearance.TerminalCursorStyle,
 				!current.Appearance.TerminalCursorSteady)
 			quakeState.SetTerminalCursorAnimation(cursorAnimationFrom(

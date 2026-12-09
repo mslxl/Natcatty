@@ -124,7 +124,11 @@ func cellOrigin(cellX, cellY, cols int) ui.Point {
 // command's plain cells, and in the terminal plugin's own grid. A span that
 // names a family or size of its own still wins.
 func spanFont(sp ui.Span, size float32) ui.Font {
-	f := ui.Font{Family: cellFamily, Size: size, Weight: sp.Weight, Italic: sp.Italic, Features: sp.Features, Lang: sp.Lang}
+	features := sp.Features
+	if features == "" {
+		features = surface.TerminalFontFeatures()
+	}
+	f := ui.Font{Family: cellFamily, Size: size, Weight: sp.Weight, Italic: sp.Italic, Features: features, Lang: sp.Lang}
 	if sp.Font != "" {
 		f.Family = sp.Font
 	}

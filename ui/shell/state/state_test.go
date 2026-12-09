@@ -212,7 +212,7 @@ func (f *fakeSurface) OpenBrowser() error {
 // placeholder decision reads the focused Pane's browser state.
 func (f *fakeSurface) BrowserOpen() bool { return f.browserOpen }
 
-func (f *fakeSurface) SetTerminalFont(family string, size float32) {
+func (f *fakeSurface) SetTerminalFont(family string, size float32, features []string) {
 	f.fontFamily, f.fontSize = family, size
 }
 
@@ -1046,7 +1046,7 @@ func TestTerminalAppearanceReachesOpenSurfaces(t *testing.T) {
 		return tabAttached(graph.state, 0)
 	})
 
-	graph.state.SetTerminalFont("JetBrains Mono", 15)
+	graph.state.SetTerminalFont("JetBrains Mono", 15, nil)
 	if graph.surface.fontFamily != "JetBrains Mono" || graph.surface.fontSize != 15 {
 		t.Errorf("font = %q %v", graph.surface.fontFamily, graph.surface.fontSize)
 	}

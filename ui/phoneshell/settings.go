@@ -151,6 +151,11 @@ func (p *settingsPages) appearance(c *ui.Context) {
 				s.Appearance.TerminalFontSize = float64(value)
 			})
 		})
+	p.toggle(c, "Ligatures", !appearance.TerminalFontLigaturesOff, func(on bool) {
+		p.updatePreferences(func(s *domainpreferences.Settings) {
+			s.Appearance.TerminalFontLigaturesOff = !on
+		})
+	})
 	p.choices(c, "Cursor", []choice{
 		pick("Block", appearance.TerminalCursorStyle == domainpreferences.CursorBlock, func() {
 			p.updatePreferences(func(s *domainpreferences.Settings) {

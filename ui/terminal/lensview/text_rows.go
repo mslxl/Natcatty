@@ -590,6 +590,7 @@ func quoteTextColor(d *parser.Document, i int, md *markdown.Theme) (ui.Color, bo
 // theme's body size and line height.
 func blockTextFont(c *ui.Context, md *markdown.Theme) ui.Font {
 	family, size, line := "", float32(0), float32(0)
+	features := ""
 	if md != nil {
 		family, size, line = md.Font, md.FontSize, md.LineHeight
 	}
@@ -599,6 +600,7 @@ func blockTextFont(c *ui.Context, md *markdown.Theme) ui.Font {
 		} else {
 			family = "monospace"
 		}
+		features = surface.TerminalFontFeatures()
 	}
 	if size <= 0 {
 		size = c.Theme().FontSize
@@ -609,5 +611,5 @@ func blockTextFont(c *ui.Context, md *markdown.Theme) ui.Font {
 	if line <= 0 {
 		line = 1.5
 	}
-	return ui.Font{Family: family, Size: size, LineHeight: line}
+	return ui.Font{Family: family, Size: size, LineHeight: line, Features: features}
 }

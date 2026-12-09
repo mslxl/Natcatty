@@ -3307,6 +3307,7 @@
   "settingsTerminalTheme": "Terminal theme",
   "settingsTerminalFontFamily": "Terminal font family",
   "settingsTerminalFontSize": "Terminal font size",
+  "settingsTerminalFontLigatures": "Font ligatures",
   "settingsTerminalCursorStyle": "Cursor style",
   "settingsTerminalCursorBlock": "Block",
   "settingsTerminalCursorBar": "Bar",

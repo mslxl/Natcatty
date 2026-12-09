@@ -116,7 +116,7 @@ type SurfaceFactory func(*appsession.Session) (Surface, error)
 // without being recreated. The Settings window uses it to apply the live
 // terminal font to open Sessions.
 type TerminalFontSetter interface {
-	SetTerminalFont(family string, size float32)
+	SetTerminalFont(family string, size float32, features []string)
 }
 
 // FocusedSurface is implemented by a Surface whose terminal takes the keyboard
