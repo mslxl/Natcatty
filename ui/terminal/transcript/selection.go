@@ -117,6 +117,13 @@ type Selection struct {
 	// are the same point however far the drag went: without this it would read
 	// as a bare click and copy nothing.
 	moved bool
+	// pointerMoved records that a pointer move of its own reached the
+	// selection since the press. The Pane repeats the pointer's place every
+	// frame while the button is down (DragTo); that is not the pointer
+	// moving, and only a pointer that moved may drag the flow past its edge
+	// (see dragAutoscroll in appview). A press that lands on the flow's
+	// padding is therefore a click there, and leaves the flow where it is.
+	pointerMoved bool
 	// fixed records that the press in hand was a multi-click: its word or row
 	// is the whole gesture, so the pointer moves of that same press — the Pane
 	// follows the pointer every frame while the button is down and repeats the
@@ -413,12 +420,28 @@ func (s *Selection) Clear() {
 	}
 	s.anchor, s.caret = Point{}, Point{}
 	s.has, s.dragging, s.moved, s.fixed, s.dragLive = false, false, false, false, false
+	s.pointerMoved = false
 	s.snap, s.snapOK = "", false
 	s.nativeLayouts = nil
 }
 
 // Dragging reports whether the pointer is still choosing the free end.
 func (s *Selection) Dragging() bool { return s != nil && s.dragging }
+
+// PointerMoved reports whether a pointer move of its own reached the
+// selection since the press that started it: the flow may then follow the
+// pointer past its edge (see DragTo).
+func (s *Selection) PointerMoved() bool { return s != nil && s.pointerMoved }
+
+// DragTo extends the free end to the pointer's place as the flow scrolls
+// under a held pointer. The Pane calls it every frame of a drag, so it is
+// not a pointer move of its own (PointerMoved): the flow only starts
+// following a pointer that moved there.
+func (s *Selection) DragTo(x, y float32) {
+	if s != nil && s.dragging && !s.fixed {
+		s.move(x, y)
+	}
+}
 
 // Settle reports a drag that has ended since it was last asked, with the text
 // it left, once. The Pane asks every frame: a release the flow saw ends the
@@ -473,6 +496,7 @@ func (s *Selection) Pointer(ev ui.InputEvent, x, y float32) bool {
 			return false
 		}
 		s.moved, s.fixed = false, false
+		s.pointerMoved = false
 		switch {
 		case ev.Clicks >= 3:
 			s.selectRow(p)
@@ -491,20 +515,8 @@ func (s *Selection) Pointer(ev ui.InputEvent, x, y float32) bool {
 		if !s.dragging {
 			return false
 		}
-		// A multi-click's word or row is final for this press: moves while its
-		// button is down, including the release's own move, leave it alone.
-		if s.fixed {
-			return true
-		}
-		if p, ok := s.hit(x, y); ok {
-			prev := s.caret
-			s.caret = p
-			// A move within one cell selects nothing, as a click there does.
-			// A whole row is one unit, so any move inside it selects it.
-			if s.caret != prev || s.rowWhole(s.caret.Key) {
-				s.moved = true
-			}
-		}
+		s.pointerMoved = true
+		s.move(x, y)
 		return true
 	case ui.InputPointerUp:
 		if !s.dragging {
@@ -514,6 +526,25 @@ func (s *Selection) Pointer(ev ui.InputEvent, x, y float32) bool {
 		return true
 	}
 	return false
+}
+
+// move extends the free end to the window point (x, y), as a pointer move
+// and the Pane's own DragTo do. A multi-click's word or row is final for
+// this press: moves while its button is down, including the release's own
+// move, leave it alone.
+func (s *Selection) move(x, y float32) {
+	if !s.dragging || s.fixed {
+		return
+	}
+	if p, ok := s.hit(x, y); ok {
+		prev := s.caret
+		s.caret = p
+		// A move within one cell selects nothing, as a click there does.
+		// A whole row is one unit, so any move inside it selects it.
+		if s.caret != prev || s.rowWhole(s.caret.Key) {
+			s.moved = true
+		}
+	}
 }
 
 // hit finds the row under the window point, or the nearest one when the point

@@ -32,6 +32,13 @@ type Cell struct{ Row, Col int }
 type Selection struct {
 	anchor, caret Cell
 	dragging      bool
+	// pointerMoved records that a pointer move of its own reached the
+	// selection since the press. The Pane repeats the pointer's cell every
+	// frame while the button is down (Drag); that is not the pointer moving,
+	// and only a pointer that moved may drag the flow past its edge (see
+	// dragAutoscroll). A press on the flow's padding is therefore a click
+	// there, and leaves the flow where it is.
+	pointerMoved bool
 	// alt is the screen the selection was made on. The same row numbers name
 	// different text on the main and alternate screens, so a switch clears it.
 	alt bool
@@ -67,6 +74,7 @@ func (s *Selection) pointer(sc *screen, ev ui.InputEvent, row, col int, cellOK b
 		if ev.Button != 0 || !cellOK {
 			return false
 		}
+		s.pointerMoved = false
 		switch {
 		case ev.Clicks >= 3:
 			s.SelectLine(sc, row)
@@ -80,6 +88,7 @@ func (s *Selection) pointer(sc *screen, ev ui.InputEvent, row, col int, cellOK b
 		return true
 	case ui.InputPointerMove:
 		if s.dragging {
+			s.pointerMoved = true
 			if cellOK {
 				s.Drag(row, col)
 			}
@@ -96,6 +105,11 @@ func (s *Selection) pointer(sc *screen, ev ui.InputEvent, row, col int, cellOK b
 
 // Dragging reports whether the pointer is still choosing the free end.
 func (s *Selection) Dragging() bool { return s.dragging }
+
+// PointerMoved reports whether a pointer move of its own reached the
+// selection since the press that started it: the flow may then follow the
+// pointer past its edge (see dragAutoscroll).
+func (s *Selection) PointerMoved() bool { return s.pointerMoved }
 
 // Clear forgets the selection.
 func (s *Selection) Clear() { *s = Selection{} }

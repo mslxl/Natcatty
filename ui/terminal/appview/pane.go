@@ -560,14 +560,19 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 		if !pictures {
 			view.Y, view.H = flowPadY, r.H-2*flowPadY
 		}
-		if moved := dragAutoscroll(scroll, view, py); moved != 0 {
-			// The rows were laid out before the scroll this frame adopts, so
-			// the hit moves with it: the caret names the row coming under the
-			// pointer, not the one that was there.
-			wy += moved
-			c.After(dragScrollInterval)
+		// A press that lands on the flow's padding is a click there, not a
+		// drag past its edge: only a pointer that moved on its own may scroll
+		// the flow, so the press alone never drops the live tail.
+		if hooks.Transcript.PointerMoved() {
+			if moved := dragAutoscroll(scroll, view, py); moved != 0 {
+				// The rows were laid out before the scroll this frame adopts, so
+				// the hit moves with it: the caret names the row coming under the
+				// pointer, not the one that was there.
+				wy += moved
+				c.After(dragScrollInterval)
+			}
 		}
-		hooks.Transcript.Pointer(ui.InputEvent{Kind: ui.InputPointerMove}, wx, wy)
+		hooks.Transcript.DragTo(wx, wy)
 	}
 	// A bare Pane's cell selection — the phone's only selection, and the
 	// fallback for a live screen with no transcript — is followed the same
@@ -581,9 +586,13 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 		if !pictures {
 			view.Y, view.H = flowPadY, r.H-2*flowPadY
 		}
-		if moved := dragAutoscroll(scroll, view, py); moved != 0 {
-			wy += moved
-			c.After(dragScrollInterval)
+		// As above, a press on the flow's padding is a click there, not a
+		// drag past its edge.
+		if hooks.Selection.PointerMoved() {
+			if moved := dragAutoscroll(scroll, view, py); moved != 0 {
+				wy += moved
+				c.After(dragScrollInterval)
+			}
 		}
 		if row, col, ok := wave.Cells(wx, wy); ok {
 			hooks.Selection.Drag(row, col)
