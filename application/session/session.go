@@ -602,6 +602,17 @@ type ConnectionEvent struct {
 	Err         error
 }
 
+// ConnectEvent reports that a Session's transport reached the active state.
+// The initial Open and every reconnect publish one. ManualReconnect reports
+// that activation followed the user's Reconnect action rather than the
+// automatic retry loop; onConnect triggers use it to suppress an automatic
+// replay while still running a manual one.
+type ConnectEvent struct {
+	SessionID       model.SessionID
+	HostID          model.HostID
+	ManualReconnect bool
+}
+
 // Factory opens a Transport for a StartSpec. It is the application's port for
 // local PTYs, SSH channels, and the other transports.
 type Factory interface {
@@ -848,8 +859,9 @@ type Session struct {
 	onCommandCompletion func(CommandEvent)
 	onBell              func(model.SessionID)
 
-	onEnd    func(model.SessionID)
-	onChange func(Snapshot)
+	onEnd     func(model.SessionID)
+	onChange  func(Snapshot)
+	onConnect func(ConnectEvent)
 }
 
 type commandKind uint8
@@ -898,6 +910,10 @@ type Service struct {
 	newID      func() model.SessionID
 	writeDepth int
 	onChange   func(Snapshot)
+	// onConnect fires each time a Session's transport reaches active: the
+	// initial Open and every reconnect. It is separate from onChange so a
+	// connect-only consumer never sees output, resize, or notice traffic.
+	onConnect func(ConnectEvent)
 	// autoLog decides whether a new Session starts logging. Nil disables
 	// automatic logs; the user can still start one from the Session surface.
 	autoLog                 func(StartSpec) *LogOptions
@@ -954,6 +970,15 @@ func WithIDGenerator(fn func() model.SessionID) Option {
 // is safe from any goroutine.
 func WithChangeHook(fn func(Snapshot)) Option {
 	return func(s *Service) { s.onChange = fn }
+}
+
+// WithConnectHook sets a function called each time a Session's transport
+// reaches active: once for the initial Open and once per reconnect. The event
+// names the Session, its Host, and whether a reconnect was manual. It is
+// independent of WithChangeHook, which also fires for every other state
+// change.
+func WithConnectHook(fn func(ConnectEvent)) Option {
+	return func(s *Service) { s.onConnect = fn }
 }
 
 // WithAutoLogging decides the log options for each new Session. Returning nil
@@ -1311,8 +1336,9 @@ func (s *Service) Open(ctx context.Context, spec StartSpec) (*Session, error) {
 			Rows:       spec.Rows,
 			Encoding:   spec.Encoding,
 		},
-		onEnd:    s.remove,
-		onChange: s.changed,
+		onEnd:     s.remove,
+		onChange:  s.changed,
+		onConnect: s.onConnect,
 	}
 	session.conn = newTerminalConn(session)
 	session.bindScreenSizer(transport)
@@ -1386,6 +1412,7 @@ func (s *Service) Open(ctx context.Context, spec StartSpec) (*Session, error) {
 	}
 
 	session.start()
+	session.notifyConnected(false)
 	return session, nil
 }
 
@@ -1769,6 +1796,17 @@ func (s *Service) remove(id model.SessionID) {
 	s.mu.Unlock()
 }
 
+// notifyConnected publishes one successful transport activation to the
+// connect hook. The hook is immutable after construction.
+func (s *Session) notifyConnected(manual bool) {
+	if s.onConnect == nil {
+		return
+	}
+	s.onConnect(ConnectEvent{
+		SessionID: s.id, HostID: s.spec.HostID, ManualReconnect: manual,
+	})
+}
+
 func (s *Service) changed(snapshot Snapshot) {
 	s.mu.Lock()
 	hook := s.onChange
@@ -2140,6 +2178,10 @@ func (s *Session) loop() {
 	code := -1
 	hasCode := false
 	reason := EndReason("")
+	// manualReconnect classifies the reconnect in flight. It is meaningful
+	// only while reopening, and the command loop is its only writer and
+	// reader.
+	manualReconnect := false
 	for {
 		select {
 		case <-s.ctx.Done():
@@ -2194,6 +2236,7 @@ func (s *Session) loop() {
 				// end event from the dead transport is ignored.
 				s.generation++
 				s.reopening = true
+				manualReconnect = false
 				s.commandReady.Store(false)
 				s.stopStartupTimer()
 				s.cancelAutoLogin()
@@ -2211,6 +2254,7 @@ func (s *Session) loop() {
 				// its end event is ignored, as an automatic reconnect does.
 				s.generation++
 				s.reopening = true
+				manualReconnect = true
 				s.commandReady.Store(false)
 				s.stopStartupTimer()
 				s.cancelAutoLogin()
@@ -2246,6 +2290,7 @@ func (s *Session) loop() {
 						snapshot.Connection = ConnectionStatusActive
 						snapshot.Notice = nil
 					})
+					s.notifyConnected(manualReconnect)
 					s.displayLoops.Add(1)
 					go s.displayLoop(cmd.generation, cmd.transport, display, s.genDone)
 					go s.noticeLoop(cmd.transport, s.genDone)
@@ -2275,6 +2320,7 @@ func (s *Session) loop() {
 					snapshot.Connection = ConnectionStatusActive
 					snapshot.Notice = nil
 				})
+				s.notifyConnected(manualReconnect)
 				go s.readLoop(s.generation, cmd.transport)
 				go s.writeLoop(s.generation, cmd.transport, s.genDone)
 				go s.noticeLoop(cmd.transport, s.genDone)

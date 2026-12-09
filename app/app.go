@@ -191,6 +191,9 @@ func run(options runOptions) error {
 	var atuinState *settings.AtuinState
 	var logsState *logsui.State
 	var sessions *appsession.Service
+	// scriptTriggers is built after the Session service (it needs the runtime
+	// and the MCP mode) and is read through the connect hook registered below.
+	var scriptTriggers *onConnectTriggers
 	var externalMCPRuntime *externalMCPEndpoints
 	var desktopCtl *desktopController
 	var ready bool
@@ -1000,6 +1003,21 @@ func run(options runOptions) error {
 			Sessions: adapteret.SecretSessionStore{Secrets: secretStore},
 		},
 	).withPreferences(preferenceService).withTerminalSettings(terminalService),
+		// Every transport activation is a connect for automation purposes. The
+		// coordinator is built after this service, so the hook tolerates the
+		// brief nil window; no Session opens during construction.
+		appsession.WithConnectHook(func(event appsession.ConnectEvent) {
+			if scriptTriggers == nil {
+				return
+			}
+			scriptTriggers.Observe(scriptConnectEvent{
+				SessionID:       string(event.SessionID),
+				HostID:          string(event.HostID),
+				Status:          appsession.StatusRunning,
+				Connection:      appsession.ConnectionStatusActive,
+				ManualReconnect: event.ManualReconnect,
+			})
+		}),
 		// Automatic logging starts with the Session, as the original's
 		// configured log did. An empty directory keeps it off.
 		appsession.WithAutoLogging(func(spec appsession.StartSpec) *appsession.LogOptions {
@@ -1141,6 +1159,12 @@ func run(options runOptions) error {
 	})
 	mcpBridge.SetScriptRuntime(scriptRuntime)
 	mcpMode := newMCPModeState(externalMCPDiscoveryPath(userData))
+	// onConnect triggers resolve the Vault sequence when a Session reaches
+	// connected and run it through the same Session FIFO. They read the stored
+	// MCP permission mode, so an observer-mode connection does not get direct
+	// user auto behavior.
+	scriptTriggers = newOnConnectTriggers(scriptRuntime, vaultService, mcpMode.Get,
+		onConnectOptions{})
 	// The live-Session scope mirrors the original useExternalMcpSessionSync:
 	// every Session the shell has open is shared while the External MCP
 	// sharing switch is on. The launch-time NETCATTY_MCP_SESSION_IDS value, when
@@ -2057,6 +2081,15 @@ func run(options runOptions) error {
 		var mcpObserveMu sync.Mutex
 		mcpObserved := ""
 		sessions.SetChangeHook(func(snapshot appsession.Snapshot) {
+			// Successful activations arrive through the dedicated connect hook.
+			// Here only a reconnect in flight or a terminal status matters:
+			// cancelling the trigger batch before the run runtime sees a lost
+			// Session stops any later script from being submitted into the old
+			// generation.
+			if snapshot.Status != appsession.StatusRunning ||
+				snapshot.Connection != appsession.ConnectionStatusActive {
+				scriptTriggers.Observe(scriptConnectEventFromSnapshot(sessions, snapshot))
+			}
 			// A Session that ended or was closed under a Host replacement
 			// fails its active script run and invalidates its queue. The
 			// external scope's ownership generation advances separately; a
