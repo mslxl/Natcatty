@@ -372,7 +372,11 @@ func (h *mcpPolicyHandler) openHost(arguments map[string]any, decision appmcp.De
 	if hostID == "" {
 		return mcpFailure("hostId is required.")
 	}
-	if newTab, _ := arguments["newTab"].(string); strings.EqualFold(strings.TrimSpace(newTab), "true") {
+	newTab, err := boolArg(arguments, "newTab")
+	if err != nil {
+		return appmcp.Result(appmcp.InvalidArgumentError("host_open", err.Error()))
+	}
+	if newTab {
 		return mcpFailure("Opening a new Host tab is not available in this build; omit newTab to adopt an existing scoped Session.")
 	}
 	candidates := make([]appsession.SessionDescription, 0, 1)

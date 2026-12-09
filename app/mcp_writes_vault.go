@@ -98,10 +98,16 @@ func (e *mcpWriteExecutor) createHosts(ctx context.Context, tool string,
 	if err != nil {
 		return nil, appmcp.InvalidArgumentError(tool, "hosts must be a JSON array.")
 	}
-	dryRun := boolArg(arguments, "dryRun")
+	dryRun, err := boolArg(arguments, "dryRun")
+	if err != nil {
+		return nil, appmcp.InvalidArgumentError(tool, err.Error())
+	}
 	skipDuplicates := true
 	if hasArg(arguments, "skipDuplicates") {
-		skipDuplicates = boolArg(arguments, "skipDuplicates")
+		skipDuplicates, err = boolArg(arguments, "skipDuplicates")
+		if err != nil {
+			return nil, appmcp.InvalidArgumentError(tool, err.Error())
+		}
 	}
 	existing, err := e.vault.List(ctx)
 	if err != nil {
@@ -116,7 +122,11 @@ func (e *mcpWriteExecutor) createHosts(ctx context.Context, tool string,
 	skipped := 0
 	ignored := make([]string, 0)
 	for _, entry := range entries {
-		draft, entryIgnored := hostDraftFromCreateObject(entry)
+		draft, entryIgnored, entryErr := hostDraftFromCreateObject(entry)
+		if entryErr != nil {
+			return nil, appmcp.InvalidArgumentError(tool,
+				fmt.Sprintf("Host %q: %s", entryHostname(entry), entryErr))
+		}
 		ignored = appendUnique(ignored, entryIgnored...)
 		normalized, normalizeErr := domainvault.NormalizeDraft(draft)
 		if normalizeErr != nil {
@@ -183,7 +193,11 @@ func hostSummary(host domainvault.Host) map[string]any {
 	}
 }
 
-func hostDraftFromCreateObject(entry map[string]any) (domainvault.Draft, []string) {
+func hostDraftFromCreateObject(entry map[string]any) (domainvault.Draft, []string, error) {
+	tags, err := stringSliceArg(entry, "tags", true)
+	if err != nil {
+		return domainvault.Draft{}, nil, err
+	}
 	ignored := make([]string, 0)
 	draft := domainvault.Draft{
 		Label:     firstStringArg(entry, "label", "name"),
@@ -192,7 +206,7 @@ func hostDraftFromCreateObject(entry map[string]any) (domainvault.Draft, []strin
 		Protocol:  domainvault.Protocol(strings.ToLower(stringParam(entry, "protocol"))),
 		Transport: domainvault.Transport(strings.ToLower(stringParam(entry, "transport"))),
 		Group:     stringParam(entry, "group"),
-		Tags:      stringSliceArg(entry, "tags"),
+		Tags:      tags,
 		Notes:     stringParam(entry, "notes"),
 		Password:  stringParam(entry, "password"),
 	}
@@ -207,7 +221,7 @@ func hostDraftFromCreateObject(entry map[string]any) (domainvault.Draft, []strin
 			ignored = append(ignored, key)
 		}
 	}
-	return draft, ignored
+	return draft, ignored, nil
 }
 
 // hostDraftFromHost preserves every editable field the application stores.
@@ -284,7 +298,11 @@ func (e *mcpWriteExecutor) updateHost(ctx context.Context, tool string,
 		draft.Group = stringParam(arguments, "group")
 	}
 	if hasArg(arguments, "tags") {
-		draft.Tags = stringSliceArg(arguments, "tags")
+		tags, argErr := stringSliceArg(arguments, "tags", true)
+		if argErr != nil {
+			return nil, appmcp.InvalidArgumentError(tool, argErr.Error())
+		}
+		draft.Tags = tags
 	}
 	if hasArg(arguments, "notes") {
 		draft.Notes = stringParam(arguments, "notes")
@@ -296,7 +314,10 @@ func (e *mcpWriteExecutor) updateHost(ctx context.Context, tool string,
 		draft.IdentityID = model.IdentityID(stringParam(arguments, "identityId"))
 	}
 	if hasArg(arguments, "jumpHostIds") {
-		ids := stringSliceArg(arguments, "jumpHostIds")
+		ids, argErr := stringSliceArg(arguments, "jumpHostIds", true)
+		if argErr != nil {
+			return nil, appmcp.InvalidArgumentError(tool, argErr.Error())
+		}
 		if len(ids) == 0 {
 			draft.HostChain = nil
 		} else {
@@ -341,6 +362,14 @@ func (e *mcpWriteExecutor) updateHost(ctx context.Context, tool string,
 		}
 	}
 
+	savePasswordPresent := hasArg(arguments, "savePassword")
+	savePassword := true
+	if savePasswordPresent {
+		savePassword, err = boolArg(arguments, "savePassword")
+		if err != nil {
+			return nil, appmcp.InvalidArgumentError(tool, err.Error())
+		}
+	}
 	updated, err := e.vault.Update(ctx, host.ID, draft)
 	if err != nil {
 		return nil, e.vaultToolError(tool, err)
@@ -350,8 +379,7 @@ func (e *mcpWriteExecutor) updateHost(ctx context.Context, tool string,
 			return nil, e.vaultToolError(tool, err)
 		}
 	}
-	if hasArg(arguments, "savePassword") && !boolArg(arguments, "savePassword") &&
-		!hasArg(arguments, "password") {
+	if savePasswordPresent && !savePassword && !hasArg(arguments, "password") {
 		if err := e.vault.DeleteSecret(ctx, host.ID, "password"); err != nil {
 			return nil, e.vaultToolError(tool, err)
 		}
@@ -457,10 +485,19 @@ func (e *mcpWriteExecutor) importHosts(ctx context.Context, tool string,
 	if format == "auto" {
 		format = ""
 	}
-	dryRun := boolArg(arguments, "dryRun")
+	dryRun, err := boolArg(arguments, "dryRun")
+	if err != nil {
+		return nil, appmcp.InvalidArgumentError(tool, err.Error())
+	}
 	merge := appvault.ImportMergeSkip
-	if hasArg(arguments, "skipDuplicates") && !boolArg(arguments, "skipDuplicates") {
-		merge = appvault.ImportMergeOverwrite
+	if hasArg(arguments, "skipDuplicates") {
+		skipDuplicates, argErr := boolArg(arguments, "skipDuplicates")
+		if argErr != nil {
+			return nil, appmcp.InvalidArgumentError(tool, argErr.Error())
+		}
+		if !skipDuplicates {
+			merge = appvault.ImportMergeOverwrite
+		}
 	}
 	preview, err := e.vault.PreviewImport(ctx, text, appvault.PreviewImportOptions{
 		Format: vaultimport.Format(format), FileName: stringParam(arguments, "fileName"),
@@ -724,7 +761,10 @@ func (e *mcpWriteExecutor) executeGroups(ctx context.Context, tool string,
 		if groupPath == "" {
 			return nil, appmcp.InvalidArgumentError(tool, "path is required.")
 		}
-		deleteHosts := boolArg(arguments, "deleteHosts")
+		deleteHosts, err := boolArg(arguments, "deleteHosts")
+		if err != nil {
+			return nil, appmcp.InvalidArgumentError(tool, err.Error())
+		}
 		groups, err := e.vault.ListGroups(ctx)
 		if err != nil {
 			return nil, e.vaultToolError(tool, err)
@@ -830,7 +870,10 @@ func (e *mcpWriteExecutor) executeSnippets(ctx context.Context, tool string,
 		if label == "" {
 			return nil, appmcp.InvalidArgumentError(tool, "label is required.")
 		}
-		draft := snippetDraftFromArguments(arguments)
+		draft, err := snippetDraftFromArguments(arguments)
+		if err != nil {
+			return nil, appmcp.InvalidArgumentError(tool, err.Error())
+		}
 		draft.Label = label
 		draft.Command = stringParam(arguments, "content")
 		snippet, err := e.vault.CreateSnippet(ctx, draft)
@@ -868,7 +911,9 @@ func (e *mcpWriteExecutor) executeSnippets(ctx context.Context, tool string,
 		if hasArg(arguments, "content") {
 			draft.Command = stringParam(arguments, "content")
 		}
-		applySnippetArguments(arguments, &draft)
+		if err := applySnippetArguments(arguments, &draft); err != nil {
+			return nil, appmcp.InvalidArgumentError(tool, err.Error())
+		}
 		snippet, err := e.vault.UpdateSnippet(ctx, snippetID, draft)
 		if err != nil {
 			return nil, e.vaultToolError(tool, err)
@@ -894,21 +939,30 @@ func (e *mcpWriteExecutor) executeSnippets(ctx context.Context, tool string,
 	return nil, appmcp.ToolUnavailableError(tool, "Unsupported Snippet write.")
 }
 
-func snippetDraftFromArguments(arguments map[string]any) domainvault.SnippetDraft {
+func snippetDraftFromArguments(arguments map[string]any) (domainvault.SnippetDraft, error) {
 	draft := domainvault.SnippetDraft{}
-	applySnippetArguments(arguments, &draft)
-	return draft
+	if err := applySnippetArguments(arguments, &draft); err != nil {
+		return domainvault.SnippetDraft{}, err
+	}
+	return draft, nil
 }
 
-func applySnippetArguments(arguments map[string]any, draft *domainvault.SnippetDraft) {
+func applySnippetArguments(arguments map[string]any, draft *domainvault.SnippetDraft) error {
 	if hasArg(arguments, "package") {
 		draft.Package = stringParam(arguments, "package")
 	}
 	if hasArg(arguments, "tags") {
-		draft.Tags = stringSliceArg(arguments, "tags")
+		tags, err := stringSliceArg(arguments, "tags", true)
+		if err != nil {
+			return err
+		}
+		draft.Tags = tags
 	}
 	if hasArg(arguments, "targets") {
-		ids := stringSliceArg(arguments, "targets")
+		ids, err := stringSliceArg(arguments, "targets", true)
+		if err != nil {
+			return err
+		}
 		converted := make([]model.HostID, 0, len(ids))
 		for _, id := range ids {
 			converted = append(converted, model.HostID(id))
@@ -916,18 +970,31 @@ func applySnippetArguments(arguments map[string]any, draft *domainvault.SnippetD
 		draft.Targets = converted
 	}
 	if hasArg(arguments, "targetGroups") {
-		draft.TargetGroups = stringSliceArg(arguments, "targetGroups")
+		groups, err := stringSliceArg(arguments, "targetGroups", true)
+		if err != nil {
+			return err
+		}
+		draft.TargetGroups = groups
 	}
 	if hasArg(arguments, "targetsAllHosts") {
-		draft.TargetsAllHosts = boolArg(arguments, "targetsAllHosts")
+		value, err := boolArg(arguments, "targetsAllHosts")
+		if err != nil {
+			return err
+		}
+		draft.TargetsAllHosts = value
 	}
 	if hasArg(arguments, "noAutoRun") {
-		draft.NoAutoRun = boolArg(arguments, "noAutoRun")
+		value, err := boolArg(arguments, "noAutoRun")
+		if err != nil {
+			return err
+		}
+		draft.NoAutoRun = value
 	}
 	if hasArg(arguments, "multiLineRunMode") {
 		draft.MultiLineRunMode = domainvault.SnippetMultiLineRunMode(
 			strings.ToLower(stringParam(arguments, "multiLineRunMode")))
 	}
+	return nil
 }
 
 func snippetSummary(snippet domainvault.Snippet) map[string]any {
@@ -1136,10 +1203,17 @@ func applyForwardDraft(arguments map[string]any, draft *domainforward.Draft, cre
 		draft.HostID = model.HostID(stringParam(arguments, "hostId"))
 	}
 	if hasArg(arguments, "autoStart") {
-		draft.AutoStart = boolArg(arguments, "autoStart")
+		value, err := boolArg(arguments, "autoStart")
+		if err != nil {
+			return err
+		}
+		draft.AutoStart = value
 	}
 	if hasArg(arguments, "autoReconnect") {
-		value := boolArg(arguments, "autoReconnect")
+		value, err := boolArg(arguments, "autoReconnect")
+		if err != nil {
+			return err
+		}
 		draft.AutoReconnect = &value
 	}
 	return nil

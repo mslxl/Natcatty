@@ -526,7 +526,10 @@ func (e *mcpWriteExecutor) OpenHost(ctx context.Context, arguments map[string]an
 	if hostID == "" {
 		return mcpFailure("hostId is required.")
 	}
-	newTab := boolArg(arguments, "newTab")
+	newTab, err := boolArg(arguments, "newTab")
+	if err != nil {
+		return appmcp.Result(appmcp.InvalidArgumentError("host_open", err.Error()))
+	}
 	if !newTab {
 		for _, description := range e.sessions.DescribeAll() {
 			if string(description.HostID) == hostID &&
@@ -566,18 +569,29 @@ func (e *mcpWriteExecutor) OpenHost(ctx context.Context, arguments map[string]an
 
 // Utility argument readers. Catalog inputs are strings in inputShape, but a
 // real client may send native JSON booleans/numbers; both are accepted.
-func boolArg(arguments map[string]any, key string) bool {
-	switch value := arguments[key].(type) {
-	case bool:
-		return value
-	case string:
-		parsed, _ := strconv.ParseBool(strings.TrimSpace(value))
-		return parsed
-	case float64:
-		return value != 0
-	default:
-		return false
+//
+// boolArg decodes a catalog boolean the way Electron does: the strings
+// true/1/yes and false/0/no/"" (case-insensitive) are accepted, as are native
+// JSON booleans and numbers. Any other present value is a malformed argument.
+func boolArg(arguments map[string]any, key string) (bool, error) {
+	value, present := arguments[key]
+	if !present {
+		return false, nil
 	}
+	switch value := value.(type) {
+	case bool:
+		return value, nil
+	case float64:
+		return value != 0, nil
+	case string:
+		switch strings.ToLower(strings.TrimSpace(value)) {
+		case "true", "1", "yes":
+			return true, nil
+		case "false", "0", "no", "":
+			return false, nil
+		}
+	}
+	return false, fmt.Errorf("%s must be a boolean.", key)
 }
 
 func intArg(arguments map[string]any, key string) (int, bool) {
@@ -594,8 +608,16 @@ func intArg(arguments map[string]any, key string) (int, bool) {
 	}
 }
 
-func stringSliceArg(arguments map[string]any, key string) []string {
-	switch value := arguments[key].(type) {
+// stringSliceArg decodes a catalog array argument. It accepts a native JSON
+// array or a JSON array string. Callers whose catalog entry permits it also
+// accept a comma-separated string (tags and targets). A string that starts
+// with "[" must be a valid JSON array of strings.
+func stringSliceArg(arguments map[string]any, key string, allowComma bool) ([]string, error) {
+	value, present := arguments[key]
+	if !present {
+		return nil, nil
+	}
+	switch value := value.(type) {
 	case []any:
 		out := make([]string, 0, len(value))
 		for _, item := range value {
@@ -603,24 +625,30 @@ func stringSliceArg(arguments map[string]any, key string) []string {
 				out = append(out, strings.TrimSpace(text))
 			}
 		}
-		return out
+		return out, nil
 	case []string:
-		return value
+		return value, nil
 	case string:
-		return parseStringList(value)
+		return parseStringListArg(value, key, allowComma)
 	default:
-		return nil
+		return nil, fmt.Errorf("%s must be a JSON array of strings.", key)
 	}
 }
 
-func parseStringList(value string) []string {
+func parseStringListArg(value, key string, allowComma bool) ([]string, error) {
 	value = strings.TrimSpace(value)
 	if value == "" {
-		return nil
+		return nil, nil
 	}
-	var decoded []string
-	if strings.HasPrefix(value, "[") && json.Unmarshal([]byte(value), &decoded) == nil {
-		return decoded
+	if strings.HasPrefix(value, "[") {
+		var decoded []string
+		if err := json.Unmarshal([]byte(value), &decoded); err != nil {
+			return nil, fmt.Errorf("%s must be a JSON array of strings.", key)
+		}
+		return decoded, nil
+	}
+	if !allowComma {
+		return nil, fmt.Errorf("%s must be a JSON array of strings.", key)
 	}
 	parts := strings.Split(value, ",")
 	out := make([]string, 0, len(parts))
@@ -629,7 +657,7 @@ func parseStringList(value string) []string {
 			out = append(out, trimmed)
 		}
 	}
-	return out
+	return out, nil
 }
 
 func parseJSONObject(value string) (map[string]any, error) {

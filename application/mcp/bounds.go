@@ -58,6 +58,16 @@ func InvalidArgumentError(tool, message string) error {
 	return &Error{Code: CodeInvalidArgument, Tool: tool, Message: message}
 }
 
+// NotFoundError builds a typed unknown-resource failure.
+func NotFoundError(tool, message string) error {
+	return &Error{Code: CodeNotFound, Tool: tool, Message: message}
+}
+
+// ConflictError builds a typed wrong-state failure.
+func ConflictError(tool, message string) error {
+	return &Error{Code: CodeConflict, Tool: tool, Message: message}
+}
+
 // ActivityStatus is the stable status shown in the Settings activity strip.
 type ActivityStatus string
 

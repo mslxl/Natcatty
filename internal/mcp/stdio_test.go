@@ -336,6 +336,20 @@ func TestHiddenToolCannotBeCalledBeforeLoading(t *testing.T) {
 	}
 }
 
+func TestTypedResourceCodesReachToolErrorText(t *testing.T) {
+	for _, code := range []string{"mcp_not_found", "mcp_conflict"} {
+		text, isError := formatToolResult(map[string]any{
+			"ok": false, "code": code, "error": "boom",
+		})
+		if !isError {
+			t.Fatalf("%s result was not an error", code)
+		}
+		if want := "Error: boom (code: " + code + ")"; text != want {
+			t.Fatalf("text = %q, want %q", text, want)
+		}
+	}
+}
+
 func findMessage(messages []map[string]any, id int) map[string]any {
 	for _, message := range messages {
 		if number, ok := message["id"].(float64); ok && int(number) == id {

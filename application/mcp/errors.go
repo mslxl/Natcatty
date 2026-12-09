@@ -36,6 +36,11 @@ const (
 	CodeToolUnavailable ErrorCode = "mcp_tool_unavailable"
 	// CodeInvalidArgument reports a missing or malformed tool argument.
 	CodeInvalidArgument ErrorCode = "mcp_invalid_argument"
+	// CodeNotFound reports an unknown script, Host, or run id.
+	CodeNotFound ErrorCode = "mcp_not_found"
+	// CodeConflict reports a known resource in a state that cannot accept the
+	// requested operation.
+	CodeConflict ErrorCode = "mcp_conflict"
 )
 
 // Error is a typed policy denial. Tool names the catalog tool whose call was
