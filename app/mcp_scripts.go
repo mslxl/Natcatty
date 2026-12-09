@@ -18,16 +18,22 @@ import (
 )
 
 // executeScripts implements the script tools that share the Vault record space
-// with Snippets. Ticket 09 adds the asynchronous run and stop paths; update,
-// targeting, host-queue, pause, and resume stay unavailable for later tickets.
+// with Snippets. Ticket 09 adds the asynchronous run and stop paths; pause and
+// resume stay unavailable for later tickets.
 func (e *mcpWriteExecutor) executeScripts(ctx context.Context, tool string,
 	arguments map[string]any, decision appmcp.Decision) (map[string]any, error) {
 
 	switch tool {
 	case "scripts_create":
 		return e.createScript(ctx, tool, arguments)
+	case "scripts_update":
+		return e.updateScript(ctx, tool, arguments)
 	case "scripts_delete":
 		return e.deleteScript(ctx, tool, arguments)
+	case "scripts_targets_set":
+		return e.setScriptTargets(ctx, tool, arguments)
+	case "host_connect_scripts_set":
+		return e.setHostConnectScripts(ctx, tool, arguments)
 	case "scripts_run":
 		return e.runScript(ctx, tool, arguments)
 	case "scripts_run_stop":

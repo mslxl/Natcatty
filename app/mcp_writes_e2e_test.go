@@ -439,17 +439,14 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 	}
 	e2eToolOK(t, client, "vault_hosts_delete", map[string]any{"hostId": hostID})
 
-	// The remaining script tools are explicitly unavailable, never the old
-	// generic fallback, and are never advertised as executable by the app.
-	// scripts_create and scripts_delete now run against the Vault record space.
+	// The script run lifecycle is explicitly unavailable, never the old
+	// generic fallback, and is never advertised as executable by the app.
+	// Script record management and Host connect bindings run against the Vault.
 	unavailable := map[string]map[string]any{
-		"scripts_update":           {"scriptId": "x", "content": "x"},
-		"scripts_run":              {"scriptId": "x"},
-		"scripts_run_stop":         {"runId": "x"},
-		"scripts_run_pause":        {"runId": "x"},
-		"scripts_run_resume":       {"runId": "x"},
-		"scripts_targets_set":      {"scriptId": "x", "targets": "[]"},
-		"host_connect_scripts_set": {"hostId": hostID, "scriptIds": "[]"},
+		"scripts_run":        {"scriptId": "x"},
+		"scripts_run_stop":   {"runId": "x"},
+		"scripts_run_pause":  {"runId": "x"},
+		"scripts_run_resume": {"runId": "x"},
 	}
 	for name, arguments := range unavailable {
 		e2eToolErrorContains(t, client, name, arguments,

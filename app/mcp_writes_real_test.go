@@ -653,8 +653,8 @@ func TestMCPWriteEveryExecutableToolWithRealTransportsAndDynamicScope(t *testing
 		return !ok
 	})
 
-	// Script create/list/get/delete are real over the deployed client, while
-	// the run lifecycle and host binding remain explicitly unavailable.
+	// Script record management, target edits, and Host connect bindings are
+	// real over the deployed client; only the run lifecycle stays unavailable.
 	createdScript := e2eToolOK(t, client, "scripts_create", map[string]any{
 		"label": "e2e script", "content": "nct.log('hello')",
 	})
@@ -673,20 +673,37 @@ func TestMCPWriteEveryExecutableToolWithRealTransportsAndDynamicScope(t *testing
 	if record == nil || record["command"] != "nct.log('hello')" {
 		t.Fatalf("scripts_get = %#v, want the source", gotScript)
 	}
-	deletedScript := e2eToolOK(t, client, "scripts_delete", map[string]any{"scriptId": scriptID})
-	if deletedScript["scriptId"] != scriptID {
-		t.Fatalf("scripts_delete = %#v", deletedScript)
+	updatedScript := e2eToolOK(t, client, "scripts_update", map[string]any{
+		"scriptId": scriptID, "label": "e2e updated",
+	})
+	if updated, _ := updatedScript["script"].(map[string]any); updated["label"] != "e2e updated" ||
+		updated["command"] != "nct.log('hello')" {
+		t.Fatalf("scripts_update = %#v", updatedScript)
 	}
-	e2eToolErrorContains(t, client, "host_connect_scripts_set", map[string]any{
+	retargeted := e2eToolOK(t, client, "scripts_targets_set", map[string]any{
+		"scriptId": scriptID, "targets": `[]`,
+	})
+	retargetedScript, _ := retargeted["script"].(map[string]any)
+	if targets, _ := retargetedScript["targets"].([]any); len(targets) != 0 {
+		t.Fatalf("scripts_targets_set = %#v", retargeted)
+	}
+	bindings := e2eToolOK(t, client, "host_connect_scripts_set", map[string]any{
 		"hostId": string(fixture.host.ID), "scriptIds": "[]",
-	}, "mcp_tool_unavailable", "not available in this build")
-	// The unavailability is side-effect free: reading the Host's connect
-	// script queue back through the same real client shows it still empty.
-	bindings := e2eToolPayload(t, client, "host_connect_scripts_list", map[string]any{
-		"hostId": string(fixture.host.ID),
 	})
 	if ids, _ := bindings["connectScriptIds"].([]any); len(ids) != 0 {
 		t.Fatalf("host connection scripts were written: %#v", bindings)
+	}
+	// Reading the Host's connect queue and resolved sequence back through the
+	// same real client starts empty.
+	listedBindings := e2eToolOK(t, client, "host_connect_scripts_list", map[string]any{
+		"hostId": string(fixture.host.ID),
+	})
+	if ids, _ := listedBindings["connectScriptIds"].([]any); len(ids) != 0 {
+		t.Fatalf("host connection scripts = %#v, want empty", listedBindings)
+	}
+	deletedScript := e2eToolOK(t, client, "scripts_delete", map[string]any{"scriptId": scriptID})
+	if deletedScript["scriptId"] != scriptID {
+		t.Fatalf("scripts_delete = %#v", deletedScript)
 	}
 	// get_environment still lists the live Sessions after the close: the
 	// dynamic scope has no stale id from the opened Session.

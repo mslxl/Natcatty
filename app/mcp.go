@@ -874,19 +874,36 @@ func serializeScript(script domainvault.Snippet, includeCommand bool) map[string
 }
 
 func (b *mcpReadBridge) hostConnectScripts(ctx context.Context, params map[string]any) map[string]any {
-	hostID := stringParam(params, "hostId")
-	if _, err := b.vault.Get(ctx, model.HostID(hostID)); err != nil {
-		if errors.Is(err, appvault.ErrNotFound) {
-			return mcpFailure(fmt.Sprintf("Host %q was not found.", hostID))
-		}
-		return mcpFailure(err.Error())
+	hostID := strings.TrimSpace(stringParam(params, "hostId"))
+	if hostID == "" {
+		return appmcp.Result(appmcp.InvalidArgumentError(
+			"host_connect_scripts_list", "hostId is required."))
 	}
-	// Connect scripts are script-kind Snippets; this build has none.
+	reader, ok := b.vault.(interface {
+		HostConnectScripts(context.Context, model.HostID) ([]string, []domainvault.Snippet, error)
+	})
+	if !ok {
+		return appmcp.Result(appmcp.ToolUnavailableError(
+			"host_connect_scripts_list", "Scripts are not available in this build."))
+	}
+	queue, resolved, err := reader.HostConnectScripts(ctx, model.HostID(hostID))
+	if err != nil {
+		if errors.Is(err, appvault.ErrNotFound) {
+			return appmcp.Result(appmcp.NotFoundError(
+				"host_connect_scripts_list", fmt.Sprintf("Host %q was not found.", hostID)))
+		}
+		return appmcp.Result(appmcp.ToolUnavailableError(
+			"host_connect_scripts_list", err.Error()))
+	}
+	records := make([]any, 0, len(resolved))
+	for _, script := range resolved {
+		records = append(records, serializeScript(script, false))
+	}
 	return map[string]any{
 		"ok":               true,
 		"hostId":           hostID,
-		"connectScriptIds": []any{},
-		"resolvedScripts":  []any{},
+		"connectScriptIds": stringSlice(queue),
+		"resolvedScripts":  records,
 	}
 }
 

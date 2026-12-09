@@ -108,11 +108,11 @@ func (e *mcpWriteExecutor) execute(ctx context.Context, toolName string,
 	arguments map[string]any, decision appmcp.Decision) (map[string]any, error) {
 
 	switch toolName {
-	case "scripts_create", "scripts_delete", "scripts_run", "scripts_run_stop":
+	case "scripts_create", "scripts_update", "scripts_delete",
+		"scripts_targets_set", "host_connect_scripts_set",
+		"scripts_run", "scripts_run_stop":
 		return e.executeScripts(ctx, toolName, arguments, decision)
-	case "scripts_update",
-		"scripts_run_pause", "scripts_run_resume",
-		"scripts_targets_set", "host_connect_scripts_set":
+	case "scripts_run_pause", "scripts_run_resume":
 		return nil, appmcp.ToolUnavailableError(toolName,
 			"Script execution is not available in this build.")
 	case "terminal_execute":

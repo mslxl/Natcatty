@@ -586,18 +586,18 @@ func requireMCPWriteCode(t *testing.T, toolName string, result map[string]any, c
 }
 
 // ticket58UnavailableWrites is the exact set with no application behavior in
-// this build: the JavaScript run lifecycle and its host trigger binding.
-// scripts_create and scripts_delete are backed by the Vault record space.
+// this build: the JavaScript run lifecycle. Script record management, target
+// edits, and Host connect bindings are backed by the Vault record space.
 var ticket58UnavailableWrites = map[string]bool{
-	"scripts_update": true, "scripts_run": true, "scripts_run_stop": true,
+	"scripts_run": true, "scripts_run_stop": true,
 	"scripts_run_pause": true, "scripts_run_resume": true,
-	"scripts_targets_set": true, "host_connect_scripts_set": true,
 }
 
 // ticket58MappedScriptWrites are the script tools implemented against the
 // Vault record space.
 var ticket58MappedScriptWrites = map[string]bool{
-	"scripts_create": true, "scripts_delete": true,
+	"scripts_create": true, "scripts_update": true, "scripts_delete": true,
+	"scripts_targets_set": true, "host_connect_scripts_set": true,
 }
 
 func TestMCPWriteCatalogEveryWriteMapsOrIsExplicitlyUnavailable(t *testing.T) {
@@ -634,8 +634,8 @@ func TestMCPWriteCatalogEveryWriteMapsOrIsExplicitlyUnavailable(t *testing.T) {
 			t.Fatalf("script tool %q is neither mapped nor unavailable", name)
 		}
 	}
-	if len(ticket58UnavailableWrites) != 7 {
-		t.Fatalf("unavailable writes = %d, want 7", len(ticket58UnavailableWrites))
+	if len(ticket58UnavailableWrites) != 4 {
+		t.Fatalf("unavailable writes = %d, want 4", len(ticket58UnavailableWrites))
 	}
 }
 
