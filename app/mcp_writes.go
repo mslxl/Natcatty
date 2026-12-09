@@ -44,6 +44,9 @@ type mcpWriteExecutor struct {
 	// Host's memory-only state. It is set once at startup, before any MCP
 	// call can run, and never changed afterwards.
 	hostDeleted func(model.HostID)
+	// scriptRuntime is the script execution port. A build without a runtime
+	// keeps the typed unavailable result for every run tool.
+	scriptRuntime scriptRuntime
 
 	toolTimeout time.Duration
 }
@@ -66,6 +69,12 @@ func newMCPWriteExecutor(policy *appmcp.Service, sessions *appsession.Service,
 // SetHostDeleted installs the observer that runs after a Host delete succeeds.
 func (e *mcpWriteExecutor) SetHostDeleted(fn func(model.HostID)) {
 	e.hostDeleted = fn
+}
+
+// SetScriptRuntime installs the script execution port. It is set once during
+// composition, before the listener can serve a call.
+func (e *mcpWriteExecutor) SetScriptRuntime(runtime scriptRuntime) {
+	e.scriptRuntime = runtime
 }
 
 // Execute runs one authorized write. The handler has already checked policy;
@@ -99,10 +108,10 @@ func (e *mcpWriteExecutor) execute(ctx context.Context, toolName string,
 	arguments map[string]any, decision appmcp.Decision) (map[string]any, error) {
 
 	switch toolName {
-	case "scripts_create", "scripts_delete":
-		return e.executeScripts(ctx, toolName, arguments)
-	case "scripts_update", "scripts_run",
-		"scripts_run_stop", "scripts_run_pause", "scripts_run_resume",
+	case "scripts_create", "scripts_delete", "scripts_run", "scripts_run_stop":
+		return e.executeScripts(ctx, toolName, arguments, decision)
+	case "scripts_update",
+		"scripts_run_pause", "scripts_run_resume",
 		"scripts_targets_set", "host_connect_scripts_set":
 		return nil, appmcp.ToolUnavailableError(toolName,
 			"Script execution is not available in this build.")

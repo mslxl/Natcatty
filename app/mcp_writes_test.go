@@ -438,8 +438,18 @@ func (f *mcpWriteFixture) setMode(mode appmcp.Mode) {
 	f.modeMu.Unlock()
 }
 
-func newMCPWriteFixture(t *testing.T) *mcpWriteFixture {
+// mcpWriteFixtureConfig lets a test widen the static Session allowlist without
+// opening a Session, which is how the unknown-Session contract is exercised.
+type mcpWriteFixtureConfig struct {
+	extraAllowlist []string
+}
+
+func newMCPWriteFixture(t *testing.T, options ...func(*mcpWriteFixtureConfig)) *mcpWriteFixture {
 	t.Helper()
+	config := mcpWriteFixtureConfig{}
+	for _, option := range options {
+		option(&config)
+	}
 	ctx := context.Background()
 	database, err := store.Open(ctx, filepath.Join(t.TempDir(), "vault.db"))
 	if err != nil {
@@ -500,9 +510,11 @@ func newMCPWriteFixture(t *testing.T) *mcpWriteFixture {
 		defer fixture.modeMu.Unlock()
 		return fixture.mode
 	}
+	allowlist := []string{string(localSession.ID()), string(sshSession.ID())}
+	allowlist = append(allowlist, config.extraAllowlist...)
 	policy := appmcp.NewService(appmcp.Config{
 		ForcedChatSessionID: "external-chat",
-		Allowlist:           []string{string(localSession.ID()), string(sshSession.ID())},
+		Allowlist:           allowlist,
 		Mode:                mode,
 	})
 	handler := newMCPPolicyHandler(bridge, policy, sessions, sessions, nil)

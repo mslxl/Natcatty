@@ -82,6 +82,7 @@ import (
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	domainworkspace "github.com/mslxl/natcatty/domain/workspace"
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
+	nctruntime "github.com/mslxl/natcatty/internal/nct/runtime"
 	platformsecrets "github.com/mslxl/natcatty/platform/secrets"
 	uiapplock "github.com/mslxl/natcatty/ui/applock"
 	editorui "github.com/mslxl/natcatty/ui/editor"
@@ -1133,6 +1134,12 @@ func run(options runOptions) error {
 	// permission mode before any read runs or any action starts. A bind or
 	// discovery failure is reported without blocking startup.
 	mcpBridge := newMCPReadBridge(vaultService, forwardingManager, sessions, transferService)
+	// Script runs execute in a supervised worker process re-executing this
+	// executable; the app performs every Session write the worker asks for.
+	scriptRuntime := nctruntime.New(nctruntime.Options{
+		Host: appScriptHost{sessions: sessions},
+	})
+	mcpBridge.SetScriptRuntime(scriptRuntime)
 	mcpMode := newMCPModeState(externalMCPDiscoveryPath(userData))
 	// The live-Session scope mirrors the original useExternalMcpSessionSync:
 	// every Session the shell has open is shared while the External MCP
@@ -1634,6 +1641,7 @@ func run(options runOptions) error {
 			return shellState.OpenHostForMCP(ctx, host)
 		},
 	)
+	mcpWrites.SetScriptRuntime(scriptRuntime)
 	// An MCP Host delete bypasses the Vault surface, so it releases the
 	// Host's Wallpaper override here too.
 	if wallpaperRT != nil {

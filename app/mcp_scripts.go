@@ -8,24 +8,30 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 
 	appmcp "github.com/mslxl/natcatty/application/mcp"
 	appvault "github.com/mslxl/natcatty/application/vault"
 	"github.com/mslxl/natcatty/domain/model"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
+	nctruntime "github.com/mslxl/natcatty/internal/nct/runtime"
 )
 
-// executeScripts implements the script management tools that share the Vault
-// record space with Snippets. The run lifecycle tools stay unavailable until
-// the script runtime ticket lands.
+// executeScripts implements the script tools that share the Vault record space
+// with Snippets. Ticket 09 adds the asynchronous run and stop paths; update,
+// targeting, host-queue, pause, and resume stay unavailable for later tickets.
 func (e *mcpWriteExecutor) executeScripts(ctx context.Context, tool string,
-	arguments map[string]any) (map[string]any, error) {
+	arguments map[string]any, decision appmcp.Decision) (map[string]any, error) {
 
 	switch tool {
 	case "scripts_create":
 		return e.createScript(ctx, tool, arguments)
 	case "scripts_delete":
 		return e.deleteScript(ctx, tool, arguments)
+	case "scripts_run":
+		return e.runScript(ctx, tool, arguments)
+	case "scripts_run_stop":
+		return e.stopScriptRun(tool, arguments, decision)
 	}
 	return nil, appmcp.ToolUnavailableError(tool, "Unsupported script write.")
 }
@@ -74,6 +80,195 @@ func (e *mcpWriteExecutor) deleteScript(ctx context.Context, tool string,
 		return nil, e.scriptToolError(tool, err)
 	}
 	return map[string]any{"ok": true, "scriptId": scriptID}, nil
+}
+
+// runScript implements scripts_run with the ticket-09 contract: resolve a
+// script-kind Vault record and a live in-scope Session, snapshot the source,
+// and enqueue on the Session's FIFO. wait=false returns the ids immediately.
+// wait=true belongs to a later ticket and is reported unavailable.
+func (e *mcpWriteExecutor) runScript(ctx context.Context, tool string,
+	arguments map[string]any) (map[string]any, error) {
+
+	if e.scriptRuntime == nil {
+		return nil, appmcp.ToolUnavailableError(tool,
+			"Script execution is not available in this build.")
+	}
+	scriptID := strings.TrimSpace(stringParam(arguments, "scriptId"))
+	sessionID := strings.TrimSpace(stringParam(arguments, "sessionId"))
+	if scriptID == "" {
+		return nil, appmcp.InvalidArgumentError(tool, "scriptId is required.")
+	}
+	if sessionID == "" {
+		return nil, appmcp.InvalidArgumentError(tool, "sessionId is required.")
+	}
+	wait, err := boolArg(arguments, "wait")
+	if err != nil {
+		return nil, appmcp.InvalidArgumentError(tool, err.Error())
+	}
+	if wait {
+		return nil, appmcp.ToolUnavailableError(tool,
+			"Waiting for a script run is not available in this build.")
+	}
+	if e.vault == nil {
+		return nil, appmcp.ToolUnavailableError(tool,
+			"Script execution is not available in this build.")
+	}
+	scripts, err := e.vault.ListScripts(ctx)
+	if err != nil {
+		return nil, e.scriptToolError(tool, err)
+	}
+	var script domainvault.Snippet
+	found := false
+	for _, candidate := range scripts {
+		if candidate.ID == scriptID {
+			script = candidate
+			found = true
+			break
+		}
+	}
+	if !found {
+		return nil, appmcp.NotFoundError(tool,
+			fmt.Sprintf("Script %q was not found.", scriptID))
+	}
+	if script.EffectiveLanguage() == domainvault.ScriptLanguagePython {
+		return nil, appmcp.ToolUnavailableError(tool,
+			"Python scripts are not available: only JavaScript scripts can run.")
+	}
+	description, ok := e.sessions.Describe(model.SessionID(sessionID))
+	if !ok {
+		return nil, appmcp.NotFoundError(tool,
+			fmt.Sprintf("Session %q was not found.", sessionID))
+	}
+	if err := e.scriptOwnership(tool, sessionID); err != nil {
+		return nil, err
+	}
+	run, err := e.scriptRuntime.Submit(ctx, nctruntime.SubmitRequest{
+		ScriptID:    script.ID,
+		SnippetID:   script.ID,
+		SessionID:   sessionID,
+		HostID:      string(description.HostID),
+		ScriptLabel: script.Label,
+		Language:    string(script.EffectiveLanguage()),
+		Source:      script.Command,
+	})
+	if err != nil {
+		return nil, appmcp.ToolUnavailableError(tool, err.Error())
+	}
+	return map[string]any{
+		"ok":        true,
+		"sessionId": sessionID,
+		"scriptId":  script.ID,
+		"snippetId": script.ID,
+		"runId":     run.ID,
+		"kind":      "script",
+	}, nil
+}
+
+// stopScriptRun resolves the run before checking its Session, exactly as the
+// contract requires: a run-control call may not bypass the Session scope of
+// the Session it would stop.
+func (e *mcpWriteExecutor) stopScriptRun(tool string, arguments map[string]any,
+	decision appmcp.Decision) (map[string]any, error) {
+
+	if e.scriptRuntime == nil {
+		return nil, appmcp.ToolUnavailableError(tool,
+			"Script execution is not available in this build.")
+	}
+	runID := strings.TrimSpace(stringParam(arguments, "runId"))
+	if runID == "" {
+		return nil, appmcp.InvalidArgumentError(tool, "runId is required.")
+	}
+	run, ok := e.scriptRuntime.Lookup(runID)
+	if !ok {
+		return nil, appmcp.NotFoundError(tool,
+			fmt.Sprintf("Script run %q was not found.", runID))
+	}
+	if run.SessionID != "" && !appmcp.SessionAllowed(decision.Sessions, run.SessionID) {
+		return nil, &appmcp.Error{
+			Code: appmcp.CodeSessionOutOfScope,
+			Tool: tool,
+			Message: fmt.Sprintf(
+				"Session %q is outside the external MCP scope.", run.SessionID),
+		}
+	}
+	if run.SessionID != "" {
+		if err := e.scriptOwnership(tool, run.SessionID); err != nil {
+			return nil, err
+		}
+	}
+	if err := e.scriptRuntime.Stop(runID); err != nil {
+		switch {
+		case errors.Is(err, nctruntime.ErrNotFound):
+			return nil, appmcp.NotFoundError(tool,
+				fmt.Sprintf("Script run %q was not found.", runID))
+		case errors.Is(err, nctruntime.ErrConflict):
+			return nil, appmcp.ConflictError(tool,
+				fmt.Sprintf("Script run %q is not active.", runID))
+		default:
+			return nil, appmcp.ToolUnavailableError(tool, err.Error())
+		}
+	}
+	return map[string]any{"ok": true, "runId": runID}, nil
+}
+
+// scriptOwnership mirrors terminal_execute's generation behavior: only a stale
+// generation is rejected here, because scope and liveness already gate the
+// call. A Session never owned by the scope is not an error for this path.
+func (e *mcpWriteExecutor) scriptOwnership(tool, sessionID string) error {
+	if e.policy == nil {
+		return nil
+	}
+	var typed *appmcp.Error
+	if err := e.policy.ValidateOwnership(sessionID); errors.As(err, &typed) &&
+		typed.Code == appmcp.CodeStaleGeneration {
+		typed.Tool = tool
+		return typed
+	}
+	return nil
+}
+
+// serializeScriptRun maps a supervisor record onto the ticket-08 run shape.
+// Queued runs never reach this function because Runs omits them.
+func serializeScriptRun(run nctruntime.Run) map[string]any {
+	logs := make([]any, 0, len(run.Logs))
+	for _, entry := range run.Logs {
+		logs = append(logs, map[string]any{
+			"at":      formatScriptRunTime(entry.At),
+			"message": entry.Message,
+		})
+	}
+	elapsed := int64(0)
+	if !run.StartedAt.IsZero() && !run.EndedAt.IsZero() {
+		elapsed = run.EndedAt.Sub(run.StartedAt).Milliseconds()
+	}
+	return map[string]any{
+		"runId":           run.ID,
+		"scriptId":        run.ScriptID,
+		"scriptLabel":     run.ScriptLabel,
+		"sessionId":       run.SessionID,
+		"hostId":          run.HostID,
+		"status":          string(run.Status),
+		"startedAt":       formatScriptRunTime(run.StartedAt),
+		"endedAt":         formatScriptRunTime(run.EndedAt),
+		"stepIndex":       0,
+		"totalSteps":      0,
+		"progressMode":    "",
+		"activityLabel":   "",
+		"progressLabel":   "",
+		"progressCurrent": 0,
+		"progressTotal":   0,
+		"elapsedMs":       elapsed,
+		"waitingFor":      "",
+		"logs":            logs,
+		"error":           run.Error,
+	}
+}
+
+func formatScriptRunTime(at time.Time) string {
+	if at.IsZero() {
+		return ""
+	}
+	return at.UTC().Format(time.RFC3339Nano)
 }
 
 // applyScriptArguments reads the script subset of the catalog arguments.

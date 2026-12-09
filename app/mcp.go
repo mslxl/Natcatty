@@ -21,6 +21,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -38,6 +39,7 @@ import (
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
 	"github.com/mslxl/natcatty/internal/buildinfo"
 	"github.com/mslxl/natcatty/internal/mcp/catalog"
+	nctruntime "github.com/mslxl/natcatty/internal/nct/runtime"
 )
 
 // Result bounds. The stdio layer also caps one tool result at 256 KiB; these
@@ -105,6 +107,9 @@ type mcpReadBridge struct {
 	forwarding mcpForwardingReader
 	sessions   mcpSessionReader
 	transfer   mcpTransferReader
+	// scriptRuntime answers scripts_runs_list. Nil keeps the pre-runtime
+	// empty-list result.
+	scriptRuntime scriptRuntime
 }
 
 func newMCPReadBridge(vault mcpVaultReader, forwarding mcpForwardingReader,
@@ -112,6 +117,52 @@ func newMCPReadBridge(vault mcpVaultReader, forwarding mcpForwardingReader,
 	return &mcpReadBridge{
 		vault: vault, forwarding: forwarding, sessions: sessions, transfer: transfer,
 	}
+}
+
+// SetScriptRuntime installs the run-record source for scripts_runs_list. It is
+// set once during composition, before the listener can serve a call.
+func (b *mcpReadBridge) SetScriptRuntime(runtime scriptRuntime) {
+	b.scriptRuntime = runtime
+}
+
+// scriptRuns implements scripts_runs_list. An unfiltered listing keeps only
+// runs whose Session is currently in scope; a filtered listing resolves the
+// Session first so an unknown or closed id is not silently accepted. Ordering
+// is newest start first with ties broken by run id.
+func (b *mcpReadBridge) scriptRuns(params map[string]any, scope []string) map[string]any {
+	const tool = "scripts_runs_list"
+	sessionID := strings.TrimSpace(stringParam(params, "sessionId"))
+	if sessionID != "" {
+		if _, ok := b.sessions.Describe(model.SessionID(sessionID)); !ok {
+			return appmcp.Result(appmcp.NotFoundError(tool,
+				fmt.Sprintf("Session %q was not found.", sessionID)))
+		}
+	}
+	if b.scriptRuntime == nil {
+		return map[string]any{"ok": true, "runs": []any{}}
+	}
+	records := b.scriptRuntime.Runs(sessionID)
+	runs := make([]nctruntime.Run, 0, len(records))
+	for _, run := range records {
+		if run.Status == nctruntime.StatusQueued {
+			continue
+		}
+		if sessionID == "" && !appmcp.SessionAllowed(scope, run.SessionID) {
+			continue
+		}
+		runs = append(runs, run)
+	}
+	sort.SliceStable(runs, func(left, right int) bool {
+		if !runs[left].StartedAt.Equal(runs[right].StartedAt) {
+			return runs[left].StartedAt.After(runs[right].StartedAt)
+		}
+		return runs[left].ID > runs[right].ID
+	})
+	serialized := make([]any, 0, len(runs))
+	for _, run := range runs {
+		serialized = append(serialized, serializeScriptRun(run))
+	}
+	return map[string]any{"ok": true, "runs": serialized}
 }
 
 // Handle is the mcprpc server handler: decode one request's params and run it.

@@ -3,6 +3,7 @@ package engine_test
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -63,6 +64,75 @@ func TestDynamicCodeDisabled(t *testing.T) {
 				t.Fatalf("error = %v, want an EvalError", err)
 			}
 		})
+	}
+}
+
+// TestRunScriptProvidesTheMinimalNCTSurface proves the worker-side entry point
+// installs nct.screen.send/sendLine, nct.log, console.log, and nct.sleep, and
+// that every host call crosses the callback in script order.
+func TestRunScriptProvidesTheMinimalNCTSurface(t *testing.T) {
+	type call struct {
+		method string
+		value  string
+	}
+	var calls []call
+	err := engine.New(engine.Options{DisableDynamicCode: true}).RunScript(
+		context.Background(), `
+		await nct.screen.send("hello");
+		await nct.screen.sendLine("world");
+		await nct.log("note");
+		console.log("console note");
+		await nct.sleep(0);
+	`, func(method, value string) (any, error) {
+			calls = append(calls, call{method: method, value: value})
+			return nil, nil
+		})
+	if err != nil {
+		t.Fatalf("RunScript: %v", err)
+	}
+	want := []call{
+		{method: "screen.send", value: "hello"},
+		{method: "screen.sendLine", value: "world"},
+		{method: "log", value: "note"},
+		{method: "console.log", value: "console note"},
+	}
+	if len(calls) != len(want) {
+		t.Fatalf("host calls = %#v, want %#v", calls, want)
+	}
+	for index := range want {
+		if calls[index] != want[index] {
+			t.Fatalf("host call %d = %#v, want %#v", index, calls[index], want[index])
+		}
+	}
+}
+
+// TestRunScriptAwaitsMainAndReportsRejection proves the source wrapper calls a
+// top-level main function and that a thrown error becomes the run's error.
+func TestRunScriptAwaitsMainAndReportsRejection(t *testing.T) {
+	var mu sync.Mutex
+	var order []string
+	err := engine.New(engine.Options{}).RunScript(context.Background(), `
+async function main() {
+	await nct.screen.send("from-main");
+}
+`, func(method, value string) (any, error) {
+		mu.Lock()
+		order = append(order, method+":"+value)
+		mu.Unlock()
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatalf("RunScript(main): %v", err)
+	}
+	if len(order) != 1 || order[0] != "screen.send:from-main" {
+		t.Fatalf("main calls = %#v", order)
+	}
+
+	err = engine.New(engine.Options{}).RunScript(context.Background(), `
+throw new Error("boom");
+`, nil)
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("RunScript(throwing) error = %v, want boom", err)
 	}
 }
 

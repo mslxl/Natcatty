@@ -214,6 +214,15 @@ func (h *mcpPolicyHandler) Handle(ctx context.Context, method string, params jso
 			offset, _ := intArg(arguments, "offset")
 			return writes.PollJob(jobID, offset), nil
 		}
+	case "public/vault/scripts/runs/list":
+		if sessionID := stringParam(arguments, "sessionId"); sessionID != "" {
+			var typed *appmcp.Error
+			if err := h.policy.ValidateOwnership(sessionID); errors.As(err, &typed) &&
+				typed.Code == appmcp.CodeStaleGeneration {
+				return mcpPolicyFailure(err, tool.Name), nil
+			}
+		}
+		return h.bridge.scriptRuns(arguments, decision.Sessions), nil
 	case "public/vault/hosts/open":
 		if writes != nil {
 			return writes.OpenHost(ctx, arguments, decision), nil

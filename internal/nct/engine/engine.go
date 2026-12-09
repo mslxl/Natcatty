@@ -20,8 +20,10 @@ package engine
 import (
 	"context"
 	"errors"
+	"sync"
 
 	"github.com/MoeForge/moejs"
+	"github.com/MoeForge/moejs/eventloop"
 )
 
 // DefaultMemoryLimit is the in-engine memory cap for one script run. It
@@ -49,6 +51,10 @@ type Options struct {
 // exposed here.
 type Engine struct {
 	runtime *moejs.Runtime
+	// mu guards runLoop, which RunScript installs while the event loop runs so
+	// Interrupt can wake an idle loop instead of only interrupting JavaScript.
+	mu      sync.Mutex
+	runLoop *eventloop.Loop
 }
 
 // New creates an Engine with the supplied limits.
@@ -85,6 +91,13 @@ func (e *Engine) Run(ctx context.Context, source string) error {
 // by the resulting interruption error and is used by the supervisor as the
 // run's failure message.
 func (e *Engine) Interrupt(reason string) {
+	e.mu.Lock()
+	loop := e.runLoop
+	e.mu.Unlock()
+	if loop != nil {
+		loop.Interrupt(reason)
+		return
+	}
 	e.runtime.Interrupt(reason)
 }
 

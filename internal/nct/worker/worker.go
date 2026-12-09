@@ -21,6 +21,11 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"strconv"
+	"sync"
+	"sync/atomic"
+
+	"github.com/mslxl/natcatty/internal/nct/engine"
 )
 
 // ModeArgument is the hidden command-line argument that switches the Natcatty
@@ -72,46 +77,167 @@ type RPCError struct {
 	Message string `json:"message"`
 }
 
-// JSON RPC error codes used by this scaffold.
+// JSON RPC error codes used by this worker.
 const (
 	CodeMethodNotFound = -32601
+	CodeExecution      = -32000
 )
 
-// Serve reads newline-delimited JSON requests from in and writes exactly one
-// response per request to out. It returns nil when in reaches end of file,
-// which is how the app shuts a worker down after its run, and when ctx ends.
+// runner holds the worker's bidirectional plumbing. The app sends run and stop
+// requests; the script's nct calls travel the other way as host requests. One
+// call is in flight per goroutine, so the pending map correlates responses to
+// the host callback that waits for them.
+type runner struct {
+	encoder *json.Encoder
+	writeMu sync.Mutex
+
+	pendingMu sync.Mutex
+	pending   map[string]chan Response
+	nextID    atomic.Int64
+
+	runMu   sync.Mutex
+	runDone context.CancelFunc
+}
+
+func newRunner(out io.Writer) *runner {
+	return &runner{
+		encoder: json.NewEncoder(out),
+		pending: map[string]chan Response{},
+	}
+}
+
+func (r *runner) write(value any) error {
+	r.writeMu.Lock()
+	defer r.writeMu.Unlock()
+	return r.encoder.Encode(value)
+}
+
+// call sends one host request to the app and waits for its response.
+func (r *runner) call(method, value string) (any, error) {
+	id := strconv.FormatInt(r.nextID.Add(1), 10)
+	key := id
+	response := make(chan Response, 1)
+	r.pendingMu.Lock()
+	r.pending[key] = response
+	r.pendingMu.Unlock()
+
+	params, err := json.Marshal(map[string]string{"value": value})
+	if err != nil {
+		r.forget(key)
+		return nil, err
+	}
+	if err := r.write(Request{ID: json.RawMessage(id), Method: method, Params: params}); err != nil {
+		r.forget(key)
+		return nil, err
+	}
+	reply := <-response
+	if reply.Error != nil {
+		return nil, errors.New(reply.Error.Message)
+	}
+	return reply.Result, nil
+}
+
+func (r *runner) forget(key string) {
+	r.pendingMu.Lock()
+	delete(r.pending, key)
+	r.pendingMu.Unlock()
+}
+
+func (r *runner) deliver(id json.RawMessage, rpcErr *RPCError) {
+	key := string(id)
+	r.pendingMu.Lock()
+	waiter := r.pending[key]
+	delete(r.pending, key)
+	r.pendingMu.Unlock()
+	if waiter != nil {
+		waiter <- Response{ID: id, Error: rpcErr}
+	}
+}
+
+func (r *runner) respond(id json.RawMessage, result any) {
+	_ = r.write(Response{ID: id, Result: result})
+}
+
+func (r *runner) fail(id json.RawMessage, code int, message string) {
+	_ = r.write(Response{ID: id, Error: &RPCError{Code: code, Message: message}})
+}
+
+// Serve reads newline-delimited JSON requests from in and writes responses to
+// out. It returns nil when in reaches end of file, which is how the app shuts a
+// worker down after its run, and when ctx ends.
 func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 	decoder := json.NewDecoder(in)
-	encoder := json.NewEncoder(out)
+	r := newRunner(out)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
 		}
-		var request Request
-		if err := decoder.Decode(&request); err != nil {
+		var frame struct {
+			ID     json.RawMessage `json:"id,omitempty"`
+			Method string          `json:"method,omitempty"`
+			Params json.RawMessage `json:"params,omitempty"`
+			Error  *RPCError       `json:"error,omitempty"`
+		}
+		if err := decoder.Decode(&frame); err != nil {
 			if errors.Is(err, io.EOF) {
 				return nil
 			}
 			return fmt.Errorf("worker: decode request: %w", err)
 		}
-		if err := encoder.Encode(handle(request)); err != nil {
-			return fmt.Errorf("worker: encode response: %w", err)
+		if frame.Method == "" {
+			r.deliver(frame.ID, frame.Error)
+			continue
+		}
+		switch frame.Method {
+		case "ping":
+			r.respond(frame.ID, map[string]bool{"pong": true})
+		case "run":
+			runCtx, cancel := context.WithCancel(ctx)
+			r.runMu.Lock()
+			r.runDone = cancel
+			r.runMu.Unlock()
+			go func(id json.RawMessage, params json.RawMessage) {
+				err := runScript(runCtx, params, r)
+				cancel()
+				r.runMu.Lock()
+				r.runDone = nil
+				r.runMu.Unlock()
+				if err != nil {
+					r.fail(id, CodeExecution, err.Error())
+					return
+				}
+				r.respond(id, map[string]string{"status": "completed"})
+			}(frame.ID, frame.Params)
+		case "stop":
+			r.runMu.Lock()
+			cancel := r.runDone
+			r.runMu.Unlock()
+			if cancel != nil {
+				cancel()
+			}
+			r.respond(frame.ID, map[string]bool{"stopped": true})
+		default:
+			r.fail(frame.ID, CodeMethodNotFound, "method not found: "+frame.Method)
 		}
 	}
 }
 
-// handle dispatches one request. The scaffold exposes only a liveness RPC; the
-// nct surface is wired in the runtime ticket.
-func handle(request Request) Response {
-	switch request.Method {
-	case "ping":
-		return Response{ID: request.ID, Result: map[string]bool{"pong": true}}
-	default:
-		return Response{
-			ID:    request.ID,
-			Error: &RPCError{Code: CodeMethodNotFound, Message: "method not found: " + request.Method},
-		}
+// runScript executes one run request with the minimal nct surface. Every nct
+// call crosses the stdio RPC back to the app; the worker has no Session or
+// terminal access of its own.
+func runScript(ctx context.Context, raw json.RawMessage, r *runner) error {
+	var request struct {
+		Source   string `json:"source"`
+		Language string `json:"language"`
 	}
+	if err := json.Unmarshal(raw, &request); err != nil {
+		return fmt.Errorf("worker: decode run request: %w", err)
+	}
+	if request.Language != "" && request.Language != "javascript" {
+		return fmt.Errorf("unsupported script language %q", request.Language)
+	}
+	script := engine.New(engine.Options{DisableDynamicCode: true})
+	return script.RunScript(ctx, request.Source, r.call)
 }
 
 // Main runs worker mode over the supplied streams and returns the process exit
