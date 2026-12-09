@@ -1101,7 +1101,11 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 			logicalFocus := view.FocusWithin()
 			if hooks.Focus || (hooks.Refocus && !logicalFocus) ||
 				(hooks.KeepFocus && logicalFocus) {
-				view.Focus()
+				// The view is as tall as the pane, and a focus that moves to a
+				// box taller than the flow's viewport scrolls it to the box's
+				// top, away from the live tail. The flow's own follow owns the
+				// scroll; focus must never move it.
+				view.Focus(ui.FocusOptions{PreventScroll: true})
 			}
 			if hooks.Focused != nil {
 				hooks.Focused(view.FocusWithin())
@@ -1336,7 +1340,12 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 		logicalFocus := box.FocusWithin()
 		if hooks.Focus || (hooks.Refocus && !logicalFocus) ||
 			(hooks.KeepFocus && logicalFocus) {
-			box.Focus()
+			// PreventScroll, for the reason this box never calls
+			// ScrollIntoView: the live box is taller than the flow's viewport,
+			// so a reveal pins the flow to the box's top and drops the live
+			// tail. The cursor row's reveal and Follow are the only scroll
+			// owners here.
+			box.Focus(ui.FocusOptions{PreventScroll: true})
 		}
 		if hooks.Focused != nil {
 			hooks.Focused(box.FocusWithin())
