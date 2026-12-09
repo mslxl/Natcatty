@@ -484,7 +484,7 @@ jobs:
       - name: Verify the packaged MCP stdio helper
         # Run the helper extracted from the produced artifact, not the build
         # tree: the stub answers auth/verify, then the tool drives initialize,
-        # loads every toolset, asserts tools/list returns 70 tools, checks
+        # loads every toolset, asserts tools/list returns 68 tools, checks
         # --version, and requires a clean exit when stdin closes.
         #
         # A runner can execute only its own instruction set. The other slice or
@@ -511,7 +511,7 @@ jobs:
                 lipo -archs "${helper}" | grep -qw "${slice}"
                 if [ "${arch}" = "${native}" ]; then
                   go run ./internal/tools/mcphandshake -helper "${helper}" \
-                    -expect-version "${NATCATTY_VERSION}" -expect-tools 70
+                    -expect-version "${NATCATTY_VERSION}" -expect-tools 68
                 else
                   codesign --verify --strict "${helper}"
                   echo "darwin/${arch}: helper verified statically (non-native slice)"
@@ -527,7 +527,7 @@ jobs:
               for helper in nsis-extracted/natcatty-mcp.exe portable-extracted/natcatty-mcp.exe; do
                 test -s "${helper}"
                 go run ./internal/tools/mcphandshake -helper "${helper}" \
-                  -expect-version "${NATCATTY_VERSION}" -expect-tools 70
+                  -expect-version "${NATCATTY_VERSION}" -expect-tools 68
               done
               ;;
             linux)
@@ -547,7 +547,7 @@ jobs:
                 if [ "${arch}" = "${native}" ]; then
                   for helper in "${release}" "${deb}"; do
                     go run ./internal/tools/mcphandshake -helper "${helper}" \
-                      -expect-version "${NATCATTY_VERSION}" -expect-tools 70
+                      -expect-version "${NATCATTY_VERSION}" -expect-tools 68
                   done
                 else
                   if [ "${arch}" = "arm64" ]; then

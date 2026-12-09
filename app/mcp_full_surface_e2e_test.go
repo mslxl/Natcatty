@@ -3,7 +3,7 @@
 package app
 
 // Ticket 19's full-surface acceptance path. One ordered script calls every one
-// of the 69 catalog tools at least once, after loading every toolset, and runs
+// of the 67 catalog tools at least once, after loading every toolset, and runs
 // unchanged through two real transports: the compiled cmd/natcatty-mcp helper
 // over stdio, and the Streamable HTTP endpoint. Both transports sit on the real
 // mcpPolicyHandler, a real SQLite Vault, and the real write executor, so each
@@ -264,20 +264,16 @@ func runMCPFullSurface(t *testing.T, caller fullSurfaceCaller,
 		called[tool] = true
 		return requireSurfaceOK(t, caller, tool, arguments)
 	}
-	errCode := func(tool string, arguments map[string]any, code string) {
-		called[tool] = true
-		requireSurfaceCode(t, caller, tool, arguments, code)
-	}
 
-	// The loader is the 70th tool: loading every toolset must expose all 69
+	// The loader is the 68th tool: loading every toolset must expose all 67
 	// catalog tools plus the loader itself.
 	loaded := caller.Call(t, "load_netcatty_tools", map[string]any{"toolset": "all"})
 	if loaded.isError {
 		t.Fatalf("load all tools failed: %s", loaded.text)
 	}
 	names := caller.ListTools(t)
-	if len(names) != 70 {
-		t.Fatalf("loaded tools = %d, want 70: %v", len(names), names)
+	if len(names) != 68 {
+		t.Fatalf("loaded tools = %d, want 68: %v", len(names), names)
 	}
 	listed := map[string]bool{}
 	for _, name := range names {
@@ -468,11 +464,6 @@ func runMCPFullSurface(t *testing.T, caller fullSurfaceCaller,
 	ok("portforward_stop", map[string]any{"ruleId": duplicateID})
 	ok("portforward_rules_delete", map[string]any{"ruleId": duplicateID})
 	ok("portforward_rules_delete", map[string]any{"ruleId": ruleID})
-
-	// The attachment tools are the explicit unavailable contract.
-	errCode("list_attachments", nil, string(appmcp.CodeToolUnavailable))
-	errCode("read_attachment", map[string]any{"filePath": "/etc/passwd"},
-		string(appmcp.CodeToolUnavailable))
 
 	// Closing a Session is the last call: no later tool needs it.
 	closed := ok("session_close", map[string]any{"sessionId": sshSessionID})

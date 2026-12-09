@@ -139,13 +139,12 @@ func TestMCPWriteSecretsAreRedactedAndNeverReachable(t *testing.T) {
 }
 
 // TestMCPWriteCatalogHasNoSecretOrAICapability pins the external surface: the
-// catalog keeps the original 69 tools and adds no secret-store or AI-chat
-// capability. list_attachments/read_attachment are part of the original MCP
-// contract (attachment domain), not new AI tools.
+// catalog keeps the original 67 tools and adds no secret-store or AI-chat
+// capability.
 func TestMCPWriteCatalogHasNoSecretOrAICapability(t *testing.T) {
 	tools := catalog.All()
-	if len(tools) != 69 {
-		t.Fatalf("catalog tools = %d, want the original 69", len(tools))
+	if len(tools) != 67 {
+		t.Fatalf("catalog tools = %d, want the original 67", len(tools))
 	}
 	forbidden := []string{
 		"secret", "credential", "keychain", "password-manager",

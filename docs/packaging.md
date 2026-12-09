@@ -112,7 +112,7 @@ tree, and `internal/tools/mcphandshake` runs against the helper extracted from
 the produced DMG, portable zip, NSIS installer, tarball, and `.deb`. The tool
 answers the `auth/verify` handshake with a loopback stub, drives MCP
 `initialize`, calls `load_netcatty_tools` with `all`, requires `tools/list` to
-return 70 tools, checks the `--version` output, and requires a clean exit when
+return 68 tools, checks the `--version` output, and requires a clean exit when
 stdin closes. A runner executes only its own instruction set, so the
 non-native macOS slice and the non-native Linux architecture are checked
 statically (presence, permissions, file type, Mach-O slice, and signature).

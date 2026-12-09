@@ -1,5 +1,5 @@
 {
-  "count": 69,
+  "count": 67,
   "tools": [
     {
       "capabilityId": "session.environment",
@@ -18,53 +18,6 @@
         "bypassesChatCancel": true
       },
       "inputShape": {}
-    },
-    {
-      "capabilityId": "attachment.list",
-      "domain": "attachment",
-      "mcpTool": "list_attachments",
-      "rpcMethod": "netcatty/listAttachments",
-      "publicRpcMethod": null,
-      "description": "List user-attached files in the current AI chat scope.",
-      "policy": {
-        "write": false,
-        "sensitiveRead": false,
-        "longRunning": false,
-        "requiresChatSession": true,
-        "bypassesObserverBlock": false,
-        "bypassesApproval": true,
-        "bypassesChatCancel": true
-      },
-      "inputShape": {}
-    },
-    {
-      "capabilityId": "attachment.read",
-      "domain": "attachment",
-      "mcpTool": "read_attachment",
-      "rpcMethod": "netcatty/readAttachment",
-      "publicRpcMethod": null,
-      "description": "Read a user-attached file from the current AI chat scope.",
-      "policy": {
-        "write": false,
-        "sensitiveRead": true,
-        "longRunning": false,
-        "requiresChatSession": true,
-        "bypassesObserverBlock": false,
-        "bypassesApproval": true,
-        "bypassesChatCancel": true
-      },
-      "inputShape": {
-        "filePath": {
-          "type": "string",
-          "optional": true,
-          "description": "Exact local attachment path."
-        },
-        "filename": {
-          "type": "string",
-          "optional": true,
-          "description": "Attachment filename from list_attachments."
-        }
-      }
     },
     {
       "capabilityId": "session.close",
@@ -839,7 +792,7 @@
       "mcpTool": "vault_hosts_import",
       "rpcMethod": "public/vault/hosts/import",
       "publicRpcMethod": "public/vault/hosts/import",
-      "description": "Parse known host export file formats (PuTTY, MobaXterm, CSV, SecureCRT, FinalShell, ssh_config) into vault hosts. For arbitrary unstructured text, map to host objects and use vault_hosts_create instead. Only for text in known export formats (PuTTY reg, MobaXterm ini, CSV template, SecureCRT, FinalShell JSON, ssh_config). If attached host text is unknown or auto-detection fails, use read_attachment content, extract fields yourself, and call vault_hosts_create.",
+      "description": "Parse known host export file formats (PuTTY, MobaXterm, CSV, SecureCRT, FinalShell, ssh_config) into vault hosts. For arbitrary unstructured text, map to host objects and use vault_hosts_create instead. Only for text in known export formats (PuTTY reg, MobaXterm ini, CSV template, SecureCRT, FinalShell JSON, ssh_config). If host text is unknown or auto-detection fails, extract fields yourself and call vault_hosts_create.",
       "policy": {
         "write": true,
         "sensitiveRead": false,

@@ -11,7 +11,7 @@ const LoaderName = "load_netcatty_tools"
 
 // loaderDescription is copied verbatim from the original
 // electron/mcp/progressiveMcpTools.cjs.
-const loaderDescription = "Load more Netcatty tools by category. Choose attachments, sftp_advanced, vault_hosts, vault_notes, snippets, scripts, portforward, or all. Newly loaded tools appear immediately without restarting the MCP server."
+const loaderDescription = "Load more Netcatty tools by category. Choose sftp_advanced, vault_hosts, vault_notes, snippets, scripts, portforward, or all. Newly loaded tools appear immediately without restarting the MCP server."
 
 // CoreNames is the original initial MCP surface, in registration order. The
 // loader is the fifteenth initially visible tool.
@@ -35,10 +35,6 @@ var CoreNames = []string{
 // Toolsets is the original deferred-tool grouping. The map order is not
 // meaningful; ToolsetNames carries the loader's enum order.
 var Toolsets = map[string][]string{
-	"attachments": {
-		"list_attachments",
-		"read_attachment",
-	},
 	"sftp_advanced": {
 		"sftp_stat",
 		"sftp_home",
@@ -108,7 +104,6 @@ var Toolsets = map[string][]string{
 
 // ToolsetNames is the loader enum order from the original catalog.
 var ToolsetNames = []string{
-	"attachments",
 	"sftp_advanced",
 	"vault_hosts",
 	"vault_notes",

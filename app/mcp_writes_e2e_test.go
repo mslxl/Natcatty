@@ -221,7 +221,7 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 	}
 
 	// The initial progressive surface is the original core plus the loader;
-	// loading all exposes the original 69 catalog tools and adds no
+	// loading all exposes the original 67 catalog tools and adds no
 	// secret-store or AI capability.
 	initial := client.request(t, "tools/list", nil)
 	initialTools, _ := initial.Result["tools"].([]any)
@@ -237,8 +237,8 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 	}
 	loaded := client.request(t, "tools/list", nil)
 	allTools, _ := loaded.Result["tools"].([]any)
-	if len(allTools) != 70 {
-		t.Fatalf("loaded tools = %d, want 69 catalog tools plus the loader", len(allTools))
+	if len(allTools) != 68 {
+		t.Fatalf("loaded tools = %d, want 67 catalog tools plus the loader", len(allTools))
 	}
 	// "credentials" appears in the original Vault descriptions as ordinary
 	// prose, so names carry the secret-capability rule while descriptions only

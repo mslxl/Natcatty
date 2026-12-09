@@ -444,12 +444,6 @@ func TestMCPWriteToolsAndUnavailableSubsystemsAreExplicit(t *testing.T) {
 		t.Fatal("an unknown method was accepted")
 	}
 
-	for _, method := range []string{"netcatty/listAttachments", "netcatty/readAttachment"} {
-		attachments := callMap(t, bridge, method, map[string]any{"filePath": "/etc/passwd"})
-		if attachments["ok"] != false || attachments["code"] != "mcp_tool_unavailable" {
-			t.Fatalf("%s = %v, want the typed unavailable contract", method, attachments)
-		}
-	}
 	scripts := mustOK(t, callMap(t, bridge, "public/vault/scripts/list", nil))
 	if len(scripts["scripts"].([]any)) != 0 {
 		t.Fatalf("scripts = %v", scripts)

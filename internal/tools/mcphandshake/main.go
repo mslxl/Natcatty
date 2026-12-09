@@ -54,7 +54,7 @@ func main() {
 func run() error {
 	helper := flag.String("helper", "", "path to the natcatty-mcp helper to verify")
 	expectVersion := flag.String("expect-version", "", "version the helper must report; empty skips the check")
-	expectTools := flag.Int("expect-tools", 70, "tool count tools/list must return after loading every toolset")
+	expectTools := flag.Int("expect-tools", 68, "tool count tools/list must return after loading every toolset")
 	timeout := flag.Duration("timeout", 60*time.Second, "overall deadline for the helper")
 	flag.Parse()
 

@@ -88,17 +88,17 @@ func TestProgressiveLoadingAToolsetAndReloading(t *testing.T) {
 	}
 }
 
-func TestProgressiveLoadingAllExposesSeventy(t *testing.T) {
+func TestProgressiveLoadingAllExposesEveryTool(t *testing.T) {
 	view := NewVisibility()
 	newly, _, err := view.Load("all")
 	if err != nil {
 		t.Fatalf("load all: %v", err)
 	}
-	if len(newly) != 55 {
-		t.Fatalf("newly loaded = %d, want 55", len(newly))
+	if len(newly) != 53 {
+		t.Fatalf("newly loaded = %d, want 53", len(newly))
 	}
-	if view.VisibleCount() != 70 {
-		t.Fatalf("visible tools = %d, want 70", view.VisibleCount())
+	if view.VisibleCount() != 68 {
+		t.Fatalf("visible tools = %d, want 68", view.VisibleCount())
 	}
 	if view.RemainingCatalogCount() != 0 {
 		t.Fatalf("remaining = %d, want 0", view.RemainingCatalogCount())

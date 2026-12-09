@@ -255,7 +255,7 @@ func TestStreamableHTTPServesInitializeListAndCall(t *testing.T) {
 		"jsonrpc": "2.0", "id": 4, "method": "tools/call",
 		"params": map[string]any{
 			"name":      "load_netcatty_tools",
-			"arguments": map[string]any{"toolset": "attachments"},
+			"arguments": map[string]any{"toolset": "sftp_advanced"},
 		},
 	}, session, fixture.token, "")
 	loadedResult := httpResult(t, loaded, 4)
@@ -271,7 +271,7 @@ func TestStreamableHTTPServesInitializeListAndCall(t *testing.T) {
 		"jsonrpc": "2.0", "id": 5, "method": "tools/list",
 	}, session, fixture.token, "")
 	afterNames := toolNames(t, httpResult(t, after, 5))
-	if !hasName(afterNames, "list_attachments") {
+	if !hasName(afterNames, "sftp_stat") {
 		t.Fatalf("tools/list after the loader = %v", afterNames)
 	}
 }
