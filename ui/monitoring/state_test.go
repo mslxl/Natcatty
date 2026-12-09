@@ -749,3 +749,75 @@ func TestStateRunsMultiplePanelsConcurrentlyAndKeepsRunningAcrossSwitch(t *testi
 			state.RunningCount(), state.AnyStarted())
 	}
 }
+
+// TestHostListFillsWideWindowAndFitsWithoutUnexpectedOverflow proves the List
+// view adapts its columns to the viewport: filling a wide window edge-to-edge
+// (instead of stopping at the fixed column sum) and fitting inside a standard
+// narrower window without overflowing horizontally.
+func TestHostListFillsWideWindowAndFitsWithoutUnexpectedOverflow(t *testing.T) {
+	now := time.Date(2026, 10, 25, 12, 0, 0, 0, time.UTC)
+	hosts := []domainvault.Host{
+		testHost("h1", "Alpha", "alpha.example", "prod", "web"),
+	}
+	prefs := newFakePrefs(domainpreferences.Monitor{
+		Panels: []domainpreferences.MonitorPanel{{
+			ID: "ops", Name: "Operations", HostIDs: []string{"h1"},
+			View: domainpreferences.MonitorViewList, Interval: 5,
+			Range: 30, Sort: domainpreferences.MonitorSortManual,
+		}},
+	})
+	service := newFakeService()
+	service.snapshot = liveSnapshot(now, hosts...)
+	service.snapshot.Running["ops"] = true
+	service.snapshot.StartedAt["ops"] = now.Add(-time.Minute)
+
+	state := NewState(service, &fakeHosts{items: hosts}, prefs, nil,
+		WithClock(func() time.Time { return now }))
+	defer state.Close()
+	state.Activate()
+	state.Start()
+
+	m := locales.In("en")
+	tester := ui.NewTester(View(state), 2000, 720)
+	tester.SetLocale("en")
+	tester.Frame()
+	tester.Frame()
+
+	// Wide window (2000 DIPs > 1650 DIP default sum): the trailing terminal
+	// action must reach near the right edge of the 2000-DIP viewport rather
+	// than stopping at ~1610 DIPs.
+	wideBtn, ok := tester.Find(m.MonitoringOpenTerminal())
+	if !ok || wideBtn.W <= 0 {
+		t.Fatalf("wide list lacks terminal button: %v", tester.Texts())
+	}
+	if wideBtn.X+wideBtn.W < 1900 || wideBtn.X+wideBtn.W > 2000 {
+		t.Fatalf("wide list did not fill 2000-DIP viewport: terminal button = %+v", wideBtn)
+	}
+
+	// Narrow window (540 DIPs, like a compact desktop pane): rows wrap their
+	// columns inside the FillWidth card instead of omitting columns or
+	// overflowing horizontally, so every visible column stays inside 0..540.
+	tester.SetSize(540, 720)
+	tester.Frame()
+	tester.Frame()
+	narrowBtn, ok := tester.Find(m.MonitoringOpenTerminal())
+	if !ok || narrowBtn.W <= 0 {
+		t.Fatalf("540-DIP list lacks terminal button: %v", tester.Texts())
+	}
+	if narrowBtn.X < 440 || narrowBtn.X+narrowBtn.W > 540 {
+		t.Fatalf("540-DIP list overflowed or failed to fill viewport: terminal button = %+v", narrowBtn)
+	}
+	for _, want := range []string{
+		"Alpha", m.MonitoringStatusLive(), m.MonitoringLatency(), m.MonitoringTags(),
+		m.MonitoringNotes(), m.MonitoringCpu(), m.MonitoringMemory(),
+		m.MonitoringPartitions(), m.MonitoringNetwork(), m.MonitoringUpdated(),
+	} {
+		rect, found := tester.Find(want)
+		if !found || rect.W <= 0 {
+			t.Fatalf("540-DIP wrapped list omitted %q: %v", want, tester.Texts())
+		}
+		if rect.X < 0 || rect.X+rect.W > 540.5 {
+			t.Fatalf("540-DIP wrapped list clipped %q outside 0..540: %+v", want, rect)
+		}
+	}
+}

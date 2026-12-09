@@ -519,78 +519,297 @@ func statusBadge(c *ui.Context, m locales.Messages, t *ui.Theme, status domainmo
 	}
 }
 
+const (
+	listPagePadX float32 = 20
+	listRowPadX  float32 = 12
+	listRowBord  float32 = 1
+	listChromeX  float32 = 2*listPagePadX + 2*listRowPadX + 2*listRowBord
+)
+
 // hostList is the list view: a header of the visible columns, whose context
-// menu chooses them and whose edges resize them, over one row per Host.
+// menu chooses them and whose edges resize them, over one row per Host. Rows
+// always fill the viewport width with no horizontal scrollbar. When the
+// viewport is wide enough for all visible columns on one line they render as a
+// table; when narrower, each Host row wraps its columns onto multiple lines
+// inside the card so no column is omitted or clipped.
 func hostList(c *ui.Context, s *State, panel domainpreferences.MonitorPanel, m locales.Messages, t *ui.Theme) {
 	hosts := s.DisplayHosts()
 	keys := visibleColumns(s)
 	now := s.Now()
 	started := s.StartedAt()
-	var total float32 = 24
-	for _, key := range keys {
-		total += s.ColumnWidth(key)
+
+	scroll := ui.Scroll(c.Key("monitor-host-list")).Grow(1).FillWidth().MinHeight(0)
+	windowW, _ := c.Size()
+	viewportW := scroll.Bounds().W
+	if viewportW <= 0 {
+		viewportW = windowW
+		if viewportW > 0 {
+			c.Invalidate()
+		}
+	} else if windowW != s.listWindowW || viewportW != s.listViewport {
+		c.Invalidate()
 	}
-	ui.Scroll(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
-		ui.ScrollHorizontal(c).FillWidth().Children(func() {
-			ui.Column(c).FillWidth().MinWidth(total+40).Padding(0, 20, 20, 20).Gap(6).Children(func() {
-				ui.Row(c).FillWidth().Height(32).Padding(0, 12).AlignItems(ui.Center).
-					ContextMenu(func(menu *ui.Menu) {
-						menu.Item(m.MonitoringVisibleColumns()).Disabled(true)
-						menu.Separator()
-						for _, key := range ColumnKeys {
-							if key == "host" || key == "terminal" {
-								continue
-							}
-							if menu.Item(columnTitle(m, key)).Checked(!s.Hidden(key)).Chosen() {
-								s.SetColumnVisible(key, s.Hidden(key))
-							}
-						}
-					}).
+	s.listWindowW = windowW
+	s.listViewport = viewportW
+
+	availInner := max(0, viewportW-listChromeX)
+	wrapped := listNeedsWrap(s, keys, availInner)
+	colWidths := resolveListColumns(s, keys, availInner)
+
+	columnsMenu := func(menu *ui.Menu) {
+		menu.Item(m.MonitoringVisibleColumns()).Disabled(true)
+		menu.Separator()
+		for _, key := range ColumnKeys {
+			if key == "host" || key == "terminal" {
+				continue
+			}
+			if menu.Item(columnTitle(m, key)).Checked(!s.Hidden(key)).Chosen() {
+				s.SetColumnVisible(key, s.Hidden(key))
+			}
+		}
+	}
+
+	scroll.Children(func() {
+		ui.Column(c).FillWidth().Padding(0, listPagePadX, listPagePadX, listPagePadX).Gap(6).Children(func() {
+			if !wrapped {
+				ui.Row(c).FillWidth().Height(32).Padding(0, listRowPadX).Border(listRowBord, ui.Transparent).
+					AlignItems(ui.Center).
+					ContextMenu(columnsMenu).
 					Children(func() {
 						for _, key := range keys {
-							columnHeader(c, s, m, t, key)
+							columnHeader(c, s, m, t, key, colWidths[key])
 						}
 					})
-				for _, host := range hosts {
-					id := string(host.ID)
-					state := s.HostState(id)
-					status := s.DisplayStatus(id)
-					row := ui.Row(c.Key("host-"+id)).FillWidth().MinHeight(52).Padding(8, 12).
-						AlignItems(ui.Center).Radius(kit.M(c).Radius.Card).Background(t.Surface).Border(1, t.Border)
-					if row.Hovered() {
-						row.Border(1, t.Border.Mix(t.Text, 0.18))
-					}
-					if status == domainmonitor.StatusLive && row.Clicked() {
-						s.OpenDetail(id)
-					}
-					row.ContextMenu(func(menu *ui.Menu) {
-						if menu.Item(m.MonitoringOpenTerminal()).Chosen() {
-							s.OpenHost(id)
-						}
-					})
-					row.Children(func() {
-						for _, key := range keys {
-							cellBox(c, s, key).Children(func() {
-								cell(c, s, m, t, key, host, state, status, panel, started, now)
-							})
-						}
-					})
+			}
+			for _, host := range hosts {
+				id := string(host.ID)
+				state := s.HostState(id)
+				status := s.DisplayStatus(id)
+				if wrapped {
+					wrappedHostRow(c, s, m, t, keys, availInner, host, state, status, panel, started, now, columnsMenu)
+					continue
 				}
-			})
+				row := ui.Row(c.Key("host-"+id)).FillWidth().MinHeight(52).Padding(8, listRowPadX).
+					AlignItems(ui.Center).Radius(kit.M(c).Radius.Card).Background(t.Surface).Border(listRowBord, t.Border)
+				if row.Hovered() {
+					row.Border(listRowBord, t.Border.Mix(t.Text, 0.18))
+				}
+				if status == domainmonitor.StatusLive && row.Clicked() {
+					s.OpenDetail(id)
+				}
+				row.ContextMenu(func(menu *ui.Menu) {
+					if menu.Item(m.MonitoringOpenTerminal()).Chosen() {
+						s.OpenHost(id)
+					}
+				})
+				row.Children(func() {
+					for _, key := range keys {
+						w := colWidths[key]
+						cellBox(c, key, w).Children(func() {
+							cell(c, s, m, t, key, w, host, state, status, panel, started, now)
+						})
+					}
+				})
+			}
 		})
 	})
 }
 
-func cellBox(c *ui.Context, s *State, key string) ui.Element {
-	box := ui.Row(c).Width(s.ColumnWidth(key)).MinWidth(0).Shrink(0).Padding(0, 6).AlignItems(ui.Center).Clip()
-	if key == "host" {
-		box.Grow(1)
+// wrappedHostRow renders one Host list item when the viewport is narrower than
+// the single-line table minimum: the Host identity, status, and terminal action
+// share the top line, and every other visible column wraps cleanly below it so
+// all columns stay visible without horizontal scrolling.
+func wrappedHostRow(c *ui.Context, s *State, m locales.Messages, t *ui.Theme,
+	keys []string, availInner float32, host domainvault.Host, state domainmonitor.HostState,
+	status domainmonitor.Status, panel domainpreferences.MonitorPanel, started, now time.Time,
+	columnsMenu func(*ui.Menu)) {
+	id := string(host.ID)
+	hasStatus, hasTerminal := false, false
+	detailKeys := make([]string, 0, len(keys))
+	for _, key := range keys {
+		switch key {
+		case "host":
+		case "status":
+			hasStatus = true
+		case "terminal":
+			hasTerminal = true
+		default:
+			detailKeys = append(detailKeys, key)
+		}
 	}
-	return box
+	card := ui.Column(c.Key("host-"+id)).FillWidth().Padding(10, listRowPadX).Gap(10).
+		Radius(kit.M(c).Radius.Card).Background(t.Surface).Border(listRowBord, t.Border)
+	if card.Hovered() {
+		card.Border(listRowBord, t.Border.Mix(t.Text, 0.18))
+	}
+	if status == domainmonitor.StatusLive && card.Clicked() {
+		s.OpenDetail(id)
+	}
+	card.ContextMenu(func(menu *ui.Menu) {
+		if menu.Item(m.MonitoringOpenTerminal()).Chosen() {
+			s.OpenHost(id)
+		}
+		menu.Separator()
+		columnsMenu(menu)
+	})
+	card.Children(func() {
+		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Clip().Children(func() {
+				cell(c, s, m, t, "host", availInner, host, state, status, panel, started, now)
+			})
+			if hasStatus {
+				statusBadge(c, m, t, status, state.Reason)
+			}
+			if hasTerminal {
+				if kit.IconButton(c, icons.SquareTerminal, m.MonitoringOpenTerminal()).Clicked() {
+					s.OpenHost(id)
+				}
+			}
+		})
+		if len(detailKeys) == 0 {
+			return
+		}
+		ui.Row(c).FillWidth().Wrap().GapX(12).GapY(8).Children(func() {
+			for _, key := range detailKeys {
+				fieldW := wrappedFieldWidth(key, availInner)
+				ui.Column(c.Key("field-"+key)).Basis(fieldW).Grow(1).MinWidth(fieldW).Gap(2).Clip().Children(func() {
+					ui.Text(c, columnTitle(m, key)).FontSize(kit.M(c).Font.Caption2).FontWeight(600).
+						TextColor(t.TextMuted).SingleLine()
+					ui.Row(c).FillWidth().MinHeight(18).AlignItems(ui.Center).Clip().Children(func() {
+						cell(c, s, m, t, key, fieldW, host, state, status, panel, started, now)
+					})
+				})
+			}
+		})
+	})
 }
 
-func columnHeader(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, key string) {
-	cellBox(c, s, key).Padding(0, 0, 0, 6).Children(func() {
+func wrappedFieldWidth(key string, availInner float32) float32 {
+	var w float32
+	switch key {
+	case "disks":
+		w = 140
+	case "cpu", "memory", "network", "notes":
+		w = 110
+	default:
+		w = 88
+	}
+	if availInner > 0 && w > availInner {
+		return availInner
+	}
+	return w
+}
+
+func monitorListMinWidth(key string, pref float32) float32 {
+	var floor float32
+	switch key {
+	case "host":
+		floor = 144
+	case "status":
+		floor = 84
+	case "latency":
+		floor = 72
+	case "cpu", "memory":
+		floor = 64
+	case "disks":
+		floor = 100
+	case "network":
+		floor = 90
+	case "updated":
+		floor = 72
+	case "tags":
+		floor = 72
+	case "notes":
+		floor = 80
+	case "terminal":
+		floor = 48
+	default:
+		floor = 64
+	}
+	if pref > 0 && pref < floor {
+		return pref
+	}
+	return floor
+}
+
+// listNeedsWrap reports whether keys cannot all fit on a single row at their
+// compact readable minimum widths within availW.
+func listNeedsWrap(s *State, keys []string, availW float32) bool {
+	if availW <= 0 {
+		return false
+	}
+	var sumMin float32
+	for _, key := range keys {
+		sumMin += monitorListMinWidth(key, s.ColumnWidth(key))
+	}
+	return availW < sumMin
+}
+
+// resolveListColumns computes each fitted column's target width within availW:
+// flexible columns interpolate smoothly between their compact minimums and
+// saved widths and scale proportionally when availW is wider, while terminal
+// stays compact at the trailing edge.
+func resolveListColumns(s *State, keys []string, availW float32) map[string]float32 {
+	widths := make(map[string]float32, len(keys))
+	if len(keys) == 0 {
+		return widths
+	}
+	pref := make(map[string]float32, len(keys))
+	minW := make(map[string]float32, len(keys))
+	var sumPref, sumMin, sumPrefFlex float32
+	for _, key := range keys {
+		p := s.ColumnWidth(key)
+		mn := monitorListMinWidth(key, p)
+		pref[key] = p
+		minW[key] = mn
+		sumPref += p
+		sumMin += mn
+		if key != "terminal" {
+			sumPrefFlex += p
+		}
+	}
+
+	target := max(availW, sumMin)
+	switch {
+	case target <= sumMin:
+		for _, key := range keys {
+			widths[key] = minW[key]
+		}
+	case target < sumPref && sumPref > sumMin:
+		ratio := (target - sumMin) / (sumPref - sumMin)
+		for _, key := range keys {
+			widths[key] = minW[key] + ratio*(pref[key]-minW[key])
+		}
+	default:
+		terminalW := pref["terminal"]
+		rem := max(0, target-terminalW)
+		if sumPrefFlex > 0 {
+			scale := rem / sumPrefFlex
+			for _, key := range keys {
+				if key == "terminal" {
+					widths[key] = terminalW
+					continue
+				}
+				widths[key] = pref[key] * scale
+			}
+		} else {
+			for _, key := range keys {
+				widths[key] = pref[key]
+			}
+		}
+	}
+	return widths
+}
+
+func cellBox(c *ui.Context, key string, width float32) ui.Element {
+	if key == "terminal" {
+		return ui.Row(c).Width(width).MinWidth(0).Shrink(0).Padding(0, 6).AlignItems(ui.Center).Clip()
+	}
+	return ui.Row(c).Basis(width).Grow(width).Shrink(width).MinWidth(0).Padding(0, 6).AlignItems(ui.Center).Clip()
+}
+
+func columnHeader(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, key string, width float32) {
+	cellBox(c, key, width).Padding(0, 0, 0, 6).Children(func() {
 		ui.Text(c, columnTitle(m, key)).FontSize(kit.M(c).Font.Caption).FontWeight(600).TextColor(t.TextMuted).
 			SingleLine().Grow(1).MinWidth(0)
 		if key == "terminal" {
@@ -612,7 +831,7 @@ func columnHeader(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, key 
 	})
 }
 
-func cell(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, key string,
+func cell(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, key string, cellWidth float32,
 	host domainvault.Host, state domainmonitor.HostState, status domainmonitor.Status,
 	panel domainpreferences.MonitorPanel, started, now time.Time) {
 	ready := sampleReady(state)
@@ -624,9 +843,9 @@ func cell(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, key string,
 			// The state's dot stays beside the name when the Status column
 			// is scrolled away or hidden.
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
-				ui.Text(c, s.HostLabel(host)).FontWeight(600).SingleLine().MinWidth(0)
+				ui.Text(c, s.HostLabel(host)).FontWeight(600).SingleLine().MinWidth(0).Shrink(1)
 				text, color := statusText(m, t, status)
-				kit.StatusDot(c, color).Size(6, 6).Tooltip(text)
+				kit.StatusDot(c, color).Size(6, 6).Shrink(0).Tooltip(text)
 			})
 			ui.Text(c, host.Hostname).FontSize(kit.M(c).Font.Caption).TextColor(t.TextMuted).SingleLine()
 		})
@@ -638,10 +857,10 @@ func cell(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, key string,
 		ui.Text(c, host.Notes).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted).SingleLine()
 	case "cpu":
 		listMetric(c, t, unknownUnless(ready, sample.CPU), state.Points, started, panel, now,
-			func(p domainmonitor.Point) float64 { return p.CPU }, uitheme.SeriesCPU)
+			func(p domainmonitor.Point) float64 { return p.CPU }, uitheme.SeriesCPU, cellWidth)
 	case "memory":
 		listMetric(c, t, unknownUnless(ready, sample.Memory), state.Points, started, panel, now,
-			func(p domainmonitor.Point) float64 { return p.Memory }, uitheme.SeriesMemory)
+			func(p domainmonitor.Point) float64 { return p.Memory }, uitheme.SeriesMemory, cellWidth)
 	case "disks":
 		percent := math.NaN()
 		if ready && len(sample.Disks) > 0 {
@@ -675,13 +894,15 @@ func cell(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, key string,
 
 func listMetric(c *ui.Context, t *ui.Theme, value float64, points []domainmonitor.Point,
 	started time.Time, panel domainpreferences.MonitorPanel, now time.Time,
-	pick func(domainmonitor.Point) float64, color ui.Color) {
+	pick func(domainmonitor.Point) float64, color ui.Color, cellWidth float32) {
 	ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
 		ui.Text(c, percentText(value)).FontSize(kit.M(c).Font.Footnote).FontWeight(500).Width(46).NoWrap().
 			TextColor(toneColor(t, domainmonitor.ToneForPercent(value), t.Text))
-		ui.Column(c).Grow(1).MinWidth(0).Children(func() {
-			trend(c, t, chartPoints(points, started, panel.Range, now), pick, 100, color, 24)
-		})
+		if cellWidth >= 92 {
+			ui.Column(c).Grow(1).MinWidth(0).Children(func() {
+				trend(c, t, chartPoints(points, started, panel.Range, now), pick, 100, color, 24)
+			})
+		}
 	})
 }
 
