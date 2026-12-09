@@ -10,9 +10,9 @@ import (
 	"sync"
 	"time"
 
+	nctdialog "github.com/mslxl/natcatty/application/dialog"
 	appsession "github.com/mslxl/natcatty/application/session"
 	"github.com/mslxl/natcatty/domain/model"
-	nctdialog "github.com/mslxl/natcatty/internal/nct/dialog"
 	nctscreen "github.com/mslxl/natcatty/internal/nct/screen"
 )
 

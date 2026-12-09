@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/mslxl/natcatty/internal/nct/dialog"
+	"github.com/mslxl/natcatty/application/dialog"
 )
 
 // DialogHost is the optional part of the Host contract ticket 13 adds: the

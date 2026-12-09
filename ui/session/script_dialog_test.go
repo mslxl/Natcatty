@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mslxl/natcatty/internal/nct/dialog"
+	"github.com/mslxl/natcatty/application/dialog"
 )
 
 // settleDialog queues request, waits for the view's current request, applies

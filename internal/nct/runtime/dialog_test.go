@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/mslxl/natcatty/internal/nct/dialog"
+	"github.com/mslxl/natcatty/application/dialog"
 	"github.com/mslxl/natcatty/internal/nct/screen"
 )
 
