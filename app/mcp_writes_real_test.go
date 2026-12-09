@@ -40,7 +40,6 @@ import (
 	"github.com/mslxl/natcatty/domain/model"
 	domainstransfer "github.com/mslxl/natcatty/domain/transfer"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
-	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
 )
 
 // realWriteNetwork starts a fresh fakessh peer for every physical SSH dial.
@@ -323,59 +322,7 @@ func newMCPRealWriteFixture(t *testing.T) *mcpRealWriteFixture {
 // authenticated listener and initializes the MCP session.
 func realStdioClient(t *testing.T, fixture *mcpRealWriteFixture) (*stdioMCPClient, func()) {
 	t.Helper()
-	root := policyModuleRoot(t)
-	buildContext, cancelBuild := context.WithTimeout(context.Background(), 180*time.Second)
-	defer cancelBuild()
-	binaryName := "natcatty-mcp"
-	if runtime.GOOS == "windows" {
-		binaryName += ".exe"
-	}
-	binaryPath := filepath.Join(t.TempDir(), binaryName)
-	build := exec.CommandContext(buildContext, "go", "build", "-o", binaryPath, "./cmd/natcatty-mcp")
-	build.Dir = root
-	if output, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build cmd/natcatty-mcp: %v\n%s", err, output)
-	}
-
-	discoveryPath := filepath.Join(t.TempDir(), "discovery.json")
-	listenerContext, cancelListener := context.WithCancel(context.Background())
-	listener, err := startExternalMCP(listenerContext, fixture.bridge, discoveryPath, nil,
-		withMCPHandler(fixture.handler))
-	if err != nil {
-		cancelListener()
-		t.Fatalf("start the external MCP listener: %v", err)
-	}
-
-	commandContext, cancelCommand := context.WithTimeout(context.Background(), 240*time.Second)
-	command := exec.CommandContext(commandContext, binaryPath)
-	command.Dir = root
-	command.Env = append(os.Environ(),
-		mcprpc.EnvDiscoveryFile+"="+discoveryPath,
-		mcprpc.EnvPort+"=",
-		mcprpc.EnvToken+"=",
-	)
-	stdin, err := command.StdinPipe()
-	if err != nil {
-		t.Fatalf("stdin: %v", err)
-	}
-	stdout, err := command.StdoutPipe()
-	if err != nil {
-		t.Fatalf("stdout: %v", err)
-	}
-	var stderr strings.Builder
-	command.Stderr = &stderr
-	if err := command.Start(); err != nil {
-		t.Fatalf("start natcatty-mcp: %v", err)
-	}
-	client := newStdioMCPClient(stdin, stdout)
-	response := client.request(t, "initialize", map[string]any{
-		"protocolVersion": "2024-11-05",
-		"capabilities":    map[string]any{},
-		"clientInfo":      map[string]any{"name": "ticket58-real", "version": "1.0"},
-	})
-	if response.Error != nil {
-		t.Fatalf("initialize: %+v", response.Error)
-	}
+	client, cleanup := startCompiledStdioClient(t, fixture.bridge, fixture.handler, "ticket58-real")
 	// The progressive surface starts with the core tools; loading all is the
 	// same call a real client makes before using a Vault write.
 	loaderID := client.send("tools/call", map[string]any{
@@ -383,20 +330,6 @@ func realStdioClient(t *testing.T, fixture *mcpRealWriteFixture) (*stdioMCPClien
 	})
 	if _, isError := toolCallResult(t, client.receiveID(t, loaderID)); isError {
 		t.Fatalf("load all tools failed")
-	}
-	cleanup := func() {
-		_ = stdin.Close()
-		waitDone := make(chan error, 1)
-		go func() { waitDone <- command.Wait() }()
-		select {
-		case <-waitDone:
-		case <-time.After(30 * time.Second):
-			t.Errorf("natcatty-mcp did not exit after stdin closed: %s", stderr.String())
-			_ = command.Process.Kill()
-		}
-		cancelCommand()
-		listener.Close()
-		cancelListener()
 	}
 	return client, cleanup
 }
