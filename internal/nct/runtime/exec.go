@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 
 	"github.com/mslxl/natcatty/internal/nct/engine"
+	"github.com/mslxl/natcatty/internal/nct/screen"
 	"github.com/mslxl/natcatty/internal/nct/worker"
 )
 
@@ -51,6 +52,15 @@ func (r *Runtime) runWorker(ctx context.Context, run *Run) (Status, string) {
 	runCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 
+	// Seed the Session's output buffer from the current viewport before the
+	// script runs, so login output and bastion menus already on screen are
+	// waitable. A Host without the screen surface keeps the ticket-09 behavior.
+	screenState := screen.State{}
+	if host, ok := r.screenHost(); ok {
+		if state, err := host.BeginRun(run.SessionID); err == nil {
+			screenState = state
+		}
+	}
 	command, err := r.command(runCtx)
 	if err != nil {
 		return StatusFailed, err.Error()
@@ -102,11 +112,14 @@ func (r *Runtime) runWorker(ctx context.Context, run *Run) (Status, string) {
 	request := map[string]any{
 		"id":     run.ID,
 		"method": "run",
-		"params": map[string]string{
-			"source":   run.Source,
-			"language": run.Language,
-			"runId":    run.ID,
-			"token":    run.token,
+		"params": map[string]any{
+			"source":     run.Source,
+			"language":   run.Language,
+			"runId":      run.ID,
+			"token":      run.token,
+			"rows":       screenState.Rows,
+			"cols":       screenState.Cols,
+			"currentRow": screenState.CurrentRow,
 		},
 	}
 	if err := encode(request); err != nil {
@@ -186,6 +199,9 @@ func (r *Runtime) runWorker(ctx context.Context, run *Run) (Status, string) {
 // Session effect, while reads, logging, progress, and stopLog keep working.
 func (r *Runtime) hostCall(run *Run, method string, params json.RawMessage) (any, error) {
 	switch method {
+	case "screen.waitFor", "screen.waitForText", "screen.waitForRegex",
+		"screen.waitForAny", "screen.waitForPrompt", "screen.getText":
+		return r.screenCall(run, method, params)
 	case "screen.send", "screen.sendLine", "screen.clear",
 		"session.metadata", "session.startLog", "session.stopLog", "session.disconnect",
 		"progress.start", "progress.set", "progress.step", "progress.done",
@@ -243,12 +259,32 @@ func (r *Runtime) hostCall(run *Run, method string, params json.RawMessage) (any
 		if err := r.waitIfPaused(run); err != nil {
 			return nil, err
 		}
-		return r.writeSession(run, append([]byte(payload.Value), '\r'))
+		host, hasScreen := r.screenHost()
+		before := 0
+		if hasScreen {
+			// Consume only the pre-send length so a prompt that arrives
+			// between the body and Enter stays waitable for the next step.
+			before = host.OutputLength(run.SessionID)
+		}
+		result, err := r.writeSession(run, append([]byte(payload.Value), '\r'))
+		if err == nil && hasScreen {
+			host.ConsumeThroughAbsolute(run.SessionID, before)
+		}
+		return result, err
 	default: // screen.send
 		if err := r.waitIfPaused(run); err != nil {
 			return nil, err
 		}
-		return r.writeSession(run, []byte(payload.Value))
+		result, err := r.writeSession(run, []byte(payload.Value))
+		if err != nil {
+			return nil, err
+		}
+		if host, ok := r.screenHost(); ok {
+			// Automated input means the pre-command screen cannot satisfy
+			// the script's next wait.
+			host.InvalidateStartupSeed(run.SessionID)
+		}
+		return result, nil
 	}
 }
 

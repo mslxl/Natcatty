@@ -598,6 +598,9 @@ func (r *Runtime) SessionClosed(sessionID string) {
 	queue := r.sessions[sessionID]
 	if queue == nil {
 		r.mu.Unlock()
+		if host, ok := r.screenHost(); ok {
+			host.CloseSession(sessionID)
+		}
 		return
 	}
 	var events []Event
@@ -631,6 +634,9 @@ func (r *Runtime) SessionClosed(sessionID string) {
 	settleAll(settlements)
 	for _, event := range events {
 		r.emit(event)
+	}
+	if host, ok := r.screenHost(); ok {
+		host.CloseSession(sessionID)
 	}
 }
 

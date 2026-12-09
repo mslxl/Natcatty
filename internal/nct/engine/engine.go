@@ -69,6 +69,9 @@ type Options struct {
 	// OnWake is called when the event loop resumes with JavaScript to run,
 	// before it runs it. A supervisor restarts its stall watchdog there.
 	OnWake func() error
+	// Screen is the Session's starting screen state. Zero values fall back to
+	// the upstream defaults (24 rows, 80 columns, row 0).
+	Screen ScreenState
 }
 
 // Engine is one JavaScript global environment. It must be used from one
@@ -82,6 +85,7 @@ type Engine struct {
 	version string
 	onIdle  func()
 	onWake  func() error
+	screen  ScreenState
 	// mu guards runLoop, which RunScript installs while the event loop runs so
 	// Interrupt can wake an idle loop instead of only interrupting JavaScript.
 	mu      sync.Mutex
@@ -106,6 +110,7 @@ func New(opts Options) *Engine {
 		version: version,
 		onIdle:  opts.OnIdle,
 		onWake:  opts.OnWake,
+		screen:  opts.Screen,
 	}
 }
 

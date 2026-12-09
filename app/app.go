@@ -1170,7 +1170,7 @@ func run(options runOptions) error {
 	// Script runs execute in a supervised worker process re-executing this
 	// executable; the app performs every Session write the worker asks for.
 	scriptRuntime := nctruntime.New(nctruntime.Options{
-		Host: appScriptHost{sessions: sessions},
+		Host: newScriptScreenHost(sessions),
 	})
 	mcpBridge.SetScriptRuntime(scriptRuntime)
 	mcpMode := newMCPModeState(externalMCPDiscoveryPath(userData))

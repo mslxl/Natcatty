@@ -1,6 +1,23 @@
 package session
 
-import "sync"
+import (
+	"sync"
+
+	"github.com/mslxl/natcatty/domain/model"
+)
+
+// SubscribeOutput installs a listener for one Session's rendered output. It
+// reports false when the Session is no longer registered. The returned
+// function removes the listener and is safe to call more than once.
+func (s *Service) SubscribeOutput(id model.SessionID, fn func([]byte)) (func(), bool) {
+	s.mu.Lock()
+	session, ok := s.sessions[id]
+	s.mu.Unlock()
+	if !ok {
+		return func() {}, false
+	}
+	return session.SubscribeOutput(fn), true
+}
 
 // SubscribeOutput installs a listener for decoded bytes produced by the
 // Session's transport. The listener sees the same ordered stream that the

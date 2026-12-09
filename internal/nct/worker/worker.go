@@ -262,10 +262,13 @@ func Serve(ctx context.Context, in io.Reader, out io.Writer) error {
 // terminal access of its own.
 func runScript(ctx context.Context, raw json.RawMessage, r *runner) error {
 	var request struct {
-		Source   string `json:"source"`
-		Language string `json:"language"`
-		RunID    string `json:"runId"`
-		Token    string `json:"token"`
+		Source     string `json:"source"`
+		Language   string `json:"language"`
+		RunID      string `json:"runId"`
+		Token      string `json:"token"`
+		Rows       int    `json:"rows"`
+		Cols       int    `json:"cols"`
+		CurrentRow int    `json:"currentRow"`
 	}
 	if err := json.Unmarshal(raw, &request); err != nil {
 		return fmt.Errorf("worker: decode run request: %w", err)
@@ -287,6 +290,9 @@ func runScript(ctx context.Context, raw json.RawMessage, r *runner) error {
 		Version:            buildinfo.Version,
 		OnIdle:             func() { _ = r.notify("idle") },
 		OnWake:             func() error { return r.notify("heartbeat") },
+		Screen: engine.ScreenState{
+			Rows: request.Rows, Cols: request.Cols, CurrentRow: request.CurrentRow,
+		},
 	})
 	err := script.RunScript(ctx, request.Source, r.call)
 	if engine.IsMemoryLimit(err) {

@@ -125,6 +125,7 @@ func wrapScriptSource(source, version string) (string, error) {
 		return "", errors.New("Script content is empty")
 	}
 	prelude := strings.ReplaceAll(nctPrelude, "__NCT_VERSION__", strconv.Quote(version))
+	prelude += "\n" + nctWaitPrelude
 	if asyncIIFEStart.MatchString(trimmed) {
 		return prelude + "\n" + source, nil
 	}
@@ -159,6 +160,21 @@ func (e *Engine) RunScript(ctx context.Context, source string, host HostFunc) er
 		return err
 	}
 	if err := e.runtime.SetGlobal("__nctCallSync", e.nctSync(host)); err != nil {
+		return err
+	}
+	rows, cols, currentRow := e.screen.Rows, e.screen.Cols, e.screen.CurrentRow
+	if rows <= 0 {
+		rows = 24
+	}
+	if cols <= 0 {
+		cols = 80
+	}
+	if currentRow < 0 {
+		currentRow = 0
+	}
+	if err := e.runtime.SetGlobal("__nctScreen", map[string]any{
+		"rows": rows, "cols": cols, "currentRow": currentRow,
+	}); err != nil {
 		return err
 	}
 	wrapped, err := wrapScriptSource(source, e.version)
