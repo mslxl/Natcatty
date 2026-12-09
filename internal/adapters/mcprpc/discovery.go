@@ -60,7 +60,18 @@ func DefaultDiscoveryPath() (string, error) {
 	if configured := strings.TrimSpace(os.Getenv(EnvDiscoveryFile)); configured != "" {
 		return configured, nil
 	}
-	root, err := userDataDir()
+	home, err := os.UserHomeDir()
+	if err != nil && runtime.GOOS != "windows" {
+		return "", fmt.Errorf("external MCP discovery: resolve home: %w", err)
+	}
+	return defaultDiscoveryPathFor(runtime.GOOS, home, os.Getenv)
+}
+
+// defaultDiscoveryPathFor resolves the per-platform path with the OS family,
+// home directory, and environment injected, so every layout is exercised on
+// every host.
+func defaultDiscoveryPathFor(goos, home string, getenv func(string) string) (string, error) {
+	root, err := userDataDirFor(goos, home, getenv)
 	if err != nil {
 		return "", err
 	}
@@ -198,17 +209,14 @@ func TokenFromEnv() (string, bool) {
 	return token, token != ""
 }
 
-// userDataDir mirrors MyGo's mygo.App.Path(mygo.PathUserData) for the app
+// userDataDirFor mirrors MyGo's mygo.App.Path(mygo.PathUserData) for the app
 // named Natcatty, which is what the standalone stdio process can resolve
-// without linking MyGo.
-func userDataDir() (string, error) {
-	home, err := os.UserHomeDir()
-	if err != nil && runtime.GOOS != "windows" {
-		return "", fmt.Errorf("external MCP discovery: resolve home: %w", err)
-	}
-	switch runtime.GOOS {
+// without linking MyGo. goos, home, and getenv are injected so the Windows and
+// Linux layouts are testable from any host.
+func userDataDirFor(goos, home string, getenv func(string) string) (string, error) {
+	switch goos {
 	case "windows":
-		root := strings.TrimSpace(os.Getenv("APPDATA"))
+		root := strings.TrimSpace(getenv("APPDATA"))
 		if root == "" {
 			if home == "" {
 				return "", errors.New("external MCP discovery: APPDATA is not set")
@@ -219,7 +227,7 @@ func userDataDir() (string, error) {
 	case "darwin":
 		return filepath.Join(home, "Library", "Application Support", appDirName), nil
 	default:
-		root := strings.TrimSpace(os.Getenv("XDG_CONFIG_HOME"))
+		root := strings.TrimSpace(getenv("XDG_CONFIG_HOME"))
 		if root == "" {
 			root = filepath.Join(home, ".config")
 		}
