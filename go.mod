@@ -16,6 +16,12 @@ go 1.27.4
 // tun/netstack ambiguity note and the replace directive below must be
 // re-checked against the new module graph.
 require (
+	// nct script engine. Pinned exactly: moejs is pre-1.0 and very new, so do not
+	// follow upstream main. All engine use sits behind internal/nct/engine so the
+	// documented goja fallback touches only that package; switching engines needs
+	// the maintainer's approval. The Node and Web API packages are never imported:
+	// the sandbox must not gain filesystem or network host capabilities.
+	github.com/MoeForge/moejs v0.1.1
 	github.com/coder/websocket v1.8.15
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.10.0
@@ -37,6 +43,7 @@ require (
 
 require (
 	filippo.io/edwards25519 v1.2.0 // indirect
+	github.com/MoeForge/moego v0.1.0-alpha.3 // indirect
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/akutz/memconn v0.1.0 // indirect
 	github.com/alexbrainman/sspi v0.0.0-20250919150558-7d374ff0d59e // indirect

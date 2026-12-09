@@ -84,6 +84,8 @@ each module's own `LICENSE` file.
 | `github.com/jinzhu/now` | v1.1.5 | MIT | Copyright (c) 2013-NOW Jinzhu |
 | `github.com/kayrus/putty` | v1.0.5 | Apache-2.0 | Copyright kayrus and the putty package contributors (the package LICENSE carries the Apache-2.0 text without a copyright line) |
 | `github.com/kr/fs` | v0.1.0 | BSD-3-Clause | Copyright (c) 2012 The Go Authors. All rights reserved. |
+| `github.com/MoeForge/moejs` | v0.1.1 | Apache-2.0 | Copyright the moejs contributors (the module's Apache-2.0 LICENSE has no copyright line) |
+| `github.com/MoeForge/moego` | v0.1.0-alpha.3 | MIT | Copyright (c) 2026 Calcium-Ion |
 | `github.com/makiuchi-d/gozxing` | v0.1.1 | MIT | Copyright (c) 2018 Daisuke MAKIUCHI (MakKi; makki_d) |
 | `github.com/mattn/go-isatty` | v0.0.24 | MIT (Expat) | Copyright (c) Yasuhiro MATSUMOTO <mattn.jp@gmail.com> |
 | `github.com/ncruces/go-strftime` | v1.0.0 | MIT | Copyright (c) 2022 Nuno Cruces |
