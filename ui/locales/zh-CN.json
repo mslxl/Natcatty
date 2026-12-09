@@ -2020,6 +2020,7 @@
   "settingsTerminalTheme": "终端主题",
   "settingsTerminalFontFamily": "终端字体",
   "settingsTerminalFontSize": "终端字号",
+  "settingsTerminalFontLigatures": "字体连字",
   "settingsTerminalCursorStyle": "光标样式",
   "settingsTerminalCursorBlock": "方块",
   "settingsTerminalCursorBar": "竖线",

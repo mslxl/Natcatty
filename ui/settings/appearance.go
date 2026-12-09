@@ -85,6 +85,11 @@ func appearanceArea(c *ui.Context, state *PreferencesState, themes *ThemesState,
 				c.Invalidate()
 			}
 		})
+		checkboxRow(c, state, m, domain.FieldTerminalFontLigatures,
+			m.SettingsTerminalFontLigatures(), !settings.Appearance.TerminalFontLigaturesOff,
+			func(s *domain.Settings, value bool) {
+				s.Appearance.TerminalFontLigaturesOff = !value
+			})
 
 		cursorLabels := []string{
 			m.SettingsTerminalCursorBlock(),

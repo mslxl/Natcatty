@@ -229,8 +229,8 @@ func TestEveryFieldBelongsToAGroup(t *testing.T) {
 			t.Errorf("field %q has unknown group %q", field, group)
 		}
 	}
-	if len(seen) != 69 {
-		t.Errorf("fields = %d, want 69", len(seen))
+	if len(seen) != 70 {
+		t.Errorf("fields = %d, want 70", len(seen))
 	}
 }
 

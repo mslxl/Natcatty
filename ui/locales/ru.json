@@ -2020,6 +2020,7 @@
   "settingsTerminalTheme": "Тема терминала",
   "settingsTerminalFontFamily": "Семейство шрифта терминала",
   "settingsTerminalFontSize": "Размер шрифта терминала",
+  "settingsTerminalFontLigatures": "Лигатуры шрифта",
   "settingsTerminalCursorStyle": "Стиль курсора",
   "settingsTerminalCursorBlock": "Блок",
   "settingsTerminalCursorBar": "Полоса",

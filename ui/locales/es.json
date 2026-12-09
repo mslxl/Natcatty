@@ -2020,6 +2020,7 @@
   "settingsTerminalTheme": "Tema del terminal",
   "settingsTerminalFontFamily": "Familia de fuente del terminal",
   "settingsTerminalFontSize": "Tamaño de fuente del terminal",
+  "settingsTerminalFontLigatures": "Ligaduras de fuente",
   "settingsTerminalCursorStyle": "Estilo del cursor",
   "settingsTerminalCursorBlock": "Bloque",
   "settingsTerminalCursorBar": "Barra",
