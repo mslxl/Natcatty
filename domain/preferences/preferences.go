@@ -748,6 +748,12 @@ type Layout struct {
 	// card grid never follows the user to a desktop.
 	HostViewMode HostViewMode `json:"hostViewMode"`
 	HostSortMode HostSortMode `json:"hostSortMode"`
+	// OnboardingCompleted records that this device has finished or skipped the
+	// onboarding wizard. It is device-local like the Vault view above: the
+	// wizard is a one-shot per device, so a synced document never brings it
+	// back. A document written before the field existed reads false, which is
+	// what shows an upgrading user the wizard once.
+	OnboardingCompleted bool `json:"onboardingCompleted"`
 }
 
 // SFTPEditor group.
@@ -965,6 +971,8 @@ func Portable(settings Settings) PortableSettings {
 	layout := settings.Layout
 	layout.HostViewMode = ""
 	layout.HostSortMode = ""
+	// Whether this device has been through the onboarding is its own history.
+	layout.OnboardingCompleted = false
 	return PortableSettings{
 		Appearance: appearance,
 		Layout:     layout,
@@ -991,6 +999,7 @@ func MergePortable(current Settings, portable PortableSettings) Settings {
 	next.Layout = portable.Layout
 	next.Layout.HostViewMode = current.Layout.HostViewMode
 	next.Layout.HostSortMode = current.Layout.HostSortMode
+	next.Layout.OnboardingCompleted = current.Layout.OnboardingCompleted
 	next.SFTPEditor = portable.SFTPEditor
 	next.SFTPEditor.DefaultOpener = current.SFTPEditor.DefaultOpener
 	next.SFTPEditor.FileAssociations = current.SFTPEditor.FileAssociations
@@ -1076,6 +1085,9 @@ func Defaults() Settings {
 			RestorePreviousSession: false,
 			StartupLanding:         StartupVault,
 			SidePanelDock:          DockLeft,
+			// A fresh profile has not been through the onboarding, so its
+			// first launch shows the wizard.
+			OnboardingCompleted: false,
 		},
 		SFTPEditor: SFTPEditor{
 			DoubleClickBehavior: DoubleClickOpen,
@@ -1251,7 +1263,11 @@ func ResetGroup(settings Settings, group Group) Settings {
 	case GroupAppearance:
 		settings.Appearance = defaults.Appearance
 	case GroupLayout:
+		// The onboarding flag is this device's own history, not a layout
+		// preference, so resetting the Layout must not bring the wizard back.
+		onboarded := settings.Layout.OnboardingCompleted
 		settings.Layout = defaults.Layout
+		settings.Layout.OnboardingCompleted = onboarded
 	case GroupSFTPEditor:
 		settings.SFTPEditor = defaults.SFTPEditor
 	case GroupLogs:

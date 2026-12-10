@@ -39,6 +39,7 @@ import (
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	domainterminal "github.com/mslxl/natcatty/domain/terminal"
 	platformsecrets "github.com/mslxl/natcatty/platform/secrets"
+	uionboarding "github.com/mslxl/natcatty/ui/onboarding"
 	"github.com/mslxl/natcatty/ui/phoneshell"
 	"github.com/mslxl/natcatty/ui/terminal"
 	"github.com/mslxl/natcatty/ui/wallpaper"
@@ -378,10 +379,25 @@ func newPhoneShell(ctx context.Context) (*phoneshell.Shell, *store.Store, *phone
 		vaultSyncService = vaultSync
 	}
 
+	// The onboarding wizard is the same one-shot the desktop shows, over the
+	// same device-local flag. The phone has no landing surface of its own, so
+	// finishing or skipping it only uncovers the sections.
+	onboarding := uionboarding.New(
+		uionboarding.WithPreferences(preferences),
+		uionboarding.WithCompletion(func() {
+			if shell != nil {
+				shell.Invalidate()
+			}
+		}),
+	)
+	showOnboarding(preferences.Settings().Layout, onboarding)
+
 	shell = phoneshell.New(
 		// App Lock covers every section and closes on background, so the
 		// system's snapshot cannot show terminal content.
 		phoneshell.WithAppLock(appLock),
+		// While the onboarding is incomplete it replaces every section.
+		phoneshell.WithOnboarding(onboarding),
 		// The Vault home states a credential outage and Foreground retries it.
 		phoneshell.WithCredentialService(credentials),
 		phoneshell.WithVault(vault),

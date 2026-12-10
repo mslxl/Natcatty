@@ -27,6 +27,7 @@ import (
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
+	uionboarding "github.com/mslxl/natcatty/ui/onboarding"
 	vaultsection "github.com/mslxl/natcatty/ui/vault/section"
 	"github.com/mslxl/natcatty/ui/wallpaper"
 )
@@ -104,6 +105,10 @@ type section struct {
 	// gate wraps this section's frame while App Lock is closed. Every section
 	// shares the shell's gate, so the lock covers whichever one shows.
 	gate *lockGate
+	// onboarding is the shell's first-run wizard. While it is showing it
+	// replaces this section's frame, exactly as the desktop's main window does.
+	// Every section shares the one wizard, so finishing it once ends it.
+	onboarding *uionboarding.Wizard
 	// wallpaper is this section window's Wallpaper render state, bound by
 	// Show for every section except Settings. Nil leaves the window opaque.
 	wallpaper *wallpaper.Window
@@ -157,6 +162,9 @@ type Shell struct {
 	// appLock wraps every section while App Lock is closed. A shell without an
 	// App Lock service has no gate and renders its sections directly.
 	appLock *lockGate
+	// onboarding is the first-run wizard the composition root built. Nil leaves
+	// every section rendering directly.
+	onboarding *uionboarding.Wizard
 	// credentials reports whether the field-secret service can be opened. The
 	// Vault home states an outage and Foreground retries it.
 	credentials CredentialService
@@ -324,6 +332,15 @@ func WithAppLock(service *appapplock.Service) Option {
 // deterministic. Without it the gate reads time.Now, as production does.
 func WithAppLockClock(now func() time.Time) Option {
 	return func(s *Shell) { s.appLockNow = now }
+}
+
+// WithOnboarding gives the shell the first-run wizard. While it shows, it
+// replaces every section's frame, so a device that has not completed the
+// onboarding is set up before it works. The wizard owns the device-local flag;
+// the phone has no landing surface of its own, so completing it simply
+// uncovers the sections.
+func WithOnboarding(wizard *uionboarding.Wizard) Option {
+	return func(s *Shell) { s.onboarding = wizard }
 }
 
 // New returns the phone shell with every section at its root page.
@@ -609,7 +626,7 @@ func (s *Shell) visibleSession() string {
 }
 
 func (s *Shell) newSection(i Section) *section {
-	sec := &section{info: infos[i], router: ui.NewRouter("/"), before: s.beforeFrame, beforeLocked: s.suspendMonitoring, banner: s.drawDeepLinkNotice, gate: s.appLock}
+	sec := &section{info: infos[i], router: ui.NewRouter("/"), before: s.beforeFrame, beforeLocked: s.suspendMonitoring, banner: s.drawDeepLinkNotice, gate: s.appLock, onboarding: s.onboarding}
 	switch i {
 	case Sessions:
 		sec.rootDraw = s.sessions.drawRoot
@@ -1314,6 +1331,12 @@ func (s *Shell) View(sec Section) func(c *ui.Context) { return s.sections[sec].v
 // view draws the section: the system's navigation bar on phones, and a back
 // bar of its own where there is no system stack (the desktop tester).
 func (sec *section) view(c *ui.Context) {
+	// The first-run wizard comes first: no page, router, banner, or terminal
+	// view is built behind it, so a device is set up before it works.
+	if sec.onboarding != nil && sec.onboarding.Visible() {
+		sec.onboarding.View(c)
+		return
+	}
 	if sec.gate != nil {
 		// A closed gate replaces the whole frame, so no page, router, banner,
 		// or terminal view is built behind it. Page-owned work that would

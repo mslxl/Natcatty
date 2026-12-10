@@ -91,6 +91,7 @@ import (
 	"github.com/mslxl/natcatty/ui/locales"
 	logsui "github.com/mslxl/natcatty/ui/logs"
 	uimonitoring "github.com/mslxl/natcatty/ui/monitoring"
+	uionboarding "github.com/mslxl/natcatty/ui/onboarding"
 	quakeui "github.com/mslxl/natcatty/ui/quake"
 	uisearch "github.com/mslxl/natcatty/ui/search"
 	serialui "github.com/mslxl/natcatty/ui/serial"
@@ -1842,6 +1843,17 @@ func run(options runOptions) error {
 	// window and draws only a neutral placeholder, so no Surface is rendered
 	// by two windows in the same frame.
 	mainShellView := shell.View(shellState)
+	// The onboarding wizard takes the main window's content slot while this
+	// device has not completed it. Finishing or skipping it saves the
+	// device-local flag and runs the landing surface the user would have
+	// reached otherwise, on the same frame the wizard leaves.
+	onboarding := uionboarding.New(
+		uionboarding.WithPreferences(preferenceService),
+		uionboarding.WithCompletion(func() {
+			applyLandingSurface(preferenceService.Settings().Layout, shellState)
+			invalidate()
+		}),
+	)
 	windows.SetMainContentProvider(func() func(*ui.Context) {
 		return func(c *ui.Context) {
 			if windows.DropdownOwnsMain() {
@@ -1855,6 +1867,10 @@ func run(options runOptions) error {
 					shellState.NoteMotionViewUnrendered(state.MotionViewMain)
 				}
 				shell.MainPlaceholder(c)
+				return
+			}
+			if onboarding.Visible() {
+				onboarding.View(c)
 				return
 			}
 			mainShellView(c)
@@ -2185,9 +2201,13 @@ func run(options runOptions) error {
 		// Tabs, splits, and working directories come back; their Sessions open
 		// asynchronously and apply on the next frame. Output does not survive.
 		// The Layout's startup landing picks the surface when restore is off
-		// or finds nothing.
+		// or finds nothing, and the onboarding wizard comes first while this
+		// device has not completed it.
 		layout := preferenceService.Settings().Layout
-		applyStartupLanding(layout, shellState)
+		applyStartupLanding(layout, shellState, onboarding)
+		// Showing the wizard changes what the window draws and nothing else
+		// asks for a frame, so the first one after launch has to be.
+		windows.InvalidateAll()
 
 		mygo.App.OnLocaleChanged(func(tag string) {
 			windows.ApplyLocale()

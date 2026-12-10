@@ -1,0 +1,198 @@
+package onboarding
+
+import (
+	"context"
+	"strconv"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+
+	apppreferences "github.com/mslxl/natcatty/application/preferences"
+	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
+	"github.com/mslxl/natcatty/ui/locales"
+)
+
+// memoryStore is the preferences document's storage. The wizard writes through
+// the real application preferences Service, so a test asserts the value the
+// service saved rather than one a fake invented.
+type memoryStore struct {
+	settings domainpreferences.Settings
+	saves    int
+}
+
+func (s *memoryStore) Load(context.Context) (domainpreferences.Settings, error) {
+	return s.settings, nil
+}
+
+func (s *memoryStore) Save(_ context.Context, settings domainpreferences.Settings) error {
+	s.settings = settings
+	s.saves++
+	return nil
+}
+
+// harness is a wizard over the shipped steps, wired to a real preferences
+// service over an in-memory document, plus how often the composition root's
+// completion hook ran.
+type harness struct {
+	wizard      *Wizard
+	store       *memoryStore
+	completions int
+}
+
+func newHarness(t *testing.T) *harness {
+	t.Helper()
+	run := &harness{store: &memoryStore{settings: domainpreferences.Defaults()}}
+	service := apppreferences.NewService(run.store)
+	if err := service.Load(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	run.wizard = newWizard(steps(),
+		WithPreferences(service),
+		WithCompletion(func() { run.completions++ }))
+	return run
+}
+
+func (h *harness) tester(t *testing.T) *ui.Tester {
+	t.Helper()
+	tester := ui.NewTester(h.wizard.View, 1100, 720)
+	tester.SetLocale("en")
+	tester.Frame()
+	return tester
+}
+
+// TestWizardIsHiddenUntilItIsShown covers a device that has completed the
+// onboarding: nothing of the wizard is drawn until the launch decision asks
+// for it.
+func TestWizardIsHiddenUntilItIsShown(t *testing.T) {
+	run := newHarness(t)
+	tester := run.tester(t)
+	m := locales.In("en")
+
+	if run.wizard.Visible() {
+		t.Fatal("a new wizard is visible before it is shown")
+	}
+	if tester.HasText(m.OnboardingTitle()) {
+		t.Fatalf("the wizard drew itself while hidden: %v", tester.Texts())
+	}
+
+	run.wizard.Show()
+	tester.Frame()
+	if !run.wizard.Visible() {
+		t.Fatal("Show did not make the wizard visible")
+	}
+	if !tester.HasText(m.OnboardingTitle()) {
+		t.Fatalf("the shown wizard drew no title: %v", tester.Texts())
+	}
+}
+
+// TestWizardWalksEveryStepInOrder drives the shipped wizard through its
+// navigation and pins the step order and the count the progress line reports.
+// The order is the onboarding's documented flow, so a change here is a change
+// to what a new user walks through.
+func TestWizardWalksEveryStepInOrder(t *testing.T) {
+	run := newHarness(t)
+	run.wizard.Show()
+	tester := run.tester(t)
+	m := locales.In("en")
+
+	list := steps()
+	want := []string{
+		m.OnboardingLanguageTitle(),
+		m.OnboardingSyncTitle(),
+		m.OnboardingAppearanceTitle(),
+		m.OnboardingBackgroundTitle(),
+		m.OnboardingFontsTitle(),
+		m.OnboardingLensTitle(),
+		m.OnboardingStartupTitle(),
+		m.OnboardingDoneTitle(),
+	}
+	if len(list) != len(want) {
+		t.Fatalf("the wizard lists %d steps, want %d", len(list), len(want))
+	}
+	for index, title := range want {
+		if !tester.HasText(m.OnboardingProgress(strconv.Itoa(index+1), strconv.Itoa(len(want)))) {
+			t.Fatalf("step %d reports the wrong progress: %v", index+1, tester.Texts())
+		}
+		if !tester.HasText(title) {
+			t.Fatalf("step %d shows no %q: %v", index+1, title, tester.Texts())
+		}
+		if index == len(want)-1 {
+			break
+		}
+		if err := tester.Click(m.OnboardingNext()); err != nil {
+			t.Fatalf("clicking %q on step %d: %v", m.OnboardingNext(), index+1, err)
+		}
+		tester.Frame()
+	}
+
+	// Back returns to the previous step, so a choice made earlier can change.
+	if err := tester.Click(m.OnboardingBack()); err != nil {
+		t.Fatalf("clicking %q: %v", m.OnboardingBack(), err)
+	}
+	tester.Frame()
+	if !tester.HasText(m.OnboardingProgress(strconv.Itoa(len(want)-1), strconv.Itoa(len(want)))) {
+		t.Fatalf("Back did not return to the previous step: %v", tester.Texts())
+	}
+}
+
+// TestWizardSkipCompletesTheOnboarding covers the skip action: it ends the
+// wizard, saves the device-local flag through the preferences service, and
+// hands control back so the normal landing surface shows.
+func TestWizardSkipCompletesTheOnboarding(t *testing.T) {
+	run := newHarness(t)
+	run.wizard.Show()
+	tester := run.tester(t)
+	m := locales.In("en")
+
+	if err := tester.Click(m.OnboardingSkip()); err != nil {
+		t.Fatalf("clicking %q: %v", m.OnboardingSkip(), err)
+	}
+	tester.Frame()
+
+	if run.wizard.Visible() {
+		t.Fatal("skipping left the wizard on screen")
+	}
+	if !run.store.settings.Layout.OnboardingCompleted {
+		t.Fatal("skipping did not save the onboarding flag")
+	}
+	if run.store.saves != 1 {
+		t.Fatalf("saves = %d, want the flag written once", run.store.saves)
+	}
+	if run.completions != 1 {
+		t.Fatalf("completions = %d, want the landing surface handed back once", run.completions)
+	}
+	if tester.HasText(m.OnboardingTitle()) {
+		t.Fatalf("the wizard drew after it was skipped: %v", tester.Texts())
+	}
+}
+
+// TestWizardFinishCompletesTheOnboarding covers the last step's finish
+// action: reaching the end and starting to use the app does the same to the
+// flag as skipping does.
+func TestWizardFinishCompletesTheOnboarding(t *testing.T) {
+	run := newHarness(t)
+	run.wizard.Show()
+	tester := run.tester(t)
+	m := locales.In("en")
+
+	for range steps()[1:] {
+		if err := tester.Click(m.OnboardingNext()); err != nil {
+			t.Fatalf("clicking %q: %v", m.OnboardingNext(), err)
+		}
+		tester.Frame()
+	}
+	if err := tester.Click(m.OnboardingFinish()); err != nil {
+		t.Fatalf("clicking %q: %v", m.OnboardingFinish(), err)
+	}
+	tester.Frame()
+
+	if run.wizard.Visible() {
+		t.Fatal("finishing left the wizard on screen")
+	}
+	if !run.store.settings.Layout.OnboardingCompleted {
+		t.Fatal("finishing did not save the onboarding flag")
+	}
+	if run.completions != 1 {
+		t.Fatalf("completions = %d, want the landing surface handed back once", run.completions)
+	}
+}
