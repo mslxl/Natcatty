@@ -6121,5 +6121,12 @@
   "onboardingStartupTitle": "Startup",
   "onboardingStartupDescription": "Choose what the app opens at launch.",
   "onboardingDoneTitle": "You are set up",
-  "onboardingDoneDescription": "Start using Natcatty. You can change any of this later in Settings."
+  "onboardingDoneDescription": "Start using Natcatty. You can change any of this later in Settings.",
+  "onboardingRecapDefault": "Default",
+  "onboardingRecapNotConfigured": "Not configured",
+  "onboardingRecapWallpaperSet": "Custom image",
+  "onboardingRecapLigaturesOn": "Ligatures on",
+  "onboardingRecapLigaturesOff": "Ligatures off",
+  "onboardingRecapEnabled": "Enabled",
+  "onboardingRecapDisabled": "Disabled"
 }

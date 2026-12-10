@@ -4021,5 +4021,12 @@
   "onboardingStartupTitle": "Запуск",
   "onboardingStartupDescription": "Выберите, что открывается при запуске.",
   "onboardingDoneTitle": "Всё готово",
-  "onboardingDoneDescription": "Начните работу с Natcatty. Изменить любой из этих параметров можно позже в настройках."
+  "onboardingDoneDescription": "Начните работу с Natcatty. Изменить любой из этих параметров можно позже в настройках.",
+  "onboardingRecapDefault": "По умолчанию",
+  "onboardingRecapNotConfigured": "Не настроено",
+  "onboardingRecapWallpaperSet": "Своё изображение",
+  "onboardingRecapLigaturesOn": "Лигатуры вкл.",
+  "onboardingRecapLigaturesOff": "Лигатуры выкл.",
+  "onboardingRecapEnabled": "Включено",
+  "onboardingRecapDisabled": "Выключено"
 }

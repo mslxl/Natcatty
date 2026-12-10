@@ -4021,5 +4021,12 @@
   "onboardingStartupTitle": "Inicio",
   "onboardingStartupDescription": "Elige qué abre la aplicación al iniciar.",
   "onboardingDoneTitle": "Todo listo",
-  "onboardingDoneDescription": "Empieza a usar Natcatty. Puedes cambiar cualquiera de estos ajustes más tarde en Configuración."
+  "onboardingDoneDescription": "Empieza a usar Natcatty. Puedes cambiar cualquiera de estos ajustes más tarde en Configuración.",
+  "onboardingRecapDefault": "Predeterminado",
+  "onboardingRecapNotConfigured": "Sin configurar",
+  "onboardingRecapWallpaperSet": "Imagen personalizada",
+  "onboardingRecapLigaturesOn": "Ligaduras activadas",
+  "onboardingRecapLigaturesOff": "Ligaduras desactivadas",
+  "onboardingRecapEnabled": "Activado",
+  "onboardingRecapDisabled": "Desactivado"
 }

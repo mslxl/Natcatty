@@ -31507,3 +31507,73 @@ func OnboardingDoneDescription() string { return In(i18n.Locale()).OnboardingDon
 func (msgs Messages) OnboardingDoneDescription() string {
 	return Catalog.Format(msgs.locale, "onboardingDoneDescription", nil)
 }
+
+// OnboardingRecapDefault says "Default"
+// in the language the app shows.
+func OnboardingRecapDefault() string { return In(i18n.Locale()).OnboardingRecapDefault() }
+
+// OnboardingRecapDefault says "Default"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapDefault() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapDefault", nil)
+}
+
+// OnboardingRecapNotConfigured says "Not configured"
+// in the language the app shows.
+func OnboardingRecapNotConfigured() string { return In(i18n.Locale()).OnboardingRecapNotConfigured() }
+
+// OnboardingRecapNotConfigured says "Not configured"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapNotConfigured() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapNotConfigured", nil)
+}
+
+// OnboardingRecapWallpaperSet says "Custom image"
+// in the language the app shows.
+func OnboardingRecapWallpaperSet() string { return In(i18n.Locale()).OnboardingRecapWallpaperSet() }
+
+// OnboardingRecapWallpaperSet says "Custom image"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapWallpaperSet() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapWallpaperSet", nil)
+}
+
+// OnboardingRecapLigaturesOn says "Ligatures on"
+// in the language the app shows.
+func OnboardingRecapLigaturesOn() string { return In(i18n.Locale()).OnboardingRecapLigaturesOn() }
+
+// OnboardingRecapLigaturesOn says "Ligatures on"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapLigaturesOn() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapLigaturesOn", nil)
+}
+
+// OnboardingRecapLigaturesOff says "Ligatures off"
+// in the language the app shows.
+func OnboardingRecapLigaturesOff() string { return In(i18n.Locale()).OnboardingRecapLigaturesOff() }
+
+// OnboardingRecapLigaturesOff says "Ligatures off"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapLigaturesOff() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapLigaturesOff", nil)
+}
+
+// OnboardingRecapEnabled says "Enabled"
+// in the language the app shows.
+func OnboardingRecapEnabled() string { return In(i18n.Locale()).OnboardingRecapEnabled() }
+
+// OnboardingRecapEnabled says "Enabled"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapEnabled() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapEnabled", nil)
+}
+
+// OnboardingRecapDisabled says "Disabled"
+// in the language the app shows.
+func OnboardingRecapDisabled() string { return In(i18n.Locale()).OnboardingRecapDisabled() }
+
+// OnboardingRecapDisabled says "Disabled"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapDisabled() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapDisabled", nil)
+}

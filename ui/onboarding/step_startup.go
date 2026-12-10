@@ -27,6 +27,18 @@ func startupLandingOptions(m locales.Messages) []startupLandingOption {
 	}
 }
 
+func startupLandingLabel(m locales.Messages, landing domainpreferences.StartupLanding) string {
+	if !landing.Valid() {
+		landing = domainpreferences.Defaults().Layout.StartupLanding
+	}
+	for _, option := range startupLandingOptions(m) {
+		if option.value == landing {
+			return option.label
+		}
+	}
+	return m.SettingsStartupVault()
+}
+
 func (startupStep) Title(m locales.Messages) string { return m.OnboardingStartupTitle() }
 
 func (startupStep) Description(m locales.Messages) string { return m.OnboardingStartupDescription() }

@@ -52,9 +52,9 @@ func themePicker(c *ui.Context, ctx *Context, m locales.Messages, current domain
 	chosen := max(slices.Index(modes, current), 0)
 	kit.FormRow(c, m.SettingsThemeMode(), func() {
 		control := ui.Segmented(c, &chosen,
-			m.SettingsThemeSystem(),
-			m.SettingsThemeLight(),
-			m.SettingsThemeDark(),
+			themeModeLabel(m, modes[0]),
+			themeModeLabel(m, modes[1]),
+			themeModeLabel(m, modes[2]),
 		).Label(m.SettingsThemeMode())
 		if control.Changed() && ctx.Preferences != nil {
 			next := modes[min(max(chosen, 0), len(modes)-1)]
@@ -88,6 +88,32 @@ func accentPicker(c *ui.Context, ctx *Context, m locales.Messages, appearance do
 			}
 		})
 	}).FillWidth()
+}
+
+func themeModeLabel(m locales.Messages, mode domainpreferences.ThemeMode) string {
+	switch mode {
+	case domainpreferences.ThemeLight:
+		return m.SettingsThemeLight()
+	case domainpreferences.ThemeDark:
+		return m.SettingsThemeDark()
+	default:
+		return m.SettingsThemeSystem()
+	}
+}
+
+func appearanceAccentLabel(m locales.Messages, appearance domainpreferences.Appearance) string {
+	if appearance.AccentMode != domainpreferences.AccentCustom {
+		return m.OnboardingRecapDefault()
+	}
+	for _, preset := range domaintheme.Accents() {
+		if strings.EqualFold(appearance.AccentColor, preset.HSL) {
+			return accentName(m, preset.Name)
+		}
+	}
+	if custom := strings.TrimSpace(appearance.AccentColor); custom != "" {
+		return custom
+	}
+	return m.OnboardingRecapDefault()
 }
 
 func accentName(m locales.Messages, name string) string {

@@ -1,6 +1,8 @@
 package onboarding
 
 import (
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
@@ -69,16 +71,13 @@ func (s *fontsStep) Body(c *ui.Context, ctx *Context) {
 func (s *fontsStep) terminalFontPicker(c *ui.Context, ctx *Context, m locales.Messages, setting string, disabled bool) {
 	fonts := domainpreferences.TerminalFonts()
 	labels := make([]string, 0, len(fonts)+1)
-	current := setting
 	for _, font := range fonts {
 		labels = append(labels, font.Name)
-		if font.ID == setting {
-			current = font.Name
-		}
 	}
 	if _, ok := domainpreferences.LookupTerminalFont(setting); !ok && setting != "" {
 		labels = append(labels, setting)
 	}
+	current := terminalFontLabel(setting, setting)
 	chosen := current
 	kit.FormRow(c, m.SettingsTerminalFontFamily(), func() {
 		if ui.Select(c, &chosen, labels).Width(230).MaxWidthPercent(100).Changed() && chosen != current && !disabled {
@@ -95,6 +94,16 @@ func (s *fontsStep) terminalFontPicker(c *ui.Context, ctx *Context, m locales.Me
 			s.invalidate(c, ctx)
 		}
 	})
+}
+
+func terminalFontLabel(setting, fallback string) string {
+	if font, ok := domainpreferences.LookupTerminalFont(setting); ok {
+		return font.Name
+	}
+	if trimmed := strings.TrimSpace(setting); trimmed != "" {
+		return trimmed
+	}
+	return fallback
 }
 
 func (*fontsStep) invalidate(c *ui.Context, ctx *Context) {

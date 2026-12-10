@@ -232,12 +232,23 @@ func (w *Wizard) View(c *ui.Context) {
 		Invalidate:       c.Invalidate,
 	}
 
-	ui.Column(c).Fill().Padding(48).Gap(12).Children(func() {
-		ui.Text(c, m.OnboardingTitle()).FontSize(24).Bold()
+	width, _ := c.Size()
+	pad := float32(48)
+	gap := float32(12)
+	if width > 0 && width < 600 {
+		pad = 20
+		gap = 10
+	}
+	safeTop, safeRight, safeBottom, safeLeft := c.SafeArea()
+
+	ui.Column(c).Fill().
+		Padding(pad+safeTop, pad+safeRight, pad+safeBottom, pad+safeLeft).
+		Gap(gap).Children(func() {
+		ui.Text(c, m.OnboardingTitle()).FontSize(24).Bold().Shrink(0)
 		ui.Text(c, m.OnboardingProgress(
-			strconv.Itoa(w.index+1), strconv.Itoa(len(w.steps)))).TextColor(t.TextMuted)
-		ui.Text(c, step.Title(m)).FontSize(18).Bold()
-		ui.Text(c, step.Description(m)).TextColor(t.TextMuted)
+			strconv.Itoa(w.index+1), strconv.Itoa(len(w.steps)))).TextColor(t.TextMuted).Shrink(0)
+		ui.Text(c, step.Title(m)).FontSize(18).Bold().Shrink(0)
+		ui.Text(c, step.Description(m)).TextColor(t.TextMuted).Shrink(0)
 
 		ui.Box(c).Grow(1)
 		step.Body(c, ctx)
@@ -250,7 +261,7 @@ func (w *Wizard) View(c *ui.Context) {
 // footer draws the skip action and the step navigation. Skip and the last
 // step's finish both complete the onboarding; the other steps only move.
 func (w *Wizard) footer(c *ui.Context, m locales.Messages) {
-	ui.Row(c).FillWidth().Children(func() {
+	ui.Row(c).FillWidth().Gap(8).Shrink(0).AlignItems(ui.Center).Children(func() {
 		if kit.SecondaryButton(c, "", m.OnboardingSkip()).Clicked() {
 			w.complete()
 			c.Invalidate()

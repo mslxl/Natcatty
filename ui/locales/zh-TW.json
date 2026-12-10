@@ -4021,5 +4021,12 @@
   "onboardingStartupTitle": "啟動",
   "onboardingStartupDescription": "選擇啟動時開啟的內容。",
   "onboardingDoneTitle": "已設定完成",
-  "onboardingDoneDescription": "開始使用 Natcatty。之後可以在設定中修改這些選項。"
+  "onboardingDoneDescription": "開始使用 Natcatty。之後可以在設定中修改這些選項。",
+  "onboardingRecapDefault": "預設",
+  "onboardingRecapNotConfigured": "未設定",
+  "onboardingRecapWallpaperSet": "自訂圖片",
+  "onboardingRecapLigaturesOn": "開啟連字",
+  "onboardingRecapLigaturesOff": "關閉連字",
+  "onboardingRecapEnabled": "已啟用",
+  "onboardingRecapDisabled": "已停用"
 }
