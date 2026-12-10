@@ -2907,9 +2907,17 @@ func renderBars(c *ui.Context, n lens.Bars) {
 	}
 	t := c.Theme()
 	labels := make([]string, len(n.Series))
+	labelWidths := make([]float32, len(n.Series))
 	values := make([]float64, len(n.Series))
+	const gap = 6
+	bandWidth := float32(34)
+	var labelHeight float32
 	for i, s := range n.Series {
 		labels[i] = s.Label
+		w, h := c.MeasureText(0, ui.Span{Text: s.Label})
+		labelWidths[i] = w
+		bandWidth = max(bandWidth, w+gap)
+		labelHeight = max(labelHeight, h)
 		values[i] = s.Value
 	}
 	lo, hi := chart.Extent(values...)
@@ -2925,19 +2933,35 @@ func renderBars(c *ui.Context, n lens.Bars) {
 	}
 	x := chart.NewBand(labels...).Padding(0.5, 0.1)
 	y := chart.NewLinear(lo, hi).Nice(4)
-	// A bar is a column, not a block: a full-width chart gave each of a ping's few
-	// replies a band hundreds of DIPs wide. The figure is only as wide as its bands
-	// need (about 34 DIP each, so a bar is ~17), capped so a long series still fits
-	// the block instead of growing without bound.
-	width := 40 + 34*float32(len(n.Series))
-	if width > 520 {
-		width = 520
-	}
-	chart.Plot(c, chart.Axes{Left: y.Ticks(4), Bottom: x.Ticks()}, func(area ui.Element) {
-		for i, s := range n.Series {
-			chart.Rect(c, x.Band(i), y.Span(0, s.Value)).Background(t.Accent).Radius(3)
-		}
-	}).Height(120).Gap(6).WidthPercent(100).MaxWidth(width)
+	width := min(520, 40+bandWidth*float32(len(n.Series)))
+	ui.Column(c).Height(120).WidthPercent(100).MaxWidth(width).Children(func() {
+		chart.Plot(c, chart.Axes{Left: y.Ticks(4)}, func(area ui.Element) {
+			halfStep := x.Width() / (2 * (1 - x.Inner))
+			for i, s := range n.Series {
+				chart.Rect(c, x.Band(i), y.Span(0, s.Value)).Background(t.Accent).Radius(3)
+				// The whole slot can show its label, even for a bar at zero.
+				center := x.At(i)
+				slot := chart.Span{Lo: max(0, center-halfStep), Hi: min(1, center+halfStep)}
+				chart.Rect(c, slot, chart.Span{Lo: 0, Hi: 1}).Tooltip(s.Label)
+			}
+			// The plot's tick slots allow labels to overlap. Fit the horizontal
+			// labels to the laid-out plot so they also respect narrow panes.
+			ui.Box(c).Absolute().TopPercent(100).Left(0).Right(0).
+				Margin(gap, 0, 0, 0).Height(labelHeight).Draw(func(p *ui.Painter, r ui.Rect) {
+				next := r.X
+				for i, label := range labels {
+					w := labelWidths[i]
+					left := max(r.X, min(chart.X(r, x.At(i))-w/2, r.X+r.W-w))
+					if w == 0 || w > r.W || left < next {
+						continue
+					}
+					p.RichText(left, r.Y, 0, ui.Span{Text: label})
+					next = left + w + gap
+				}
+			})
+		}).Grow(1).FillWidth().Gap(gap)
+		ui.Box(c).Height(gap + labelHeight)
+	})
 }
 
 func renderSpark(c *ui.Context, n lens.Spark) {
