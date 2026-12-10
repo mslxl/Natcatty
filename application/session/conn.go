@@ -3,7 +3,16 @@ package session
 import (
 	"io"
 	"sync"
+	"time"
 )
+
+// burstWindow is how long Read waits for the rest of an output burst before
+// handing what it has to the view. A program repainting a live region writes
+// one frame in a single write, but the PTY delivers it in reads of about a
+// kilobyte. The view paints after every read, so a frame applied piecemeal is
+// painted half-erased; the chunks of one burst arrive within microseconds of
+// each other, so a short idle window collects them into one paint.
+const burstWindow = 2 * time.Millisecond
 
 // TerminalConn is the bounded duplex between a Session's transport and the
 // terminal surface. Read yields output produced by the transport, Write
@@ -125,6 +134,7 @@ func (c *TerminalConn) read(p []byte, token *viewToken) (int, error) {
 		}
 		if len(c.buffer) > 0 {
 			n := c.consumeLocked(p, len(p))
+			n += c.collectBurstLocked(p[n:], token)
 			c.mu.Unlock()
 			return n, nil
 		}
@@ -134,6 +144,43 @@ func (c *TerminalConn) read(p []byte, token *viewToken) (int, error) {
 		}
 		c.cond.Wait()
 	}
+}
+
+// collectBurstLocked appends the rest of the burst the first bytes belonged to
+// to p. The caller holds c.mu. It stops when p is full, the stream pauses for
+// burstWindow, the stream ends, a resize must split it at the old size, or this
+// view no longer owns the connection.
+func (c *TerminalConn) collectBurstLocked(p []byte, token *viewToken) int {
+	got := 0
+	deadline := time.Now().Add(burstWindow)
+	for got < len(p) {
+		if token != nil && c.view != token {
+			return got
+		}
+		if len(c.buffer) > 0 {
+			got += c.consumeLocked(p[got:], len(p)-got)
+			deadline = time.Now().Add(burstWindow)
+			continue
+		}
+		if c.pendingScreen != nil || c.eof || c.closed {
+			return got
+		}
+		wait := time.Until(deadline)
+		if wait <= 0 {
+			return got
+		}
+		timer := time.AfterFunc(wait, c.wakeReader)
+		c.cond.Wait()
+		timer.Stop()
+	}
+	return got
+}
+
+// wakeReader ends a collectBurstLocked wait at its deadline.
+func (c *TerminalConn) wakeReader() {
+	c.mu.Lock()
+	c.cond.Broadcast()
+	c.mu.Unlock()
 }
 
 // consumeLocked moves at most limit bytes from the backlog into p. The caller

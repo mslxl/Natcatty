@@ -510,12 +510,30 @@ func (l *pyPkg) ID() string { return "py.pkg" }
 
 func (l *pyPkg) Match(cmd model.Cmd) bool {
 	switch cmd.Program {
-	case "pip", "pip3", "uv", "pipx":
+	case "pip", "pip3", "pipx":
 		return true
+	case "uv":
+		return pyUVPackageCommand(cmd.Args)
 	case "python", "python3", "py":
 		// `python -m pip ...` is the same pip family; Terminal matches by program
 		// family, not by one executable name (findings, id naming rule).
 		return pyRunsModule(cmd.Args, "pip")
+	}
+	return false
+}
+
+// pyUVPackageCommand reports whether uv is running one of its package
+// commands. `uv run` (and `uv build`, `uv publish`, ...) executes an arbitrary
+// program; claiming it drew the pip view — a package table plus an ANSI
+// "Output" section — over that program's output, and a progress region
+// repainted there turned into thousands of rows.
+func pyUVPackageCommand(args []string) bool {
+	if len(args) == 0 {
+		return false
+	}
+	switch args[0] {
+	case "pip", "add", "remove", "sync", "lock", "export", "tree", "tool":
+		return true
 	}
 	return false
 }

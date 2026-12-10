@@ -274,7 +274,7 @@ func (s *ghosttyScreen) lensPane(c *ui.Context) ui.Element {
 	// (Surface.terminalView). Lens mode keeps the shell's prompt boundary and
 	// lets the flow hide history above it.
 	raw := !s.lensMode
-	tail := appview.Tail{ScreenCleared: s.flow.screenCleared()}
+	tail := appview.Tail{ScreenCleared: s.flow.screenCleared(), ShowHistory: !raw}
 	if !raw {
 		tail.HideScrollback = store.Epoch() != 0
 		if row, known := s.flow.promptBoundary(); known {

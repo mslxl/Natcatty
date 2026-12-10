@@ -942,6 +942,11 @@ type Session struct {
 	highlightMu    sync.Mutex
 	highlightCarry []byte
 	highlightTimer *time.Timer
+	// highlightRepaintLine reports that the carried line belongs to a region a
+	// program redraws in place. Such a line is complete for display without a
+	// newline; holding it for highlightIdleFlush painted a live region's last
+	// row one refresh late, so every frame was drawn in two visible halves.
+	highlightRepaintLine bool
 
 	onNotification      func(model.SessionID, TerminalNotification)
 	onTransfer          func(model.SessionID, TransferState)
@@ -1744,11 +1749,14 @@ func (s *Session) highlightChunk(p []byte) {
 	s.highlightMu.Lock()
 	defer s.highlightMu.Unlock()
 	s.highlightCarry = append(s.highlightCarry, p...)
+	if rewritesInPlace(p) {
+		s.highlightRepaintLine = true
+	}
 	flushed := 0
 	if index := bytes.LastIndexByte(s.highlightCarry, '\n'); index >= 0 {
 		flushed = index + 1
 	}
-	if len(s.highlightCarry) > maxHighlightCarry || !endsInHighlightWord(s.highlightCarry) {
+	if len(s.highlightCarry) > maxHighlightCarry || !endsInHighlightWord(s.highlightCarry) || s.highlightRepaintLine {
 		flushed = len(s.highlightCarry)
 	}
 	// A control string's payload (a picture's base64, a Sixel bitmap) is not
@@ -1766,6 +1774,9 @@ func (s *Session) highlightChunk(p []byte) {
 	if flushed > 0 {
 		part := append([]byte(nil), s.highlightCarry[:flushed]...)
 		s.highlightCarry = s.highlightCarry[flushed:]
+		if s.highlightRepaintLine {
+			s.highlightRepaintLine = !bytes.HasSuffix(part, []byte("\n"))
+		}
 		s.emitOutput(s.highlightOutput(part))
 	}
 	if len(s.highlightCarry) > 0 {
@@ -1803,6 +1814,32 @@ func endsInHighlightWord(data []byte) bool {
 		(last >= 'a' && last <= 'z')
 }
 
+// rewritesInPlace reports whether data moves the cursor or erases a line,
+// which programs that redraw a region (progress bars, status lines) do before
+// writing each update. Their rows are complete without a newline.
+func rewritesInPlace(data []byte) bool {
+	for i := 0; i < len(data); i++ {
+		switch data[i] {
+		case '\r':
+			if i+1 == len(data) || data[i+1] != '\n' {
+				return true
+			}
+		case 0x1b:
+			if i+1 >= len(data) || data[i+1] != '[' {
+				continue
+			}
+			j := i + 2
+			for j < len(data) && (data[j] == ';' || data[j] == '?' || (data[j] >= '0' && data[j] <= '9')) {
+				j++
+			}
+			if j < len(data) && (data[j] == 'A' || data[j] == 'K') {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // flushHighlightCarry emits the partial line and stops the idle timer.
 func (s *Session) flushHighlightCarry() {
 	s.highlightMu.Lock()
@@ -1818,6 +1855,7 @@ func (s *Session) flushHighlightCarry() {
 	}
 	part := append([]byte(nil), s.highlightCarry...)
 	s.highlightCarry = nil
+	s.highlightRepaintLine = false
 	s.emitOutput(s.highlightOutput(part))
 }
 

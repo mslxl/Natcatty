@@ -298,3 +298,32 @@ func TestGitRemoteParsesRows(t *testing.T) {
 		t.Fatalf("remote kind = %q, want (push)", got)
 	}
 }
+
+// uv run executes an arbitrary program; the pip view must not claim it. The
+// package table plus the ANSI "Output" section it drew repeated every progress
+// frame that program printed, so `uv run babeldoc` looked like a flickering
+// wall of rows.
+func TestUVRunIsNotAPackageCommand(t *testing.T) {
+	l := lens.ByID("py.pkg")
+	if l == nil {
+		t.Fatal("py.pkg lens is not registered")
+	}
+	for _, args := range [][]string{
+		{"run", "babeldoc"},
+		{"build"},
+		{"publish"},
+	} {
+		if l.Match(model.Cmd{Program: "uv", Args: args}) {
+			t.Fatalf("py.pkg claimed uv %v", args)
+		}
+	}
+	for _, args := range [][]string{
+		{"pip", "list"},
+		{"add", "requests"},
+		{"sync"},
+	} {
+		if !l.Match(model.Cmd{Program: "uv", Args: args}) {
+			t.Fatalf("py.pkg did not claim uv %v", args)
+		}
+	}
+}
