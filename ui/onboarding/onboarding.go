@@ -285,6 +285,11 @@ func (w *Wizard) complete() {
 		return
 	}
 	w.visible = false
+	for _, step := range w.steps {
+		if closer, ok := step.(interface{ Close() }); ok {
+			closer.Close()
+		}
+	}
 	if w.preferences != nil {
 		_ = w.preferences.Update(func(settings *domainpreferences.Settings) {
 			settings.Layout.OnboardingCompleted = true
