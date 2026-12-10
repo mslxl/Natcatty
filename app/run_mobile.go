@@ -381,9 +381,15 @@ func newPhoneShell(ctx context.Context) (*phoneshell.Shell, *store.Store, *phone
 
 	// The onboarding wizard is the same one-shot the desktop shows, over the
 	// same device-local flag. The phone has no landing surface of its own, so
-	// finishing or skipping it only uncovers the sections.
+	// finishing or skipping it only uncovers the sections. Its steps configure
+	// through the same services the Settings page uses. The phone's sync
+	// engine speaks the Settings page's dialect rather than the wizard's sync
+	// port, so that port is nil and the sync step shows its controls disabled.
 	onboarding := uionboarding.New(
 		uionboarding.WithPreferences(preferences),
+		uionboarding.WithLocaleRequest(func(tag string) { mygo.App.SetLocale(tag) }),
+		uionboarding.WithWallpapers(wallpaperRT),
+		uionboarding.WithTerminalSettings(terminalSettings),
 		uionboarding.WithCompletion(func() {
 			if shell != nil {
 				shell.Invalidate()

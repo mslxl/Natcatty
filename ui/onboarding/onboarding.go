@@ -10,13 +10,17 @@
 package onboarding
 
 import (
+	"context"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
 
+	appsync "github.com/mslxl/natcatty/application/sync"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
+	domainterminal "github.com/mslxl/natcatty/domain/terminal"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // Preferences reads and writes the settings document. It matches the
@@ -26,6 +30,71 @@ import (
 type Preferences interface {
 	Settings() domainpreferences.Settings
 	Update(change func(*domainpreferences.Settings)) error
+}
+
+// Sync configures a Sync Profile and runs the sync engine. It matches the
+// application sync Service's API, so the composition root hands over that
+// service and the step configures the profile and runs the first sync through
+// the same tested path the Settings window uses. It is nil when the platform
+// wires no sync engine, and the step then shows its controls disabled.
+type Sync interface {
+	// Snapshot reports whether a profile is configured, which provider it
+	// uses, and the outcome of the last sync.
+	Snapshot() appsync.Snapshot
+	// SetPassword stores the master password the profile encrypts with.
+	SetPassword(password string) error
+	// SetProvider switches the profile to provider, clearing the previous
+	// provider's token and merge anchor.
+	SetProvider(ctx context.Context, provider string) error
+	// Connect authorizes an OAuth provider: GitHub reports its device code
+	// through onDevice, a browser provider opens the system browser.
+	Connect(ctx context.Context, password string, onDevice func(appsync.DeviceCode)) error
+	// ConnectWebDAV connects a WebDAV profile with the entered settings. A
+	// plain-HTTP endpoint returns ErrInsecureEndpoint unless the user has
+	// seen the warning and confirmInsecure is true.
+	ConnectWebDAV(ctx context.Context, password string, settings appsync.WebDAVSettings, confirmInsecure bool) error
+	// ConnectS3 connects an S3-compatible profile with the entered settings,
+	// under the same plain-HTTP gate as ConnectWebDAV.
+	ConnectS3(ctx context.Context, password string, settings appsync.S3Settings, confirmInsecure bool) error
+	// Sync runs a sync now and reports its outcome.
+	Sync(ctx context.Context, trigger appsync.Trigger) (appsync.Result, error)
+}
+
+// Wallpapers is the Wallpaper seam the background step drives. It is
+// wallpaper.Controller narrowed to what the step needs: the app-wide block's
+// state, the picker-driven import that applies an image, and its removal. The
+// composition root hands over the runtime the Settings page edits through, so
+// an imported image lands in the same preferences document and render state
+// every other surface draws. It is nil when the platform wires no Wallpaper
+// runtime, and the step then shows its controls disabled.
+type Wallpapers interface {
+	// View reports the block and its inline import/load state. The step
+	// passes the zero Target: the wizard edits the app-wide block, never a
+	// Host override.
+	View(target wallpaper.Target) wallpaper.ViewModel
+	// Choose opens the native picker and imports the chosen file as the
+	// block's media. A cancelled or failed pick leaves the previous
+	// Wallpaper in effect.
+	Choose(target wallpaper.Target)
+	// ClearImage removes the block's media while keeping its display
+	// settings.
+	ClearImage(target wallpaper.Target)
+}
+
+// TerminalSettings is the terminal settings seam the Lens step drives. It
+// matches the application terminal settings Service's API, narrowed to the
+// current group and the raw terminal toggle, which is the Lens switch's
+// inverse. The composition root hands over that service, so the choice
+// persists to the same document the Settings window edits. It is nil when the
+// platform wires no terminal settings service, and the step then shows its
+// controls disabled.
+type TerminalSettings interface {
+	// Settings returns the current terminal settings group, whose
+	// RawTerminalMode is the Lens state the step shows.
+	Settings() domainterminal.Settings
+	// SetRawTerminalMode controls the inverse of the Lens switch: true
+	// disables Lens blocks and shows the raw terminal screen.
+	SetRawTerminalMode(enabled bool) error
 }
 
 // Context is what a step draws in and writes through. A step reaches the
@@ -38,6 +107,21 @@ type Context struct {
 	// a preference write through it. It is nil when the wizard runs without
 	// one.
 	Preferences Preferences
+	// RequestLocale shows the whole app in another language, as the Settings
+	// window's Language row does. It is nil when the platform wires no locale
+	// mechanism.
+	RequestLocale func(tag string)
+	// Sync configures a Sync Profile and runs the sync engine. It is nil when
+	// the platform wires no sync engine.
+	Sync Sync
+	// Wallpapers is the Wallpaper controller the background step imports and
+	// clears the Wallpaper through. It is nil when the platform wires no
+	// Wallpaper runtime.
+	Wallpapers Wallpapers
+	// TerminalSettings is the terminal settings service the Lens step toggles
+	// Lens through. It is nil when the platform wires no terminal settings
+	// service.
+	TerminalSettings TerminalSettings
 	// Invalidate repaints the window, so a change a step makes shows at once.
 	Invalidate func()
 }
@@ -52,6 +136,34 @@ func WithPreferences(preferences Preferences) Option {
 	return func(w *Wizard) { w.preferences = preferences }
 }
 
+// WithLocaleRequest sets the function the language step calls to show the
+// whole app in another language, as the Settings window does. Without it the
+// wizard still runs, but the language step shows its controls disabled.
+func WithLocaleRequest(fn func(tag string)) Option {
+	return func(w *Wizard) { w.requestLocale = fn }
+}
+
+// WithSync sets the sync service the sync step configures a Sync Profile and
+// the immediate sync through. Without it the wizard still runs, but the sync
+// step shows its controls disabled.
+func WithSync(sync Sync) Option {
+	return func(w *Wizard) { w.sync = sync }
+}
+
+// WithWallpapers sets the Wallpaper controller the background step imports
+// and clears the Wallpaper through. Without it the wizard still runs, but the
+// background step shows its controls disabled.
+func WithWallpapers(wallpapers Wallpapers) Option {
+	return func(w *Wizard) { w.wallpapers = wallpapers }
+}
+
+// WithTerminalSettings sets the terminal settings service the Lens step
+// toggles Lens through. Without it the wizard still runs, but the Lens step
+// shows its controls disabled.
+func WithTerminalSettings(settings TerminalSettings) Option {
+	return func(w *Wizard) { w.terminalSettings = settings }
+}
+
 // WithCompletion sets the function that runs once the wizard is finished or
 // skipped and the flag is saved. The app uses it to show the normal landing
 // surface the user would have seen otherwise.
@@ -62,11 +174,15 @@ func WithCompletion(fn func()) Option {
 // Wizard owns the onboarding wizard's state. Construct it with New; its zero
 // value has no steps and shows nothing.
 type Wizard struct {
-	steps       []Step
-	index       int
-	visible     bool
-	preferences Preferences
-	completed   func()
+	steps            []Step
+	index            int
+	visible          bool
+	preferences      Preferences
+	requestLocale    func(tag string)
+	sync             Sync
+	wallpapers       Wallpapers
+	terminalSettings TerminalSettings
+	completed        func()
 }
 
 // New returns the wizard over the built-in steps, in display order.
@@ -106,7 +222,15 @@ func (w *Wizard) View(c *ui.Context) {
 	m := locales.In(c.Locale())
 	step := w.steps[w.index]
 	t := c.Theme()
-	ctx := &Context{Locale: m, Preferences: w.preferences, Invalidate: c.Invalidate}
+	ctx := &Context{
+		Locale:           m,
+		Preferences:      w.preferences,
+		RequestLocale:    w.requestLocale,
+		Sync:             w.sync,
+		Wallpapers:       w.wallpapers,
+		TerminalSettings: w.terminalSettings,
+		Invalidate:       c.Invalidate,
+	}
 
 	ui.Column(c).Fill().Padding(48).Gap(12).Children(func() {
 		ui.Text(c, m.OnboardingTitle()).FontSize(24).Bold()

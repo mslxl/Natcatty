@@ -1846,9 +1846,16 @@ func run(options runOptions) error {
 	// The onboarding wizard takes the main window's content slot while this
 	// device has not completed it. Finishing or skipping it saves the
 	// device-local flag and runs the landing surface the user would have
-	// reached otherwise, on the same frame the wizard leaves.
+	// reached otherwise, on the same frame the wizard leaves. Its steps
+	// configure through the same services the Settings window drives: the
+	// locale mechanism, the sync engine, the Wallpaper runtime, and the
+	// terminal settings.
 	onboarding := uionboarding.New(
 		uionboarding.WithPreferences(preferenceService),
+		uionboarding.WithLocaleRequest(func(tag string) { mygo.App.SetLocale(tag) }),
+		uionboarding.WithSync(syncService),
+		uionboarding.WithWallpapers(wallpaperRT),
+		uionboarding.WithTerminalSettings(terminalService),
 		uionboarding.WithCompletion(func() {
 			applyLandingSurface(preferenceService.Settings().Layout, shellState)
 			invalidate()

@@ -8,8 +8,11 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	apppreferences "github.com/mslxl/natcatty/application/preferences"
+	appsync "github.com/mslxl/natcatty/application/sync"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
+	domainterminal "github.com/mslxl/natcatty/domain/terminal"
 	"github.com/mslxl/natcatty/ui/locales"
+	"github.com/mslxl/natcatty/ui/wallpaper"
 )
 
 // memoryStore is the preferences document's storage. The wizard writes through
@@ -194,5 +197,110 @@ func TestWizardFinishCompletesTheOnboarding(t *testing.T) {
 	}
 	if run.completions != 1 {
 		t.Fatalf("completions = %d, want the landing surface handed back once", run.completions)
+	}
+}
+
+// probeStep stands in for a configured step: it records the Context the
+// wizard hands a step, so a test can assert the ports the composition root
+// installed arrive where a step reads them.
+type probeStep struct {
+	got *Context
+}
+
+func (*probeStep) Title(locales.Messages) string       { return "probe" }
+func (*probeStep) Description(locales.Messages) string { return "" }
+
+func (s *probeStep) Body(_ *ui.Context, ctx *Context) { s.got = ctx }
+
+// probeSync, probeWallpapers, and probeTerminal are the ports' no-op fakes:
+// the wizard only carries them to a step, so a plumbing test needs their
+// identity, not their behavior.
+type probeSync struct{}
+
+func (*probeSync) Snapshot() appsync.Snapshot                { return appsync.Snapshot{} }
+func (*probeSync) SetPassword(string) error                  { return nil }
+func (*probeSync) SetProvider(context.Context, string) error { return nil }
+func (*probeSync) Connect(context.Context, string, func(appsync.DeviceCode)) error {
+	return nil
+}
+func (*probeSync) ConnectWebDAV(context.Context, string, appsync.WebDAVSettings, bool) error {
+	return nil
+}
+func (*probeSync) ConnectS3(context.Context, string, appsync.S3Settings, bool) error {
+	return nil
+}
+func (*probeSync) Sync(context.Context, appsync.Trigger) (appsync.Result, error) {
+	return appsync.Result{}, nil
+}
+
+type probeWallpapers struct{}
+
+func (*probeWallpapers) View(wallpaper.Target) wallpaper.ViewModel { return wallpaper.ViewModel{} }
+func (*probeWallpapers) Choose(wallpaper.Target)                   {}
+func (*probeWallpapers) ClearImage(wallpaper.Target)               {}
+
+type probeTerminal struct{}
+
+func (*probeTerminal) Settings() domainterminal.Settings { return domainterminal.Defaults() }
+func (*probeTerminal) SetRawTerminalMode(bool) error     { return nil }
+
+// TestWizardHandsTheServicePortsToSteps proves the ports the composition root
+// installs reach the step's Context, and that the locale hook is the one the
+// root installed. A step reaches the services it configures only through the
+// Context, so this is the seam every step's own tests drive.
+func TestWizardHandsTheServicePortsToSteps(t *testing.T) {
+	step := &probeStep{}
+	var localeTags []string
+	sync := &probeSync{}
+	wallpapers := &probeWallpapers{}
+	terminal := &probeTerminal{}
+	wizard := newWizard([]Step{step},
+		WithLocaleRequest(func(tag string) { localeTags = append(localeTags, tag) }),
+		WithSync(sync),
+		WithWallpapers(wallpapers),
+		WithTerminalSettings(terminal))
+	wizard.Show()
+
+	tester := ui.NewTester(wizard.View, 900, 620)
+	tester.SetLocale("en")
+	tester.Frame()
+
+	if step.got == nil {
+		t.Fatal("the wizard handed its step no Context")
+	}
+	if step.got.Sync != sync {
+		t.Fatalf("the Context carried %v, want the installed sync port", step.got.Sync)
+	}
+	if step.got.Wallpapers != wallpapers {
+		t.Fatalf("the Context carried %v, want the installed Wallpaper port", step.got.Wallpapers)
+	}
+	if step.got.TerminalSettings != terminal {
+		t.Fatalf("the Context carried %v, want the installed terminal settings port",
+			step.got.TerminalSettings)
+	}
+	step.got.RequestLocale("de")
+	if len(localeTags) != 1 || localeTags[0] != "de" {
+		t.Fatalf("the locale hook reached %v, want [de]", localeTags)
+	}
+}
+
+// TestWizardRunsWithoutServicePorts covers a platform that wires no service
+// port: the wizard still draws and its step still runs, seeing nil ports it
+// can disable its controls for.
+func TestWizardRunsWithoutServicePorts(t *testing.T) {
+	step := &probeStep{}
+	wizard := newWizard([]Step{step})
+	wizard.Show()
+
+	tester := ui.NewTester(wizard.View, 900, 620)
+	tester.SetLocale("en")
+	tester.Frame()
+
+	if step.got == nil {
+		t.Fatal("the wizard handed its step no Context")
+	}
+	if step.got.RequestLocale != nil || step.got.Sync != nil ||
+		step.got.Wallpapers != nil || step.got.TerminalSettings != nil {
+		t.Fatal("a wizard wired without ports still carried one")
 	}
 }
