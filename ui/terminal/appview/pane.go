@@ -404,8 +404,11 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			// false). A running command that already shows its lens view is
 			// the other case: tailFrom crops it to the cursor row without a
 			// boundary, so its block can be drawn while the boundary is
-			// missing too.
-			renderHistory := tail.ShowHistory || tail.PromptRowKnown || (tail.Running != "" && tail.RunningHasView)
+			// missing too. A full-screen program's alternate screen replaces
+			// the whole terminal: the blocks record the main screen and must
+			// not share the pane with the program, which needs all of it.
+			renderHistory := !frame.AltScreen() &&
+				(tail.ShowHistory || tail.PromptRowKnown || (tail.Running != "" && tail.RunningHasView))
 			// Live needs to know the blocks above it are drawn: with no prompt
 			// row it must not replay the rows those blocks already show. No
 			// blocks means no history to crop against: the live screen stays
@@ -1180,13 +1183,18 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	}
 	// The screen is always as tall as the grid, but the live area is only as tall as
 	// what it shows: trailing blank rows would push the blocks above out of view
-	// (Terminal's live line is the prompt, not 45 blank rows).
-	if tail.progressLog && !frame.AltScreen() {
-		// The fixed progress row is below the restored input cursor and
-		// already has a representation in the block.
-		lines = lines[:cursorRow+1]
-	} else if last := lastContentRow(lines, cursorRow); last >= 0 && last+1 < len(lines) {
-		lines = lines[:last+1]
+	// (Terminal's live line is the prompt, not 45 blank rows). A full-screen
+	// program's alternate screen is the exception: it owns every row, and
+	// trimming its blank tail would leave the flow's background where the
+	// program's screen belongs.
+	if !frame.AltScreen() {
+		if tail.progressLog {
+			// The fixed progress row is below the restored input cursor and
+			// already has a representation in the block.
+			lines = lines[:cursorRow+1]
+		} else if last := lastContentRow(lines, cursorRow); last >= 0 && last+1 < len(lines) {
+			lines = lines[:last+1]
+		}
 	}
 	// Advance the cursor animation before the rows are rendered. A moving cursor
 	// must not reverse its destination cell (the replay would paint a reversed
