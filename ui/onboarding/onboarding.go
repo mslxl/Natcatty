@@ -12,6 +12,7 @@ package onboarding
 import (
 	"context"
 	"strconv"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -20,8 +21,20 @@ import (
 	domainterminal "github.com/mslxl/natcatty/domain/terminal"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
+	"github.com/mslxl/natcatty/ui/motion"
 	"github.com/mslxl/natcatty/ui/wallpaper"
 )
+
+const (
+	// stepTransitionDuration is the base duration for switching between
+	// onboarding steps at standard motion speed.
+	stepTransitionDuration = 200 * time.Millisecond
+	// stepSlideDistance is the subtle horizontal glide offset in pixels used
+	// with fade when advancing or returning between steps.
+	stepSlideDistance float32 = 32
+)
+
+type stepPageKey struct{ index int }
 
 // Preferences reads and writes the settings document. It matches the
 // application preferences Service's API, so the composition root hands over
@@ -176,6 +189,7 @@ func WithCompletion(fn func()) Option {
 type Wizard struct {
 	steps            []Step
 	index            int
+	direction        int
 	visible          bool
 	preferences      Preferences
 	requestLocale    func(tag string)
@@ -206,12 +220,29 @@ func (w *Wizard) Show() {
 	}
 	w.visible = true
 	w.index = 0
+	w.direction = 0
 }
 
 // Visible reports whether the wizard replaces the surface behind it. The main
 // window asks it every frame, so finishing or skipping takes effect on the
 // next frame without rebuilding the window.
 func (w *Wizard) Visible() bool { return w != nil && w.visible }
+
+// stepTransitionDurationFor resolves the live motion preference and system
+// Reduce Motion flag into the duration used for step transitions.
+func (w *Wizard) stepTransitionDurationFor(c *ui.Context) (time.Duration, bool) {
+	if c.Preferences().ReduceMotion {
+		return 0, false
+	}
+	setting := domainpreferences.Defaults().Appearance.Motion
+	if w.preferences != nil {
+		setting = w.preferences.Settings().Appearance.Motion
+	}
+	if !setting.Enabled {
+		return 0, false
+	}
+	return motion.ScaleMotion(stepTransitionDuration, setting.Speed), true
+}
 
 // View draws the wizard: its title, how far along the user is, the current
 // step, and the navigation. It draws nothing while the wizard is not shown.
@@ -247,12 +278,43 @@ func (w *Wizard) View(c *ui.Context) {
 		ui.Text(c, m.OnboardingTitle()).FontSize(24).Bold().Shrink(0)
 		ui.Text(c, m.OnboardingProgress(
 			strconv.Itoa(w.index+1), strconv.Itoa(len(w.steps)))).TextColor(t.TextMuted).Shrink(0)
-		ui.Text(c, step.Title(m)).FontSize(18).Bold().Shrink(0)
-		ui.Text(c, step.Description(m)).TextColor(t.TextMuted).Shrink(0)
 
-		ui.Box(c).Grow(1)
-		step.Body(c, ctx)
-		ui.Box(c).Grow(1)
+		duration, animate := w.stepTransitionDurationFor(c)
+		dir := float32(w.direction)
+		stage := ui.Column(c).Key("onboarding-step-stage").Grow(1).FillWidth().MinHeight(0).Clip()
+		tr := ui.ElementTransition{
+			Duration:     -1,
+			ExitDuration: -1,
+			Position:     true,
+		}
+		if animate {
+			tr = ui.ElementTransition{
+				Duration:     duration,
+				ExitDuration: duration,
+				Ease:         ui.EaseOut,
+				ExitEase:     ui.EaseOut,
+				Position:     true,
+				Exit:         &ui.Motion{X: -stepSlideDistance},
+			}
+			if dir != 0 {
+				stage.ChildExit(ui.Motion{X: -stepSlideDistance * dir})
+				tr.Enter = &ui.Motion{X: stepSlideDistance * dir}
+			} else {
+				// First frame after Show() appears immediately while keeping
+				// Exit ready for the first forward transition.
+				tr.Duration = -1
+			}
+		}
+		stage.Children(func() {
+			ui.Column(c).Key(stepPageKey{index: w.index}).Absolute().Fill().Gap(gap).Transition(tr).Children(func() {
+				ui.Text(c, step.Title(m)).FontSize(18).Bold().Shrink(0)
+				ui.Text(c, step.Description(m)).TextColor(t.TextMuted).Shrink(0)
+
+				ui.Box(c).Grow(1)
+				step.Body(c, ctx)
+				ui.Box(c).Grow(1)
+			})
+		})
 
 		w.footer(c, m)
 	})
@@ -269,6 +331,7 @@ func (w *Wizard) footer(c *ui.Context, m locales.Messages) {
 		}
 		ui.Box(c).Grow(1)
 		if w.index > 0 && kit.SecondaryButton(c, "", m.OnboardingBack()).Clicked() {
+			w.direction = -1
 			w.index--
 			c.Invalidate()
 			return
@@ -281,6 +344,7 @@ func (w *Wizard) footer(c *ui.Context, m locales.Messages) {
 			return
 		}
 		if kit.PrimaryButton(c, "", m.OnboardingNext()).Clicked() {
+			w.direction = 1
 			w.index++
 			c.Invalidate()
 		}

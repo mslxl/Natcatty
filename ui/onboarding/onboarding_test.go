@@ -2,8 +2,10 @@ package onboarding
 
 import (
 	"context"
+	"math"
 	"strconv"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -302,5 +304,101 @@ func TestWizardRunsWithoutServicePorts(t *testing.T) {
 	if step.got.RequestLocale != nil || step.got.Sync != nil ||
 		step.got.Wallpapers != nil || step.got.TerminalSettings != nil {
 		t.Fatal("a wizard wired without ports still carried one")
+	}
+}
+
+// TestWizardStepTransitionAnimatesByDirectionAndRespectsMotion covers the
+// subtle slide+fade transition between steps: Next glides in from the right,
+// Back glides in from the left, and Reduce Motion or disabled motion settles
+// immediately without offsetting the step.
+func TestWizardStepTransitionAnimatesByDirectionAndRespectsMotion(t *testing.T) {
+	run := newHarness(t)
+	run.wizard.Show()
+	tester := run.tester(t)
+	m := locales.In("en")
+
+	// Initial Show places step 0 at its resting X immediately.
+	restRect, ok := tester.Find(m.OnboardingLanguageTitle())
+	if !ok {
+		t.Fatalf("step 0 title not found: %v", tester.Texts())
+	}
+	restX := restRect.X
+
+	// Next: step 1 enters from the right (X > restX) and settles at restX.
+	if err := tester.Click(m.OnboardingNext()); err != nil {
+		t.Fatalf("clicking Next: %v", err)
+	}
+	tester.Advance(50 * time.Millisecond)
+	midForward, ok := tester.Find(m.OnboardingSyncTitle())
+	if !ok {
+		t.Fatalf("step 1 title not found mid-forward transition: %v", tester.Texts())
+	}
+	if midForward.X <= restX+1 {
+		t.Fatalf("mid-forward X = %v, want > %v (gliding in from the right)", midForward.X, restX)
+	}
+	tester.Advance(250 * time.Millisecond)
+	settledForward, ok := tester.Find(m.OnboardingSyncTitle())
+	if !ok {
+		t.Fatalf("step 1 title not found after settling: %v", tester.Texts())
+	}
+	if math.Abs(float64(settledForward.X-restX)) > 0.5 {
+		t.Fatalf("settled forward X = %v, want %v", settledForward.X, restX)
+	}
+
+	// Back: step 0 enters from the left and settles at restRect. Because the
+	// stage clips at its left edge (restX), the visible right edge (X+W) is
+	// left of restRect's right edge while gliding in, then settles back.
+	if err := tester.Click(m.OnboardingBack()); err != nil {
+		t.Fatalf("clicking Back: %v", err)
+	}
+	tester.Advance(50 * time.Millisecond)
+	midBack, ok := tester.Find(m.OnboardingLanguageTitle())
+	if !ok {
+		t.Fatalf("step 0 title not found mid-back transition: %v", tester.Texts())
+	}
+	restRight := restRect.X + restRect.W
+	if midRight := midBack.X + midBack.W; midRight >= restRight-1 {
+		t.Fatalf("mid-back right edge = %v, want < %v (gliding in from the left)", midRight, restRight)
+	}
+	tester.Advance(250 * time.Millisecond)
+	settledBack, ok := tester.Find(m.OnboardingLanguageTitle())
+	if !ok {
+		t.Fatalf("step 0 title not found after settling back: %v", tester.Texts())
+	}
+	if math.Abs(float64((settledBack.X+settledBack.W)-restRight)) > 0.5 {
+		t.Fatalf("settled back right edge = %v, want %v", settledBack.X+settledBack.W, restRight)
+	}
+
+	// Reduce Motion disables the glide so step 1 lands at restX immediately.
+	tester.SetPreferences(ui.Preferences{ReduceMotion: true})
+	if err := tester.Click(m.OnboardingNext()); err != nil {
+		t.Fatalf("clicking Next with ReduceMotion: %v", err)
+	}
+	tester.Frame()
+	reducedRect, ok := tester.Find(m.OnboardingSyncTitle())
+	if !ok {
+		t.Fatalf("step 1 title not found with ReduceMotion: %v", tester.Texts())
+	}
+	if math.Abs(float64(reducedRect.X-restX)) > 0.5 {
+		t.Fatalf("ReduceMotion X = %v, want immediate %v", reducedRect.X, restX)
+	}
+
+	// Turning off the Motion preference also lands Back at restX immediately.
+	tester.SetPreferences(ui.Preferences{ReduceMotion: false})
+	if err := run.wizard.preferences.Update(func(s *domainpreferences.Settings) {
+		s.Appearance.Motion.Enabled = false
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := tester.Click(m.OnboardingBack()); err != nil {
+		t.Fatalf("clicking Back with Motion disabled: %v", err)
+	}
+	tester.Frame()
+	disabledRect, ok := tester.Find(m.OnboardingLanguageTitle())
+	if !ok {
+		t.Fatalf("step 0 title not found with Motion disabled: %v", tester.Texts())
+	}
+	if math.Abs(float64((disabledRect.X+disabledRect.W)-restRight)) > 0.5 {
+		t.Fatalf("Motion disabled right edge = %v, want immediate %v", disabledRect.X+disabledRect.W, restRight)
 	}
 }
