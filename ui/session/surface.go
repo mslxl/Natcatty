@@ -979,6 +979,7 @@ func (s *Surface) terminalViewInert(c *ui.Context) ui.Element {
 		PromptRow:          promptRow,
 		PromptRowKnown:     promptRowKnown,
 		PromptAfterCommand: s.flow.promptBoundaryAfterCommand(),
+		ShowHistory:        !raw,
 		HideScrollback:     !raw && s.flow.store.Epoch() != 0,
 		PromptPending:      s.flow.promptBoundaryPending(),
 		ScreenCleared:      s.flow.screenCleared(),
@@ -1569,6 +1570,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 			PromptRow:          promptRow,
 			PromptRowKnown:     promptRowKnown,
 			PromptAfterCommand: s.flow.promptBoundaryAfterCommand(),
+			ShowHistory:        !raw,
 			HideScrollback:     !raw && s.flow.store.Epoch() != 0,
 			PromptPending:      s.flow.promptBoundaryPending(),
 			ScreenCleared:      s.flow.screenCleared(),
@@ -1678,7 +1680,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 				Focus:          focus,
 				Refocus:        flowRefocus,
 				KeepFocus:      s.focused,
-			Pressed:        &s.panePressed,
+				Pressed:        &s.panePressed,
 				// A press on a finished command's row or Lens body must not
 				// leave the keyboard there. The block still selects text and
 				// its Native/Raw switch still works by pointer; the Session

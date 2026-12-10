@@ -14,8 +14,10 @@
 package blockview
 
 import (
+	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -657,13 +659,14 @@ func renderRaw(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui.
 		}
 		return
 	}
-	// The raw text is flow text, as tall as its lines: raw output is never
-	// truncated (only native lens blocks may fold/truncate their own views).
-	// Its rows join the Pane's one transcript selection, so a drag can start
-	// here and end in another command.
+	// The raw text is flow text, as tall as its lines, and its rows join the
+	// Pane's one transcript selection, so a drag can start here and end in
+	// another command. A very long output folds its middle instead of drawing
+	// every row at once; the fold is stated and can be lifted, and Copy still
+	// reads the complete output.
 	col := ui.Column(c.Key("raw:" + rawKey(store, b))).FillWidth()
 	col = transcriptColumn(col, selection)
-	col.Children(func() { outputRows(c, b, lines, selection) })
+	col.Children(func() { outputBody(c, store, b, lines, selection) })
 }
 
 // renderCell is a command no lens claimed: Terminal leaves it as terminal cells, so
@@ -675,10 +678,10 @@ func renderCell(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui
 		return
 	}
 	// Cells are flow text too, whatever their count: a long output grows the
-	// flow without truncation, and the flow's scroll reaches its end.
+	// flow, and the flow's scroll reaches its end.
 	col := ui.Column(c.Key("cell:" + rawKey(store, b)))
 	col = transcriptColumn(col, selection)
-	col.Children(func() { outputRows(c, b, lines, selection) })
+	col.Children(func() { outputBody(c, store, b, lines, selection) })
 }
 
 // transcriptColumn gives a body of output rows the terminal's context menu and
@@ -763,13 +766,95 @@ func terminalTextFont(c *ui.Context) (family string, size float32, features stri
 	return family, size, features
 }
 
+// rawFoldAbove is the line count past which a raw body folds its middle. Every
+// line is a text node and a transcript row, so a block of tens of thousands of
+// lines cost its full length to draw on every frame, whether or not it was on
+// screen. The fold keeps the first output and the newest output visible and
+// states how much it hid; Copy and RawText still see every line.
+const (
+	rawFoldAbove = 1000
+	rawFoldHead  = 500
+	rawFoldTail  = 500
+)
+
+// rawFold remembers which long outputs the user expanded. The map is keyed by
+// the block's run (rawKey), so a new run does not inherit an old fold state.
+var (
+	rawFoldMu   sync.Mutex
+	rawExpanded = map[string]bool{}
+)
+
+func rawFoldGet(key string) bool {
+	rawFoldMu.Lock()
+	defer rawFoldMu.Unlock()
+	return rawExpanded[key]
+}
+
+func rawFoldSet(key string, on bool) {
+	rawFoldMu.Lock()
+	defer rawFoldMu.Unlock()
+	if on {
+		if len(rawExpanded) > 256 {
+			rawExpanded = map[string]bool{}
+		}
+		rawExpanded[key] = true
+		return
+	}
+	delete(rawExpanded, key)
+}
+
+// outputBody draws a raw or cell body's rows. A short output is drawn as it is;
+// a long one draws its head, a notice naming the hidden lines, and its tail,
+// unless the user asked to see all of it. The fold hides drawing work only:
+// the canonical lines stay complete for Copy, and expanding registers every
+// row with the transcript selection again.
+func outputBody(c *ui.Context, store *model.Store, b *model.Block, lines []string, selection *Selection) {
+	total := len(lines)
+	key := rawKey(store, b)
+	expanded := rawFoldGet(key)
+	if total <= rawFoldAbove {
+		outputRows(c, b, lines, 0, selection)
+		return
+	}
+	if expanded {
+		outputRows(c, b, lines, 0, selection)
+		rawFoldToggle(c, key, total, false)
+		return
+	}
+	outputRows(c, b, lines[:rawFoldHead], 0, selection)
+	rawFoldToggle(c, key, total, true)
+	outputRows(c, b, lines[total-rawFoldTail:], total-rawFoldTail, selection)
+}
+
+// rawFoldToggle draws the fold's control: how many lines are hidden, or the
+// way back to the folded view.
+func rawFoldToggle(c *ui.Context, key string, total int, folded bool) {
+	label := "Show fewer lines"
+	if folded {
+		hidden := total - rawFoldHead - rawFoldTail
+		unit := "lines"
+		if hidden == 1 {
+			unit = "line"
+		}
+		label = fmt.Sprintf("%d more %s · Show all lines", hidden, unit)
+	}
+	notice := ui.Text(c, label).
+		TextColor(c.Theme().TextMuted).
+		FontSize(c.Theme().FontSize - 1)
+	notice.OnClick(func() {
+		rawFoldSet(key, folded)
+		c.Invalidate()
+	})
+}
+
 // outputRows uses the grid's row pitch so a command ending does not move the
 // output or the prompt below it. Each line is one transcript row drawn as a
 // native text node, so the selection is a span background behind the glyphs:
 // the drag's selection picks it up, and the Copy chord reads the canonical line
 // rather than the drawn one (a blank line is a space so the flow keeps its
-// height).
-func outputRows(c *ui.Context, b *model.Block, lines []string, selection *Selection) {
+// height). first is the canonical index of lines[0], so a folded body's tail
+// keeps the transcript row numbers it has in the full output.
+func outputRows(c *ui.Context, b *model.Block, lines []string, first int, selection *Selection) {
 	family, size, features := terminalTextFont(c)
 	font := ui.Font{Family: family, Size: size, Features: features}
 	dir := c.Direction()
@@ -782,7 +867,7 @@ func outputRows(c *ui.Context, b *model.Block, lines []string, selection *Select
 		if line != "" {
 			txt = line
 		}
-		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: i}
+		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: first + i}
 		// A line's source is the canonical line without the blank cells past
 		// its text, as the cell rows trim them; an inner blank line stays an
 		// empty line.

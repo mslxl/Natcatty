@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -256,6 +257,169 @@ func TestTerminalFlowForgetsPromptRowAfterAWiderPane(t *testing.T) {
 	flow.feedBell([]byte("\r\x1b]133;A\x07\x1b]133;B\x07prompt> "))
 	if _, ok := flow.promptBoundary(appview.Size{Cols: 80, Rows: 8}); !ok {
 		t.Fatal("the redrawn prompt's boundary was not recorded")
+	}
+}
+
+// A finished Lens block belongs to the flow, not to the live replay. A width
+// change forgets the prompt row (the reflow renames every screen row), and
+// gating the flow on that row made every block vanish until the shell reported
+// a fresh OSC 133;B. The live area must also not replay the output the block
+// now owns.
+func TestFinishedLensBlockSurvivesAWidthChange(t *testing.T) {
+	surface, transport := newScriptedSurface(t)
+	tester := ui.NewTester(func(c *ui.Context) { surfaceFrame(c, surface, true) }, 900, 600)
+	tester.SetLocale("en")
+	for i := 0; i < 4; i++ {
+		tester.Frame()
+	}
+	transport.emit("\x1b]133;A\x07\x1b]133;B\x07PS C:\\work> ")
+	transport.emit("pwd\r\n")
+	transport.emit("\x1b]1337;NetcattyExec;zsh;Qzpcd29yaw;cHdk\x07\x1b]133;C\x07")
+	transport.emit("/Users/m/work\r\n")
+	transport.emit("\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07PS C:\\work> ")
+	waitForFinishedTerminalBlock(t, surface, 1)
+	for i := 0; i < 8; i++ {
+		tester.Frame()
+	}
+
+	check := func(when string) {
+		t.Helper()
+		if !tester.HasText("working directory") {
+			t.Fatalf("%s: the Lens block is gone: %v", when, tester.Texts())
+		}
+		if got := strings.Count(strings.Join(tester.Texts(), "\n"), "/Users/m/work"); got != 1 {
+			t.Fatalf("%s: output drawn %d times, want once: %v", when, got, tester.Texts())
+		}
+	}
+	check("before resize")
+	for _, size := range [][2]int{{840, 600}, {700, 480}, {900, 600}, {620, 520}, {900, 600}} {
+		tester.SetSize(size[0], size[1])
+		for i := 0; i < 8; i++ {
+			tester.Frame()
+		}
+		check(fmt.Sprintf("after resizing to %dx%d", size[0], size[1]))
+	}
+}
+
+// Rich's Live region redraws the whole progress area by moving up over the
+// frame it printed last. A resize reflows the terminal and changes the tap's
+// capture width, but the redraw still has to replace the old frame instead of
+// appending the new one below it.
+func TestRichProgressBlockKeepsOneFrameAcrossAResize(t *testing.T) {
+	surface, transport := newScriptedSurface(t)
+	tester := ui.NewTester(func(c *ui.Context) { surfaceFrame(c, surface, true) }, 900, 600)
+	tester.SetLocale("en")
+	for i := 0; i < 4; i++ {
+		tester.Frame()
+	}
+	transport.emit("\x1b]133;A\x07\x1b]133;B\x07PS C:\\work> ")
+	transport.emit("babeldoc\r\n")
+	transport.emit("\x1b]133;C;babeldoc\x07")
+	transport.emit("\r\x1b[2KParse PDF 1/1\n\r\x1b[2KPage layout 1/1\n\r\x1b[2KExtract terms 1/608\r")
+	for i := 0; i < 4; i++ {
+		tester.Frame()
+	}
+	tester.SetSize(500, 600)
+	for i := 0; i < 8; i++ {
+		tester.Frame()
+	}
+	transport.emit("\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K")
+	transport.emit("\r\x1b[2KParse PDF 1/1  done\n\r\x1b[2KPage layout 1/1  done\n\r\x1b[2KExtract terms 2/608\r")
+	transport.emit("\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07PS C:\\work> ")
+	waitForFinishedTerminalBlock(t, surface, 1)
+	for i := 0; i < 8; i++ {
+		tester.Frame()
+	}
+
+	got := strings.Join(surface.flow.store.RawLines(0), "|")
+	want := "Parse PDF 1/1  done|Page layout 1/1  done|Extract terms 2/608"
+	if got != want {
+		t.Fatalf("block raw = %q, want one redrawn frame %q", got, want)
+	}
+	if !tester.HasText("Extract terms 2/608") {
+		t.Fatalf("block is not shown: %v", tester.Texts())
+	}
+	for _, size := range [][2]int{{620, 520}, {900, 600}, {700, 480}} {
+		tester.SetSize(size[0], size[1])
+		for i := 0; i < 8; i++ {
+			tester.Frame()
+		}
+		if got := strings.Join(surface.flow.store.RawLines(0), "|"); got != want {
+			t.Fatalf("after resizing to %dx%d: raw = %q, want %q", size[0], size[1], got, want)
+		}
+		if got := strings.Count(strings.Join(tester.Texts(), "\n"), "Extract terms 2/608"); got != 1 {
+			t.Fatalf("after resizing to %dx%d: progress line drawn %d times", size[0], size[1], got)
+		}
+	}
+}
+
+// richLiveFrame is a frame as rich's LiveRender writes it: an erase at the
+// cursor, one move up and erase for every other row, then the rows separated
+// by breaks, with the cursor left on the last row.
+func richLiveFrame(lines []string) string {
+	var b strings.Builder
+	if len(lines) > 0 {
+		b.WriteString("\r\x1b[2K")
+		for i := 1; i < len(lines); i++ {
+			b.WriteString("\x1b[1A\x1b[2K")
+		}
+	}
+	for i, line := range lines {
+		if i > 0 {
+			b.WriteString("\n")
+		}
+		b.WriteString(line)
+	}
+	b.WriteString("\r")
+	return b.String()
+}
+
+// A python rich Live region redraws itself at its refresh rate. The block must
+// keep the latest frame and the log lines printed above it, each once, with no
+// blank rows left by the erases that only touched rows the new frame dropped.
+func TestRichLiveProgressKeepsOneCopyOfEachRow(t *testing.T) {
+	surface, transport := newScriptedSurface(t)
+	tester := ui.NewTester(func(c *ui.Context) { surfaceFrame(c, surface, true) }, 1200, 700)
+	tester.SetLocale("en")
+	for i := 0; i < 4; i++ {
+		tester.Frame()
+	}
+	transport.emit("\x1b]133;A\x07\x1b]133;B\x07PS C:\\work> ")
+	transport.emit("babeldoc\r\n")
+	transport.emit("\x1b]133;C;babeldoc\x07")
+	transport.emit("INFO loading model...\r\n")
+
+	frame := []string{
+		"translate                                              ━━━━━━━━━━━╸           34/100 0:00:02 0:00:05",
+		"Parse PDF and Create Intermediate Representation (1/1) ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 34/14   0:00:01 0:00:00",
+		"DetectScannedFile (1/1)                                ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 34/14   0:00:00 0:00:00",
+		"Parse Page Layout (1/1)                                ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 34/28   0:00:01 0:00:00",
+		"Parse Paragraphs (1/1)                                 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 34/14   0:00:00 0:00:00",
+		"Parse Formulas and Styles (1/1)                        ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 34/14   0:00:00 0:00:00",
+		"Automatic Term Extraction (1/1)                        ━╸                                        34/608 0:00:01 0:00:24",
+	}
+	transport.emit(strings.Join(frame, "\r\n") + "\r")
+	for i := 0; i < 29; i++ {
+		transport.emit(richLiveFrame(frame))
+	}
+	// console.print while the region is live: erase it to its top, print the
+	// log there, and draw the region below without erasing each row again.
+	transport.emit("\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K\x1b[1A\x1b[2K")
+	transport.emit("INFO stage one\r\nINFO stage two\r\n")
+	transport.emit(strings.Join(frame, "\r\n") + "\r")
+	for i := 0; i < 8; i++ {
+		tester.Frame()
+	}
+	transport.emit("\x1b]133;D;0\x07\x1b]133;A\x07\x1b]133;B\x07PS C:\\work> ")
+	waitForFinishedTerminalBlock(t, surface, 1)
+	for i := 0; i < 8; i++ {
+		tester.Frame()
+	}
+
+	raw := surface.flow.store.RawLines(0)
+	want := append([]string{"INFO loading model...", "INFO stage one", "INFO stage two"}, frame...)
+	if strings.Join(raw, "|") != strings.Join(want, "|") {
+		t.Fatalf("block raw = %q, want %q", strings.Join(raw, "|"), strings.Join(want, "|"))
 	}
 }
 

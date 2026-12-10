@@ -67,10 +67,28 @@ type Tap struct {
 	ansi      []byte
 	escStart  int
 	escActive bool
+	// utf8Carry holds a multi-byte rune whose bytes were split across reads.
+	// Decoding the fragment as it stands writes one U+FFFD cell per byte for a
+	// single glyph, so a row that fit becomes wider than the program laid it
+	// out: it soft-wraps, the program's cursor-up moves stop matching the
+	// rows, and every repaint of a Rich region appends another copy.
+	utf8Carry []byte
 
 	// inCommand is between OSC 133;C and OSC 133;D.
 	inCommand bool
 	atPrompt  bool
+	// rewind is the top row a repaint prefix has moved back over, and hasRewind
+	// says one is open. Rich's Live region erases and moves up one row at a
+	// time before writing its next frame; retracting on each CSI A rebuilt the
+	// lens once per row and, when the move landed inside one of our wrapped
+	// lines, took back the wrong rows. The prefix is settled once, when the
+	// program starts writing the new frame.
+	rewind int
+	// rewindEnd is the row the cursor was on before the prefix moved up: the
+	// last row of the frame being replaced. Only rows up to it are retracted;
+	// rows below it may belong to output the region never rewrote.
+	rewindEnd int
+	hasRewind bool
 	// alt is DECSET ?47/?1047/?1049: a full-screen program
 	// (vim, less, top) owns the screen, and what it paints is not the
 	// command's output. The terminal restores the main screen when the
@@ -265,14 +283,20 @@ func (t *Tap) applyCSI(final byte) {
 	switch final {
 	case 'H', 'f':
 		t.flushFixedLine()
-		r.position(arg(0, 1)-1, arg(1, 1)-1, &t.rowsOut)
+		row := arg(0, 1) - 1
+		t.rewindTo(row)
+		r.position(row, arg(1, 1)-1, &t.rowsOut)
 		t.drain()
 	case 'A':
 		t.flushFixedLine()
-		r.position(r.curR-arg(0, 1), r.curC, &t.rowsOut)
+		row := r.curR - arg(0, 1)
+		t.noteRewind(row)
+		r.position(row, r.curC, &t.rowsOut)
 	case 'B':
 		t.flushFixedLine()
-		r.position(r.curR+arg(0, 1), r.curC, &t.rowsOut)
+		row := r.curR + arg(0, 1)
+		t.rewindTo(row)
+		r.position(row, r.curC, &t.rowsOut)
 		t.drain()
 	case 'r':
 		for _, c := range t.csi {
@@ -291,6 +315,7 @@ func (t *Tap) applyCSI(final byte) {
 	case 'u':
 		if len(t.csi) == 0 {
 			t.flushFixedLine()
+			t.rewindTo(r.savedR)
 			r.restoreCursor()
 		}
 	case 'C':
@@ -317,12 +342,126 @@ func (t *Tap) applyCSI(final byte) {
 			}
 		}
 	case 'm':
+		t.beginContent()
 		if !r.drawingFixedRow {
 			r.styleBytes([]byte{0x1b, '['})
 			r.styleBytes(t.csi)
 			r.styleBytes([]byte{'m'})
 		}
 	}
+}
+
+// noteRewind opens a repaint prefix at target. A Rich Live redraw moves up with
+// CSI A once per row; taking the lines back on the first move would leave the
+// rest of the prefix crossing rows the store no longer has, so the lowest row
+// is recorded and the whole region is settled when content starts.
+func (t *Tap) noteRewind(target int) {
+	r := t.screen()
+	if target < 0 {
+		target = 0
+	}
+	if target >= r.curR || r.drawingFixedRow {
+		return
+	}
+	if r.cursorExcursion && (target < r.scrollTop || r.scrollEnd > 0 && target >= r.scrollEnd) {
+		return
+	}
+	if !t.hasRewind {
+		t.rewindEnd = r.curR
+		t.rewind = target
+		t.hasRewind = true
+		return
+	}
+	if target < t.rewind {
+		t.rewind = target
+	}
+}
+
+// settleRewind takes back everything the open repaint prefix moved over. It
+// runs before the prefix's first content byte, so the lens sees one frame
+// replacement instead of one rebuild per cursor move.
+func (t *Tap) settleRewind() {
+	if !t.hasRewind {
+		return
+	}
+	target := t.rewind
+	end := t.rewindEnd
+	t.hasRewind = false
+	t.repaintFrom(target, end)
+}
+
+// beginContent runs before a byte that starts or continues the program's
+// output. A pending width change is adopted here, but only after an open
+// repaint prefix has been settled: the prefix's cursor moves describe rows laid
+// out at the old width, and wrapping them at the new one would change how many
+// rows it crosses.
+func (t *Tap) beginContent() {
+	if t.hasRewind {
+		t.settleRewind()
+		return
+	}
+	t.screen().applyCols()
+}
+
+// rewindTo takes back the lines a one-step cursor move is about to rewrite.
+// Rows a program saves and restores around are left to the fixed-row path,
+// which captures them as a status line instead.
+func (t *Tap) rewindTo(target int) {
+	r := t.screen()
+	if target < 0 {
+		target = 0
+	}
+	if target >= r.curR || r.drawingFixedRow {
+		return
+	}
+	t.repaintFrom(target, r.curR)
+}
+
+// repaintFrom retracts the rows from target down and reopens them for the new
+// frame. target may be the row the cursor is already on: a settled prefix ends
+// there. end is the bottom row the prefix moved over, so output below the
+// region is left alone. The top of the replacement is found from the number of
+// lines the program moved over, not from the display row its cursor stopped on:
+// a line wider than the terminal wraps, so the program's count and our rows do
+// not line up. Rows above that top belong to the old region and are dropped.
+func (t *Tap) repaintFrom(target, end int) {
+	r := t.screen()
+	if target < 0 {
+		target = 0
+	}
+	if target > r.curR || r.drawingFixedRow {
+		return
+	}
+	if r.cursorExcursion && (target < r.scrollTop || r.scrollEnd > 0 && target >= r.scrollEnd) {
+		return
+	}
+	if end < target {
+		end = target
+	}
+	r.applyCols()
+	start := r.logicalStart(target)
+	// A program that repaints its whole region moves up once per line it
+	// wrote. When the region's lines occupy more display rows than that (the
+	// program rendered wider than the terminal and the terminal wrapped them),
+	// the move lands partway into the region. Comparing the lines already
+	// handed over with the rows the program crossed makes the region start at
+	// the line the program's count reaches, not at the display row its cursor
+	// happened to stop on.
+	crossed := end - target + 1
+	for start > 0 && r.regionLines(start, end) < crossed {
+		start = r.logicalStart(start - 1)
+	}
+	n, ok := r.reopenable(start, end)
+	if !ok {
+		return
+	}
+	r.discardPending(start)
+	r.discard(start, target)
+	t.drain()
+	if !t.store.RetractLines(n) {
+		return
+	}
+	r.reopen(target, end)
 }
 
 // Cols is the width the tap joins wrapped rows at.
@@ -345,6 +484,52 @@ func (t *Tap) Feed(b []byte) {
 func (t *Tap) FeedFilter(b []byte) []byte {
 	if len(b) == 0 {
 		return nil
+	}
+	whole := b
+	if len(t.utf8Carry) > 0 {
+		// Complete the rune the previous read cut short before parsing this
+		// one, so the screen sees one glyph at its own width.
+		consumed := 0
+		complete := false
+		for consumed < len(b) {
+			t.utf8Carry = append(t.utf8Carry, b[consumed])
+			consumed++
+			if !utf8.FullRune(t.utf8Carry) {
+				continue
+			}
+			r, size := utf8.DecodeRune(t.utf8Carry)
+			if size == len(t.utf8Carry) {
+				if !t.alt && !t.binaryCapture {
+					t.ansi = append(t.ansi, b[:consumed]...)
+				}
+				t.beginContent()
+				t.screen().put(r, parse.RuneWidth(r))
+				complete = true
+			}
+			// A carried fragment is resolved either by completing the rune or
+			// by being invalid; it cannot grow past this read.
+			t.utf8Carry = t.utf8Carry[:0]
+			break
+		}
+		switch {
+		case complete:
+			b = b[consumed:]
+		case len(t.utf8Carry) > 0:
+			// The read still ends mid-rune: the bytes themselves are ordinary
+			// text and must reach the terminal unchanged.
+			if !t.alt && !t.binaryCapture {
+				t.ansi = append(t.ansi, b...)
+			}
+			t.flushRaw()
+			return whole
+		default:
+			// An invalid fragment: drop it and parse this read on its own. Its
+			// bytes stay in the styled line, which is built from the stream.
+			if !t.alt && !t.binaryCapture {
+				t.ansi = append(t.ansi, b[:consumed]...)
+			}
+			b = b[consumed:]
+		}
 	}
 	var filtered []byte
 	filtering := false
@@ -436,15 +621,19 @@ func (t *Tap) FeedFilter(b []byte) []byte {
 					t.fixedLine = append(t.fixedLine, c)
 				}
 			case c == '\n':
+				t.beginContent()
 				t.screen().newline(&t.rowsOut)
 				t.drain()
 			case c == '\r':
 				t.screen().cr()
 			case c == '\b':
+				t.beginContent()
 				t.screen().back()
 			case c == '\t':
+				t.beginContent()
 				t.screen().tab()
 			default:
+				t.beginContent()
 				if c < 0x80 {
 					t.screen().put(rune(c), 1)
 					continue
@@ -452,7 +641,22 @@ func (t *Tap) FeedFilter(b []byte) []byte {
 				// Decode the rune so a wide (CJK/emoji) cell counts as two.
 				r, size := utf8.DecodeRune(b[i:])
 				if r == utf8.RuneError && size == 1 {
-					size = 1
+					if !utf8.FullRune(b[i:]) {
+						// The read ended inside a multi-byte rune: keep its
+						// bytes for the next read instead of writing a
+						// replacement cell for each of them.
+						t.utf8Carry = append(t.utf8Carry[:0], b[i:]...)
+						// The current byte was kept by the styled line above;
+						// the tail has not been reached yet.
+						if !t.alt && !t.binaryCapture {
+							t.ansi = append(t.ansi, b[i+1:]...)
+						}
+						// The rest of this read is the fragment; skipping to
+						// its end keeps the loop from decoding its tail as a
+						// standalone byte.
+						i = len(b)
+						break
+					}
 				}
 				t.screen().put(r, parse.RuneWidth(r))
 				i += size - 1
@@ -465,6 +669,7 @@ func (t *Tap) FeedFilter(b []byte) []byte {
 						t.screen().saveCursor()
 					} else {
 						t.flushFixedLine()
+						t.rewindTo(t.screen().savedR)
 						t.screen().restoreCursor()
 					}
 				}
@@ -531,7 +736,9 @@ func (t *Tap) FeedFilter(b []byte) []byte {
 		t.flushRaw()
 	}
 	if !filtering {
-		return b
+		// Returning the original slice also passes the bytes a pending rune
+		// consumed at the top of this call through to the terminal.
+		return whole
 	}
 	if keepFrom < len(b) {
 		filtered = append(filtered, b[keepFrom:]...)
@@ -595,6 +802,7 @@ func (t *Tap) endString() {
 }
 
 func (t *Tap) flushLine() {
+	t.beginContent()
 	t.flushFixedLine()
 	t.screen().flush(&t.rowsOut)
 	t.drain()
@@ -609,6 +817,7 @@ func (t *Tap) flushFixedLine() {
 
 // dispatchOSC handles one complete OSC payload (without ESC ] and terminator).
 func (t *Tap) dispatchOSC() {
+	t.beginContent()
 	t.flushRaw() // the output before the mark belongs to the command it ends
 	payload := string(t.osc)
 	if payload == "" {
@@ -683,7 +892,11 @@ func (t *Tap) dispatchOSC() {
 			// first clear is what asks the Pane to show the whole screen.
 			t.tookOver.Store(false)
 			// A fresh scratch screen; the prompt and the echoed command are not output.
-			t.rowsModel = newRowsH(t.screen().cols, captureRows)
+			cols := t.Cols()
+			if cols <= 0 {
+				cols = 200
+			}
+			t.rowsModel = newRowsH(cols, captureRows)
 			t.rowsOut = t.rowsOut[:0]
 			t.fixedLine = t.fixedLine[:0]
 			t.line = t.line[:0]

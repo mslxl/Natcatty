@@ -392,19 +392,28 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			col = col.PaddingX(flowPadY)
 		}
 		col.Children(func() {
-			// Blocks are drawn when the live area no longer repeats them. That
-			// is `PromptRowKnown`, the boundary the crop needs, and it is what
-			// this has always been. A width change clears it (the recorded row
-			// names a different line after the reflow) without the flow being
-			// gone: the shell redraws its prompt and reports a fresh boundary
-			// at once, and every block came back then. Gating on the boundary
-			// alone made the whole flow blink out on every resize until that
-			// happened.
+			// Finished blocks are the flow's record of the terminal, so they
+			// stay even when a width change forgets the prompt boundary: the
+			// reflow renames every row, but it does not remove the commands
+			// already in the store. Gating the blocks on the boundary made the
+			// whole flow vanish on every width change until the shell managed
+			// to report a fresh OSC 133;B.
 			//
-			// A running command that already shows its lens view is the other
-			// case: tailFrom crops it to the cursor row without a boundary, so
-			// its block can be drawn while the boundary is missing too.
-			renderHistory := tail.PromptRowKnown || (tail.Running != "" && tail.RunningHasView)
+			// Raw mode is the exception: there the screen itself is the record
+			// and the blocks are not drawn at all (Surface leaves ShowHistory
+			// false). A running command that already shows its lens view is
+			// the other case: tailFrom crops it to the cursor row without a
+			// boundary, so its block can be drawn while the boundary is
+			// missing too. A full-screen program's alternate screen replaces
+			// the whole terminal: the blocks record the main screen and must
+			// not share the pane with the program, which needs all of it.
+			renderHistory := !frame.AltScreen() &&
+				(tail.ShowHistory || tail.PromptRowKnown || (tail.Running != "" && tail.RunningHasView))
+			// Live needs to know the blocks above it are drawn: with no prompt
+			// row it must not replay the rows those blocks already show. No
+			// blocks means no history to crop against: the live screen stays
+			// whole, as in a plain terminal.
+			tail.ShowHistory = renderHistory && len(blocks) > 0
 			startupEnd := 0
 			if tail.Startup.sum != 0 {
 				hasCommandBlocks := renderHistory && len(blocks) > 0 &&
@@ -661,8 +670,43 @@ func liveStart(frame Frame, tail Tail) int {
 		return 0
 	}
 	mainScreenProgram := tail.Running != "" && !tail.RunningHasView && tail.ScreenCleared
+	if frame.sc != nil && mainScreenProgram {
+		if frame.sc.top < len(frame.Lines) {
+			return frame.sc.top
+		}
+		return 0
+	}
+	if tail.ShowHistory && !tail.PromptRowKnown && !tail.ScreenCleared {
+		// A width change has just forgotten the prompt row while the finished
+		// blocks stay in the flow. Without a boundary, the cursor row is the
+		// only row that is certainly the current prompt or command: cropping
+		// there keeps the reflowed rows above it (which the blocks already
+		// show) out of the live area.
+		if tail.Running == "" {
+			if frame.CursorRow >= 0 && frame.CursorRow < len(frame.Lines) {
+				return frame.CursorRow
+			}
+		} else if !tail.RunningHasView {
+			// A command is streaming but its lens has no view yet: its output
+			// must stay visible. Start at its echoed line when the replay has
+			// one, and otherwise at the visible screen, never the scrollback.
+			for i := len(frame.Lines) - 1; i >= 0; i-- {
+				var b strings.Builder
+				for _, sp := range frame.Lines[i] {
+					b.WriteString(sp.Text)
+				}
+				if strings.Contains(strings.TrimRight(b.String(), " "), tail.Running) {
+					return i
+				}
+			}
+			if frame.sc != nil && frame.sc.top < len(frame.Lines) {
+				return frame.sc.top
+			}
+			return 0
+		}
+	}
 	awaitingPrompt := tail.HideScrollback && !tail.PromptRowKnown && !tail.RunningHasView
-	if frame.sc != nil && (mainScreenProgram || awaitingPrompt) {
+	if frame.sc != nil && awaitingPrompt {
 		if frame.sc.top < len(frame.Lines) {
 			return frame.sc.top
 		}
@@ -1139,13 +1183,18 @@ func Live(c *ui.Context, frame Frame, showCursor bool, term *terminal.Terminal, 
 	}
 	// The screen is always as tall as the grid, but the live area is only as tall as
 	// what it shows: trailing blank rows would push the blocks above out of view
-	// (Terminal's live line is the prompt, not 45 blank rows).
-	if tail.progressLog && !frame.AltScreen() {
-		// The fixed progress row is below the restored input cursor and
-		// already has a representation in the block.
-		lines = lines[:cursorRow+1]
-	} else if last := lastContentRow(lines, cursorRow); last >= 0 && last+1 < len(lines) {
-		lines = lines[:last+1]
+	// (Terminal's live line is the prompt, not 45 blank rows). A full-screen
+	// program's alternate screen is the exception: it owns every row, and
+	// trimming its blank tail would leave the flow's background where the
+	// program's screen belongs.
+	if !frame.AltScreen() {
+		if tail.progressLog {
+			// The fixed progress row is below the restored input cursor and
+			// already has a representation in the block.
+			lines = lines[:cursorRow+1]
+		} else if last := lastContentRow(lines, cursorRow); last >= 0 && last+1 < len(lines) {
+			lines = lines[:last+1]
+		}
 	}
 	// Advance the cursor animation before the rows are rendered. A moving cursor
 	// must not reverse its destination cell (the replay would paint a reversed
@@ -1872,6 +1921,11 @@ type Tail struct {
 	PromptRow          int
 	PromptRowKnown     bool
 	PromptAfterCommand bool
+	// ShowHistory says the flow, not the live screen, is the terminal's
+	// record: finished blocks stay visible even when a width change has
+	// forgotten PromptRow. Raw mode leaves it false, because the whole screen
+	// is replayed there and a block would duplicate it.
+	ShowHistory bool
 	// HideScrollback keeps cleared Lens history out of the live area if a
 	// resize invalidates the prompt row while the emulator still has saved rows.
 	HideScrollback bool

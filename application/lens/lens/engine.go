@@ -38,6 +38,10 @@ type run struct {
 	// lens has something to show. A short command's lines all arrive inside one
 	// throttle window, so the first non-empty view must not wait for the next.
 	native Node
+	// fed is every line the lens has been given. The tap may take lines back
+	// when the program repaints them, and a lens state cannot be trimmed in
+	// general, so a retraction replays the remaining lines into a fresh state.
+	fed []model.Line
 }
 
 // liveViewEvery is how many output lines may pass between live view rebuilds,
@@ -188,6 +192,7 @@ func (e *Engine) Line(l model.Line) {
 		e.cur = nil
 		return
 	}
+	e.cur.fed = append(e.cur.fed, l)
 	e.cur.lines++
 	// The first view a running block gets is not throttled: a short-lived
 	// command may deliver all of its lines inside one liveViewMin window, and
@@ -203,6 +208,43 @@ func (e *Engine) Line(l model.Line) {
 		e.cur.native = node
 		e.recordView(e.cur.id, e.cur.lens.ID(), e.cur.state, node, nil)
 	}
+}
+
+// RetractLines drops the last n lines the running lens was given. A rich Live
+// region rewrites lines it already printed; without this the lens keeps every
+// frame, and a view built from them repeats the region or, for the ANSI
+// sections, draws one row per rewrite. Lens state is opaque and built
+// incrementally, so the state is rebuilt from the lines that remain.
+func (e *Engine) RetractLines(n int) bool {
+	r := e.cur
+	if r == nil || r.lens == nil || r.binaryOn || n <= 0 {
+		return false
+	}
+	if n > len(r.fed) {
+		n = len(r.fed)
+	}
+	keep := len(r.fed) - n
+	st, err := r.lens.Open(r.cmd, e.cx)
+	if err != nil {
+		return false
+	}
+	for _, l := range r.fed[:keep] {
+		if err := r.lens.Line(st, l); err != nil {
+			return false
+		}
+	}
+	r.fed = r.fed[:keep]
+	r.state = st
+	r.native = nil
+	r.lines = 0
+	// The block carries the lens state for a later rebuild (an event or a
+	// re-render); keep it pointing at the state that matches the view.
+	node, err := r.lens.View(st)
+	if err == nil && node != nil {
+		r.native = node
+	}
+	e.recordView(r.id, r.lens.ID(), st, node, err)
+	return true
 }
 
 func (e *Engine) FixedLine(text string) {
