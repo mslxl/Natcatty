@@ -5006,6 +5006,12 @@
   "sysManagerOverviewMemory": "Memory",
   "sysManagerOverviewSwap": "Swap",
   "sysManagerOverviewDisk": "Disk",
+  "sysManagerOverviewLatency": "SSH network latency",
+  "sysManagerOverviewCPUCores": "CPU cores",
+  "sysManagerOverviewDisks": "Disks",
+  "sysManagerOverviewInterfaces": "Network interfaces",
+  "sysManagerOverviewTopProcesses": "Top memory processes",
+  "sysManagerOverviewNoData": "No data",
   "sysManagerOverviewEmpty": "No system overview data yet.",
   "sysManagerOverviewUsedOf": "{used} / {total}",
   "@sysManagerOverviewUsedOf": {

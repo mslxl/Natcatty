@@ -16,6 +16,7 @@ import (
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
+	"github.com/mslxl/natcatty/ui/systemoverview"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
 )
 
@@ -24,10 +25,6 @@ import (
 // the enforced 720x480 minimum, whose client is 704x421 once the sidebar and
 // the window chrome take their space.
 const surfaceGap float32 = 4
-
-// coreListMaxHeight bounds the per-core list so a many-core Host keeps the
-// rest of the resource card in view; the list scrolls past this height.
-const coreListMaxHeight float32 = 240
 
 // listTab is the scrolling body of a tab with rows: the table takes the
 // height left above the pinned action bar, so the bar's height and the gap
@@ -88,27 +85,8 @@ func tabsMenu(c *ui.Context, s *State, m locales.Messages) {
 	})
 }
 
-// tabStripHeight is the height of the scrolling tab strip: a tab's line plus
-// the tab padding.
-const tabStripHeight float32 = 32
-
-// tabStripBarRoom is the room under the tabs for the strip's scroll bar,
-// which shows while the pointer is over the strip and would otherwise cover
-// the labels.
-const tabStripBarRoom float32 = 10
-
-// tabs renders the tab strip. Seven tabs need more width than the 440-DIP
-// content column at the minimum window, so the strip scrolls sideways like the
-// shell's work-Tab strip and the browser panel's tab strip. The active tab is
-// scrolled fully into view when it changes or the window narrows, so its label
-// and hit target are never cut at either edge; inactive tabs clip at the
-// viewport edge as in the shell's strip.
 func tabs(c *ui.Context, s *State, m locales.Messages) {
 	visible := s.Tabs()
-	labels := make([]string, 0, len(visible))
-	for _, tab := range visible {
-		labels = append(labels, tabLabel(m, tab))
-	}
 	index := s.TabIndex()
 	chosen := index
 	// A resize changes the room the strip has for its tabs. Reveal the active
@@ -123,12 +101,52 @@ func tabs(c *ui.Context, s *State, m locales.Messages) {
 	reveal := s.revealTab
 	s.revealTab = false
 
-	ui.ScrollHorizontal(c).FillWidth().Height(tabStripHeight+tabStripBarRoom).Padding(0, 0, tabStripBarRoom, 0).
-		Shrink(0).Children(func() { kit.UnderlineTabs(c, &chosen, labels, reveal) })
+	t, sizes := c.Theme(), kit.M(c)
+	ui.ScrollHorizontal(c).FillWidth().Height(sizes.Control.Compact).Shrink(0).Children(func() {
+		parts := ui.TabsBase(c, &chosen, len(visible))
+		parts.List.Gap(sizes.Space.XSmall).Children(func() {
+			for i, item := range visible {
+				label := tabLabel(m, item)
+				tab := parts.Tab(i).Size(sizes.Control.Compact, sizes.Control.Compact).
+					Label(label).Tooltip(label).Radius(sizes.Radius.Control).
+					Justify(ui.Center).AlignItems(ui.Center).Shrink(0).TextColor(t.TextMuted)
+				if i == chosen {
+					tab.Background(kit.Subtle(t)).TextColor(t.Text)
+					if reveal {
+						tab.ScrollIntoView()
+					}
+				} else if tab.Hovered() {
+					tab.TextColor(t.Text)
+				}
+				tab.Children(func() { kit.IconSized(c, tabIcon(item), sizes.Icon.Medium) })
+			}
+		})
+	})
 
 	if chosen != index && chosen >= 0 && chosen < len(visible) {
 		s.SetTab(visible[chosen])
 		c.Invalidate()
+	}
+}
+
+func tabIcon(tab appsysmanager.Tab) string {
+	switch tab {
+	case appsysmanager.TabProcesses:
+		return icons.List
+	case appsysmanager.TabPorts:
+		return icons.Network
+	case appsysmanager.TabServices:
+		return icons.Settings
+	case appsysmanager.TabTmux:
+		return icons.SquareTerminal
+	case appsysmanager.TabDocker:
+		return "box"
+	case appsysmanager.TabKubernetes:
+		return "layout-grid"
+	case appsysmanager.TabGPU:
+		return icons.Cpu
+	default:
+		return icons.Gauge
 	}
 }
 
@@ -157,7 +175,7 @@ func tabContent(c *ui.Context, s *State, m locales.Messages, t *ui.Theme) {
 	state := s.TabState(s.Tab())
 	switch s.Tab() {
 	case appsysmanager.TabOverview:
-		if state.Status != appsysmanager.StatusLive || state.Overview.Hostname == "" {
+		if state.Status != appsysmanager.StatusLive || (state.Overview.Hostname == "" && state.Overview.OSName == "") {
 			statusPanel(c, s, state, m, t)
 			return
 		}
@@ -1078,88 +1096,7 @@ func request(s *State, err error) {
 
 func overview(c *ui.Context, data appsysmanager.Overview, m locales.Messages, t *ui.Theme) {
 	ui.Scroll(c).Grow(1).MinHeight(0).FillWidth().Children(func() {
-		// The cards stack where two do not fit, as in a Session's side panel.
-		ui.Row(c).FillWidth().Gap(10).Wrap().AlignItems(ui.Start).Children(func() {
-			systemCard(c, data, m, t)
-			resourceCard(c, data, m, t)
-		})
-	})
-}
-
-func systemCard(c *ui.Context, data appsysmanager.Overview, m locales.Messages, t *ui.Theme) {
-	ui.Column(c).Grow(1).MinWidth(150).Padding(10).Gap(5).Background(t.Surface).Radius(t.Radius).Children(func() {
-		ui.Text(c, m.SysManagerOverviewSystem()).FontSize(kit.M(c).Font.Callout).Bold()
-		field(c, m.SysManagerOverviewHostname(), blank(data.Hostname, m), t)
-		field(c, m.SysManagerOverviewOS(), blank(data.OSName, m), t)
-		field(c, m.SysManagerOverviewKernel(), blank(data.KernelRelease, m), t)
-		field(c, m.SysManagerOverviewUptime(), uptimeText(data.UptimeSeconds, m), t)
-		field(c, m.SysManagerOverviewLoad(), loadText(data.LoadAverage, m), t)
-		field(c, m.SysManagerOverviewCoresLabel(), coresText(data.Cores, m), t)
-	})
-}
-
-func resourceCard(c *ui.Context, data appsysmanager.Overview, m locales.Messages, t *ui.Theme) {
-	memRatio := ratio(data.MemUsedMB, data.MemTotalMB)
-	swapRatio := ratio(data.SwapUsedMB, data.SwapTotalMB)
-	diskRatio := ratio(data.DiskUsedGB, data.DiskTotalGB)
-	ui.Column(c).Grow(1).MinWidth(150).Padding(10).Gap(5).Background(t.Surface).Radius(t.Radius).Children(func() {
-		ui.Text(c, m.SysManagerOverviewResources()).FontSize(kit.M(c).Font.Callout).Bold()
-		metric(c, m.SysManagerOverviewCPU(), percentText(data.CPUPercent),
-			ratio(data.CPUPercent, 100), t)
-		coreMetrics(c, data.CPUPerCore, t)
-		metric(c, m.SysManagerOverviewMemory(),
-			usedText(data.MemUsedMB, data.MemTotalMB, 1024, m), memRatio, t)
-		metric(c, m.SysManagerOverviewSwap(),
-			usedText(data.SwapUsedMB, data.SwapTotalMB, 1024, m), swapRatio, t)
-		metric(c, m.SysManagerOverviewDisk(),
-			usedText(data.DiskUsedGB, data.DiskTotalGB, 1, m), diskRatio, t)
-	})
-}
-
-// coreMetrics lists every reported core as its own row. The list scrolls
-// inside a bounded height so a many-core Host does not push the rest of the
-// card out of view. Each row is keyed by its core, so it keeps its state when
-// an unrelated sample updates the card.
-func coreMetrics(c *ui.Context, values []float64, t *ui.Theme) {
-	if len(values) == 0 {
-		return
-	}
-	m := kit.M(c)
-	ui.Scroll(c).FillWidth().MaxHeight(coreListMaxHeight).Children(func() {
-		ui.Column(c).FillWidth().GapY(m.Space.XSmall).Children(func() {
-			for index, value := range values {
-				ui.Column(c).Key(fmt.Sprintf("sysmanager-core-%d", index)).
-					FillWidth().Children(func() {
-					metricBody(c, fmt.Sprintf("C%d", index+1), percentText(value),
-						ratio(value, 100), t)
-				})
-			}
-		})
-	})
-}
-
-func metric(c *ui.Context, label, value string, ratio float64, t *ui.Theme) {
-	ui.Column(c).FillWidth().Gap(2).Children(func() {
-		metricBody(c, label, value, ratio, t)
-	})
-}
-
-func metricBody(c *ui.Context, label, value string, ratio float64, t *ui.Theme) {
-	ui.Row(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(kit.M(c).Font.Caption).TextColor(t.TextMuted)
-		ui.Column(c).Grow(1)
-		ui.Text(c, value).FontSize(kit.M(c).Font.Caption).NoWrap()
-	})
-	if ratio >= 0 {
-		ui.Progress(c, ratio).Grow(1)
-	}
-}
-
-func field(c *ui.Context, label, value string, t *ui.Theme) {
-	ui.Row(c).FillWidth().Gap(6).Children(func() {
-		ui.Text(c, label).FontSize(kit.M(c).Font.Caption).TextColor(t.TextMuted).NoWrap()
-		ui.Column(c).Grow(1)
-		ui.Text(c, value).FontSize(kit.M(c).Font.Caption).NoWrap()
+		systemoverview.View(c, data, m, t)
 	})
 }
 
@@ -1421,48 +1358,6 @@ func sizeText(value, divisor float64) string {
 	default:
 		return fmt.Sprintf("%.0f MB", value*1024)
 	}
-}
-
-func uptimeText(seconds float64, m locales.Messages) string {
-	if seconds <= 0 || math.IsNaN(seconds) {
-		return m.SysManagerUnknown()
-	}
-	total := int(seconds)
-	days := total / 86400
-	hours := (total % 86400) / 3600
-	minutes := (total % 3600) / 60
-	switch {
-	case days > 0:
-		return m.SysManagerDurationDays(days, hours)
-	case hours > 0:
-		return m.SysManagerDurationHours(hours, minutes)
-	default:
-		return m.SysManagerDurationMinutes(minutes)
-	}
-}
-
-func loadText(load []float64, m locales.Messages) string {
-	if len(load) == 0 {
-		return m.SysManagerUnknown()
-	}
-	fields := make([]string, 0, len(load))
-	for _, value := range load {
-		if math.IsNaN(value) {
-			continue
-		}
-		fields = append(fields, fmt.Sprintf("%.2f", value))
-	}
-	if len(fields) == 0 {
-		return m.SysManagerUnknown()
-	}
-	return strings.Join(fields, " ")
-}
-
-func coresText(cores int, m locales.Messages) string {
-	if cores <= 0 {
-		return m.SysManagerUnknown()
-	}
-	return m.SysManagerOverviewCores(cores)
 }
 
 func pidText(pid int) string {

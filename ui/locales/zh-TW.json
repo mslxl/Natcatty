@@ -3203,6 +3203,12 @@
   "sysManagerOverviewMemory": "記憶體",
   "sysManagerOverviewSwap": "置換空間",
   "sysManagerOverviewDisk": "磁碟",
+  "sysManagerOverviewLatency": "SSH 網路延遲",
+  "sysManagerOverviewCPUCores": "CPU 核心",
+  "sysManagerOverviewDisks": "磁碟",
+  "sysManagerOverviewInterfaces": "網路介面",
+  "sysManagerOverviewTopProcesses": "記憶體佔用最高行程",
+  "sysManagerOverviewNoData": "暫無資料",
   "sysManagerOverviewEmpty": "尚無系統概覽資料。",
   "sysManagerOverviewUsedOf": "{used} / {total}",
   "@sysManagerOverviewUsedOf": {

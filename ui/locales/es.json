@@ -3203,6 +3203,12 @@
   "sysManagerOverviewMemory": "Memoria",
   "sysManagerOverviewSwap": "Swap",
   "sysManagerOverviewDisk": "Disco",
+  "sysManagerOverviewLatency": "Latencia de red SSH",
+  "sysManagerOverviewCPUCores": "Núcleos de CPU",
+  "sysManagerOverviewDisks": "Discos",
+  "sysManagerOverviewInterfaces": "Interfaces de red",
+  "sysManagerOverviewTopProcesses": "Procesos con más memoria",
+  "sysManagerOverviewNoData": "Sin datos",
   "sysManagerOverviewEmpty": "Aún no hay datos del resumen del sistema.",
   "sysManagerOverviewUsedOf": "{used} / {total}",
   "@sysManagerOverviewUsedOf": {

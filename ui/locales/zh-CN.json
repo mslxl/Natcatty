@@ -3203,6 +3203,12 @@
   "sysManagerOverviewMemory": "内存",
   "sysManagerOverviewSwap": "交换",
   "sysManagerOverviewDisk": "磁盘",
+  "sysManagerOverviewLatency": "SSH 网络延迟",
+  "sysManagerOverviewCPUCores": "CPU 核心",
+  "sysManagerOverviewDisks": "磁盘",
+  "sysManagerOverviewInterfaces": "网络接口",
+  "sysManagerOverviewTopProcesses": "内存占用最高进程",
+  "sysManagerOverviewNoData": "暂无数据",
   "sysManagerOverviewEmpty": "尚无系统概览数据。",
   "sysManagerOverviewUsedOf": "{used} / {total}",
   "@sysManagerOverviewUsedOf": {

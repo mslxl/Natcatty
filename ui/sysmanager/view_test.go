@@ -32,7 +32,7 @@ func TestOverviewRendersOneRowPerCore(t *testing.T) {
 		if !tester.HasText(label) {
 			t.Errorf("core row %q is missing; texts %q", label, tester.Texts())
 		}
-		value := fmt.Sprintf("%d%%", index*10)
+		value := fmt.Sprintf("%d.0%%", index*10)
 		if !tester.HasText(value) {
 			t.Errorf("core row %q lacks its utilization %q; texts %q", label, value, tester.Texts())
 		}

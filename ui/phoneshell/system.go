@@ -30,6 +30,8 @@ import (
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
+	"github.com/mslxl/natcatty/ui/locales"
+	"github.com/mslxl/natcatty/ui/systemoverview"
 )
 
 // SystemService is the phone System Manager's seam onto the shared system
@@ -826,29 +828,11 @@ func (p *systemPages) drawTabFailure(c *ui.Context, state appsysmanager.TabState
 }
 
 func (p *systemPages) drawOverview(c *ui.Context, state appsysmanager.TabState) {
-	overview := state.Overview
-	rows := [][2]string{
-		{"Host", overview.Hostname},
-		{"OS", overview.OSName},
-		{"Kernel", overview.KernelRelease},
-		{"Uptime", durationText(overview.UptimeSeconds)},
-		{"Load", loadText(overview.LoadAverage)},
-		{"Cores", fmt.Sprintf("%d", overview.Cores)},
-		{"CPU", percentText(overview.CPUPercent)},
-		{"Memory", memoryText(overview.MemUsedMB, overview.MemTotalMB)},
-		{"Swap", memoryText(overview.SwapUsedMB, overview.SwapTotalMB)},
-		{"Disk", diskText(overview.DiskUsedGB, overview.DiskTotalGB)},
-	}
-	for _, row := range rows {
-		if row[1] == "" || row[1] == "0" {
-			continue
-		}
-		systemDetailRow(c, row[0], row[1])
-	}
-	if overview.Hostname == "" && overview.OSName == "" {
-		if state.Status == appsysmanager.StatusLive {
-			kit.EmptyHint(c, "The Host reported no overview fields.")
-		}
+	m := locales.In(c.Locale())
+	if state.Overview.Hostname != "" || state.Overview.OSName != "" {
+		systemoverview.View(c, state.Overview, m, c.Theme())
+	} else if state.Status == appsysmanager.StatusLive {
+		kit.EmptyHint(c, m.SysManagerOverviewEmpty())
 	}
 }
 
@@ -1478,44 +1462,9 @@ func systemDetailRow(c *ui.Context, label, value string) {
 	})
 }
 
-func durationText(seconds float64) string {
-	if seconds <= 0 {
-		return ""
-	}
-	total := int64(seconds)
-	days := total / 86400
-	hours := (total % 86400) / 3600
-	minutes := (total % 3600) / 60
-	switch {
-	case days > 0:
-		return fmt.Sprintf("%dd %dh", days, hours)
-	case hours > 0:
-		return fmt.Sprintf("%dh %dm", hours, minutes)
-	}
-	return fmt.Sprintf("%dm", minutes)
-}
-
-func loadText(values []float64) string {
-	if len(values) == 0 {
-		return ""
-	}
-	parts := make([]string, 0, len(values))
-	for _, value := range values {
-		parts = append(parts, fmt.Sprintf("%.2f", value))
-	}
-	return strings.Join(parts, " ")
-}
-
 func memoryText(used, total float64) string {
 	if total <= 0 {
 		return ""
 	}
 	return fmt.Sprintf("%.0f / %.0f MB", used, total)
-}
-
-func diskText(used, total float64) string {
-	if total <= 0 {
-		return ""
-	}
-	return fmt.Sprintf("%.1f / %.1f GB", used, total)
 }

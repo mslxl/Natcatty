@@ -3203,6 +3203,12 @@
   "sysManagerOverviewMemory": "Память",
   "sysManagerOverviewSwap": "Подкачка",
   "sysManagerOverviewDisk": "Диск",
+  "sysManagerOverviewLatency": "Сетевая задержка SSH",
+  "sysManagerOverviewCPUCores": "Ядра CPU",
+  "sysManagerOverviewDisks": "Диски",
+  "sysManagerOverviewInterfaces": "Сетевые интерфейсы",
+  "sysManagerOverviewTopProcesses": "Процессы по памяти",
+  "sysManagerOverviewNoData": "Нет данных",
   "sysManagerOverviewEmpty": "Данных обзора системы пока нет.",
   "sysManagerOverviewUsedOf": "{used} / {total}",
   "@sysManagerOverviewUsedOf": {
