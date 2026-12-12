@@ -518,12 +518,13 @@ func TestPhoneETResumesAfterRelaunchWithoutBootstrap(t *testing.T) {
 
 	// The credentials live only in the encrypted database. Every file the
 	// phone can read under its user-data directory is checked, including a
-	// settings document placed there deliberately.
+	// settings document placed there deliberately. The walk runs after the
+	// app closes: Windows locks the open SQLite files, so a live handle makes
+	// them unreadable, while the bytes left on disk are the same.
 	if err := os.WriteFile(filepath.Join(userData, "preferences.json"),
 		[]byte(`{"version":1}`), 0o600); err != nil {
 		t.Fatalf("write settings document: %v", err)
 	}
-	assertNoPlaintext(t, userData, testETPasskey)
 
 	// Quitting the app preserves the credentials; an explicit Tab close is
 	// what discards them.
@@ -536,6 +537,7 @@ func TestPhoneETResumesAfterRelaunchWithoutBootstrap(t *testing.T) {
 		t.Fatalf("preserved ET credentials are not in the user-data store: %v", err)
 	}
 	first.shutdown()
+	assertNoPlaintext(t, userData, testETPasskey)
 
 	// Second app run: same user-data directory and keyring, fresh DB handle,
 	// fresh runtime, and a new SSH server. The resume must not run
@@ -579,6 +581,7 @@ func TestPhoneETResumesAfterRelaunchWithoutBootstrap(t *testing.T) {
 	if err := real2.End(); err != nil {
 		t.Fatalf("End: %v", err)
 	}
+	second.shutdown()
 	assertNoPlaintext(t, userData, testETPasskey)
 }
 
