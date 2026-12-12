@@ -450,6 +450,7 @@ func newPhoneShell(ctx context.Context) (*phoneshell.Shell, *store.Store, *phone
 			nil,
 		)),
 	)
+	sessionRuntime.onHostDistroChanged = shell.InvalidateHosts
 	// Program notifications from a phone Session reach the system notification
 	// center with enough identity to open the owning Tab and Pane on a tap,
 	// including after the system ended the process. Delivery is best effort: a

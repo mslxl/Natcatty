@@ -105,8 +105,13 @@ func Confirm(c *ui.Context, open bool, title, message, confirmLabel, cancelLabel
 func Panel(c *ui.Context, width float32, title, subtitle, closeLabel string,
 	scroll *ui.ScrollState, onClose func(), body, footer func()) ui.Element {
 	t := c.Theme()
-	panel := ui.Column(c).Width(width).MinWidth(0).Shrink(1).FillHeight().
+	panel := ui.Column(c).MinWidth(0).Shrink(1).FillHeight().
 		Background(t.Surface).BorderWidth(0, 0, 0, 1).BorderColor(t.Border)
+	if width > 0 {
+		panel.Width(width)
+	} else {
+		panel.FillWidth()
+	}
 	panel.Children(func() {
 		ui.Row(c).FillWidth().Height(52).Padding(0, 12, 0, 18).Gap(8).AlignItems(ui.Center).
 			BorderWidth(0, 0, 1, 0).BorderColor(t.Border).Shrink(0).Children(func() {

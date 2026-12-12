@@ -139,7 +139,7 @@ func hostPicker(c *ui.Context, s *State, anchor ui.Element, m locales.Messages) 
 			}
 			ui.Text(c, m.QuakeHostsLabel()).FontSize(kit.M(c).Font.Caption2).
 				FontWeight(600).TextColor(c.Theme().TextMuted).Padding(8, 8, 2, 8)
-			if pickerRow(c, m.QuakeNewLocalShell(), "", "", true) {
+			if pickerRow(c, m.QuakeNewLocalShell(), "", "", domainvault.HostAvatarAppearance{}, true) {
 				choseLocal = true
 			}
 			if len(hosts) == 0 {
@@ -154,7 +154,7 @@ func hostPicker(c *ui.Context, s *State, anchor ui.Element, m locales.Messages) 
 			ui.Scroll(c).FillWidth().MaxHeight(hostPickerMaxHeight).Children(func() {
 				ui.Column(c).FillWidth().Gap(1).Children(func() {
 					for index, host := range hosts {
-						if pickerRow(c, hostLabel(host), hostAddress(host), string(host.ID), false) {
+						if pickerRow(c, hostLabel(host), hostAddress(host), string(host.ID), host.AvatarAppearance(), false) {
 							chosenHost = index
 						}
 					}
@@ -176,7 +176,7 @@ func hostPicker(c *ui.Context, s *State, anchor ui.Element, m locales.Messages) 
 // pickerRow draws one clickable Host picker entry. A local entry has no
 // address and carries a terminal glyph; a saved Host shows its avatar, label,
 // and address.
-func pickerRow(c *ui.Context, title, detail, seed string, local bool) bool {
+func pickerRow(c *ui.Context, title, detail, seed string, avatar domainvault.HostAvatarAppearance, local bool) bool {
 	t := c.Theme()
 	row := ui.Row(c).FillWidth().Height(42).Padding(0, 8).Gap(10).AlignItems(ui.Center).
 		Radius(kit.M(c).Radius.Control).Cursor(ui.CursorPointer).Label(title)
@@ -190,7 +190,7 @@ func pickerRow(c *ui.Context, title, detail, seed string, local bool) bool {
 				ui.Icon(c, icons.Lucide(icons.SquareTerminal)).Size(15, 15).TextColor(t.Accent)
 			})
 		} else {
-			kit.HostAvatar(c, "", kit.AvatarServer, seed, 28)
+			kit.HostAvatar(c, avatar.Distro, avatar.IconID, avatar.ColorHex, kit.AvatarServer, seed, 28)
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Text(c, title).FontSize(kit.M(c).Font.Callout).FontWeight(500).SingleLine().

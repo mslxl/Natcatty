@@ -15,6 +15,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -27,6 +28,7 @@ import (
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
+	"github.com/mslxl/natcatty/ui/locales"
 	vaultsection "github.com/mslxl/natcatty/ui/vault/section"
 	"github.com/mslxl/natcatty/ui/wallpaper"
 )
@@ -117,10 +119,11 @@ type Shell struct {
 	windows  [sectionCount]*mygo.Window
 	tabs     *mygo.Tabs
 
-	vault    *vaultPages
-	settings *settingsPages
-	hosts    *hostPages
-	sessions *sessionTabs
+	vault      *vaultPages
+	settings   *settingsPages
+	hosts      *hostPages
+	hostsStale atomic.Bool
+	sessions   *sessionTabs
 	// wallpaperManager owns each section window's render state; the controller
 	// holds the shared global block and the per-Host override map. Both come
 	// from the app runtime so the phone edits the same state the desktop does.
@@ -530,6 +533,12 @@ func (s *Shell) RefreshTerminalAppearance() { s.sessions.applyAppearance() }
 // before every section draws, so navigation, tab switches, backgrounding, and
 // deep links all reach the same rule.
 func (s *Shell) beforeFrame() {
+	if s.hostsStale.Swap(false) && s.hosts.store != nil {
+		_ = s.hosts.loadHosts(context.Background())
+		if editor := s.hosts.editor; editor != nil && editor.state.Editing() {
+			_ = editor.state.Reload()
+		}
+	}
 	s.syncLiveView()
 	s.syncMonitoring()
 	s.syncHostFiles()
@@ -647,12 +656,12 @@ func (s *Shell) newSection(i Section) *section {
 			// The fixed paths are tested before the {id} route, which would
 			// otherwise read "new" or "edit" as part of the Host identity.
 			if r.Match(createHostPath) {
-				r.Title("New Host")
+				r.Title(locales.In(c.Locale()).VaultHostFormCreateTitle())
 				s.hosts.drawEditor(c, s.cancelHostEditor)
 				return true
 			}
 			if r.Match("/host/{id}/edit") {
-				r.Title("Edit Host")
+				r.Title(locales.In(c.Locale()).VaultHostFormEditTitle())
 				s.hosts.drawEditor(c, s.cancelHostEditor)
 				return true
 			}
@@ -825,6 +834,12 @@ func (s *Shell) Selected() Section { return s.selected }
 // invalidation is thread-safe, and offscreen testers observe the state on the
 // next Frame.
 func (s *Shell) Invalidate() { s.invalidateWindows() }
+
+// InvalidateHosts schedules a Host list refresh on the phone UI thread.
+func (s *Shell) InvalidateHosts() {
+	s.hostsStale.Store(true)
+	s.invalidateWindows()
+}
 
 // Select chooses a section, as the tab bar does when the user taps it. Each
 // section keeps its own router, so selecting another leaves the first's stack

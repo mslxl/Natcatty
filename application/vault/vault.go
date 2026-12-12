@@ -6,6 +6,7 @@ package vault
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/mslxl/natcatty/domain/model"
@@ -33,6 +34,8 @@ type HostBatchSaver interface {
 
 // Service implements the Vault use cases.
 type Service struct {
+	// A connection updates the same Host aggregate an editor saves.
+	hostWrites          sync.Mutex
 	repo                HostRepository
 	keys                KeyRepository
 	identities          IdentityRepository
@@ -308,6 +311,9 @@ func (s *Service) Create(ctx context.Context, draft domainvault.Draft) (domainva
 // Update validates a draft and replaces an existing Host's editable fields.
 // Identity, creation time, and order are preserved.
 func (s *Service) Update(ctx context.Context, id model.HostID, draft domainvault.Draft) (domainvault.Host, error) {
+	s.hostWrites.Lock()
+	defer s.hostWrites.Unlock()
+
 	existing, err := s.repo.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return domainvault.Host{}, ErrNotFound
@@ -519,6 +525,9 @@ func rollbackSecret(ctx context.Context, secrets FieldSecrets, ref SecretRef, pr
 
 // Delete removes one Host. It never touches another Vault record.
 func (s *Service) Delete(ctx context.Context, id model.HostID) error {
+	s.hostWrites.Lock()
+	defer s.hostWrites.Unlock()
+
 	err := s.repo.Delete(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return ErrNotFound
@@ -615,6 +624,13 @@ func applyDraft(host domainvault.Host, draft domainvault.Draft, groupID string) 
 	// Connection telemetry and the onConnect script queue are not editable
 	// through the Host form and must survive every save.
 	edited.LastConnectedAt = host.LastConnectedAt
+	// Distro is the detected value, not the editor's cosmetic selection. An
+	// empty draft keeps a detection that arrived while the editor was open.
+	if draft.Distro != "" {
+		edited.Distro = draft.Distro
+	} else {
+		edited.Distro = host.Distro
+	}
 	edited.ConnectScriptIDs = append([]string(nil), host.ConnectScriptIDs...)
 	if groupID == "" {
 		edited.Group = ""
@@ -627,6 +643,9 @@ func applyDraft(host domainvault.Host, draft domainvault.Draft, groupID string) 
 // connection is not an edit, so it must not win a sync conflict or reorder a
 // list that sorts by modification time.
 func (s *Service) MarkConnected(ctx context.Context, id model.HostID) error {
+	s.hostWrites.Lock()
+	defer s.hostWrites.Unlock()
+
 	host, err := s.repo.Get(ctx, id)
 	if errors.Is(err, ErrNotFound) {
 		return ErrNotFound
@@ -635,6 +654,33 @@ func (s *Service) MarkConnected(ctx context.Context, id model.HostID) error {
 		return internal(err)
 	}
 	host.LastConnectedAt = s.now().UnixMilli()
+	if err := s.repo.Save(ctx, host); err != nil {
+		return internal(err)
+	}
+	return nil
+}
+
+// SetHostDistro records the first OS logo detected on connect. A manual
+// appearance is stored separately in the Host's editor fields.
+func (s *Service) SetHostDistro(ctx context.Context, id model.HostID, distro string) error {
+	distro = domainvault.NormalizeDistro(distro)
+	if distro == "" {
+		return nil
+	}
+	s.hostWrites.Lock()
+	defer s.hostWrites.Unlock()
+	host, err := s.repo.Get(ctx, id)
+	if errors.Is(err, ErrNotFound) {
+		return ErrNotFound
+	}
+	if err != nil {
+		return internal(err)
+	}
+	if host.Distro != "" {
+		return nil
+	}
+	host.Distro = distro
+	host.UpdatedAt = s.now()
 	if err := s.repo.Save(ctx, host); err != nil {
 		return internal(err)
 	}

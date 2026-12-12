@@ -232,6 +232,17 @@ type Record struct {
 	// DeviceType is the original Host Details "Network Device Mode" value.
 	// Empty is an ordinary SSH Host.
 	DeviceType string
+	// Distro is the OS or network-vendor logo a Netcatty export detected.
+	Distro string
+	// DistroMode and ManualDistro preserve an explicit logo override. IconMode,
+	// IconID, and the color fields preserve a curated icon selection.
+	DistroMode      string
+	ManualDistro    string
+	IconMode        string
+	IconID          string
+	IconColorMode   string
+	IconColor       string
+	IconColorCustom string
 }
 
 // Algorithms is a Host's advanced SSH algorithm selection. A non-empty

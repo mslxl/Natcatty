@@ -84,6 +84,42 @@ func newTestService(t *testing.T, hosts *fakeHosts) *Service {
 // TestAcknowledgePlaintextWarningPersistsPerHost proves the one-time VNC
 // transport warning is remembered on the Host record and ignored for protocols
 // that never show it.
+func TestHostDistroKeepsTheFirstDetectionAndTheManualAppearance(t *testing.T) {
+	ctx := context.Background()
+	repo := &fakeHosts{}
+	service := newTestService(t, repo)
+	draft := domainvault.Draft{
+		Label: "Database", Hostname: "db.example.com",
+		DistroMode: domainvault.DistroModeManual, IconMode: domainvault.HostIconModeCustom,
+		IconID: "database", IconColorMode: domainvault.HostIconColorManual, IconColorCustom: "#318275",
+	}
+	host, err := service.Create(ctx, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, detected := range []string{"ubuntu", "fedora"} {
+		if err := service.SetHostDistro(ctx, host.ID, detected); err != nil {
+			t.Fatal(err)
+		}
+	}
+	host, err = repo.Get(ctx, host.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview := host.AvatarAppearance(); host.Distro != "ubuntu" || preview.IconID != "database" || preview.ColorHex != "#318275" {
+		t.Fatalf("detection changed the manual appearance: Host distro %q, appearance %+v", host.Distro, preview)
+	}
+	draft.DistroMode = domainvault.DistroModeAuto
+	draft.IconMode, draft.IconID = "", ""
+	host, err = service.Update(ctx, host.ID, draft)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if preview := host.AvatarAppearance(); preview.Distro != "ubuntu" || preview.IconID != "" || preview.ColorHex != "#318275" {
+		t.Fatalf("automatic appearance after the edit = %+v", preview)
+	}
+}
+
 func TestAcknowledgePlaintextWarningPersistsPerHost(t *testing.T) {
 	configuration := domainvault.DefaultVNCConfig()
 	repo := &fakeHosts{hosts: []domainvault.Host{

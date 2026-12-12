@@ -34,6 +34,10 @@ const tmuxProbeTimeout = 10 * time.Second
 // language the peer may not understand.
 const captureHookProbeTimeout = 5 * time.Second
 
+// hostDistroProbeTimeout bounds the first-connect OS probe. A slow or silent
+// peer keeps the generic Host avatar instead of holding resources indefinitely.
+const hostDistroProbeTimeout = 5 * time.Second
+
 // remoteLoginShellProbeTimeout bounds the non-executing login-shell probe.
 // When the account database cannot be read in time, the Session keeps its
 // plain login shell and falls back to Tier 2/3 instead of risking a wrapper
@@ -143,6 +147,9 @@ type transportFactory struct {
 	// A Windows peer whose shell cannot host the hook is announced once, not
 	// on every reconnect.
 	captureNotices *captureNoticeState
+	// distroSink persists an OS logo discovered on a first connection. It is
+	// optional so tests and callers without a Vault keep working.
+	distroSink func(model.HostID, string)
 }
 
 // captureNoticeState remembers which Hosts already reported that the capture
@@ -205,6 +212,12 @@ func (f *transportFactory) withPreferences(preferences preferenceSource) *transp
 // withTerminalSettings supplies the Unsaved Host legacy-algorithm opt-in.
 func (f *transportFactory) withTerminalSettings(settings terminalSettingsSource) *transportFactory {
 	f.terminalSettings = settings
+	return f
+}
+
+// withDistroSink attaches the Vault write that records a detected OS logo.
+func (f *transportFactory) withDistroSink(sink func(model.HostID, string)) *transportFactory {
+	f.distroSink = sink
 	return f
 }
 
@@ -291,10 +304,13 @@ func (f *transportFactory) Open(ctx context.Context, spec appsession.StartSpec) 
 	if err != nil {
 		return nil, err
 	}
-	return &leasedTransport{
+	transport := &leasedTransport{
 		terminal: terminal, lease: lease, notices: notices,
-		tmuxAttached: attached, captureHookExpected: hookExpected, hookWithdrawn: hookWithdrawn,
-	}, nil
+		networkDevice: spec.NetworkDevice,
+		tmuxAttached:  attached, captureHookExpected: hookExpected, hookWithdrawn: hookWithdrawn,
+	}
+	f.detectHostDistro(spec, transport)
+	return transport, nil
 }
 
 // withLocalShell copies the configured custom shell into a local Session's
@@ -827,6 +843,8 @@ type leasedTransport struct {
 	terminal appconnection.Terminal
 	lease    *appconnection.Lease
 	notices  <-chan appsession.Notice
+	// networkDevice suppresses the POSIX shell probe on a vendor CLI.
+	networkDevice bool
 	// tmuxAttached reports that the terminal runs the tmux wrapper, so a clean
 	// exit is a detach rather than a shell exit.
 	tmuxAttached bool
@@ -863,6 +881,41 @@ func (t *leasedTransport) Notices() <-chan appsession.Notice { return t.notices 
 // the planned capture hook. A plain login shell opened because the remote
 // shell was unknown starts at Tier 2/3 from the first typed command.
 func (t *leasedTransport) CaptureHookExpected() bool { return t.captureHookExpected }
+
+// ProbeHostDistro reports the peer's OS logo. The SSH banner identifies
+// Windows OpenSSH and network vendors without opening a second channel.
+func (t *leasedTransport) ProbeHostDistro(ctx context.Context) (string, error) {
+	if t == nil || t.lease == nil {
+		return "", nil
+	}
+	if distro := domainvault.DistroFromSSHVersion(t.lease.RemoteVersion()); distro != "" {
+		return distro, nil
+	}
+	if t.networkDevice || t.lease.SingleChannel() {
+		return "", nil
+	}
+	result, err := t.lease.Exec(ctx, "cat /etc/os-release 2>/dev/null || uname -a")
+	if err != nil || !result.HasExitCode || result.ExitCode != 0 {
+		return "", err
+	}
+	return domainvault.DistroFromOSProbe(result.Stdout), nil
+}
+
+// detectHostDistro probes only a saved Host without a logo, so a first
+// connection fills it in without delaying the terminal's open.
+func (f *transportFactory) detectHostDistro(spec appsession.StartSpec, transport *leasedTransport) {
+	if f.distroSink == nil || spec.HostID == "" || spec.Distro != "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), hostDistroProbeTimeout)
+		defer cancel()
+		distro, err := transport.ProbeHostDistro(ctx)
+		if err == nil && distro != "" {
+			f.distroSink(spec.HostID, distro)
+		}
+	}()
+}
 
 func (t *leasedTransport) Read(p []byte) (int, error) {
 	n, err := t.terminal.Read(p)

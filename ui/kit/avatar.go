@@ -5,6 +5,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/icons"
 )
 
@@ -29,6 +30,24 @@ const (
 	AvatarET
 )
 
+// HostAvatarKind returns the fallback glyph shared by the Host list and editor.
+func HostAvatarKind(host domainvault.Host) AvatarKind {
+	switch host.Protocol {
+	case domainvault.ProtocolTelnet:
+		return AvatarTelnet
+	case domainvault.ProtocolVNC:
+		return AvatarServer
+	}
+	switch host.TransportLabel() {
+	case domainvault.TransportMosh:
+		return AvatarMosh
+	case domainvault.TransportET:
+		return AvatarET
+	default:
+		return AvatarServer
+	}
+}
+
 // avatarPalette colors Hosts without a known distribution, by a hash of
 // their name, so each Host keeps one recognizable color.
 var avatarPalette = []string{
@@ -36,15 +55,23 @@ var avatarPalette = []string{
 	"#EA580C", "#4F46E5", "#0D9488", "#9333EA", "#475569",
 }
 
-// HostAvatar draws the rounded tile in front of a Host: the logo of its
-// distribution on the brand color when distro is known, else a glyph for
-// kind on a color derived from seed. size is the tile's edge in DIPs.
-func HostAvatar(c *ui.Context, distro string, kind AvatarKind, seed string, size float32) ui.Element {
+// HostAvatar draws the rounded tile in front of a Host. A custom icon wins
+// over the distro logo; colorHex overrides the brand or icon-default color
+// when the Host selected one. size is the tile's edge in DIPs.
+func HostAvatar(c *ui.Context, distro, iconID, colorHex string, kind AvatarKind, seed string, size float32) ui.Element {
 	var fill ui.Color
 	var glyph *ui.SVG
-	if color, ok := icons.DistroColor(distro); ok {
-		fill = color
-		glyph = icons.Distro(distro)
+	if iconID != "" {
+		glyph = icons.HostIcon(iconID)
+		if glyph != nil {
+			fill = c.Theme().Accent
+		}
+	}
+	if glyph == nil {
+		if color, ok := icons.DistroColor(distro); ok {
+			fill = color
+			glyph = icons.Distro(distro)
+		}
 	}
 	if glyph == nil {
 		switch kind {
@@ -64,10 +91,28 @@ func HostAvatar(c *ui.Context, distro string, kind AvatarKind, seed string, size
 			fill, glyph = SeedColor(seed), icons.Lucide(icons.Server)
 		}
 	}
+	if custom, ok := hostAvatarColor(colorHex); ok {
+		fill = custom
+	}
 	glyphSize := size * 0.5
 	return ui.Box(c).Size(size, size).Radius(size * 0.27).Background(fill).Center().Shrink(0).
 		TextColor(ui.RGB(255, 255, 255)).
 		Children(func() { ui.Icon(c, glyph).Size(glyphSize, glyphSize) })
+}
+
+// hostAvatarColor parses the six-digit hex the Vault stores for a manual
+// color. A malformed value falls back to the brand/default color.
+func hostAvatarColor(value string) (ui.Color, bool) {
+	if len(value) != 7 || value[0] != '#' {
+		return ui.Color{}, false
+	}
+	for index := 1; index < len(value); index++ {
+		c := value[index]
+		if !('0' <= c && c <= '9' || 'a' <= c && c <= 'f' || 'A' <= c && c <= 'F') {
+			return ui.Color{}, false
+		}
+	}
+	return ui.Hex(value), true
 }
 
 // SeedColor picks a stable palette color for a name.

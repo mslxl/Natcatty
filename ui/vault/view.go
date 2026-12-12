@@ -18,6 +18,7 @@ import (
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	domainbackup "github.com/mslxl/natcatty/domain/vaultbackup"
 	uiforwarding "github.com/mslxl/natcatty/ui/forwarding"
+	"github.com/mslxl/natcatty/ui/hostform"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
@@ -186,7 +187,11 @@ type scrolls struct {
 	// its caret at the end of its value, which would scroll a long Note's
 	// source there, so the Note editor puts the caret and the view back at the
 	// start once per open.
-	justOpened bool
+	justOpened            bool
+	hostEditorWidth       float32
+	hostEditorResizing    bool
+	hostEditorWindowWidth float32
+	hostSections          hostEditorSections
 }
 
 // trackEditor resets the editor offset whenever a different editor opens, so
@@ -197,6 +202,7 @@ func (p *scrolls) trackEditor(now surface) {
 	if p.justOpened {
 		p.editor.X, p.editor.Y = 0, 0
 		p.viewer.X, p.viewer.Y = 0, 0
+		p.hostSections = hostEditorSections{}
 	}
 	p.last = now
 }
@@ -290,12 +296,13 @@ func View(s *vaultstate.State, opts ...Option) func(*ui.Context) {
 		current := editorSurface(s, configured.forwarding)
 		positions.trackEditor(current)
 
-		ui.Column(c).Fill().Grow(1).Gap(12).Children(func() {
+		content := ui.Column(c).Fill().Grow(1).Gap(12)
+		content.Children(func() {
 			switch current {
 			case surfaceForwarding:
 				uiforwarding.Editor(c, configured.forwarding, &positions.editor)
 			case surfaceHost:
-				editor(c, s, m, t, &positions.editor)
+				hostEditorSurface(c, s, configured, search, &at, m, t, &positions, content.Bounds().W)
 			case surfaceKey:
 				keyEditor(c, s, m, t, &positions.editor)
 			case surfaceIdentity:
@@ -325,14 +332,78 @@ func View(s *vaultstate.State, opts ...Option) func(*ui.Context) {
 			case surfaceBackups:
 				backupPanel(c, s, m, t, &positions.editor)
 			default:
-				page := section.All
-				if configured.section != nil {
-					page = configured.section()
-				}
-				list(c, s, configured, search, page, &at, m, t, &positions.list)
+				list(c, s, configured, search, vaultPage(configured), &at, m, t, &positions.list)
 			}
 		})
 	}
+}
+
+// vaultPage is the section the shell's sidebar selected, or every family
+// when the Vault stands alone.
+func vaultPage(configured options) section.Section {
+	page := section.All
+	if configured.section != nil {
+		page = configured.section()
+	}
+	return page
+}
+
+const (
+	defaultHostEditorWidth = 440
+	minHostEditorWidth     = 350
+	maxHostEditorWidth     = 640
+	minHostListWidth       = 360
+	hostEditorDividerWidth = 6
+)
+
+type hostEditorSections struct {
+	routing, files, notesAndStartup, advanced bool
+}
+
+func hostEditorSurface(c *ui.Context, s *vaultstate.State, configured options,
+	search *uisearch.State, at *browse, m locales.Messages, t *ui.Theme, positions *scrolls, contentWidth float32) {
+	window, _ := c.Size()
+	if window != positions.hostEditorWindowWidth || contentWidth <= 0 {
+		positions.hostEditorWindowWidth = window
+		c.Invalidate()
+	}
+	available := contentWidth - minHostListWidth - hostEditorDividerWidth
+	if available < minHostEditorWidth {
+		positions.hostEditorResizing = false
+		editor(c, s, m, t, &positions.editor, 0, &positions.hostSections)
+		return
+	}
+	preferred := positions.hostEditorWidth
+	if !positions.hostEditorResizing {
+		preferred = float32(configured.currentLayout().HostEditorWidth)
+	}
+	if preferred == 0 {
+		preferred = defaultHostEditorWidth
+	}
+	width := min(max(preferred, minHostEditorWidth), maxHostEditorWidth, available)
+	ui.Row(c).Fill().Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
+			list(c, s, configured, search, vaultPage(configured), at, m, t, &positions.list)
+		})
+		edge := ui.Box(c.Key("host-editor-divider")).Width(hostEditorDividerWidth).FillHeight().Shrink(0).
+			Cursor(ui.CursorResizeColumn).Label(m.VaultHostEditorResize())
+		if edge.Hovered() || edge.Dragging() {
+			edge.Background(t.Accent.Alpha(0.24))
+		}
+		if dx, _, held := edge.Dragged(); held && dx != 0 {
+			positions.hostEditorWidth = min(max(width-dx, minHostEditorWidth), maxHostEditorWidth, available)
+			positions.hostEditorResizing = true
+			c.Invalidate()
+		}
+		if _, _, ended := edge.DragEnded(); ended && positions.hostEditorResizing {
+			positions.hostEditorResizing = false
+			configured.setLayout(func(layout *domainpreferences.Layout) {
+				layout.HostEditorWidth = int(positions.hostEditorWidth)
+			})
+			c.Invalidate()
+		}
+		editor(c, s, m, t, &positions.editor, width, &positions.hostSections)
+	})
 }
 
 func list(c *ui.Context, s *vaultstate.State, opts options,
@@ -1281,24 +1352,6 @@ func vncSection(c *ui.Context, form *vaultstate.Form, m locales.Messages) {
 	ui.Checkbox(c, &form.VNCShared, m.VaultHostVNCShared())
 }
 
-// hostAvatarKind picks the avatar glyph for a Host. Mosh and ET keep their own
-// glyph so the list shows the effective transport instead of a plain SSH icon.
-func hostAvatarKind(host domainvault.Host) kit.AvatarKind {
-	switch host.Protocol {
-	case domainvault.ProtocolTelnet:
-		return kit.AvatarTelnet
-	case domainvault.ProtocolVNC:
-		return kit.AvatarServer
-	}
-	switch host.TransportLabel() {
-	case domainvault.TransportMosh:
-		return kit.AvatarMosh
-	case domainvault.TransportET:
-		return kit.AvatarET
-	}
-	return kit.AvatarServer
-}
-
 // securityKeyStatus reports the system OpenSSH agent's hardware identity state
 // while the agent option is enabled, so the user learns about a missing
 // installation or an empty agent before saving the Host.
@@ -1468,384 +1521,456 @@ func keyAuthSummary(keys []domainvault.Key, keyID string, method domainvault.Hos
 	return m.VaultAuthSummaryKey(label)
 }
 
-func editor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme, scroll *ui.ScrollState) {
+func editor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme,
+	scroll *ui.ScrollState, width float32, sections *hostEditorSections) {
 	form := s.Form()
 	title := m.VaultHostFormCreateTitle()
 	if form.ID != "" {
 		title = m.VaultHostFormEditTitle()
 	}
 
-	// The form scrolls independently of the actions, so Save and Cancel stay
-	// on screen at every supported window size.
-	ui.Scroll(c).Grow(1).FillWidth().TrackScroll(scroll).Children(func() {
-		ui.Text(c, title).FontSize(kit.M(c).Font.LargeTitle).Bold()
-
-		ui.Form(c, func() {
-			// Protocol comes first: it decides the endpoint's meaning (a VNC
-			// display number or a real port), the default port hint, and which
-			// credential and transport fields follow.
-			kit.FormRow(c, m.VaultHostProtocol(), func() {
-				// The Select writes its choice before the callback runs, so
-				// bind a local: the state setter needs the old protocol to
-				// clear the settings that belonged to it.
-				protocol := form.Protocol
-				if ui.Select(c, &protocol, []string{
-					string(domainvault.ProtocolSSH),
-					string(domainvault.ProtocolTelnet),
-					string(domainvault.ProtocolVNC),
-				}).Width(140).Changed() {
-					// A hidden protocol-specific control must not keep a
-					// value Save would persist.
-					s.SetHostProtocol(protocol)
-					c.Invalidate()
-				}
-			})
-			if domainvault.Protocol(form.Protocol) == domainvault.ProtocolSSH {
-				// Mosh and ET are SSH transports, not protocols: they keep
-				// SSH authentication and routing but bring their own session
-				// layer.
-				transportLabels := []string{
-					m.VaultHostTransportSSH(),
-					m.VaultHostTransportMosh(),
-					m.VaultHostTransportET(),
-				}
-				transportValues := []string{
-					string(domainvault.TransportPlain),
-					string(domainvault.TransportMosh),
-					string(domainvault.TransportET),
-				}
-				transportLabel := optionLabel(transportLabels, transportValues, form.Transport)
-				kit.FormRow(c, m.VaultHostTransport(), func() {
-					if ui.Select(c, &transportLabel, transportLabels).Width(140).Changed() {
-						// Values the newly hidden controls owned must not be
-						// saved.
-						s.SetHostTransport(optionValue(transportValues, transportLabels, transportLabel))
-						c.Invalidate()
-					}
+	kit.Panel(c, width, title, "", m.VaultHostCancel(), scroll, s.CancelEdit, func() {
+		problem(c, s, t)
+		ui.Column(c).FillWidth().Gap(12).Children(func() {
+			hostform.Header(c, s, false)
+			hostform.GroupAndTags(c, s, m)
+			hostEditorSection(c, m.VaultHostEditorConnection(), func() {
+				kit.FormRow(c, m.VaultHostHostname(), func() {
+					ui.TextInput(c, &form.Hostname).Placeholder("example.com")
 				})
-			}
-			if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC {
-				// A raw RFB endpoint and a noVNC/websockify one mean different
-				// things (a display versus an HTTP port), so the transport is a
-				// choice with the same shape as SSH's rather than a checkbox.
-				vncTransportLabels := []string{
-					m.VaultHostVNCTransportTCP(),
-					m.VaultHostVNCWebSocket(),
-				}
-				vncTransportLabel := vncTransportLabels[0]
-				if form.VNCWebSocket {
-					vncTransportLabel = vncTransportLabels[1]
-				}
-				kit.FormRow(c, m.VaultHostTransport(), func() {
-					if ui.Select(c, &vncTransportLabel, vncTransportLabels).Width(220).Changed() {
-						// The endpoint controls and the plaintext disclosure
-						// both follow the transport, so the editor rerenders.
-						s.SetVNCWebSocket(vncTransportLabel == vncTransportLabels[1])
-						c.Invalidate()
-					}
-				})
-			}
-			kit.FormRow(c, m.VaultHostLabel(), func() {
-				ui.TextInput(c, &form.Label)
-			})
-			kit.FormRow(c, m.VaultHostHostname(), func() {
-				ui.TextInput(c, &form.Hostname).Placeholder("example.com")
-			})
-			ui.Row(c).Gap(8).Wrap().Children(func() {
-				if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC {
-					if form.VNCWebSocket {
-						// A noVNC/websockify endpoint is an HTTP port; a
-						// display number cannot describe it.
-						kit.FormRow(c, m.VaultHostPort(), func() {
-							ui.TextInput(c, &form.Port).
-								Placeholder(s.HostPortPlaceholder()).
-								Width(120)
-						}).Description(m.VaultHostPortHint(s.HostPortPlaceholder()))
+				ui.Row(c).Gap(8).Wrap().AlignItems(ui.Start).Children(func() {
+					if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC {
+						if form.VNCWebSocket {
+							// A noVNC/websockify endpoint is an HTTP port; a
+							// display number cannot describe it.
+							kit.FormRow(c, m.VaultHostPort(), func() {
+								ui.TextInput(c, &form.Port).
+									Placeholder(s.HostPortPlaceholder()).
+									Width(120)
+							}).Description(m.VaultHostPortHint(s.HostPortPlaceholder()))
+						} else {
+							// A VNC endpoint is entered as a display number or as the
+							// real TCP port. Both modes describe the same stored port.
+							kit.FormRow(c, m.VaultHostVNCInputMode(), func() {
+								// The Select writes its choice before the callback runs, so
+								// bind a local: the state setter needs the old mode to carry
+								// the endpoint across.
+								inputLabels := []string{m.VaultHostVNCInputDisplay(), m.VaultHostVNCInputPort()}
+								inputModes := []string{string(domainvault.VNCDisplayNumber), string(domainvault.VNCPort)}
+								inputLabel := optionLabel(inputLabels, inputModes,
+									string(domainvault.NormalizeDisplayMode(domainvault.VNCDisplayMode(form.VNCInputMode))))
+								if ui.Select(c, &inputLabel, inputLabels).Width(160).Changed() {
+									s.SetVNCInputMode(optionValue(inputModes, inputLabels, inputLabel))
+									c.Invalidate()
+								}
+							})
+							if form.VNCInputMode == string(domainvault.VNCPort) {
+								portHint := ""
+								if placeholder := s.HostPortPlaceholder(); placeholder != "" {
+									portHint = m.VaultHostPortHint(placeholder)
+								}
+								portField := kit.FormRow(c, m.VaultHostPort(), func() {
+									ui.TextInput(c, &form.Port).
+										Placeholder(s.HostPortPlaceholder()).Width(120)
+								})
+								if portHint != "" {
+									portField.Description(portHint)
+								}
+							} else {
+								kit.FormRow(c, m.VaultHostVNCDisplay(), func() {
+									ui.TextInput(c, &form.VNCDisplay).
+										Placeholder("0").Width(120)
+								}).Description(m.VaultHostPortHint(strconv.Itoa(domainvault.VNCDisplayBasePort)))
+							}
+						}
 					} else {
-						// A VNC endpoint is entered as a display number or as the
-						// real TCP port. Both modes describe the same stored port.
-						kit.FormRow(c, m.VaultHostVNCInputMode(), func() {
-							// The Select writes its choice before the callback runs, so
-							// bind a local: the state setter needs the old mode to carry
-							// the endpoint across.
-							inputLabels := []string{m.VaultHostVNCInputDisplay(), m.VaultHostVNCInputPort()}
-							inputModes := []string{string(domainvault.VNCDisplayNumber), string(domainvault.VNCPort)}
-							inputLabel := optionLabel(inputLabels, inputModes,
-								string(domainvault.NormalizeDisplayMode(domainvault.VNCDisplayMode(form.VNCInputMode))))
-							if ui.Select(c, &inputLabel, inputLabels).Width(160).Changed() {
-								s.SetVNCInputMode(optionValue(inputModes, inputLabels, inputLabel))
+						portHint := ""
+						if placeholder := s.HostPortPlaceholder(); placeholder != "" {
+							portHint = m.VaultHostPortHint(placeholder)
+						}
+						portField := kit.FormRow(c, m.VaultHostPort(), func() {
+							// The hint follows the protocol and group selection, so a
+							// Telnet Host shows 23 rather than a hardcoded 22. A blank
+							// field preserves inheritance; the hint shows what a
+							// connection would use.
+							ui.TextInput(c, &form.Port).
+								Placeholder(s.HostPortPlaceholder()).Width(120)
+						})
+						if portHint != "" {
+							portField.Description(portHint)
+						}
+					}
+					kit.FormRow(c, m.VaultHostUsername(), func() {
+						ui.TextInput(c, &form.Username).Placeholder("root").Width(200)
+					})
+				})
+				ui.Row(c).FillWidth().Gap(8).Wrap().AlignItems(ui.Start).Children(func() {
+					kit.FormRow(c, m.VaultHostProtocol(), func() {
+						// The Select writes its choice before the callback runs, so
+						// bind a local: the state setter needs the old protocol to
+						// clear the settings that belonged to it.
+						protocol := form.Protocol
+						if ui.Select(c, &protocol, []string{
+							string(domainvault.ProtocolSSH),
+							string(domainvault.ProtocolTelnet),
+							string(domainvault.ProtocolVNC),
+						}).Width(140).Changed() {
+							// A hidden protocol-specific control must not keep a
+							// value Save would persist.
+							s.SetHostProtocol(protocol)
+							c.Invalidate()
+						}
+					})
+					if domainvault.Protocol(form.Protocol) == domainvault.ProtocolSSH {
+						// Mosh and ET are SSH transports, not protocols: they keep
+						// SSH authentication and routing but bring their own session
+						// layer.
+						transportLabels := []string{
+							m.VaultHostTransportSSH(),
+							m.VaultHostTransportMosh(),
+							m.VaultHostTransportET(),
+						}
+						transportValues := []string{
+							string(domainvault.TransportPlain),
+							string(domainvault.TransportMosh),
+							string(domainvault.TransportET),
+						}
+						transportLabel := optionLabel(transportLabels, transportValues, form.Transport)
+						kit.FormRow(c, m.VaultHostTransport(), func() {
+							if ui.Select(c, &transportLabel, transportLabels).Width(140).Changed() {
+								// Values the newly hidden controls owned must not be
+								// saved.
+								s.SetHostTransport(optionValue(transportValues, transportLabels, transportLabel))
 								c.Invalidate()
 							}
 						})
-						if form.VNCInputMode == string(domainvault.VNCPort) {
-							portHint := ""
-							if placeholder := s.HostPortPlaceholder(); placeholder != "" {
-								portHint = m.VaultHostPortHint(placeholder)
-							}
-							portField := kit.FormRow(c, m.VaultHostPort(), func() {
-								ui.TextInput(c, &form.Port).
-									Placeholder(s.HostPortPlaceholder()).Width(120)
-							})
-							if portHint != "" {
-								portField.Description(portHint)
-							}
-						} else {
-							kit.FormRow(c, m.VaultHostVNCDisplay(), func() {
-								ui.TextInput(c, &form.VNCDisplay).
-									Placeholder("0").Width(120)
-							}).Description(m.VaultHostPortHint(strconv.Itoa(domainvault.VNCDisplayBasePort)))
+					}
+					if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC {
+						// A raw RFB endpoint and a noVNC/websockify one mean different
+						// things (a display versus an HTTP port), so the transport is a
+						// choice with the same shape as SSH's rather than a checkbox.
+						vncTransportLabels := []string{
+							m.VaultHostVNCTransportTCP(),
+							m.VaultHostVNCWebSocket(),
 						}
-					}
-				} else {
-					portHint := ""
-					if placeholder := s.HostPortPlaceholder(); placeholder != "" {
-						portHint = m.VaultHostPortHint(placeholder)
-					}
-					portField := kit.FormRow(c, m.VaultHostPort(), func() {
-						// The hint follows the protocol and group selection, so a
-						// Telnet Host shows 23 rather than a hardcoded 22. A blank
-						// field preserves inheritance; the hint shows what a
-						// connection would use.
-						ui.TextInput(c, &form.Port).
-							Placeholder(s.HostPortPlaceholder()).Width(120)
-					})
-					if portHint != "" {
-						portField.Description(portHint)
-					}
-				}
-				kit.FormRow(c, m.VaultHostUsername(), func() {
-					ui.TextInput(c, &form.Username).Placeholder("root").Width(200)
-				})
-			})
-			if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC && form.VNCWebSocket {
-				// The upgrade path and TLS choice describe the transport chosen
-				// beside the Protocol, so they sit with its endpoint rather than
-				// among the viewer defaults.
-				kit.FormRow(c, m.VaultHostVNCWebSocketPath(), func() {
-					ui.TextInput(c, &form.VNCWebSocketPath).
-						Placeholder(domainvault.VNCDefaultWebSocketPath).Width(240)
-				}).Description(m.VaultHostVNCWebSocketHint())
-				ui.Checkbox(c, &form.VNCWebSocketSecure, m.VaultHostVNCWebSocketSecure())
-			}
-			kit.FormRow(c, m.VaultHostGroup(), func() {
-				kit.ComboBoxField(c.Key("host-group"), &form.Group, "prod/web", s.GroupPaths())
-			}).Description(m.VaultHostGroupHint())
-			kit.FormRow(c, m.VaultHostTags(), func() {
-				ui.TextInput(c, &form.Tags).Placeholder("prod, web")
-			}).Description(m.VaultHostTagsHint())
-			kit.FormRow(c, m.VaultHostNotes(), func() {
-				ui.TextArea(c, &form.Notes).Height(80)
-			})
-			kit.FormRow(c, m.VaultHostStartupCommand(), func() {
-				// Multi-line: the domain accepts up to 16 KiB and scripts
-				// routinely contain newlines, which a single-line input cannot
-				// hold.
-				ui.TextArea(c, &form.StartupCommand).Height(120)
-			}).Description(m.VaultHostStartupCommandHint())
-			if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC {
-				// VNC has its own password slot. The SSH password control is
-				// hidden so the two credentials can never be confused or
-				// migrated into each other.
-				vncHint := m.VaultHostVNCPasswordHint()
-				if form.HasVNCPassword {
-					vncHint = m.VaultHostVNCPasswordKeep()
-				}
-				kit.FormRow(c, m.VaultHostVNCPassword(), func() {
-					ui.TextInput(c, &form.VNCPassword).Password()
-				}).Description(vncHint)
-			} else {
-				passwordHint := m.VaultHostPasswordHint()
-				if form.HasPassword {
-					passwordHint = m.VaultHostPasswordKeep()
-				}
-				kit.FormRow(c, m.VaultHostPassword(), func() {
-					// The input is plaintext only while the editor is open. It is
-					// never loaded back from storage and never rendered again.
-					ui.TextInput(c, &form.Password).Password()
-				}).Description(passwordHint)
-			}
-			plaintext := s.HostFormCapabilities().Plaintext
-			if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC &&
-				form.VNCWebSocket && form.VNCWebSocketSecure {
-				// A wss stream is already encrypted, so the plaintext
-				// disclosure would be false.
-				plaintext = false
-			}
-			if plaintext {
-				// The disclosure follows the descriptor capability shared with
-				// Telnet, so a future plaintext protocol inherits it.
-				ui.Text(c, m.VaultHostPlaintextWarning(plaintextProtocolName(domainvault.Protocol(form.Protocol)))).
-					FontSize(kit.M(c).Font.Footnote).TextColor(uitheme.DangerText(t))
-			}
-			if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC {
-				vncSection(c, form, m)
-			}
-
-			if s.HostFormCapabilities().SSHAuth {
-				totpHint := m.VaultHostTOTPHint()
-				if form.HasTOTP && !form.ClearTOTP {
-					totpHint = m.VaultHostTOTPKeep()
-				}
-				kit.FormRow(c, m.VaultHostTOTP(), func() {
-					// The secret is plaintext only while the editor is open. It is
-					// never loaded back from storage and never rendered again.
-					ui.TextInput(c, &form.TOTP).
-						Password().
-						Placeholder(m.VaultHostTOTPPlaceholder())
-				}).Description(totpHint)
-				ui.Row(c).Gap(8).Children(func() {
-					if ui.Button(c, m.VaultHostTOTPImportQR()).Clicked() {
-						s.ChooseTOTPQRCode()
-						c.Invalidate()
-					}
-					if form.HasTOTP {
-						if ui.Checkbox(c, &form.ClearTOTP, m.VaultHostTOTPRemove()).Changed() {
-							if form.ClearTOTP {
-								// A removal decision must not be undone by a stale
-								// value left in the secret field.
-								form.TOTP = ""
+						vncTransportLabel := vncTransportLabels[0]
+						if form.VNCWebSocket {
+							vncTransportLabel = vncTransportLabels[1]
+						}
+						kit.FormRow(c, m.VaultHostTransport(), func() {
+							if ui.Select(c, &vncTransportLabel, vncTransportLabels).Width(220).Changed() {
+								// The endpoint controls and the plaintext disclosure
+								// both follow the transport, so the editor rerenders.
+								s.SetVNCWebSocket(vncTransportLabel == vncTransportLabels[1])
+								c.Invalidate()
 							}
+						})
+					}
+				})
+				if domainvault.Transport(form.Transport) == domainvault.TransportMosh {
+					kit.FormRow(c, m.VaultHostMoshServerPath(), func() {
+						ui.TextInput(c, &form.MoshServerPath).Placeholder("mosh-server")
+					}).Description(m.VaultHostMoshServerPathHint())
+					ui.Text(c, m.VaultHostMoshRestrictionHint()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+				}
+				if domainvault.Transport(form.Transport) == domainvault.TransportET {
+					kit.FormRow(c, m.VaultHostETPort(), func() {
+						ui.TextInput(c, &form.ETPort).Placeholder("2022").Width(120)
+					}).Description(m.VaultHostETPortHint())
+				}
+				if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC && form.VNCWebSocket {
+					// The upgrade path and TLS choice describe the transport chosen
+					// beside the Protocol, so they sit with its endpoint rather than
+					// among the viewer defaults.
+					kit.FormRow(c, m.VaultHostVNCWebSocketPath(), func() {
+						ui.TextInput(c, &form.VNCWebSocketPath).
+							Placeholder(domainvault.VNCDefaultWebSocketPath).Width(240)
+					}).Description(m.VaultHostVNCWebSocketHint())
+					ui.Checkbox(c, &form.VNCWebSocketSecure, m.VaultHostVNCWebSocketSecure())
+				}
+			})
+			authTitle := ""
+			if s.HostFormCapabilities().SSHAuth {
+				authTitle = m.VaultHostAuthSection()
+			}
+			hostEditorSection(c, authTitle, func() {
+				if s.HostFormCapabilities().SSHAuth {
+					hostform.AuthMethod(c, form, m)
+				}
+				if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC {
+					// VNC has its own password slot. The SSH password control is
+					// hidden so the two credentials can never be confused or
+					// migrated into each other.
+					vncHint := m.VaultHostVNCPasswordHint()
+					if form.HasVNCPassword {
+						vncHint = m.VaultHostVNCPasswordKeep()
+					}
+					kit.FormRow(c, m.VaultHostVNCPassword(), func() {
+						ui.TextInput(c, &form.VNCPassword).Password()
+					}).Description(vncHint)
+				} else {
+					passwordHint := m.VaultHostPasswordHint()
+					if form.HasPassword {
+						passwordHint = m.VaultHostPasswordKeep()
+					}
+					kit.FormRow(c, m.VaultHostPassword(), func() {
+						// The input is plaintext only while the editor is open. It is
+						// never loaded back from storage and never rendered again.
+						ui.TextInput(c, &form.Password).Password()
+					}).Description(passwordHint)
+				}
+				plaintext := s.HostFormCapabilities().Plaintext
+				if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC &&
+					form.VNCWebSocket && form.VNCWebSocketSecure {
+					// A wss stream is already encrypted, so the plaintext
+					// disclosure would be false.
+					plaintext = false
+				}
+				if plaintext {
+					// The disclosure follows the descriptor capability shared with
+					// Telnet, so a future plaintext protocol inherits it.
+					ui.Text(c, m.VaultHostPlaintextWarning(plaintextProtocolName(domainvault.Protocol(form.Protocol)))).
+						FontSize(kit.M(c).Font.Footnote).TextColor(uitheme.DangerText(t))
+				}
+				if domainvault.Protocol(form.Protocol) == domainvault.ProtocolVNC {
+					vncSection(c, form, m)
+				}
+
+				if s.HostFormCapabilities().SSHAuth {
+					totpHint := m.VaultHostTOTPHint()
+					if form.HasTOTP && !form.ClearTOTP {
+						totpHint = m.VaultHostTOTPKeep()
+					}
+					kit.FormRow(c, m.VaultHostTOTP(), func() {
+						// The secret is plaintext only while the editor is open. It is
+						// never loaded back from storage and never rendered again.
+						ui.TextInput(c, &form.TOTP).
+							Password().
+							Placeholder(m.VaultHostTOTPPlaceholder())
+					}).Description(totpHint)
+					ui.Row(c).Gap(8).Children(func() {
+						if ui.Button(c, m.VaultHostTOTPImportQR()).Clicked() {
+							s.ChooseTOTPQRCode()
 							c.Invalidate()
 						}
+						if form.HasTOTP {
+							if ui.Checkbox(c, &form.ClearTOTP, m.VaultHostTOTPRemove()).Changed() {
+								if form.ClearTOTP {
+									// A removal decision must not be undone by a stale
+									// value left in the secret field.
+									form.TOTP = ""
+								}
+								c.Invalidate()
+							}
+						}
+					})
+					kit.FormRow(c, m.VaultHostIdentity(), func() {
+						ui.RadioGroup(c, func() {
+							ui.Radio(c, &form.IdentityID, "", m.VaultNone())
+							for _, identity := range s.Identities() {
+								ui.Radio(c, &form.IdentityID, string(identity.ID), identity.Label)
+							}
+						})
+					}).Description(m.VaultHostIdentityHint())
+					if form.AuthMethod != string(domainvault.HostAuthPassword) {
+						kit.FormRow(c, m.VaultHostKey(), func() {
+							ui.RadioGroup(c, func() {
+								ui.Radio(c, &form.KeyID, "", m.VaultNone())
+								for _, key := range s.Keys() {
+									ui.Radio(c, &form.KeyID, string(key.ID), key.Label)
+								}
+							})
+						}).Description(m.VaultHostKeyHint())
+
+						ui.Checkbox(c, &form.UseSSHAgent, m.VaultHostUseAgent())
+						if form.UseSSHAgent {
+							securityKeyStatus(c, s, m, t)
+						}
 					}
-				})
-				ui.Text(c, m.VaultHostAuthSection()).Bold()
-				kit.FormRow(c, m.VaultHostIdentity(), func() {
-					ui.RadioGroup(c, func() {
-						ui.Radio(c, &form.IdentityID, "", m.VaultNone())
-						for _, identity := range s.Identities() {
-							ui.Radio(c, &form.IdentityID, string(identity.ID), identity.Label)
-						}
-					})
-				}).Description(m.VaultHostIdentityHint())
-				kit.FormRow(c, m.VaultHostKey(), func() {
-					ui.RadioGroup(c, func() {
-						ui.Radio(c, &form.KeyID, "", m.VaultNone())
-						for _, key := range s.Keys() {
-							ui.Radio(c, &form.KeyID, string(key.ID), key.Label)
-						}
-					})
-				}).Description(m.VaultHostKeyHint())
-				kit.FormRow(c, m.VaultHostAuthMethod(), func() {
-					ui.RadioGroup(c, func() {
-						ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthAuto), m.VaultHostAuthAuto())
-						ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthPassword), m.VaultHostAuthPassword())
-						ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthKey), m.VaultHostAuthKey())
-						ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthCertificate), m.VaultHostAuthCertificate())
-					})
-				})
-				ui.Checkbox(c, &form.UseSSHAgent, m.VaultHostUseAgent())
-				if form.UseSSHAgent {
-					securityKeyStatus(c, s, m, t)
+
+					ui.Checkbox(c, &form.RequiresMFA, m.VaultHostRequiresMFA())
 				}
-				ui.Checkbox(c, &form.RequiresMFA, m.VaultHostRequiresMFA())
-			}
-			// Jump chains, proxies, and Network Profiles describe how to reach
-			// the endpoint, so a protocol that routes through SSH keeps them
-			// even when its target is not SSH.
+			})
 			if s.HostFormCapabilities().Proxy {
-				kit.FormRow(c, m.VaultHostProxyProfile(), func() {
-					proxyChoice := proxyChoiceValue(form.DirectProxy, form.ProxyProfileID)
-					ui.RadioGroup(c, func() {
-						ui.Radio(c, &proxyChoice, "", m.VaultNone())
-						ui.Radio(c, &proxyChoice, directProxyChoice, m.VaultProxyDirect())
-						for _, profile := range s.ProxyProfiles() {
-							ui.Radio(c, &proxyChoice, profile.ID, profile.Label)
-						}
-					})
-					form.DirectProxy = proxyChoice == directProxyChoice
-					form.ProxyProfileID = ""
-					if !form.DirectProxy {
-						form.ProxyProfileID = proxyChoice
+				summary := ""
+				if form.DirectProxy {
+					summary = m.VaultProxyDirect()
+				}
+				for _, profile := range s.ProxyProfiles() {
+					if form.ProxyProfileID == profile.ID {
+						summary = profile.Label
+						break
 					}
-				}).Description(m.VaultHostProxyProfileHint() + " " + m.VaultProxyDirectHint())
-				hostJumpHostsField(c, s, m, t, form.Protocol)
-				hostNetworkProfileField(c, s, m, t)
+				}
+				if len(s.HostJumpChain()) > 0 {
+					summary = strings.Join(s.JumpHostLabels(s.HostJumpChain()), " → ")
+				}
+				hostEditorDisclosure(c, m.VaultHostEditorRouting(), summary, &sections.routing, func() {
+					kit.FormRow(c, m.VaultHostProxyProfile(), func() {
+						proxyChoice := proxyChoiceValue(form.DirectProxy, form.ProxyProfileID)
+						ui.RadioGroup(c, func() {
+							ui.Radio(c, &proxyChoice, "", m.VaultNone())
+							ui.Radio(c, &proxyChoice, directProxyChoice, m.VaultProxyDirect())
+							for _, profile := range s.ProxyProfiles() {
+								ui.Radio(c, &proxyChoice, profile.ID, profile.Label)
+							}
+						})
+						form.DirectProxy = proxyChoice == directProxyChoice
+						form.ProxyProfileID = ""
+						if !form.DirectProxy {
+							form.ProxyProfileID = proxyChoice
+						}
+					}).Description(m.VaultHostProxyProfileHint() + " " + m.VaultProxyDirectHint())
+					hostJumpHostsField(c, s, m, t, form.Protocol)
+					hostNetworkProfileField(c, s, m, t)
+				})
 			}
 			if s.HostFormPlainSSH() {
-				kit.FormRow(c, m.VaultHostFileProtocol(), func() {
-					changed := ui.Select(c, &form.FileProtocol, []string{
-						string(domainvault.FileProtocolAuto),
-						string(domainvault.FileProtocolSFTP),
-						string(domainvault.FileProtocolSCP),
-					}).Width(160).Changed()
-					if changed && form.FileProtocol == string(domainvault.FileProtocolSCP) {
-						// SCP cannot elevate, so a contradictory sudo flag
-						// must not survive the protocol change.
-						form.SFTPSudo = false
-						c.Invalidate()
-					}
-				}).Description(m.VaultHostFileProtocolHint())
-				ui.Checkbox(c, &form.SFTPSudo, m.VaultHostSFTPSudo()).
-					Disabled(form.FileProtocol == string(domainvault.FileProtocolSCP))
-				ui.Text(c, m.VaultHostSFTPSudoHint()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-				if ui.Checkbox(c, &form.X11Forwarding, m.VaultHostX11Forwarding()).Changed() {
-					// Turning X11 off clears the acknowledgement, so re-enabling it
-					// always asks the user to accept the warning again.
-					s.SetX11Forwarding(form.X11Forwarding)
-					c.Invalidate()
+				fileSummary := strings.ToUpper(form.FileProtocol)
+				if form.FileProtocol == "" || form.FileProtocol == string(domainvault.FileProtocolAuto) {
+					fileSummary = m.VaultHostIconModeAuto()
 				}
-				if form.X11Forwarding {
-					ui.Text(c, m.VaultHostX11Warning()).FontSize(kit.M(c).Font.Footnote).TextColor(uitheme.DangerText(t))
-					ui.Checkbox(c, &form.X11WarningAcknowledged, m.VaultHostX11Acknowledge())
-				}
-				if ui.Checkbox(c, &form.NetworkDevice, m.VaultHostNetworkDevice()).Changed() {
-					if form.NetworkDevice {
-						// A vendor CLI has no login shell for tmux to wrap.
-						form.AutoAttachTmux = false
-					}
-					c.Invalidate()
-				}
-				ui.Text(c, m.VaultHostNetworkDeviceHint()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-				ui.Checkbox(c, &form.AutoAttachTmux, m.VaultHostAutoAttachTmux()).
-					Disabled(form.NetworkDevice)
-				ui.Text(c, m.VaultHostAutoAttachTmuxHint()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-				ui.Text(c, m.VaultHostInputCompatibility()).Bold()
-				ui.Text(c, m.VaultHostInputCompatibilityHint()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-				newlineLabels, newlineModes := newlineOptions(m)
-				newlineLabel := optionLabel(newlineLabels, newlineModes, modelterminal.NewlineMode(form.NewlineMode))
-				kit.FormRow(c, m.VaultHostNewlineMode(), func() {
-					if ui.Select(c, &newlineLabel, newlineLabels).Width(260).Changed() {
-						form.NewlineMode = string(optionValue(newlineModes, newlineLabels, newlineLabel))
-						c.Invalidate()
-					}
-				})
-				backspaceLabels, backspaceModes := backspaceOptions(m)
-				backspaceLabel := optionLabel(backspaceLabels, backspaceModes, modelterminal.BackspaceMode(form.BackspaceMode))
-				kit.FormRow(c, m.VaultHostBackspaceMode(), func() {
-					if ui.Select(c, &backspaceLabel, backspaceLabels).Width(260).Changed() {
-						form.BackspaceMode = string(optionValue(backspaceModes, backspaceLabels, backspaceLabel))
-						c.Invalidate()
-					}
-				})
-				lineEditingLabels, lineEditingModes := lineEditingOptions(m)
-				lineEditingLabel := optionLabel(lineEditingLabels, lineEditingModes, modelterminal.LineEditingMode(form.LineEditingMode))
-				kit.FormRow(c, m.VaultHostLineEditingMode(), func() {
-					if ui.Select(c, &lineEditingLabel, lineEditingLabels).Width(260).Changed() {
-						form.LineEditingMode = string(optionValue(lineEditingModes, lineEditingLabels, lineEditingLabel))
-						c.Invalidate()
-					}
+				hostEditorDisclosure(c, m.VaultHostEditorFiles(), fileSummary, &sections.files, func() {
+					kit.FormRow(c, m.VaultHostFileProtocol(), func() {
+						changed := ui.Select(c, &form.FileProtocol, []string{
+							string(domainvault.FileProtocolAuto),
+							string(domainvault.FileProtocolSFTP),
+							string(domainvault.FileProtocolSCP),
+						}).Width(160).Changed()
+						if changed && form.FileProtocol == string(domainvault.FileProtocolSCP) {
+							// SCP cannot elevate, so a contradictory sudo flag
+							// must not survive the protocol change.
+							form.SFTPSudo = false
+							c.Invalidate()
+						}
+					}).Description(m.VaultHostFileProtocolHint())
+					ui.Checkbox(c, &form.SFTPSudo, m.VaultHostSFTPSudo()).
+						Disabled(form.FileProtocol == string(domainvault.FileProtocolSCP))
+					ui.Text(c, m.VaultHostSFTPSudoHint()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
 				})
 			}
-			if domainvault.Transport(form.Transport) == domainvault.TransportMosh {
-				kit.FormRow(c, m.VaultHostMoshServerPath(), func() {
-					ui.TextInput(c, &form.MoshServerPath).Placeholder("mosh-server")
-				}).Description(m.VaultHostMoshServerPathHint())
-				ui.Text(c, m.VaultHostMoshRestrictionHint()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-			}
-			if domainvault.Transport(form.Transport) == domainvault.TransportET {
-				kit.FormRow(c, m.VaultHostETPort(), func() {
-					ui.TextInput(c, &form.ETPort).Placeholder("2022").Width(120)
-				}).Description(m.VaultHostETPortHint())
+			hostEditorDisclosure(c, m.VaultHostEditorNotesAndStartup(), "", &sections.notesAndStartup, func() {
+				kit.FormRow(c, m.VaultHostNotes(), func() {
+					ui.TextArea(c, &form.Notes).Height(80)
+				})
+				kit.FormRow(c, m.VaultHostStartupCommand(), func() {
+					// Multi-line: the domain accepts up to 16 KiB and scripts
+					// routinely contain newlines, which a single-line input cannot
+					// hold.
+					ui.TextArea(c, &form.StartupCommand).Height(120)
+				}).Description(m.VaultHostStartupCommandHint())
+			})
+			if s.HostFormPlainSSH() {
+				hostEditorDisclosure(c, m.VaultHostEditorAdvanced(), "", &sections.advanced, func() {
+					if ui.Checkbox(c, &form.X11Forwarding, m.VaultHostX11Forwarding()).Changed() {
+						// Turning X11 off clears the acknowledgement, so re-enabling it
+						// always asks the user to accept the warning again.
+						s.SetX11Forwarding(form.X11Forwarding)
+						c.Invalidate()
+					}
+					if form.X11Forwarding {
+						ui.Text(c, m.VaultHostX11Warning()).FontSize(kit.M(c).Font.Footnote).TextColor(uitheme.DangerText(t))
+						ui.Checkbox(c, &form.X11WarningAcknowledged, m.VaultHostX11Acknowledge())
+					}
+					if ui.Checkbox(c, &form.NetworkDevice, m.VaultHostNetworkDevice()).Changed() {
+						if form.NetworkDevice {
+							// A vendor CLI has no login shell for tmux to wrap.
+							form.AutoAttachTmux = false
+						}
+						c.Invalidate()
+					}
+					ui.Text(c, m.VaultHostNetworkDeviceHint()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+					ui.Checkbox(c, &form.AutoAttachTmux, m.VaultHostAutoAttachTmux()).
+						Disabled(form.NetworkDevice)
+					ui.Text(c, m.VaultHostAutoAttachTmuxHint()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+					ui.Text(c, m.VaultHostInputCompatibility()).Bold()
+					ui.Text(c, m.VaultHostInputCompatibilityHint()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+					newlineLabels, newlineModes := newlineOptions(m)
+					newlineLabel := optionLabel(newlineLabels, newlineModes, modelterminal.NewlineMode(form.NewlineMode))
+					kit.FormRow(c, m.VaultHostNewlineMode(), func() {
+						if ui.Select(c, &newlineLabel, newlineLabels).Width(260).Changed() {
+							form.NewlineMode = string(optionValue(newlineModes, newlineLabels, newlineLabel))
+							c.Invalidate()
+						}
+					})
+					backspaceLabels, backspaceModes := backspaceOptions(m)
+					backspaceLabel := optionLabel(backspaceLabels, backspaceModes, modelterminal.BackspaceMode(form.BackspaceMode))
+					kit.FormRow(c, m.VaultHostBackspaceMode(), func() {
+						if ui.Select(c, &backspaceLabel, backspaceLabels).Width(260).Changed() {
+							form.BackspaceMode = string(optionValue(backspaceModes, backspaceLabels, backspaceLabel))
+							c.Invalidate()
+						}
+					})
+					lineEditingLabels, lineEditingModes := lineEditingOptions(m)
+					lineEditingLabel := optionLabel(lineEditingLabels, lineEditingModes, modelterminal.LineEditingMode(form.LineEditingMode))
+					kit.FormRow(c, m.VaultHostLineEditingMode(), func() {
+						if ui.Select(c, &lineEditingLabel, lineEditingLabels).Width(260).Changed() {
+							form.LineEditingMode = string(optionValue(lineEditingModes, lineEditingLabels, lineEditingLabel))
+							c.Invalidate()
+						}
+					})
+				})
 			}
 			ui.Checkbox(c, &form.Pinned, m.VaultHostPinned())
 		})
 
 		ui.Text(c, m.VaultHostCredentialsNote()).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+	}, func() {
+		if ui.Button(c, m.VaultHostCancel()).Clicked() {
+			s.CancelEdit()
+			c.Invalidate()
+		}
+		if ui.PrimaryButton(c, m.VaultHostSave()).Clicked() {
+			if err := s.Save(); err != nil {
+				scroll.Y = 0
+			}
+			c.Invalidate()
+		}
 	})
+}
 
-	problem(c, s, t)
-	editorActions(c, func() { _ = s.Save() }, s.CancelEdit, m)
+func hostEditorSection(c *ui.Context, title string, body func()) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().Padding(12, 0, 0, 0).Gap(10).
+		BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		if title != "" {
+			ui.Text(c, title).FontSize(kit.M(c).Font.Footnote).FontWeight(600).TextColor(t.TextMuted)
+		}
+		body()
+	})
+}
+
+func hostEditorDisclosure(c *ui.Context, title, summary string, open *bool, body func()) {
+	t := c.Theme()
+	ui.Column(c).FillWidth().Gap(8).Padding(4, 0, 0, 0).
+		BorderWidth(1, 0, 0, 0).BorderColor(t.Border).Children(func() {
+		row := ui.ButtonBase(c).FillWidth().MinHeight(32).Padding(4, 4, 4, 0).Gap(8).
+			AlignItems(ui.Center).Justify(ui.Start).Radius(kit.M(c).Radius.Control).
+			Cursor(ui.CursorPointer).Label(title)
+		if row.Hovered() || row.Focused() {
+			row.Background(t.Text.Alpha(0.06))
+		}
+		row.Children(func() {
+			ui.Text(c, title).FontWeight(600)
+			if summary == "" {
+				ui.Box(c).Grow(1)
+			} else {
+				ui.Text(c, summary).SingleLine().MinWidth(0).Grow(1).TextColor(t.TextMuted)
+			}
+			chevron := icons.ChevronRight
+			if *open {
+				chevron = icons.ChevronDown
+			}
+			kit.Icon(c, chevron).TextColor(t.TextMuted)
+		})
+		if row.Clicked() {
+			*open = !*open
+			c.Invalidate()
+		}
+		if *open {
+			ui.Column(c).FillWidth().Gap(10).Children(body)
+		}
+	})
 }
 
 // editorActions renders the fixed action bar every editor shares, below its

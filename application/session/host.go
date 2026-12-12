@@ -31,6 +31,7 @@ func HostSpec(host domainvault.Host) StartSpec {
 		Hostname:       host.Hostname,
 		Port:           host.Port,
 		Username:       host.Username,
+		Distro:         host.Distro,
 		// Input compatibility is local-only: the Session translates typed keys
 		// before they reach this transport.
 		InputCompatibility: host.InputCompatibility(),

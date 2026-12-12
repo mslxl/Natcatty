@@ -265,6 +265,7 @@ func (h *hostPages) drawRoot(c *ui.Context) {
 				host := host
 				row := kit.ListRow(c).Label("Open " + hostName(host))
 				row.Children(func() {
+					drawHostAvatar(c, host)
 					ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 						ui.Text(c, hostName(host)).FontWeight(600).SingleLine()
 						ui.Text(c, hostDetail(host)).FontSize(12).
@@ -383,6 +384,7 @@ func (h *hostPages) drawVaultHostRow(c *ui.Context, host domainvault.Host, detai
 				c.Invalidate()
 			}
 		}
+		drawHostAvatar(c, host)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Text(c, hostName(host)).FontWeight(600).SingleLine()
 			ui.Text(c, hostDetail(host)).FontSize(12).TextColor(c.Theme().TextMuted).SingleLine()
@@ -408,6 +410,11 @@ func (h *hostPages) drawVaultHostRow(c *ui.Context, host domainvault.Host, detai
 	if h.open != nil {
 		h.open(host)
 	}
+}
+
+func drawHostAvatar(c *ui.Context, host domainvault.Host) {
+	avatar := host.AvatarAppearance()
+	kit.HostAvatar(c, avatar.Distro, avatar.IconID, avatar.ColorHex, kit.HostAvatarKind(host), hostName(host), 32)
 }
 
 // drawGroups renders the Host Groups as drop targets. The row accepts the
