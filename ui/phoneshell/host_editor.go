@@ -10,8 +10,10 @@ import (
 
 	domainmodel "github.com/mslxl/natcatty/domain/model"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
+	"github.com/mslxl/natcatty/ui/hostform"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
+	"github.com/mslxl/natcatty/ui/locales"
 	vaultstate "github.com/mslxl/natcatty/ui/vault/state"
 )
 
@@ -255,15 +257,9 @@ func (h *hostPages) drawEditor(c *ui.Context, cancel func()) {
 		})
 		return
 	}
-	form := editor.state.Form()
-	title := "New Host"
-	if form.ID != "" {
-		title = "Edit Host"
-	}
 	ui.Column(c).Fill().Gap(10).Children(func() {
 		ui.Scroll(c).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).FillWidth().Padding(16).Gap(12).Children(func() {
-				kit.SectionBar(c, title, nil)
 				if editor.unmatchedLink {
 					kit.EmptyHint(c, "No saved Host matches this link. Save and connect to create it.")
 				}
@@ -281,7 +277,7 @@ func (h *hostPages) drawEditor(c *ui.Context, cancel func()) {
 				if editor.jumpOpen {
 					editor.drawJumpChain(c)
 				}
-				editor.drawGroupHeader(c, "Advanced options", &editor.advancedOpen, "Group, tags, terminal")
+				editor.drawGroupHeader(c, "Advanced options", &editor.advancedOpen, "Notes, terminal, proxy")
 				if editor.advancedOpen {
 					editor.drawAdvanced(c)
 				}
@@ -297,29 +293,30 @@ func (h *hostPages) drawEditor(c *ui.Context, cancel func()) {
 // how it is reached.
 func (e *hostEditor) drawBasics(c *ui.Context) {
 	form := e.state.Form()
-	kit.FormRow(c, "Label", func() {
-		ui.TextInput(c, &form.Label).Placeholder("A name you recognize").FillWidth()
-	})
-	kit.FormRow(c, "Hostname", func() {
+	m := locales.In(c.Locale())
+	hostform.Header(c, e.state, true)
+	hostform.GroupAndTags(c, e.state, m)
+	kit.FormRow(c, m.VaultHostHostname(), func() {
 		ui.TextInput(c, &form.Hostname).Placeholder("host.example.com").FillWidth()
 	})
-	kit.FormRow(c, "Port", func() {
+	kit.FormRow(c, m.VaultHostPort(), func() {
 		ui.TextInput(c, &form.Port).Placeholder(e.state.HostPortPlaceholder()).Width(120)
 	})
-	kit.FormRow(c, "Username", func() {
+	kit.FormRow(c, m.VaultHostUsername(), func() {
 		ui.TextInput(c, &form.Username).Placeholder("root").FillWidth()
 	})
-	kit.FormRow(c, "Protocol", func() {
+	kit.FormRow(c, m.VaultHostProtocol(), func() {
 		// VNC is not offered: the phone carries no pixel-session transport,
 		// so a VNC Host never appears in its Hosts list.
 		protocols := []string{
 			string(domainvault.ProtocolSSH),
 			string(domainvault.ProtocolTelnet),
 		}
-		if ui.Select(c, &form.Protocol, protocols).Width(160).Changed() {
+		protocol := form.Protocol
+		if ui.Select(c, &protocol, protocols).Width(160).Changed() {
 			// A hidden protocol-specific control must not keep a value Save
 			// would persist; the shared state clears exactly the desktop's set.
-			e.state.SetHostProtocol(form.Protocol)
+			e.state.SetHostProtocol(protocol)
 			c.Invalidate()
 		}
 	})
@@ -338,7 +335,7 @@ func (e *hostEditor) drawBasics(c *ui.Context) {
 				current = transportLabels[index]
 			}
 		}
-		kit.FormRow(c, "Transport", func() {
+		kit.FormRow(c, m.VaultHostTransport(), func() {
 			if ui.Select(c, &current, transportLabels).Width(160).Changed() {
 				transport := transportValues[0]
 				for index, label := range transportLabels {
@@ -386,6 +383,7 @@ func (e *hostEditor) drawAuth(c *ui.Context) {
 	if e.problemAtAuth && e.problem != "" {
 		kit.Notice(c, icons.TriangleAlert, c.Theme().Danger, e.problem, nil)
 	}
+	hostform.AuthMethod(c, form, locales.In(c.Locale()))
 	passwordHint := "Leave blank to keep the stored password."
 	if !form.HasPassword {
 		passwordHint = "Stored encrypted in the Vault."
@@ -416,23 +414,17 @@ func (e *hostEditor) drawAuth(c *ui.Context) {
 			}
 		})
 	}).Description("An Identity supplies its own username and, when it has one, its own password.")
-	kit.FormRow(c, "SSH Key", func() {
-		ui.RadioGroup(c, func() {
-			ui.Radio(c, &form.KeyID, "", "None")
-			for _, key := range e.state.Keys() {
-				ui.Radio(c, &form.KeyID, string(key.ID), key.Label)
-			}
-		})
-	}).Description("A key stored in the Vault's Keychain.")
-	kit.FormRow(c, "Auth method", func() {
-		ui.RadioGroup(c, func() {
-			ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthAuto), "Automatic")
-			ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthPassword), "Password")
-			ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthKey), "Key")
-			ui.Radio(c, &form.AuthMethod, string(domainvault.HostAuthCertificate), "Certificate")
-		})
-	})
-	ui.Checkbox(c, &form.UseSSHAgent, "Use the system SSH agent")
+	if form.AuthMethod != string(domainvault.HostAuthPassword) {
+		kit.FormRow(c, "SSH Key", func() {
+			ui.RadioGroup(c, func() {
+				ui.Radio(c, &form.KeyID, "", "None")
+				for _, key := range e.state.Keys() {
+					ui.Radio(c, &form.KeyID, string(key.ID), key.Label)
+				}
+			})
+		}).Description("A key stored in the Vault's Keychain.")
+		ui.Checkbox(c, &form.UseSSHAgent, "Use the system SSH agent")
+	}
 	ui.Checkbox(c, &form.RequiresMFA, "Connection requires MFA")
 }
 
@@ -468,12 +460,6 @@ func (e *hostEditor) drawJumpChain(c *ui.Context) {
 // the hidden control owned.
 func (e *hostEditor) drawAdvanced(c *ui.Context) {
 	form := e.state.Form()
-	kit.FormRow(c, "Group", func() {
-		kit.ComboBoxField(c.Key("host-group"), &form.Group, "prod/web", e.state.GroupPaths())
-	}).Description("A slash-separated Host Group path.")
-	kit.FormRow(c, "Tags", func() {
-		ui.TextInput(c, &form.Tags).Placeholder("prod, web").FillWidth()
-	}).Description("Comma-separated.")
 	kit.FormRow(c, "Notes", func() {
 		ui.TextArea(c, &form.Notes).Height(80)
 	})
@@ -708,26 +694,27 @@ func optionValue(values, labels []string, label string) string {
 // drawActions is the one action bar. The primary action follows what opened
 // the editor: manual editing saves, while an unmatched ssh:// link connects.
 func (e *hostEditor) drawActions(c *ui.Context, cancel func()) {
+	m := locales.In(c.Locale())
 	if e.problem != "" && e.problemAtAuth {
 		kit.Notice(c, icons.TriangleAlert, c.Theme().Danger, e.problem, nil)
 	}
 	ui.Row(c).FillWidth().Gap(8).Wrap().Children(func() {
 		if e.unmatchedLink {
-			if kit.PrimaryButton(c, "", "Save and connect").Clicked() {
+			if kit.PrimaryButton(c, "", m.VaultHostEditorSaveConnect()).Clicked() {
 				e.save(true)
 			}
-			if kit.SecondaryButton(c, "", "Save").Clicked() {
+			if kit.SecondaryButton(c, "", m.VaultHostSave()).Clicked() {
 				e.save(false)
 			}
 		} else {
-			if kit.PrimaryButton(c, "", "Save").Clicked() {
+			if kit.PrimaryButton(c, "", m.VaultHostSave()).Clicked() {
 				e.save(false)
 			}
-			if kit.SecondaryButton(c, "", "Save and connect").Clicked() {
+			if kit.SecondaryButton(c, "", m.VaultHostEditorSaveConnect()).Clicked() {
 				e.save(true)
 			}
 		}
-		if kit.GhostButton(c, "", "Cancel").Clicked() && cancel != nil {
+		if kit.GhostButton(c, "", m.VaultHostCancel()).Clicked() && cancel != nil {
 			cancel()
 		}
 	})

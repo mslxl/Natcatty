@@ -9,10 +9,11 @@ func TestVaultViewAndSortStayOnTheDevice(t *testing.T) {
 	settings := Defaults()
 	settings.Layout.HostViewMode = HostViewTree
 	settings.Layout.HostSortMode = HostSortZA
+	settings.Layout.HostEditorWidth = 520
 	settings.Layout.ShowOnlyUngroupedHostsInRoot = true
 
 	portable := Portable(settings)
-	if portable.Layout.HostViewMode != "" || portable.Layout.HostSortMode != "" {
+	if portable.Layout.HostViewMode != "" || portable.Layout.HostSortMode != "" || portable.Layout.HostEditorWidth != 0 {
 		t.Fatalf("portable layout = %+v, want the view fields stripped", portable.Layout)
 	}
 	if !portable.Layout.ShowOnlyUngroupedHostsInRoot {
@@ -20,7 +21,7 @@ func TestVaultViewAndSortStayOnTheDevice(t *testing.T) {
 	}
 
 	merged := MergePortable(settings, portable)
-	if merged.Layout.HostViewMode != HostViewTree || merged.Layout.HostSortMode != HostSortZA {
+	if merged.Layout.HostViewMode != HostViewTree || merged.Layout.HostSortMode != HostSortZA || merged.Layout.HostEditorWidth != 520 {
 		t.Fatalf("merge lost the local layout: %+v", merged.Layout)
 	}
 }

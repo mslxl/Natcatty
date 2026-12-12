@@ -1894,6 +1894,610 @@ func (msgs Messages) VaultHostLabel() string {
 	return Catalog.Format(msgs.locale, "vaultHostLabel", nil)
 }
 
+// VaultHostIconSectionTitle says "Color & Icon"
+// in the language the app shows.
+func VaultHostIconSectionTitle() string { return In(i18n.Locale()).VaultHostIconSectionTitle() }
+
+// VaultHostIconSectionTitle says "Color & Icon"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconSectionTitle() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconSectionTitle", nil)
+}
+
+// VaultHostIconDetected says "Detected · {distro}"
+// in the language the app shows.
+func VaultHostIconDetected(distro string) string {
+	return In(i18n.Locale()).VaultHostIconDetected(distro)
+}
+
+// VaultHostIconDetected says "Detected · {distro}"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconDetected(distro string) string {
+	return Catalog.Format(msgs.locale, "vaultHostIconDetected", map[string]any{"distro": distro})
+}
+
+// VaultHostIconFilterAll says "All"
+// in the language the app shows.
+func VaultHostIconFilterAll() string { return In(i18n.Locale()).VaultHostIconFilterAll() }
+
+// VaultHostIconFilterAll says "All"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconFilterAll() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconFilterAll", nil)
+}
+
+// VaultHostIconFilter says "Icon category"
+// in the language the app shows.
+func VaultHostIconFilter() string { return In(i18n.Locale()).VaultHostIconFilter() }
+
+// VaultHostIconFilter says "Icon category"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconFilter() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconFilter", nil)
+}
+
+// VaultHostEditorSaveConnect says "Save and connect"
+// in the language the app shows.
+func VaultHostEditorSaveConnect() string { return In(i18n.Locale()).VaultHostEditorSaveConnect() }
+
+// VaultHostEditorSaveConnect says "Save and connect"
+// in the language of msgs.
+func (msgs Messages) VaultHostEditorSaveConnect() string {
+	return Catalog.Format(msgs.locale, "vaultHostEditorSaveConnect", nil)
+}
+
+// VaultHostIconSearch says "Search icons"
+// in the language the app shows.
+func VaultHostIconSearch() string { return In(i18n.Locale()).VaultHostIconSearch() }
+
+// VaultHostIconSearch says "Search icons"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconSearch() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconSearch", nil)
+}
+
+// VaultHostIconNoMatches says "No matching icons"
+// in the language the app shows.
+func VaultHostIconNoMatches() string { return In(i18n.Locale()).VaultHostIconNoMatches() }
+
+// VaultHostIconNoMatches says "No matching icons"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconNoMatches() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconNoMatches", nil)
+}
+
+// VaultHostIconClose says "Close icon picker"
+// in the language the app shows.
+func VaultHostIconClose() string { return In(i18n.Locale()).VaultHostIconClose() }
+
+// VaultHostIconClose says "Close icon picker"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconClose() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconClose", nil)
+}
+
+// VaultHostIconColorFollow says "Follow icon"
+// in the language the app shows.
+func VaultHostIconColorFollow() string { return In(i18n.Locale()).VaultHostIconColorFollow() }
+
+// VaultHostIconColorFollow says "Follow icon"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorFollow() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorFollow", nil)
+}
+
+// VaultHostIconColorHex says "Hex color"
+// in the language the app shows.
+func VaultHostIconColorHex() string { return In(i18n.Locale()).VaultHostIconColorHex() }
+
+// VaultHostIconColorHex says "Hex color"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorHex() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorHex", nil)
+}
+
+// VaultHostIconColorHexHint says "Use a six-digit hex color, such as #2563EB."
+// in the language the app shows.
+func VaultHostIconColorHexHint() string { return In(i18n.Locale()).VaultHostIconColorHexHint() }
+
+// VaultHostIconColorHexHint says "Use a six-digit hex color, such as #2563EB."
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorHexHint() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorHexHint", nil)
+}
+
+// VaultHostEditorResize says "Resize Host editor"
+// in the language the app shows.
+func VaultHostEditorResize() string { return In(i18n.Locale()).VaultHostEditorResize() }
+
+// VaultHostEditorResize says "Resize Host editor"
+// in the language of msgs.
+func (msgs Messages) VaultHostEditorResize() string {
+	return Catalog.Format(msgs.locale, "vaultHostEditorResize", nil)
+}
+
+// VaultHostEditorConnection says "Connection"
+// in the language the app shows.
+func VaultHostEditorConnection() string { return In(i18n.Locale()).VaultHostEditorConnection() }
+
+// VaultHostEditorConnection says "Connection"
+// in the language of msgs.
+func (msgs Messages) VaultHostEditorConnection() string {
+	return Catalog.Format(msgs.locale, "vaultHostEditorConnection", nil)
+}
+
+// VaultHostEditorRouting says "Connection routing"
+// in the language the app shows.
+func VaultHostEditorRouting() string { return In(i18n.Locale()).VaultHostEditorRouting() }
+
+// VaultHostEditorRouting says "Connection routing"
+// in the language of msgs.
+func (msgs Messages) VaultHostEditorRouting() string {
+	return Catalog.Format(msgs.locale, "vaultHostEditorRouting", nil)
+}
+
+// VaultHostEditorFiles says "File transfer"
+// in the language the app shows.
+func VaultHostEditorFiles() string { return In(i18n.Locale()).VaultHostEditorFiles() }
+
+// VaultHostEditorFiles says "File transfer"
+// in the language of msgs.
+func (msgs Messages) VaultHostEditorFiles() string {
+	return Catalog.Format(msgs.locale, "vaultHostEditorFiles", nil)
+}
+
+// VaultHostEditorNotesAndStartup says "Notes & Startup Command"
+// in the language the app shows.
+func VaultHostEditorNotesAndStartup() string {
+	return In(i18n.Locale()).VaultHostEditorNotesAndStartup()
+}
+
+// VaultHostEditorNotesAndStartup says "Notes & Startup Command"
+// in the language of msgs.
+func (msgs Messages) VaultHostEditorNotesAndStartup() string {
+	return Catalog.Format(msgs.locale, "vaultHostEditorNotesAndStartup", nil)
+}
+
+// VaultHostEditorAdvanced says "Advanced"
+// in the language the app shows.
+func VaultHostEditorAdvanced() string { return In(i18n.Locale()).VaultHostEditorAdvanced() }
+
+// VaultHostEditorAdvanced says "Advanced"
+// in the language of msgs.
+func (msgs Messages) VaultHostEditorAdvanced() string {
+	return Catalog.Format(msgs.locale, "vaultHostEditorAdvanced", nil)
+}
+
+// VaultHostIconTabBrand says "Brand"
+// in the language the app shows.
+func VaultHostIconTabBrand() string { return In(i18n.Locale()).VaultHostIconTabBrand() }
+
+// VaultHostIconTabBrand says "Brand"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconTabBrand() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconTabBrand", nil)
+}
+
+// VaultHostIconTabType says "Type"
+// in the language the app shows.
+func VaultHostIconTabType() string { return In(i18n.Locale()).VaultHostIconTabType() }
+
+// VaultHostIconTabType says "Type"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconTabType() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconTabType", nil)
+}
+
+// VaultHostIconModeAuto says "Automatic"
+// in the language the app shows.
+func VaultHostIconModeAuto() string { return In(i18n.Locale()).VaultHostIconModeAuto() }
+
+// VaultHostIconModeAuto says "Automatic"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconModeAuto() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconModeAuto", nil)
+}
+
+// VaultHostIconColorLabel says "Icon color"
+// in the language the app shows.
+func VaultHostIconColorLabel() string { return In(i18n.Locale()).VaultHostIconColorLabel() }
+
+// VaultHostIconColorLabel says "Icon color"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorLabel() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorLabel", nil)
+}
+
+// VaultHostIconColorManual says "Manual"
+// in the language the app shows.
+func VaultHostIconColorManual() string { return In(i18n.Locale()).VaultHostIconColorManual() }
+
+// VaultHostIconColorManual says "Manual"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorManual() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorManual", nil)
+}
+
+// VaultHostIconColorCustom says "Custom color"
+// in the language the app shows.
+func VaultHostIconColorCustom() string { return In(i18n.Locale()).VaultHostIconColorCustom() }
+
+// VaultHostIconColorCustom says "Custom color"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorCustom() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorCustom", nil)
+}
+
+// VaultHostIconColorBlue says "Blue"
+// in the language the app shows.
+func VaultHostIconColorBlue() string { return In(i18n.Locale()).VaultHostIconColorBlue() }
+
+// VaultHostIconColorBlue says "Blue"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorBlue() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorBlue", nil)
+}
+
+// VaultHostIconColorGreen says "Green"
+// in the language the app shows.
+func VaultHostIconColorGreen() string { return In(i18n.Locale()).VaultHostIconColorGreen() }
+
+// VaultHostIconColorGreen says "Green"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorGreen() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorGreen", nil)
+}
+
+// VaultHostIconColorRed says "Red"
+// in the language the app shows.
+func VaultHostIconColorRed() string { return In(i18n.Locale()).VaultHostIconColorRed() }
+
+// VaultHostIconColorRed says "Red"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorRed() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorRed", nil)
+}
+
+// VaultHostIconColorAmber says "Amber"
+// in the language the app shows.
+func VaultHostIconColorAmber() string { return In(i18n.Locale()).VaultHostIconColorAmber() }
+
+// VaultHostIconColorAmber says "Amber"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorAmber() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorAmber", nil)
+}
+
+// VaultHostIconColorPurple says "Purple"
+// in the language the app shows.
+func VaultHostIconColorPurple() string { return In(i18n.Locale()).VaultHostIconColorPurple() }
+
+// VaultHostIconColorPurple says "Purple"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorPurple() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorPurple", nil)
+}
+
+// VaultHostIconColorCyan says "Cyan"
+// in the language the app shows.
+func VaultHostIconColorCyan() string { return In(i18n.Locale()).VaultHostIconColorCyan() }
+
+// VaultHostIconColorCyan says "Cyan"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorCyan() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorCyan", nil)
+}
+
+// VaultHostIconColorOrange says "Orange"
+// in the language the app shows.
+func VaultHostIconColorOrange() string { return In(i18n.Locale()).VaultHostIconColorOrange() }
+
+// VaultHostIconColorOrange says "Orange"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorOrange() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorOrange", nil)
+}
+
+// VaultHostIconColorSlate says "Slate"
+// in the language the app shows.
+func VaultHostIconColorSlate() string { return In(i18n.Locale()).VaultHostIconColorSlate() }
+
+// VaultHostIconColorSlate says "Slate"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorSlate() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorSlate", nil)
+}
+
+// VaultHostIconColorViolet says "Violet"
+// in the language the app shows.
+func VaultHostIconColorViolet() string { return In(i18n.Locale()).VaultHostIconColorViolet() }
+
+// VaultHostIconColorViolet says "Violet"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorViolet() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorViolet", nil)
+}
+
+// VaultHostIconColorPink says "Pink"
+// in the language the app shows.
+func VaultHostIconColorPink() string { return In(i18n.Locale()).VaultHostIconColorPink() }
+
+// VaultHostIconColorPink says "Pink"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorPink() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorPink", nil)
+}
+
+// VaultHostIconColorRose says "Rose"
+// in the language the app shows.
+func VaultHostIconColorRose() string { return In(i18n.Locale()).VaultHostIconColorRose() }
+
+// VaultHostIconColorRose says "Rose"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorRose() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorRose", nil)
+}
+
+// VaultHostIconColorLime says "Lime"
+// in the language the app shows.
+func VaultHostIconColorLime() string { return In(i18n.Locale()).VaultHostIconColorLime() }
+
+// VaultHostIconColorLime says "Lime"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorLime() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorLime", nil)
+}
+
+// VaultHostIconColorTeal says "Teal"
+// in the language the app shows.
+func VaultHostIconColorTeal() string { return In(i18n.Locale()).VaultHostIconColorTeal() }
+
+// VaultHostIconColorTeal says "Teal"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorTeal() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorTeal", nil)
+}
+
+// VaultHostIconColorSky says "Sky"
+// in the language the app shows.
+func VaultHostIconColorSky() string { return In(i18n.Locale()).VaultHostIconColorSky() }
+
+// VaultHostIconColorSky says "Sky"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorSky() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorSky", nil)
+}
+
+// VaultHostIconColorIndigo says "Indigo"
+// in the language the app shows.
+func VaultHostIconColorIndigo() string { return In(i18n.Locale()).VaultHostIconColorIndigo() }
+
+// VaultHostIconColorIndigo says "Indigo"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorIndigo() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorIndigo", nil)
+}
+
+// VaultHostIconColorZinc says "Zinc"
+// in the language the app shows.
+func VaultHostIconColorZinc() string { return In(i18n.Locale()).VaultHostIconColorZinc() }
+
+// VaultHostIconColorZinc says "Zinc"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconColorZinc() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconColorZinc", nil)
+}
+
+// VaultHostIconOptionServer says "Server"
+// in the language the app shows.
+func VaultHostIconOptionServer() string { return In(i18n.Locale()).VaultHostIconOptionServer() }
+
+// VaultHostIconOptionServer says "Server"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionServer() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionServer", nil)
+}
+
+// VaultHostIconOptionTerminal says "Terminal"
+// in the language the app shows.
+func VaultHostIconOptionTerminal() string { return In(i18n.Locale()).VaultHostIconOptionTerminal() }
+
+// VaultHostIconOptionTerminal says "Terminal"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionTerminal() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionTerminal", nil)
+}
+
+// VaultHostIconOptionDatabase says "Database"
+// in the language the app shows.
+func VaultHostIconOptionDatabase() string { return In(i18n.Locale()).VaultHostIconOptionDatabase() }
+
+// VaultHostIconOptionDatabase says "Database"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionDatabase() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionDatabase", nil)
+}
+
+// VaultHostIconOptionCloud says "Cloud"
+// in the language the app shows.
+func VaultHostIconOptionCloud() string { return In(i18n.Locale()).VaultHostIconOptionCloud() }
+
+// VaultHostIconOptionCloud says "Cloud"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionCloud() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionCloud", nil)
+}
+
+// VaultHostIconOptionRouter says "Router"
+// in the language the app shows.
+func VaultHostIconOptionRouter() string { return In(i18n.Locale()).VaultHostIconOptionRouter() }
+
+// VaultHostIconOptionRouter says "Router"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionRouter() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionRouter", nil)
+}
+
+// VaultHostIconOptionShield says "Shield"
+// in the language the app shows.
+func VaultHostIconOptionShield() string { return In(i18n.Locale()).VaultHostIconOptionShield() }
+
+// VaultHostIconOptionShield says "Shield"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionShield() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionShield", nil)
+}
+
+// VaultHostIconOptionCode says "Code"
+// in the language the app shows.
+func VaultHostIconOptionCode() string { return In(i18n.Locale()).VaultHostIconOptionCode() }
+
+// VaultHostIconOptionCode says "Code"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionCode() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionCode", nil)
+}
+
+// VaultHostIconOptionBox says "Box"
+// in the language the app shows.
+func VaultHostIconOptionBox() string { return In(i18n.Locale()).VaultHostIconOptionBox() }
+
+// VaultHostIconOptionBox says "Box"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionBox() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionBox", nil)
+}
+
+// VaultHostIconOptionGlobe says "Globe"
+// in the language the app shows.
+func VaultHostIconOptionGlobe() string { return In(i18n.Locale()).VaultHostIconOptionGlobe() }
+
+// VaultHostIconOptionGlobe says "Globe"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionGlobe() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionGlobe", nil)
+}
+
+// VaultHostIconOptionCpu says "CPU"
+// in the language the app shows.
+func VaultHostIconOptionCpu() string { return In(i18n.Locale()).VaultHostIconOptionCpu() }
+
+// VaultHostIconOptionCpu says "CPU"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionCpu() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionCpu", nil)
+}
+
+// VaultHostIconOptionHardDrive says "Storage"
+// in the language the app shows.
+func VaultHostIconOptionHardDrive() string { return In(i18n.Locale()).VaultHostIconOptionHardDrive() }
+
+// VaultHostIconOptionHardDrive says "Storage"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionHardDrive() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionHardDrive", nil)
+}
+
+// VaultHostIconOptionNetwork says "Network"
+// in the language the app shows.
+func VaultHostIconOptionNetwork() string { return In(i18n.Locale()).VaultHostIconOptionNetwork() }
+
+// VaultHostIconOptionNetwork says "Network"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionNetwork() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionNetwork", nil)
+}
+
+// VaultHostIconOptionWifi says "Wireless"
+// in the language the app shows.
+func VaultHostIconOptionWifi() string { return In(i18n.Locale()).VaultHostIconOptionWifi() }
+
+// VaultHostIconOptionWifi says "Wireless"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionWifi() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionWifi", nil)
+}
+
+// VaultHostIconOptionLock says "Lock"
+// in the language the app shows.
+func VaultHostIconOptionLock() string { return In(i18n.Locale()).VaultHostIconOptionLock() }
+
+// VaultHostIconOptionLock says "Lock"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionLock() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionLock", nil)
+}
+
+// VaultHostIconOptionKey says "Key"
+// in the language the app shows.
+func VaultHostIconOptionKey() string { return In(i18n.Locale()).VaultHostIconOptionKey() }
+
+// VaultHostIconOptionKey says "Key"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionKey() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionKey", nil)
+}
+
+// VaultHostIconOptionMonitor says "Monitor"
+// in the language the app shows.
+func VaultHostIconOptionMonitor() string { return In(i18n.Locale()).VaultHostIconOptionMonitor() }
+
+// VaultHostIconOptionMonitor says "Monitor"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionMonitor() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionMonitor", nil)
+}
+
+// VaultHostIconOptionContainer says "Container"
+// in the language the app shows.
+func VaultHostIconOptionContainer() string { return In(i18n.Locale()).VaultHostIconOptionContainer() }
+
+// VaultHostIconOptionContainer says "Container"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionContainer() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionContainer", nil)
+}
+
+// VaultHostIconOptionActivity says "Activity"
+// in the language the app shows.
+func VaultHostIconOptionActivity() string { return In(i18n.Locale()).VaultHostIconOptionActivity() }
+
+// VaultHostIconOptionActivity says "Activity"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionActivity() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionActivity", nil)
+}
+
+// VaultHostIconOptionZap says "Fast"
+// in the language the app shows.
+func VaultHostIconOptionZap() string { return In(i18n.Locale()).VaultHostIconOptionZap() }
+
+// VaultHostIconOptionZap says "Fast"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionZap() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionZap", nil)
+}
+
+// VaultHostIconOptionServerCog says "Server settings"
+// in the language the app shows.
+func VaultHostIconOptionServerCog() string { return In(i18n.Locale()).VaultHostIconOptionServerCog() }
+
+// VaultHostIconOptionServerCog says "Server settings"
+// in the language of msgs.
+func (msgs Messages) VaultHostIconOptionServerCog() string {
+	return Catalog.Format(msgs.locale, "vaultHostIconOptionServerCog", nil)
+}
+
+// VaultHostDistroModeAuto says "Auto-detect"
+// in the language the app shows.
+func VaultHostDistroModeAuto() string { return In(i18n.Locale()).VaultHostDistroModeAuto() }
+
+// VaultHostDistroModeAuto says "Auto-detect"
+// in the language of msgs.
+func (msgs Messages) VaultHostDistroModeAuto() string {
+	return Catalog.Format(msgs.locale, "vaultHostDistroModeAuto", nil)
+}
+
 // VaultHostHostname says "Hostname"
 // in the language the app shows.
 func VaultHostHostname() string { return In(i18n.Locale()).VaultHostHostname() }

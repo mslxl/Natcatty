@@ -141,6 +141,13 @@ func applyEntityDraft(host *domainvault.Host, draft domainvault.Draft) {
 	host.RequiresMFA = draft.RequiresMFA
 	host.ProxyProfileID = draft.ProxyProfileID
 	host.DirectProxy = draft.DirectProxy
+	host.DistroMode = draft.DistroMode
+	host.ManualDistro = draft.ManualDistro
+	host.IconMode = draft.IconMode
+	host.IconID = draft.IconID
+	host.IconColorMode = draft.IconColorMode
+	host.IconColor = draft.IconColor
+	host.IconColorCustom = draft.IconColorCustom
 }
 
 type entityGroups struct {
@@ -667,6 +674,10 @@ func TestVaultHostEditorSelectsAProxyProfile(t *testing.T) {
 
 	state.BeginEdit("host-1")
 	tt.Frame()
+	if err := tt.Click(m.VaultHostEditorRouting()); err != nil {
+		t.Fatalf("expand Connection routing: %v", err)
+	}
+	tt.Frame()
 	if !tt.HasText(m.VaultHostProxyProfile()) {
 		t.Fatalf("Host editor has no Proxy Profile field, texts %q", tt.Texts())
 	}
@@ -790,11 +801,13 @@ func TestDeletingAGroupDoesNotDeleteHostsWhenTheGroupIsNested(t *testing.T) {
 	}
 }
 
-// scrollToEnd moves the pointer over the window and wheels to the bottom of
-// the scroll container under it.
+// scrollToEnd moves the pointer over the right edge of the window, where the
+// Host editor's side panel sits, and wheels to the bottom of the scroll
+// container under it.
 func scrollToEnd(tt *ui.Tester, width, height int) {
-	tt.Move(float32(width)/2, float32(height)/2)
-	tt.Scroll(float32(width)/2, float32(height)/2, 0, 10000)
+	x := float32(width) - 40
+	tt.Move(x, float32(height)/2)
+	tt.Scroll(x, float32(height)/2, 0, 10000)
 	tt.Frame()
 }
 
@@ -2384,6 +2397,11 @@ func TestHostProtocolSwitchKeepsTheRouteForTelnet(t *testing.T) {
 		t.Fatalf("Telnet dropped its route fields: %+v", *form)
 	}
 	tt.Frame()
+	scrollToEnd(tt, 720, 480)
+	if err := tt.Click(m.VaultHostEditorRouting()); err != nil {
+		t.Fatalf("expand Connection routing: %v", err)
+	}
+	tt.Frame()
 	if !tt.HasText(m.VaultHostProxyProfile()) {
 		t.Fatalf("a Telnet Host does not offer a Proxy Profile, texts %q", tt.Texts())
 	}
@@ -2517,6 +2535,9 @@ func TestHostEditorSelectsCarryTheirOldValue(t *testing.T) {
 	state.Form().VNCDisplay = "1"
 	tt.Frame()
 
+	// Bring the first card's endpoint fields into view.
+	tt.Scroll(680, 240, 0, 112)
+	tt.Frame()
 	if err := tt.Click(m.VaultHostVNCInputDisplay()); err != nil {
 		t.Fatalf("open the input-mode Select: %v", err)
 	}
@@ -2549,6 +2570,14 @@ func TestHostEditorSelectsCarryTheirOldValue(t *testing.T) {
 	state.Form().VNCViewOnly = true
 	state.Form().VNCPassword = "typed"
 	state.Form().HasVNCPassword = true
+	tt.Frame()
+	tt.Scroll(680, 240, 0, -10000)
+	tt.Frame()
+	protocol, ok := tt.Find(string(domainvault.ProtocolVNC))
+	if !ok {
+		t.Fatal("the editor is missing the protocol Select")
+	}
+	tt.Scroll(680, 240, 0, protocol.Y+protocol.H/2-240)
 	tt.Frame()
 	if err := tt.Click(string(domainvault.ProtocolVNC)); err != nil {
 		t.Fatalf("open the protocol Select: %v", err)

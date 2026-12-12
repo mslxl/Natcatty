@@ -170,6 +170,18 @@ type Form struct {
 	Port     string
 	Username string
 	Protocol string
+	// DistroMode and ManualDistro select the brand logo, IconMode and IconID
+	// select a curated icon instead, and the color fields tint either one.
+	// detectedDistro is read-only: the first connection fills the Host's
+	// detected value, and an edit must not submit it back.
+	DistroMode      string
+	ManualDistro    string
+	IconMode        string
+	IconID          string
+	IconColorMode   string
+	IconColor       string
+	IconColorCustom string
+	detectedDistro  string
 	// Transport selects an SSH Host's Session transport: empty is plain SSH,
 	// "mosh" and "et" are the SSH-based transports. It is empty for every
 	// other protocol and is never offered on one.
@@ -312,6 +324,7 @@ type State struct {
 	marqueeBaseSelected model.HostID
 	editing             bool
 	form                Form
+	appearancePicker    HostAppearancePicker
 	problem             Problem
 	pendingDelete       model.HostID
 	requestRedraw       func()
@@ -727,6 +740,34 @@ func (s *State) Editing() bool { return s.editing }
 // Form returns the editor's form for binding. It is valid while Editing.
 func (s *State) Form() *Form { return &s.form }
 
+// HostAppearancePicker holds the transient controls for the current draft.
+type HostAppearancePicker struct {
+	Open      bool
+	Query     string
+	ColorText string
+	Category  int
+}
+
+func (s *State) HostAppearancePicker() *HostAppearancePicker { return &s.appearancePicker }
+
+// HostDetectedDistro is the stored detection the editor shows when the logo
+// source is automatic.
+func (s *State) HostDetectedDistro() string { return s.form.detectedDistro }
+
+// HostAvatarPreview resolves the form's icon selection for the live preview.
+func (s *State) HostAvatarPreview() domainvault.HostAvatarAppearance {
+	return domainvault.Host{
+		Distro:          s.form.detectedDistro,
+		DistroMode:      s.form.DistroMode,
+		ManualDistro:    s.form.ManualDistro,
+		IconMode:        s.form.IconMode,
+		IconID:          s.form.IconID,
+		IconColorMode:   s.form.IconColorMode,
+		IconColor:       s.form.IconColor,
+		IconColorCustom: s.form.IconColorCustom,
+	}.AvatarAppearance()
+}
+
 // Problem returns the current failure, if any.
 func (s *State) Problem() Problem { return s.problem }
 
@@ -837,6 +878,7 @@ func (s *State) BeginCreate() {
 	s.applyVNCDefaults()
 	s.problem = ProblemNone
 	s.pendingDelete = ""
+	s.appearancePicker = HostAppearancePicker{}
 	s.hostChain = nil
 	s.proxy = nil
 	s.legacyAlgorithms = false
@@ -861,13 +903,22 @@ func (s *State) BeginEdit(id model.HostID) bool {
 	s.selected = host.ID
 	s.problem = ProblemNone
 	s.pendingDelete = ""
+	s.appearancePicker = HostAppearancePicker{}
 	s.form = Form{
-		ID:       host.ID,
-		Label:    host.Label,
-		Hostname: host.Hostname,
-		Port:     hostPortText(host),
-		Username: host.Username,
-		Protocol: string(host.Protocol),
+		ID:              host.ID,
+		Label:           host.Label,
+		Hostname:        host.Hostname,
+		Port:            hostPortText(host),
+		Username:        host.Username,
+		Protocol:        string(host.Protocol),
+		DistroMode:      host.DistroMode,
+		ManualDistro:    host.ManualDistro,
+		IconMode:        host.IconMode,
+		IconID:          host.IconID,
+		IconColorMode:   host.IconColorMode,
+		IconColor:       host.IconColor,
+		IconColorCustom: host.IconColorCustom,
+		detectedDistro:  host.Distro,
 		// The raw stored transport, not a display label: an unknown value must
 		// reach Save and be rejected instead of being rewritten as plain SSH.
 		Transport:      string(host.Transport),
@@ -1361,6 +1412,11 @@ func (s *State) load() error {
 		return err
 	}
 	s.items = hosts
+	if s.editing && s.form.ID != "" {
+		if host, ok := s.find(s.form.ID); ok {
+			s.form.detectedDistro = host.Distro
+		}
+	}
 	if s.selected != "" {
 		if _, ok := s.find(s.selected); !ok {
 			s.selected = ""
@@ -1520,6 +1576,14 @@ func draftFromHost(host domainvault.Host, pinned bool) domainvault.Draft {
 		Port:                   host.Port,
 		Username:               host.Username,
 		Protocol:               host.Protocol,
+		Distro:                 host.Distro,
+		DistroMode:             host.DistroMode,
+		ManualDistro:           host.ManualDistro,
+		IconMode:               host.IconMode,
+		IconID:                 host.IconID,
+		IconColorMode:          host.IconColorMode,
+		IconColor:              host.IconColor,
+		IconColorCustom:        host.IconColorCustom,
 		Transport:              host.Transport,
 		Group:                  host.Group,
 		Tags:                   host.Tags,
@@ -1651,6 +1715,13 @@ func (s *State) draft() (domainvault.Draft, Problem) {
 		Port:                   port,
 		Username:               s.form.Username,
 		Protocol:               protocol,
+		DistroMode:             s.form.DistroMode,
+		ManualDistro:           s.form.ManualDistro,
+		IconMode:               s.form.IconMode,
+		IconID:                 s.form.IconID,
+		IconColorMode:          s.form.IconColorMode,
+		IconColor:              s.form.IconColor,
+		IconColorCustom:        s.form.IconColorCustom,
 		Transport:              domainvault.Transport(s.form.Transport),
 		Group:                  s.form.Group,
 		Tags:                   tags,

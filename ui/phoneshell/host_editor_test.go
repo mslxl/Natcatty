@@ -13,6 +13,7 @@ import (
 	domainconn "github.com/mslxl/natcatty/domain/connection"
 	"github.com/mslxl/natcatty/domain/model"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
+	"github.com/mslxl/natcatty/ui/locales"
 )
 
 // fakeEditorStore is the Vault write surface the Host editor binds. It is the
@@ -304,6 +305,42 @@ func fillManualHost(t *testing.T, f *phoneFixture, label, hostname, user string)
 	}
 }
 
+func TestHostEditorChoosesAnIconInThePhoneSheet(t *testing.T) {
+	m := locales.In("en")
+	fixture, store := newEditorFixture(t, nil, nil)
+	openNewHostEditor(t, fixture)
+	click(t, fixture.tester, m.VaultHostIconSectionTitle())
+	click(t, fixture.tester, m.VaultHostIconFilter())
+	click(t, fixture.tester, m.VaultHostIconTabType())
+	typeInto(t, fixture.tester, m.VaultHostIconSearch(), "database")
+	click(t, fixture.tester, m.VaultHostIconOptionDatabase())
+	click(t, fixture.tester, m.VaultHostIconClose())
+	fillManualHost(t, fixture, "DB", "db.example.com", "deploy")
+	click(t, fixture.tester, m.VaultHostSave())
+	fixture.settle()
+	if len(store.createdDrafts) != 1 || store.createdDrafts[0].IconID != "database" ||
+		store.createdDrafts[0].IconMode != domainvault.HostIconModeCustom {
+		t.Fatalf("saved draft does not include the selected type icon: %+v", store.createdDrafts)
+	}
+}
+
+func TestHostEditorShowsDetectionArrivingWhileAnEditIsOpen(t *testing.T) {
+	host := editorHost("db", "Database", "db.example.com")
+	fixture, store := newEditorFixture(t, []domainvault.Host{host}, nil)
+	click(t, fixture.tester, "Details for Database")
+	fixture.settle()
+	click(t, fixture.tester, "Edit Database")
+	fixture.settle()
+	editor := fixture.shell.hosts.editor
+	editor.state.Form().Label = "Unsaved name"
+	store.hosts[0].Distro = "debian"
+	fixture.shell.InvalidateHosts()
+	fixture.tester.Frame()
+	if editor.state.HostAvatarPreview().Distro != "debian" || editor.state.Form().Label != "Unsaved name" {
+		t.Fatal("the refreshed detection is missing or the refresh replaced the draft")
+	}
+}
+
 // TestHostEditorGroupsAndManualSave covers the manual editor: the basic
 // connection fields are always visible, Authentication, Jump chain, and
 // Advanced options are collapsible, and the primary action saves.
@@ -313,7 +350,8 @@ func TestHostEditorGroupsAndManualSave(t *testing.T) {
 	}, nil)
 	openNewHostEditor(t, fixture)
 
-	for _, label := range []string{"Label", "Hostname", "Port", "Username", "Protocol",
+	m := locales.In("en")
+	for _, label := range []string{"Label", m.VaultHostGroup(), m.VaultHostTags(), "Hostname", "Port", "Username", "Protocol",
 		"Authentication", "Jump chain", "Advanced options"} {
 		if !fixture.tester.HasText(label) {
 			t.Fatalf("editor does not show %q; texts: %q", label, fixture.tester.Texts())
@@ -332,6 +370,8 @@ func TestHostEditorGroupsAndManualSave(t *testing.T) {
 	}
 
 	fillManualHost(t, fixture, "staging", "staging.example.com", "deploy")
+	typeInto(t, fixture.tester, m.VaultHostGroup(), "prod/web")
+	typeInto(t, fixture.tester, m.VaultHostTags(), "staging, web")
 	editor := fixture.shell.hosts.editor
 	if editor == nil {
 		t.Fatal("the Host editor is not wired")
@@ -349,6 +389,10 @@ func TestHostEditorGroupsAndManualSave(t *testing.T) {
 	if created.Hostname != "staging.example.com" || created.Username != "deploy" ||
 		created.Label != "staging" || created.Protocol != domainvault.ProtocolSSH {
 		t.Fatalf("created draft = %+v", created)
+	}
+	saved, ok := fixture.shell.hosts.host("created-1")
+	if !ok || saved.Group != "prod/web" || strings.Join(saved.Tags, ",") != "staging,web" {
+		t.Fatalf("saved group = %q, tags = %v", saved.Group, saved.Tags)
 	}
 	if got := fixture.shell.Router(Hosts).Path(); got != "/host/created-1" {
 		t.Fatalf("Hosts path after Save = %q, want the new Host's page", got)
