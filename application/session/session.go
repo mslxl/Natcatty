@@ -592,6 +592,9 @@ type StartSpec struct {
 	Hostname       string
 	Port           int
 	Username       string
+	// Distro is the Host's saved OS logo. Empty lets an SSH transport probe
+	// the peer once for a logo on this connection.
+	Distro string
 	// Password is a one-shot credential for an SSH target with no saved Host,
 	// such as Quick Connect. It is memory-only: it is never persisted in the
 	// Workspace or the Vault, and a reconnect reuses the value the Session

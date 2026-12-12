@@ -491,6 +491,20 @@ type Host struct {
 	// SFTPSudo elevates the SFTP subsystem through sudo so root-owned files
 	// can be edited. It requires SFTP or automatic protocol selection.
 	SFTPSudo bool `json:"sftpSudo,omitempty"`
+	// Distro is the detected OS or network-vendor logo. The editor never
+	// overwrites it; ManualDistro carries an explicit choice instead.
+	Distro string `json:"distro,omitempty"`
+	// DistroMode selects the logo source: empty or auto uses Distro, manual
+	// uses ManualDistro. IconMode custom replaces both with a curated icon.
+	DistroMode   string `json:"distroMode,omitempty"`
+	ManualDistro string `json:"manualDistro,omitempty"`
+	IconMode     string `json:"iconMode,omitempty"`
+	IconID       string `json:"iconId,omitempty"`
+	// IconColorMode selects the logo's own brand color or a manual palette or
+	// custom color. IconColorCustom wins over IconColor.
+	IconColorMode   string `json:"iconColorMode,omitempty"`
+	IconColor       string `json:"iconColor,omitempty"`
+	IconColorCustom string `json:"iconColorCustom,omitempty"`
 	// DeviceType selects raw network-device execution for an SSH Host. It is
 	// the original's Host Details "Network Device Mode" setting and uses the
 	// same persisted JSON name.
@@ -600,6 +614,18 @@ type Draft struct {
 	// SFTPFileProtocol and SFTPSudo are the remote-pane protocol preference.
 	SFTPFileProtocol FileProtocol
 	SFTPSudo         bool
+	// Distro is the detected logo carried by an import. The editor leaves it
+	// empty so a stored detection survives an unrelated save.
+	Distro string
+	// DistroMode, ManualDistro, IconMode, IconID, and the color fields are the
+	// cosmetic icon selection shared with the original Netcatty Vault.
+	DistroMode      string
+	ManualDistro    string
+	IconMode        string
+	IconID          string
+	IconColorMode   string
+	IconColor       string
+	IconColorCustom string
 	// DeviceType selects raw network-device execution. It is kept only for
 	// SSH Hosts.
 	DeviceType DeviceType
@@ -742,6 +768,11 @@ func NormalizeDraft(draft Draft) (Draft, error) {
 	if draft.SFTPFileProtocol == "" {
 		draft.SFTPFileProtocol = FileProtocolAuto
 	}
+	draft.Distro = NormalizeDistro(draft.Distro)
+	draft.DistroMode, draft.ManualDistro, draft.IconMode, draft.IconID,
+		draft.IconColorMode, draft.IconColor, draft.IconColorCustom =
+		normalizeHostIconFields(draft.DistroMode, draft.ManualDistro, draft.IconMode,
+			draft.IconID, draft.IconColorMode, draft.IconColor, draft.IconColorCustom)
 	draft.DeviceType = NormalizeDeviceType(draft.DeviceType)
 	if !plainSSH {
 		// Raw network-device execution needs a plain SSH PTY; Mosh, ET, and
@@ -878,6 +909,11 @@ func DefaultUsername(draft Draft) Draft {
 // reject; there is no legacy protocol mapping.
 func NormalizeHost(host Host) Host {
 	host.Protocol, host.Transport = normalizeProtocolTransport(host.Protocol, host.Transport)
+	host.Distro = NormalizeDistro(host.Distro)
+	host.DistroMode, host.ManualDistro, host.IconMode, host.IconID,
+		host.IconColorMode, host.IconColor, host.IconColorCustom =
+		normalizeHostIconFields(host.DistroMode, host.ManualDistro, host.IconMode,
+			host.IconID, host.IconColorMode, host.IconColor, host.IconColorCustom)
 	return host
 }
 

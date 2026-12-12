@@ -990,7 +990,15 @@ func run(options runOptions) error {
 			Routes:   routes,
 			Sessions: adapteret.SecretSessionStore{Secrets: secretStore},
 		},
-	).withPreferences(preferenceService).withTerminalSettings(terminalService),
+	).withPreferences(preferenceService).withTerminalSettings(terminalService).
+		withDistroSink(func(id model.HostID, distro string) {
+			if vaultState == nil {
+				return
+			}
+			if err := vaultService.SetHostDistro(context.Background(), id, distro); err == nil {
+				vaultState.InvalidateLists()
+			}
+		}),
 		// Every transport activation is a connect for automation purposes. The
 		// coordinator is built after this service, so the hook tolerates the
 		// brief nil window; no Session opens during construction.

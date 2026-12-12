@@ -42,9 +42,10 @@ var errPhoneLocalSession = errors.New("app: local and serial Sessions are not av
 // phoneSessionRuntime opens Hosts as Sessions for the phone shell. It owns the
 // Connection Manager and the Session service for the app's lifetime.
 type phoneSessionRuntime struct {
-	service     *appsession.Service
-	connections *appconnection.Manager
-	vault       *appvault.Service
+	service             *appsession.Service
+	connections         *appconnection.Manager
+	vault               *appvault.Service
+	onHostDistroChanged func()
 	// routes is the exact Vault route resolver the Session factory uses. The
 	// monitoring connector takes this same value, so a Session and a Monitoring
 	// connection resolve the Host chain, Network Profile, and app-wide default
@@ -381,13 +382,12 @@ func newPhoneSessionRuntimeWithDialer(dialer appconnection.Dialer, vault *appvau
 	queue := apptransfer.NewQueue(files,
 		apptransfer.WithQueueRepository(adaptersftp.NewTransferQueue(queuePath)))
 	_ = queue.Start(context.Background())
-	service := appsession.NewService(
-		newPhoneTransportFactory(connections, routes, providers, secrets),
-		phoneSessionOptions(vault, history, terminalSettings)...)
+	factory := newPhoneTransportFactory(connections, routes, providers, secrets)
+	service := appsession.NewService(factory, phoneSessionOptions(vault, history, terminalSettings)...)
 	// The Networks page drives the same registry without a Host dial, so its
 	// Sign in, Cancel, and Retry act on the profile's live node.
 	networkControl := &networkProviderController{vault: vault, registry: providers}
-	return &phoneSessionRuntime{
+	runtime := &phoneSessionRuntime{
 		service:         service,
 		connections:     connections,
 		vault:           vault,
@@ -398,6 +398,14 @@ func newPhoneSessionRuntimeWithDialer(dialer appconnection.Dialer, vault *appvau
 		files:           files,
 		queue:           queue,
 	}
+	if vault != nil {
+		factory.withDistroSink(func(id model.HostID, distro string) {
+			if err := vault.SetHostDistro(context.Background(), id, distro); err == nil && runtime.onHostDistroChanged != nil {
+				runtime.onHostDistroChanged()
+			}
+		})
+	}
+	return runtime
 }
 
 // installSessionActivityHook makes every Session change count as user activity

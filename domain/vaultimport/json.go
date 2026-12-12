@@ -72,6 +72,14 @@ type jsonHost struct {
 	SkipEcdsaHostKey       bool            `json:"skipEcdsaHostKey"`
 	Algorithms             *jsonAlgorithms `json:"algorithms"`
 	DeviceType             string          `json:"deviceType"`
+	Distro                 string          `json:"distro"`
+	DistroMode             string          `json:"distroMode"`
+	ManualDistro           string          `json:"manualDistro"`
+	IconMode               string          `json:"iconMode"`
+	IconID                 string          `json:"iconId"`
+	IconColorMode          string          `json:"iconColorMode"`
+	IconColor              string          `json:"iconColor"`
+	IconColorCustom        string          `json:"iconColorCustom"`
 	HostChain              *struct {
 		HostIDs []string `json:"hostIds"`
 	} `json:"hostChain"`
@@ -315,6 +323,14 @@ func parseJSON(text string) Result {
 			LegacyAlgorithms:       source.LegacyAlgorithms,
 			SkipEcdsaHostKey:       source.SkipEcdsaHostKey,
 			DeviceType:             strings.TrimSpace(source.DeviceType),
+			Distro:                 strings.TrimSpace(source.Distro),
+			DistroMode:             strings.TrimSpace(source.DistroMode),
+			ManualDistro:           strings.TrimSpace(source.ManualDistro),
+			IconMode:               strings.TrimSpace(source.IconMode),
+			IconID:                 strings.TrimSpace(source.IconID),
+			IconColorMode:          strings.TrimSpace(source.IconColorMode),
+			IconColor:              strings.TrimSpace(source.IconColor),
+			IconColorCustom:        strings.TrimSpace(source.IconColorCustom),
 		}
 		if source.Algorithms != nil {
 			record.Algorithms = &Algorithms{
