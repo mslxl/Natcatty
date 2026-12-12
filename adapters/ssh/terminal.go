@@ -9,6 +9,7 @@ import (
 	"net"
 	"strings"
 	"sync"
+	"time"
 
 	xssh "golang.org/x/crypto/ssh"
 
@@ -151,6 +152,7 @@ func (c *sshClient) Exec(ctx context.Context, command string) (appconnection.Exe
 	if err := ctx.Err(); err != nil {
 		return appconnection.ExecResult{}, err
 	}
+	started := time.Now()
 	session, err := c.client.NewSession()
 	if err != nil {
 		return appconnection.ExecResult{}, err
@@ -163,6 +165,7 @@ func (c *sshClient) Exec(ctx context.Context, command string) (appconnection.Exe
 	if err := session.Start(command); err != nil {
 		return appconnection.ExecResult{}, err
 	}
+	responseTime := time.Since(started)
 	done := make(chan error, 1)
 	go func() { done <- session.Wait() }()
 
@@ -172,7 +175,9 @@ func (c *sshClient) Exec(ctx context.Context, command string) (appconnection.Exe
 		<-done
 		return appconnection.ExecResult{}, ctx.Err()
 	case err := <-done:
-		result := appconnection.ExecResult{Stdout: stdout.String(), Stderr: stderr.String()}
+		result := appconnection.ExecResult{
+			Stdout: stdout.String(), Stderr: stderr.String(), SSHResponseTime: responseTime,
+		}
 		var exit *xssh.ExitError
 		switch {
 		case err == nil:

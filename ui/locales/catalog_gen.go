@@ -25220,6 +25220,68 @@ func (msgs Messages) SysManagerOverviewDisk() string {
 	return Catalog.Format(msgs.locale, "sysManagerOverviewDisk", nil)
 }
 
+// SysManagerOverviewLatency says "SSH network latency"
+// in the language the app shows.
+func SysManagerOverviewLatency() string { return In(i18n.Locale()).SysManagerOverviewLatency() }
+
+// SysManagerOverviewLatency says "SSH network latency"
+// in the language of msgs.
+func (msgs Messages) SysManagerOverviewLatency() string {
+	return Catalog.Format(msgs.locale, "sysManagerOverviewLatency", nil)
+}
+
+// SysManagerOverviewCPUCores says "CPU cores"
+// in the language the app shows.
+func SysManagerOverviewCPUCores() string { return In(i18n.Locale()).SysManagerOverviewCPUCores() }
+
+// SysManagerOverviewCPUCores says "CPU cores"
+// in the language of msgs.
+func (msgs Messages) SysManagerOverviewCPUCores() string {
+	return Catalog.Format(msgs.locale, "sysManagerOverviewCPUCores", nil)
+}
+
+// SysManagerOverviewDisks says "Disks"
+// in the language the app shows.
+func SysManagerOverviewDisks() string { return In(i18n.Locale()).SysManagerOverviewDisks() }
+
+// SysManagerOverviewDisks says "Disks"
+// in the language of msgs.
+func (msgs Messages) SysManagerOverviewDisks() string {
+	return Catalog.Format(msgs.locale, "sysManagerOverviewDisks", nil)
+}
+
+// SysManagerOverviewInterfaces says "Network interfaces"
+// in the language the app shows.
+func SysManagerOverviewInterfaces() string { return In(i18n.Locale()).SysManagerOverviewInterfaces() }
+
+// SysManagerOverviewInterfaces says "Network interfaces"
+// in the language of msgs.
+func (msgs Messages) SysManagerOverviewInterfaces() string {
+	return Catalog.Format(msgs.locale, "sysManagerOverviewInterfaces", nil)
+}
+
+// SysManagerOverviewTopProcesses says "Top memory processes"
+// in the language the app shows.
+func SysManagerOverviewTopProcesses() string {
+	return In(i18n.Locale()).SysManagerOverviewTopProcesses()
+}
+
+// SysManagerOverviewTopProcesses says "Top memory processes"
+// in the language of msgs.
+func (msgs Messages) SysManagerOverviewTopProcesses() string {
+	return Catalog.Format(msgs.locale, "sysManagerOverviewTopProcesses", nil)
+}
+
+// SysManagerOverviewNoData says "No data"
+// in the language the app shows.
+func SysManagerOverviewNoData() string { return In(i18n.Locale()).SysManagerOverviewNoData() }
+
+// SysManagerOverviewNoData says "No data"
+// in the language of msgs.
+func (msgs Messages) SysManagerOverviewNoData() string {
+	return Catalog.Format(msgs.locale, "sysManagerOverviewNoData", nil)
+}
+
 // SysManagerOverviewEmpty says "No system overview data yet."
 // in the language the app shows.
 func SysManagerOverviewEmpty() string { return In(i18n.Locale()).SysManagerOverviewEmpty() }

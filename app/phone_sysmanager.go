@@ -91,10 +91,11 @@ func (c *phoneSystemConnection) Exec(ctx context.Context, command string) (appsy
 		return appsysmanager.ExecResult{}, phoneSystemFailure(err)
 	}
 	return appsysmanager.ExecResult{
-		Stdout:      result.Stdout,
-		Stderr:      result.Stderr,
-		ExitCode:    result.ExitCode,
-		HasExitCode: result.HasExitCode,
+		Stdout:          result.Stdout,
+		Stderr:          result.Stderr,
+		ExitCode:        result.ExitCode,
+		HasExitCode:     result.HasExitCode,
+		SSHResponseTime: result.SSHResponseTime,
 	}, nil
 }
 

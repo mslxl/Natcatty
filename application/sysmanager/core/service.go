@@ -12,11 +12,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
+	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	domainmonitor "github.com/mslxl/natcatty/domain/monitor"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 )
 
@@ -140,10 +143,11 @@ func (e *Error) Unwrap() error {
 
 // ExecResult is one remote command's reply.
 type ExecResult struct {
-	Stdout      string
-	Stderr      string
-	ExitCode    int
-	HasExitCode bool
+	Stdout          string
+	Stderr          string
+	ExitCode        int
+	HasExitCode     bool
+	SSHResponseTime time.Duration
 }
 
 // Connector opens one channel-capable lease to a Host. The implementation
@@ -250,6 +254,15 @@ type Overview struct {
 	SwapTotalMB float64
 	DiskUsedGB  float64
 	DiskTotalGB float64
+	domainmonitor.OverviewDetails
+	SSHResponseTime time.Duration
+	TopProcesses    []Process
+	History         []OverviewPoint
+}
+
+type OverviewPoint struct {
+	domainmonitor.Point
+	GPUUsage map[string]float64
 }
 
 // Process is one row of the process list.
@@ -761,7 +774,17 @@ func (s *Service) Snapshot() Snapshot {
 				append([]string(nil), state.Kubernetes.Pods[index].RunningContainers...)
 		}
 		state.GPU.Devices = append([]GPUDevice(nil), state.GPU.Devices...)
-		state.Overview.LoadAverage = append([]float64(nil), state.Overview.LoadAverage...)
+		state.Overview.LoadAverage = slices.Clone(state.Overview.LoadAverage)
+		state.Overview.CPUPerCore = slices.Clone(state.Overview.CPUPerCore)
+		state.Overview.Disks = slices.Clone(state.Overview.Disks)
+		state.Overview.DiskIO = slices.Clone(state.Overview.DiskIO)
+		state.Overview.Interfaces = slices.Clone(state.Overview.Interfaces)
+		state.Overview.GPUs = slices.Clone(state.Overview.GPUs)
+		state.Overview.TopProcesses = slices.Clone(state.Overview.TopProcesses)
+		state.Overview.History = slices.Clone(state.Overview.History)
+		for i := range state.Overview.History {
+			state.Overview.History[i].GPUUsage = maps.Clone(state.Overview.History[i].GPUUsage)
+		}
 		snapshot.Tabs[tab] = state
 	}
 	return snapshot
@@ -773,6 +796,7 @@ func (s *Service) run(ctx context.Context, host domainvault.Host, tab Tab, inter
 	var (
 		connection Connection
 		previous   overviewCounters
+		details    domainmonitor.OverviewSampler
 		failures   int
 	)
 	defer func() { closeConnection(&connection) }()
@@ -781,7 +805,7 @@ func (s *Service) run(ctx context.Context, host domainvault.Host, tab Tab, inter
 		if ctx.Err() != nil {
 			return
 		}
-		stop, err := s.sampleOnce(ctx, host, tab, gen, &connection, &previous)
+		stop, err := s.sampleOnce(ctx, host, tab, gen, &connection, &previous, &details)
 		if ctx.Err() != nil {
 			return
 		}
@@ -813,7 +837,7 @@ func (s *Service) run(ctx context.Context, host domainvault.Host, tab Tab, inter
 // sampleOnce ensures trust and capabilities, then publishes one tab sample.
 // stop reports a terminal state that retrying cannot change.
 func (s *Service) sampleOnce(ctx context.Context, host domainvault.Host, tab Tab, gen uint64,
-	connection *Connection, previous *overviewCounters) (bool, error) {
+	connection *Connection, previous *overviewCounters, details *domainmonitor.OverviewSampler) (bool, error) {
 	if *connection == nil {
 		s.update(string(host.ID), tab, gen, func(state *TabState) {
 			state.Status = StatusConnecting
@@ -873,7 +897,47 @@ func (s *Service) sampleOnce(ctx context.Context, host domainvault.Host, tab Tab
 		overview.CPUPercent = sample.cpuPercent(*previous)
 		overview.CPUPerCore = sample.perCorePercent(*previous)
 		*previous = sample.counters()
+		var diskOutput string
+		if sample.mode == "linux" {
+			diskCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			disk, diskErr := (*connection).Exec(diskCtx, domainmonitor.LinuxDiskCommand)
+			cancel()
+			if diskErr == nil {
+				diskOutput = disk.Stdout
+			}
+		}
+		if ctx.Err() != nil {
+			return false, ctx.Err()
+		}
+		at := started.Add(latency)
+		overview.OverviewDetails = details.Sample(result.Stdout, diskOutput, at)
+		overview.SSHResponseTime = result.SSHResponseTime
+		if len(overview.Disks) > 0 {
+			used, total, _ := domainmonitor.AggregateDisks(overview.Disks)
+			if total > 0 {
+				overview.DiskUsedGB, overview.DiskTotalGB = used, total
+			}
+		}
+		const trendSamples = 24
+		point := OverviewPoint{Point: domainmonitor.Point{
+			At: at, CPU: overview.CPUPercent,
+			Memory: domainmonitor.PercentOf(overview.MemUsedMB, overview.MemTotalMB),
+			Disk:   domainmonitor.PercentOf(overview.DiskUsedGB, overview.DiskTotalGB),
+			Rx:     overview.Rx, Tx: overview.Tx,
+		}}
+		if len(overview.GPUs) > 0 {
+			point.GPUUsage = make(map[string]float64, len(overview.GPUs))
+			for _, gpu := range overview.GPUs {
+				point.GPUUsage[gpu.ID] = gpu.Utilization
+			}
+		}
 		s.update(string(host.ID), tab, gen, func(state *TabState) {
+			history := state.Overview.History
+			if len(history) == trendSamples {
+				copy(history, history[1:])
+				history = history[:trendSamples-1]
+			}
+			overview.History = append(history, point)
 			state.Status = StatusLive
 			state.Reason = ReasonNone
 			state.Detail = ""

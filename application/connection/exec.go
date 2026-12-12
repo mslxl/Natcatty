@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"time"
 
 	domainconn "github.com/mslxl/natcatty/domain/connection"
 )
@@ -19,6 +20,9 @@ type ExecResult struct {
 	Stderr      string
 	ExitCode    int
 	HasExitCode bool
+	// SSHResponseTime measures channel setup through acknowledgement of the
+	// exec request. It excludes the command's run time.
+	SSHResponseTime time.Duration
 }
 
 // ExecStream is one open exec channel. Read and Write are the remote stdout

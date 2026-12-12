@@ -193,6 +193,26 @@ func parseOverview(stdout string) (overviewSample, error) {
 		sample.cpuTotal = parseFloat(raw[0])
 	}
 	sample.perCore = parseOverviewPerCore(labels["PERCORERAW"])
+	const processMarker = "OVERVIEW_PROCESS:"
+	for line := range strings.SplitSeq(stdout, "\n") {
+		text, ok := strings.CutPrefix(line, processMarker)
+		if !ok {
+			continue
+		}
+		fields := strings.Fields(text)
+		if len(fields) < 3 {
+			continue
+		}
+		pid, memory := parseInt(fields[0]), parseFloat(fields[1])
+		if pid > 0 && !math.IsNaN(memory) && !math.IsInf(memory, 0) && memory >= 0 {
+			sample.overview.TopProcesses = append(sample.overview.TopProcesses, Process{
+				PID: pid, MemPercent: memory, Command: strings.Join(fields[2:], " "),
+			})
+			if len(sample.overview.TopProcesses) == 5 {
+				break
+			}
+		}
+	}
 	return sample, nil
 }
 

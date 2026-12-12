@@ -122,9 +122,7 @@ type State struct {
 	// sideHost is the Host the side panel last asked for, so a Session's
 	// frames do not look it up again.
 	sideHost string
-	// revealTab asks the tab strip to scroll the active tab into view on the
-	// next frame: the seven tabs need more than the content column at the
-	// minimum window, so the chosen one must not stay cut at an edge.
+	// revealTab keeps the chosen tab visible when the strip overflows.
 	revealTab bool
 	// stripWidth is the window content width of the last frame. A narrower
 	// window scrolls the strip again so the active tab stays whole after a

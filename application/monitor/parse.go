@@ -2,7 +2,6 @@ package monitor
 
 import (
 	"math"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -45,27 +44,6 @@ type cpuCounters struct {
 	perCore []coreCounters
 }
 
-type netCounters struct {
-	name string
-	rx   uint64
-	tx   uint64
-}
-
-// diskSectors is one device's accumulated sector counters. Linux block stat
-// sectors are always 512 bytes, whatever the device's sector size.
-type diskSectors struct {
-	read  uint64
-	write uint64
-}
-
-// diskIOCounters is one diskstats reading with the remote uptime it was taken
-// at. The remote time is the delta baseline: two samples close together must
-// not look idle because their local round trips differed.
-type diskIOCounters struct {
-	uptimeSeconds float64
-	devices       map[string]diskSectors
-}
-
 // parsedStats is one command reply before deltas are applied.
 type parsedStats struct {
 	hostname      string
@@ -81,8 +59,8 @@ type parsedStats struct {
 	swapTotal     float64
 	swapFree      float64
 	disks         []domainmonitor.Disk
-	diskIO        *diskIOCounters
-	network       []netCounters
+	diskIO        *domainmonitor.DiskIOCounters
+	network       []domainmonitor.NetworkCounter
 	gpus          []domainmonitor.GPU
 	uptimeSeconds float64
 	loadAverage   []float64
@@ -91,8 +69,8 @@ type parsedStats struct {
 // samplerState is the per-Host delta baseline.
 type samplerState struct {
 	cpu     cpuCounters
-	network map[string]netCounters
-	diskIO  *diskIOCounters
+	network map[string]domainmonitor.NetworkCounter
+	diskIO  *domainmonitor.DiskIOCounters
 	at      time.Time
 }
 
@@ -141,17 +119,17 @@ func parseStats(output string) (parsedStats, error) {
 			parseMemInfo(&parsed, part[8:])
 			sawMetric = true
 		case strings.HasPrefix(part, "NET:"):
-			parsed.network = parseNetwork(part[4:])
+			parsed.network = domainmonitor.ParseNetwork(part[4:])
 		case strings.HasPrefix(part, "DISKS:"):
-			parsed.disks = parseDisks(part[6:])
+			parsed.disks = domainmonitor.ParseDisks(part[6:])
 			sawMetric = true
 		case strings.HasPrefix(part, "DISKIO:"):
-			parsed.diskIO = parseDiskIO(part[7:])
+			parsed.diskIO = domainmonitor.ParseDiskIO(part[7:])
 			if parsed.diskIO != nil {
 				sawMetric = true
 			}
 		case strings.HasPrefix(part, "GPU:"):
-			parseGPU(&parsed, part)
+			parsed.gpus = domainmonitor.ParseGPU(part[4:])
 		case strings.HasPrefix(part, "HOST:"):
 			parsed.hostname = strings.TrimSpace(part[5:])
 		case strings.HasPrefix(part, "OS:"):
@@ -217,183 +195,6 @@ func parsePerCore(text string) []coreCounters {
 	return cores
 }
 
-func parseNetwork(text string) []netCounters {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return nil
-	}
-	var counters []netCounters
-	for _, entry := range strings.Split(text, ",") {
-		fields := strings.SplitN(entry, ":", 3)
-		if len(fields) != 3 {
-			continue
-		}
-		rx, okRx := parseUint(fields[1])
-		tx, okTx := parseUint(fields[2])
-		if !okRx || !okTx {
-			continue
-		}
-		counters = append(counters, netCounters{name: fields[0], rx: rx, tx: tx})
-	}
-	return counters
-}
-
-func parseDisks(text string) []domainmonitor.Disk {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return nil
-	}
-	var disks []domainmonitor.Disk
-	for _, entry := range strings.Split(text, ",") {
-		fields := strings.SplitN(entry, ":", 5)
-		if len(fields) < 4 {
-			continue
-		}
-		used, okUsed := parseFloat(fields[1])
-		total, okTotal := parseFloat(fields[2])
-		if !okUsed || !okTotal || total <= 0 {
-			continue
-		}
-		percent, okPercent := parseFloat(fields[3])
-		if !okPercent {
-			percent = used / total * 100
-		}
-		metadata := ""
-		if len(fields) == 5 {
-			metadata = strings.TrimSpace(fields[4])
-		}
-		disk := domainmonitor.Disk{
-			MountPoint:  fields[0],
-			UsedGB:      used,
-			TotalGB:     total,
-			Percent:     clamp(percent, 0, 100),
-			CapacityKey: metadata,
-		}
-		if strings.HasPrefix(metadata, "fs=") {
-			separator := strings.Index(metadata, ":")
-			if separator > 3 {
-				disk.FilesystemType = strings.TrimSpace(metadata[3:separator])
-				disk.CapacityKey = strings.TrimSpace(metadata[separator+1:])
-			}
-		}
-		disks = append(disks, disk)
-	}
-	return disks
-}
-
-// parseDiskIO parses the Linux diskstats reply: the remote uptime, then one
-// name:readSectors:writeSectors entry per physical device. A malformed reply
-// yields no counters, so a partial read never looks like a valid sample.
-func parseDiskIO(text string) *diskIOCounters {
-	text = strings.TrimSpace(text)
-	if text == "" {
-		return nil
-	}
-	parts := strings.SplitN(text, ";", 2)
-	if len(parts) != 2 {
-		return nil
-	}
-	uptime, ok := parseFloat(parts[0])
-	if !ok || uptime < 0 {
-		return nil
-	}
-	counters := &diskIOCounters{uptimeSeconds: uptime, devices: make(map[string]diskSectors)}
-	entries := strings.TrimSuffix(strings.TrimSpace(parts[1]), ",")
-	if entries == "" {
-		return counters
-	}
-	for _, entry := range strings.Split(entries, ",") {
-		fields := strings.Split(entry, ":")
-		if len(fields) != 3 {
-			return nil
-		}
-		name := strings.TrimSpace(fields[0])
-		read, okRead := parseUint(fields[1])
-		write, okWrite := parseUint(fields[2])
-		if name == "" || !okRead || !okWrite {
-			return nil
-		}
-		counters.devices[name] = diskSectors{read: read, write: write}
-	}
-	return counters
-}
-
-// diskIORates derives each device's throughput between two readings. A device
-// missing from the previous reading, or whose counters went backwards, keeps
-// NaN instead of reporting a fabricated rate; the first sample has no rates at
-// all.
-func diskIORates(current, previous *diskIOCounters) []domainmonitor.DiskIO {
-	if current == nil || len(current.devices) == 0 {
-		return nil
-	}
-	names := make([]string, 0, len(current.devices))
-	for name := range current.devices {
-		names = append(names, name)
-	}
-	sort.Strings(names)
-	elapsed := math.NaN()
-	if previous != nil && current.uptimeSeconds > previous.uptimeSeconds {
-		elapsed = current.uptimeSeconds - previous.uptimeSeconds
-	}
-	devices := make([]domainmonitor.DiskIO, 0, len(names))
-	for _, name := range names {
-		reading := current.devices[name]
-		entry := domainmonitor.DiskIO{
-			Device:              name,
-			ReadBytesPerSecond:  math.NaN(),
-			WriteBytesPerSecond: math.NaN(),
-		}
-		if previous != nil && !math.IsNaN(elapsed) {
-			if before, ok := previous.devices[name]; ok &&
-				reading.read >= before.read && reading.write >= before.write {
-				entry.ReadBytesPerSecond = float64(reading.read-before.read) * 512 / elapsed
-				entry.WriteBytesPerSecond = float64(reading.write-before.write) * 512 / elapsed
-			}
-		}
-		devices = append(devices, entry)
-	}
-	return devices
-}
-
-func parseGPU(parsed *parsedStats, part string) {
-	// The label may arrive as "GPU:..." or after another label without its
-	// own delimiter, as in the original parser. Entries are comma separated,
-	// each with utilization, used MB, total MB, and the remaining words as
-	// the device name.
-	index := strings.Index(part, "GPU:")
-	if index < 0 {
-		return
-	}
-	for _, entry := range strings.Split(part[index+4:], ",") {
-		fields := strings.Fields(entry)
-		if len(fields) == 0 {
-			continue
-		}
-		gpu := domainmonitor.GPU{
-			Utilization: math.NaN(),
-			MemUsedMB:   math.NaN(),
-			MemTotalMB:  math.NaN(),
-		}
-		if value, ok := parseFloat(fields[0]); ok {
-			gpu.Utilization = clamp(value, 0, 100)
-		}
-		if len(fields) > 1 {
-			if value, ok := parseFloat(fields[1]); ok {
-				gpu.MemUsedMB = value
-			}
-		}
-		if len(fields) > 2 {
-			if value, ok := parseFloat(fields[2]); ok {
-				gpu.MemTotalMB = value
-			}
-		}
-		if len(fields) > 3 {
-			gpu.Name = strings.Join(fields[3:], " ")
-		}
-		parsed.gpus = append(parsed.gpus, gpu)
-	}
-}
-
 func parseLoad(text string) []float64 {
 	var values []float64
 	for _, field := range strings.Fields(text) {
@@ -455,7 +256,7 @@ func (p parsedStats) sample(previous samplerState, at time.Time, latency time.Du
 		used, total, percent := domainmonitor.AggregateDisks(p.disks)
 		sample.DiskUsedGB, sample.DiskTotalGB, sample.Disk = used, total, percent
 	}
-	sample.DiskIO = diskIORates(p.diskIO, previous.diskIO)
+	sample.DiskIO = domainmonitor.DiskIORates(p.diskIO, previous.diskIO)
 
 	elapsed := 0.0
 	if !previous.at.IsZero() {
@@ -468,12 +269,12 @@ func (p parsedStats) sample(previous samplerState, at time.Time, latency time.Du
 
 	next := samplerState{
 		cpu:     p.cpu,
-		network: make(map[string]netCounters, len(p.network)),
+		network: make(map[string]domainmonitor.NetworkCounter, len(p.network)),
 		diskIO:  p.diskIO,
 		at:      at,
 	}
 	for _, counter := range p.network {
-		next.network[counter.name] = counter
+		next.network[counter.Name] = counter
 	}
 	return sample, next
 }
@@ -497,23 +298,24 @@ func perCorePercent(previous, current []coreCounters) []float64 {
 	return out
 }
 
-func networkRates(current []netCounters, previous map[string]netCounters, elapsed float64) (rx, tx float64) {
+func networkRates(current []domainmonitor.NetworkCounter, previous map[string]domainmonitor.NetworkCounter, elapsed float64) (rx, tx float64) {
 	if elapsed <= 0 || len(previous) == 0 || len(current) == 0 {
 		return math.NaN(), math.NaN()
 	}
 	rx, tx = 0, 0
 	seen := false
 	for _, counter := range current {
-		before, ok := previous[counter.name]
+		before, ok := previous[counter.Name]
 		if !ok {
 			continue
 		}
 		seen = true
-		if counter.rx >= before.rx {
-			rx += float64(counter.rx-before.rx) / elapsed
+		read, write := counter.Rates(before, elapsed)
+		if domainmonitor.Valid(read) {
+			rx += read
 		}
-		if counter.tx >= before.tx {
-			tx += float64(counter.tx-before.tx) / elapsed
+		if domainmonitor.Valid(write) {
+			tx += write
 		}
 	}
 	if !seen {
@@ -541,11 +343,6 @@ func parseFloat(text string) (float64, bool) {
 		return 0, false
 	}
 	return value, true
-}
-
-func parseUint(text string) (uint64, bool) {
-	value, err := strconv.ParseUint(strings.TrimSpace(text), 10, 64)
-	return value, err == nil
 }
 
 func parseInt(text string) (int64, bool) {
