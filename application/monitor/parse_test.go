@@ -194,8 +194,9 @@ func TestParseStatsAcceptsADiskIOOnlyReply(t *testing.T) {
 	if parsed.diskIO == nil {
 		t.Fatal("a disk-I/O-only reply was discarded")
 	}
-	if got := parsed.diskIO.devices["sda"]; got.read != 10 || got.write != 20 {
-		t.Errorf("sda counters = %+v, want 10/20", got)
+	rates := domainmonitor.DiskIORates(parsed.diskIO, domainmonitor.ParseDiskIO("99.5;sda:0:0,"))
+	if len(rates) != 1 || rates[0].Device != "sda" || rates[0].ReadBytesPerSecond != 10*512 || rates[0].WriteBytesPerSecond != 20*512 {
+		t.Errorf("sda rates = %+v, want 5120 B/s read and 10240 B/s written", rates)
 	}
 }
 

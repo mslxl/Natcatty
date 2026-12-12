@@ -91,10 +91,11 @@ func (c *sysmanagerConnection) Exec(ctx context.Context, command string) (appsys
 		return appsysmanager.ExecResult{}, sysmanagerFailure(err)
 	}
 	return appsysmanager.ExecResult{
-		Stdout:      result.Stdout,
-		Stderr:      result.Stderr,
-		ExitCode:    result.ExitCode,
-		HasExitCode: result.HasExitCode,
+		Stdout:          result.Stdout,
+		Stderr:          result.Stderr,
+		ExitCode:        result.ExitCode,
+		HasExitCode:     result.HasExitCode,
+		SSHResponseTime: result.SSHResponseTime,
 	}, nil
 }
 

@@ -109,7 +109,7 @@ type Sample struct {
 	LoadAverage   []float64
 }
 
-// GPU is one NVIDIA device's reading. An unavailable metric is NaN, as on
+// GPU is one device's reading. An unavailable metric is NaN, as on
 // Sample.
 type GPU struct {
 	// Utilization is the device utilization in percent.
@@ -117,7 +117,7 @@ type GPU struct {
 	// MemUsedMB and MemTotalMB are the device's video memory figures.
 	MemUsedMB  float64
 	MemTotalMB float64
-	// Name is the device name reported by nvidia-smi, possibly empty.
+	// Name is the reported device name, possibly empty.
 	Name string
 }
 
