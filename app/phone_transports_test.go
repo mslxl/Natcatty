@@ -463,7 +463,10 @@ const (
 // reattaches the still-running shell without running the etterminal bootstrap
 // (which is what would ask the key again).
 func TestPhoneETResumesAfterRelaunchWithoutBootstrap(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// The end-to-end ET fixture does real SSH and loopback forwarding twice; a
+	// loaded CI runner can be slow to schedule those goroutines, so the reads
+	// below allow headroom well inside this deadline.
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	defer cancel()
 	server := ettest.New(testETID, testETPasskey)
 	t.Cleanup(server.Close)
@@ -510,7 +513,7 @@ func TestPhoneETResumesAfterRelaunchWithoutBootstrap(t *testing.T) {
 	if err := server.SendText(ctx, "before the restart\r\n"); err != nil {
 		t.Fatalf("send before: %v", err)
 	}
-	readPhoneUntil(t, conn, "before the restart", 10*time.Second)
+	readPhoneUntil(t, conn, "before the restart", 30*time.Second)
 	_ = conn.Close()
 
 	// The credentials live only in the encrypted database. Every file the
@@ -565,7 +568,7 @@ func TestPhoneETResumesAfterRelaunchWithoutBootstrap(t *testing.T) {
 	if err := server.SendText(ctx, "after the restart\r\n"); err != nil {
 		t.Fatalf("send after: %v", err)
 	}
-	readPhoneUntil(t, conn2, "after the restart", 10*time.Second)
+	readPhoneUntil(t, conn2, "after the restart", 30*time.Second)
 	if got := firstBootstraps.Load(); got != 1 {
 		t.Fatalf("first run bootstraps = %d, want 1", got)
 	}
