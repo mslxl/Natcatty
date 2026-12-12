@@ -143,7 +143,9 @@ func waitGate(t *testing.T, gate *gateTree) {
 	t.Helper()
 	select {
 	case <-gate.entered:
-	case <-time.After(5 * time.Second):
+	// The copy runs on the queue's worker goroutine; a loaded CI runner can
+	// take a while to schedule it.
+	case <-time.After(30 * time.Second):
 		t.Fatal("the copy never reached the gated file")
 	}
 }

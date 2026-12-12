@@ -193,9 +193,12 @@ func TestFontChangeRecomputesTheGrid(t *testing.T) {
 	if !ok || surface.Grid() != want {
 		t.Fatalf("grid after the font change = %+v, want %+v", surface.Grid(), want)
 	}
-	if last, ok := surface.transport.last(); !ok || last != want {
-		t.Fatalf("PTY size after the font change = %+v, want %+v", last, want)
-	}
+	// The resize reaches the PTY through the Pane's next frame, so wait for
+	// the transport rather than assuming one frame has delivered it.
+	pumpUntil(t, tt, "the PTY to take the new grid", func() bool {
+		last, ok := surface.transport.last()
+		return ok && last == want
+	})
 }
 
 // recordingSessionTransport is a Session transport that records the PTY size

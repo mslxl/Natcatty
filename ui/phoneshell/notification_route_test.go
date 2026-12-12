@@ -119,7 +119,10 @@ func TestNotificationClickBeforeReadyLandsOnRestoredPane(t *testing.T) {
 	}, 390, 844)
 	tester.Frame()
 
-	deadline := time.Now().Add(5 * time.Second)
+	// The route changes first; the Pane's live view follows through the
+	// reconnect path. A loaded CI runner can take a while to schedule that,
+	// so the deadline is generous; the conditions are what prove the behavior.
+	deadline := time.Now().Add(20 * time.Second)
 	for shell.Router(Sessions).Path() != "/session/saved-tab-prod" || opener.liveViews() == 0 {
 		if time.Now().After(deadline) {
 			t.Fatalf("the buffered click did not reach the restored Pane; path %q, live views %d",

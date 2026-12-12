@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -72,6 +73,12 @@ func TestDesktopSuiteStaysInCI(t *testing.T) {
 // TestPhoneGateScriptsAreExecutable keeps the workflows runnable: job steps
 // invoke these paths directly.
 func TestPhoneGateScriptsAreExecutable(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// Git does not carry the POSIX executable bit through a Windows
+		// checkout, so the host's mode says nothing about the committed one.
+		// The macOS and Linux jobs enforce it.
+		t.Skip("a Windows checkout has no POSIX executable bit")
+	}
 	root := testutil.ModuleRoot(t)
 	for _, rel := range []string{
 		"scripts/mobile/fetch-artifacts.sh",
@@ -100,6 +107,13 @@ func TestPhoneGateScriptsAreExecutable(t *testing.T) {
 // linker would emit, so this exercises the real comparison: a missing symbol
 // and a duplicated symbol must both fail and name the symbol.
 func TestCheckSymbolsFailsOnDrift(t *testing.T) {
+	// The gate is a POSIX shell script that the mobile workflows run on the
+	// macOS and Linux runners. Git Bash on a Windows host resolves the stub
+	// symbol reader's paths and `command -v` differently, which is not the
+	// environment the gate ships into.
+	if runtime.GOOS == "windows" {
+		t.Skip("check-symbols.sh is a POSIX shell gate")
+	}
 	root := testutil.ModuleRoot(t)
 	script := filepath.Join(root, "scripts/mobile/check-symbols.sh")
 	data, err := os.ReadFile(filepath.Join(root, "ui/terminal/internal/vt/symbols.txt"))

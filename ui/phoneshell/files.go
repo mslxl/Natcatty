@@ -1160,11 +1160,14 @@ func samePaths(a, b []string) bool {
 	return true
 }
 
-// pathBase returns the last path component of a POSIX remote path. It is used
-// for the copy destination name before the target filesystem joins it.
+// pathBase returns the last component of a source path. It is used for the
+// copy destination name before the target filesystem joins it. Remote paths
+// are POSIX, but a device upload on Windows carries native separators, so
+// both are accepted.
 func pathBase(name string) string {
 	name = strings.TrimSuffix(name, "/")
-	if index := strings.LastIndexByte(name, '/'); index >= 0 {
+	name = strings.TrimSuffix(name, "\\")
+	if index := strings.LastIndexAny(name, `/\`); index >= 0 {
 		return name[index+1:]
 	}
 	return name

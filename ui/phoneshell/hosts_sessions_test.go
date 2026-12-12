@@ -528,10 +528,12 @@ func (f *phoneFixture) settle() {
 	f.tester.Frame()
 }
 
-// await polls frames until cond holds, with a hard deadline.
+// await polls frames until cond holds, with a hard deadline. A loaded CI
+// runner can take several seconds to draw the frames a restore or an open
+// needs; the condition is what proves the behavior, not the deadline.
 func (f *phoneFixture) await(t *testing.T, what string, cond func() bool) {
 	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
+	deadline := time.Now().Add(20 * time.Second)
 	for !cond() {
 		if time.Now().After(deadline) {
 			t.Fatalf("timed out waiting for %s; texts: %q", what, f.tester.Texts())
