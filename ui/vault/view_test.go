@@ -86,7 +86,11 @@ func newView(t *testing.T, repo *fakeHosts) (*vaultstate.State, *ui.Tester) {
 	if err := state.Reload(); err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
-	return state, ui.NewTester(View(state), 900, 600)
+	// The tests assert the settled layout; headless frames do not advance
+	// time, so Reduced Motion keeps the side editor's drawer from stopping
+	// on an intermediate frame.
+	return state, ui.NewTesterWith(View(state), 900, 600,
+		ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 }
 
 func TestVaultViewShowsTheEmptyStateAndOpensTheEditor(t *testing.T) {

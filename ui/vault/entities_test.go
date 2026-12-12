@@ -503,7 +503,11 @@ func newProductionTester(t *testing.T, state *vaultstate.State, width, height in
 	// Build the shell once, as the app does: a frame closure that builds it
 	// again would create fresh view state every frame.
 	view := shellui.View(shell)
-	tt := ui.NewTester(view, width, height)
+	// The tests assert the settled layout; headless frames do not advance
+	// time, so Reduced Motion keeps the side editor's drawer from stopping
+	// on an intermediate frame.
+	tt := ui.NewTesterWith(view, width, height,
+		ui.TesterOptions{Preferences: ui.Preferences{ReduceMotion: true}})
 	tt.SetLocale("en")
 	tt.Frame()
 	return tt

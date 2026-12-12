@@ -1556,6 +1556,12 @@ func run(options runOptions) error {
 				}
 				return shellState.VaultSection()
 			}),
+			// The Host and Host Group editors are side panels; their drawer
+			// follows the same motion switches and speed as the terminal's
+			// Panes.
+			vaultui.WithMotion(func() domainpreferences.Motion {
+				return preferenceService.Settings().Appearance.Motion
+			}),
 			// The host list registers the toggle on its own focus subtree, so
 			// the search field above it keeps the chord for typing. Showing
 			// the Vault through the chord also asks the list for the keyboard,

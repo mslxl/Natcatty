@@ -7,6 +7,7 @@ import (
 	"net"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -22,6 +23,7 @@ import (
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
+	uimotion "github.com/mslxl/natcatty/ui/motion"
 	uisearch "github.com/mslxl/natcatty/ui/search"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
 	"github.com/mslxl/natcatty/ui/vault/section"
@@ -63,6 +65,9 @@ type options struct {
 	hostListChord  func() (ui.Modifiers, ui.Key, bool)
 	hostListToggle func() bool
 	hostListFocus  func() bool
+	// motion reads the live appearance motion setting, so the Vault's side
+	// editors follow the same switches and speed as Pane motion.
+	motion func() domainpreferences.Motion
 }
 
 // WithHostListToggle installs the host-list toggle on the list. The shortcut
@@ -76,6 +81,12 @@ func WithHostListToggle(chord func() (ui.Modifiers, ui.Key, bool),
 		o.hostListToggle = toggle
 		o.hostListFocus = focus
 	}
+}
+
+// WithMotion gives the Vault the live motion setting, so the side editors'
+// drawer follows the user's switches and speed.
+func WithMotion(get func() domainpreferences.Motion) Option {
+	return func(o *options) { o.motion = get }
 }
 
 // WithClipboard overrides where the Host actions write copied text.
@@ -188,9 +199,9 @@ type scrolls struct {
 	// source there, so the Note editor puts the caret and the view back at the
 	// start once per open.
 	justOpened            bool
-	hostEditorWidth       float32
-	hostEditorResizing    bool
-	hostEditorWindowWidth float32
+	sideEditorWidth       float32
+	sideEditorResizing    bool
+	sideEditorWindowWidth float32
 	hostSections          hostEditorSections
 }
 
@@ -261,6 +272,11 @@ func View(s *vaultstate.State, opts ...Option) func(*ui.Context) {
 		configured.layout = func() domainpreferences.Layout { return fallback }
 		configured.updateLayout = func(change func(*domainpreferences.Layout)) { change(&fallback) }
 	}
+	if configured.motion == nil {
+		configured.motion = func() domainpreferences.Motion {
+			return domainpreferences.Defaults().Appearance.Motion
+		}
+	}
 	var positions scrolls
 	var at browse
 	// The Vault's inline search survives frames with the view; its records
@@ -301,14 +317,12 @@ func View(s *vaultstate.State, opts ...Option) func(*ui.Context) {
 			switch current {
 			case surfaceForwarding:
 				uiforwarding.Editor(c, configured.forwarding, &positions.editor)
-			case surfaceHost:
-				hostEditorSurface(c, s, configured, search, &at, m, t, &positions, content.Bounds().W)
+			case surfaceHost, surfaceGroup:
+				sideEditorSurface(c, s, configured, search, &at, m, t, &positions, content.Bounds().W, current)
 			case surfaceKey:
 				keyEditor(c, s, m, t, &positions.editor)
 			case surfaceIdentity:
 				identityEditor(c, s, m, t, &positions.editor)
-			case surfaceGroup:
-				groupEditor(c, s, m, t, &positions.editor)
 			case surfaceProxy:
 				proxyEditor(c, s, m, t, &positions.editor)
 			case surfaceNetwork:
@@ -332,7 +346,7 @@ func View(s *vaultstate.State, opts ...Option) func(*ui.Context) {
 			case surfaceBackups:
 				backupPanel(c, s, m, t, &positions.editor)
 			default:
-				list(c, s, configured, search, vaultPage(configured), &at, m, t, &positions.list)
+				hostListSurface(c, s, configured, search, vaultPage(configured), &at, m, t, &positions)
 			}
 		})
 	}
@@ -349,61 +363,136 @@ func vaultPage(configured options) section.Section {
 }
 
 const (
-	defaultHostEditorWidth = 440
-	minHostEditorWidth     = 350
-	maxHostEditorWidth     = 640
+	defaultSideEditorWidth = 440
+	minSideEditorWidth     = 350
+	maxSideEditorWidth     = 640
 	minHostListWidth       = 360
-	hostEditorDividerWidth = 6
+	sideEditorDividerWidth = 6
 )
 
 type hostEditorSections struct {
 	routing, files, notesAndStartup, advanced bool
 }
 
-func hostEditorSurface(c *ui.Context, s *vaultstate.State, configured options,
-	search *uisearch.State, at *browse, m locales.Messages, t *ui.Theme, positions *scrolls, contentWidth float32) {
+func sideEditorSurface(c *ui.Context, s *vaultstate.State, configured options,
+	search *uisearch.State, at *browse, m locales.Messages, t *ui.Theme, positions *scrolls,
+	contentWidth float32, screen surface) {
 	window, _ := c.Size()
-	if window != positions.hostEditorWindowWidth || contentWidth <= 0 {
-		positions.hostEditorWindowWidth = window
+	if window != positions.sideEditorWindowWidth || contentWidth <= 0 {
+		positions.sideEditorWindowWidth = window
 		c.Invalidate()
 	}
-	available := contentWidth - minHostListWidth - hostEditorDividerWidth
-	if available < minHostEditorWidth {
-		positions.hostEditorResizing = false
-		editor(c, s, m, t, &positions.editor, 0, &positions.hostSections)
+	available := contentWidth - minHostListWidth - sideEditorDividerWidth
+	if available < minSideEditorWidth {
+		positions.sideEditorResizing = false
+		sideEditorBody(c, s, m, t, positions, screen, 0)
 		return
 	}
-	preferred := positions.hostEditorWidth
-	if !positions.hostEditorResizing {
+	preferred := positions.sideEditorWidth
+	if !positions.sideEditorResizing {
 		preferred = float32(configured.currentLayout().HostEditorWidth)
 	}
 	if preferred == 0 {
-		preferred = defaultHostEditorWidth
+		preferred = defaultSideEditorWidth
 	}
-	width := min(max(preferred, minHostEditorWidth), maxHostEditorWidth, available)
+	width := min(max(preferred, minSideEditorWidth), maxSideEditorWidth, available)
+	setting := configured.motion()
 	ui.Row(c).Fill().Grow(1).MinHeight(0).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).FillHeight().Children(func() {
-			list(c, s, configured, search, vaultPage(configured), at, m, t, &positions.list)
-		})
-		edge := ui.Box(c.Key("host-editor-divider")).Width(hostEditorDividerWidth).FillHeight().Shrink(0).
-			Cursor(ui.CursorResizeColumn).Label(m.VaultHostEditorResize())
-		if edge.Hovered() || edge.Dragging() {
-			edge.Background(t.Accent.Alpha(0.24))
+		listMotion := ui.ElementTransition{Duration: sideEditorOpenDuration(setting), Ease: ui.EaseOut, Width: true}
+		if positions.sideEditorResizing {
+			listMotion.Duration = -1
 		}
-		if dx, _, held := edge.Dragged(); held && dx != 0 {
-			positions.hostEditorWidth = min(max(width-dx, minHostEditorWidth), maxHostEditorWidth, available)
-			positions.hostEditorResizing = true
-			c.Invalidate()
-		}
-		if _, _, ended := edge.DragEnded(); ended && positions.hostEditorResizing {
-			positions.hostEditorResizing = false
-			configured.setLayout(func(layout *domainpreferences.Layout) {
-				layout.HostEditorWidth = int(positions.hostEditorWidth)
+		ui.Column(c).Grow(1).MinWidth(0).FillHeight().
+			Transition(listMotion).
+			Children(func() {
+				list(c, s, configured, search, vaultPage(configured), at, m, t, &positions.list)
 			})
-			c.Invalidate()
-		}
-		editor(c, s, m, t, &positions.editor, width, &positions.hostSections)
+		drawer := ui.Row(c).Width(width + sideEditorDividerWidth).FillHeight().Shrink(0).MinWidth(0).Clip().ZIndex(1)
+		drawer.Transition(sideEditorPanelTransition(setting))
+		drawer.Children(func() {
+			edge := ui.Box(c.Key("vault-editor-divider")).Width(sideEditorDividerWidth).FillHeight().Shrink(0).
+				Cursor(ui.CursorResizeColumn).Label(m.VaultHostEditorResize())
+			if edge.Hovered() || edge.Dragging() {
+				edge.Background(t.Accent.Alpha(0.24))
+			}
+			if dx, _, held := edge.Dragged(); held && dx != 0 {
+				positions.sideEditorWidth = min(max(width-dx, minSideEditorWidth), maxSideEditorWidth, available)
+				positions.sideEditorResizing = true
+				c.Invalidate()
+			}
+			if _, _, ended := edge.DragEnded(); ended && positions.sideEditorResizing {
+				positions.sideEditorResizing = false
+				configured.setLayout(func(layout *domainpreferences.Layout) {
+					layout.HostEditorWidth = int(positions.sideEditorWidth)
+				})
+				c.Invalidate()
+			}
+			sideEditorBody(c, s, m, t, positions, screen, width)
+		})
 	})
+}
+
+// sideEditorBody draws the editor the wide panel holds. The Host and Host Group
+// editors share the panel's width and scroll state.
+func sideEditorBody(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme,
+	positions *scrolls, screen surface, width float32) {
+	if screen == surfaceGroup {
+		groupEditor(c, s, m, t, &positions.editor, width)
+		return
+	}
+	editor(c, s, m, t, &positions.editor, width, &positions.hostSections)
+}
+
+// hostListSurface draws the Vault list in the row that a side editor slides
+// into. The row exists whether or not an editor is open so the editor's
+// entrance has a parent from the previous frame.
+func hostListSurface(c *ui.Context, s *vaultstate.State, configured options,
+	search *uisearch.State, page section.Section, at *browse, m locales.Messages, t *ui.Theme,
+	positions *scrolls) {
+	listMotion := ui.ElementTransition{Duration: sideEditorCloseDuration(configured.motion()), Ease: ui.EaseOut, Width: true}
+	ui.Row(c).Fill().Grow(1).MinHeight(0).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(0).FillHeight().
+			Transition(listMotion).
+			Children(func() {
+				list(c, s, configured, search, page, at, m, t, &positions.list)
+			})
+	})
+}
+
+// sideEditorPanelTransition is the drawer's entrance and exit. The right edge
+// stays put while the panel's leading edge travels, so its content keeps its
+// final layout and is clipped rather than rewrapped.
+func sideEditorPanelTransition(setting domainpreferences.Motion) ui.ElementTransition {
+	panel := ui.ElementTransition{
+		Duration:     sideEditorOpenDuration(setting),
+		Ease:         ui.EaseOut,
+		Enter:        &ui.Motion{Collapse: true, XPercent: 100, Opacity: 1},
+		Exit:         &ui.Motion{Collapse: true, XPercent: 100, Opacity: 1},
+		ExitDuration: sideEditorCloseDuration(setting),
+	}
+	if !uimotion.Enabled(setting, uimotion.PaneOpen) {
+		panel.Enter = nil
+	}
+	if !uimotion.Enabled(setting, uimotion.PaneClose) {
+		panel.Exit = nil
+	}
+	return panel
+}
+
+// sideEditorOpenDuration and sideEditorCloseDuration use the Pane open and
+// close durations and the global speed tier. A disabled event plays no time.
+func sideEditorOpenDuration(setting domainpreferences.Motion) time.Duration {
+	if !uimotion.Enabled(setting, uimotion.PaneOpen) {
+		return -1
+	}
+	return uimotion.ScaleMotion(uimotion.BaseDuration(uimotion.PaneOpen), setting.Speed)
+}
+
+func sideEditorCloseDuration(setting domainpreferences.Motion) time.Duration {
+	if !uimotion.Enabled(setting, uimotion.PaneClose) {
+		return -1
+	}
+	return uimotion.ScaleMotion(uimotion.BaseDuration(uimotion.PaneClose), setting.Speed)
 }
 
 func list(c *ui.Context, s *vaultstate.State, opts options,
@@ -2089,17 +2178,17 @@ func identityEditor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *u
 	editorActions(c, func() { _ = s.SaveIdentity() }, s.CancelIdentityEdit, m)
 }
 
-func groupEditor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme, scroll *ui.ScrollState) {
+func groupEditor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme,
+	scroll *ui.ScrollState, width float32) {
 	form := s.GroupForm()
 	title := m.VaultGroupFormCreateTitle()
 	if form.OriginalPath != "" {
 		title = m.VaultGroupFormEditTitle()
 	}
 
-	ui.Scroll(c).Grow(1).FillWidth().TrackScroll(scroll).Children(func() {
-		ui.Text(c, title).FontSize(kit.M(c).Font.LargeTitle).Bold()
-
-		ui.Form(c, func() {
+	kit.Panel(c, width, title, "", m.VaultHostCancel(), scroll, s.CancelGroupEdit, func() {
+		problem(c, s, t)
+		ui.Column(c).FillWidth().Gap(12).Children(func() {
 			kit.FormRow(c, m.VaultHostGroup(), func() {
 				ui.TextInput(c, &form.Path).Placeholder("prod/web")
 			}).Description(m.VaultHostGroupHint())
@@ -2107,11 +2196,16 @@ func groupEditor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.T
 				ui.TextArea(c, &form.Notes).Height(60)
 			})
 		})
-
+	}, func() {
+		if ui.Button(c, m.VaultHostCancel()).Clicked() {
+			s.CancelGroupEdit()
+			c.Invalidate()
+		}
+		if ui.PrimaryButton(c, m.VaultHostSave()).Clicked() {
+			_ = s.SaveGroup()
+			c.Invalidate()
+		}
 	})
-
-	problem(c, s, t)
-	editorActions(c, func() { _ = s.SaveGroup() }, s.CancelGroupEdit, m)
 }
 
 func proxyEditor(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.Theme, scroll *ui.ScrollState) {
