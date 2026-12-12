@@ -692,7 +692,7 @@ func hostDropTarget(c *ui.Context, s *vaultstate.State, row ui.Element, path str
 // groupRowBody draws a group's icon, name, notes indicator, and member count.
 func groupRowBody(c *ui.Context, s *vaultstate.State, section hostGroupSection, at *browse,
 	m locales.Messages, t *ui.Theme) {
-	kit.HostAvatar(c, "", kit.AvatarGroup, section.path, 28)
+	kit.HostAvatar(c, "", "", "", kit.AvatarGroup, section.path, 28)
 	ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 		ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Text(c, groupName(section.path)).FontSize(kit.M(c).Font.Body).FontWeight(600).SingleLine().MinWidth(0).Shrink(1)
@@ -992,7 +992,7 @@ func groupCard(c *ui.Context, s *vaultstate.State, section hostGroupSection, at 
 	actions := groupActions(s, section, open, m, c)
 	card.ContextMenu(actions)
 	card.Children(func() {
-		kit.HostAvatar(c, "", kit.AvatarGroup, section.path, 40)
+		kit.HostAvatar(c, "", "", "", kit.AvatarGroup, section.path, 40)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, groupName(section.path)).FontSize(kit.M(c).Font.Body).FontWeight(600).SingleLine().MinWidth(0).Shrink(1)
@@ -1032,7 +1032,8 @@ func hostCard(c *ui.Context, s *vaultstate.State, opts options, host domainvault
 	}
 	card.ContextMenu(hostActions(s, opts, host, m, c))
 	card.Children(func() {
-		kit.HostAvatar(c, "", hostAvatarKind(host), host.Label, 40)
+		avatar := host.AvatarAppearance()
+		kit.HostAvatar(c, avatar.Distro, avatar.IconID, avatar.ColorHex, kit.HostAvatarKind(host), host.Label, 40)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, host.Label).FontSize(kit.M(c).Font.Body).FontWeight(600).SingleLine().MinWidth(0).Shrink(1)
@@ -1076,7 +1077,8 @@ func hostRow(c *ui.Context, s *vaultstate.State, opts options, host domainvault.
 		if layout.HostViewMode == domainpreferences.HostViewTree {
 			ui.Box(c).Size(treeToggleSize, treeToggleSize).Shrink(0)
 		}
-		kit.HostAvatar(c, "", hostAvatarKind(host), host.Label, 28)
+		avatar := host.AvatarAppearance()
+		kit.HostAvatar(c, avatar.Distro, avatar.IconID, avatar.ColorHex, kit.HostAvatarKind(host), host.Label, 28)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Row(c).FillWidth().Gap(6).AlignItems(ui.Center).Children(func() {
 				ui.Text(c, host.Label).FontSize(kit.M(c).Font.Body).FontWeight(600).SingleLine().MinWidth(0).Shrink(1)

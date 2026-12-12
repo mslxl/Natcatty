@@ -55,6 +55,100 @@ func Distro(id string) *ui.SVG {
 	return load("distro/" + id + ".svg")
 }
 
+// distroChoices lists the logos the Host editor offers, paired with the name
+// each selector entry shows. A distribution without a dedicated logo still
+// uses the generic linux entry.
+var distroChoices = []struct {
+	id    string
+	label string
+}{
+	{"almalinux", "AlmaLinux"},
+	{"alpine", "Alpine Linux"},
+	{"alinux", "Alibaba Cloud Linux"},
+	{"amazon", "Amazon Linux"},
+	{"arch", "Arch Linux"},
+	{"centos", "CentOS"},
+	{"debian", "Debian"},
+	{"fedora", "Fedora"},
+	{"kali", "Kali Linux"},
+	{"linux", "Linux"},
+	{"openeuler", "openEuler"},
+	{"opensuse", "openSUSE"},
+	{"oracle", "Oracle Linux"},
+	{"redhat", "Red Hat"},
+	{"rocky", "Rocky Linux"},
+	{"ubuntu", "Ubuntu"},
+	{"freebsd", "FreeBSD"},
+	{"macos", "macOS"},
+	{"windows", "Windows"},
+	{"cisco", "Cisco"},
+	{"fortinet", "Fortinet"},
+	{"h3c", "H3C"},
+	{"hpe", "HPE"},
+	{"huawei", "Huawei"},
+	{"juniper", "Juniper"},
+	{"mikrotik", "MikroTik"},
+	{"paloalto", "Palo Alto Networks"},
+	{"ruijie", "Ruijie"},
+	{"zyxel", "Zyxel"},
+}
+
+// DistroIDs returns the logo identifiers the Host editor offers, in display
+// order.
+func DistroIDs() []string {
+	ids := make([]string, len(distroChoices))
+	for index, choice := range distroChoices {
+		ids[index] = choice.id
+	}
+	return ids
+}
+
+// DistroLabel returns the selector name for a logo, or the identifier itself
+// when it has no bundled choice.
+func DistroLabel(id string) string {
+	id = strings.ToLower(strings.TrimSpace(id))
+	for _, choice := range distroChoices {
+		if choice.id == id {
+			return choice.label
+		}
+	}
+	return id
+}
+
+// hostIconFiles maps the Host editor's curated icon IDs to the Lucide glyph
+// that draws them, matching the original's hostIconRenderer.
+var hostIconFiles = map[string]string{
+	"server":     "server",
+	"terminal":   "square-terminal",
+	"database":   "database",
+	"cloud":      "cloud",
+	"router":     "router",
+	"shield":     "shield",
+	"code":       "code",
+	"box":        "box",
+	"globe":      "globe",
+	"cpu":        "cpu",
+	"hard-drive": "hard-drive",
+	"network":    "network",
+	"wifi":       "wifi",
+	"lock":       "lock",
+	"key":        "key-round",
+	"monitor":    "monitor",
+	"container":  "container",
+	"activity":   "activity",
+	"zap":        "zap",
+	"server-cog": "server-cog",
+}
+
+// HostIcon returns a curated Host icon glyph, or nil for an unknown ID.
+func HostIcon(id string) *ui.SVG {
+	name, ok := hostIconFiles[strings.ToLower(strings.TrimSpace(id))]
+	if !ok {
+		return nil
+	}
+	return load("lucide/" + name + ".svg")
+}
+
 // DistroColor is the brand color of a distribution or vendor's avatar tile,
 // as the original's DISTRO_COLORS. ok is false for an unknown id.
 func DistroColor(id string) (ui.Color, bool) {
@@ -75,6 +169,7 @@ var distroColors = map[string]string{
 	"linux": "#333333", "cisco": "#1BA0D7", "juniper": "#0A6EB4",
 	"huawei": "#CF0A2C", "hpe": "#01A982", "mikrotik": "#293239",
 	"fortinet": "#EE3124", "paloalto": "#FA582D", "zyxel": "#00497A",
+	"h3c": "#FFFFFF", "ruijie": "#E60012",
 }
 
 // Names of the Lucide icons the interface uses.

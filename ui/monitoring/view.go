@@ -308,7 +308,7 @@ func hostCard(c *ui.Context, s *State, m locales.Messages, t *ui.Theme,
 	})
 	card.Children(func() {
 		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
-			kit.HostAvatar(c, "", avatarKind(host), s.HostLabel(host), 36)
+			hostAvatar(c, host, s.HostLabel(host), 36)
 			ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 				ui.Text(c, s.HostLabel(host)).FontWeight(600).SingleLine()
 				ui.Text(c, host.Hostname).FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted).SingleLine()
@@ -672,7 +672,7 @@ func wrappedHostRow(c *ui.Context, s *State, m locales.Messages, t *ui.Theme,
 		ui.Row(c).FillWidth().Wrap().GapX(12).GapY(8).Children(func() {
 			for _, key := range detailKeys {
 				fieldW := wrappedFieldWidth(key, availInner)
-				ui.Column(c.Key("field-"+key)).Basis(fieldW).Grow(1).MinWidth(fieldW).Gap(2).Clip().Children(func() {
+				ui.Column(c.Key("field-" + key)).Basis(fieldW).Grow(1).MinWidth(fieldW).Gap(2).Clip().Children(func() {
 					ui.Text(c, columnTitle(m, key)).FontSize(kit.M(c).Font.Caption2).FontWeight(600).
 						TextColor(t.TextMuted).SingleLine()
 					ui.Row(c).FillWidth().MinHeight(18).AlignItems(ui.Center).Clip().Children(func() {
@@ -838,7 +838,7 @@ func cell(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, key string, 
 	sample := state.Sample
 	switch key {
 	case "host":
-		kit.HostAvatar(c, "", avatarKind(host), s.HostLabel(host), 28)
+		hostAvatar(c, host, s.HostLabel(host), 28)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(0).Margin(0, 0, 0, 8).Children(func() {
 			// The state's dot stays beside the name when the Status column
 			// is scrolled away or hidden.
@@ -1091,7 +1091,7 @@ func editor(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, width floa
 				first := index == 0
 				ui.Row(c.Key("selected-"+hostID)).FillWidth().Gap(8).Padding(6, 8).Radius(kit.M(c).Radius.Control).
 					Background(kit.Muted(t)).AlignItems(ui.Center).Children(func() {
-					kit.HostAvatar(c, "", avatarKind(host), label, 24)
+					hostAvatar(c, host, label, 24)
 					ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 						ui.Text(c, label).FontSize(kit.M(c).Font.Footnote).FontWeight(500).SingleLine()
 						if known && host.Hostname != "" {
@@ -1164,7 +1164,7 @@ func picker(c *ui.Context, s *State, m locales.Messages, t *ui.Theme, width floa
 						if ui.Checkbox(c, &selected, "").Changed() {
 							s.ToggleFormHost(id)
 						}
-						kit.HostAvatar(c, "", avatarKind(host), s.HostLabel(host), 24)
+						hostAvatar(c, host, s.HostLabel(host), 24)
 						ui.Column(c).Grow(1).MinWidth(0).Children(func() {
 							ui.Text(c, s.HostLabel(host)).FontSize(kit.M(c).Font.Footnote).FontWeight(500).SingleLine()
 							detail := host.Hostname
@@ -1278,6 +1278,12 @@ func avatarKind(host domainvault.Host) kit.AvatarKind {
 		return kit.AvatarET
 	}
 	return kit.AvatarServer
+}
+
+// hostAvatar draws the Host's selected icon at one of the monitoring sizes.
+func hostAvatar(c *ui.Context, host domainvault.Host, seed string, size float32) {
+	avatar := host.AvatarAppearance()
+	kit.HostAvatar(c, avatar.Distro, avatar.IconID, avatar.ColorHex, avatarKind(host), seed, size)
 }
 
 func statusText(m locales.Messages, t *ui.Theme, status domainmonitor.Status) (string, ui.Color) {

@@ -11,6 +11,7 @@ import (
 
 	"github.com/mslxl/natcatty/domain/model"
 	domainsftp "github.com/mslxl/natcatty/domain/transfer"
+	domainvault "github.com/mslxl/natcatty/domain/vault"
 )
 
 // FileSystem is one pane's directory transport. A local adapter and a remote
@@ -197,6 +198,29 @@ type HostTarget struct {
 	Hostname string
 	Username string
 	Port     int
+	Distro   string
+	// The remaining fields mirror the Host's cosmetic icon selection.
+	DistroMode      string
+	ManualDistro    string
+	IconMode        string
+	IconID          string
+	IconColorMode   string
+	IconColor       string
+	IconColorCustom string
+}
+
+// AvatarAppearance resolves the saved Host's logo for the picker.
+func (t HostTarget) AvatarAppearance() domainvault.HostAvatarAppearance {
+	return domainvault.Host{
+		Distro:          t.Distro,
+		DistroMode:      t.DistroMode,
+		ManualDistro:    t.ManualDistro,
+		IconMode:        t.IconMode,
+		IconID:          t.IconID,
+		IconColorMode:   t.IconColorMode,
+		IconColor:       t.IconColor,
+		IconColorCustom: t.IconColorCustom,
+	}.AvatarAppearance()
 }
 
 // HostSource lists the saved Hosts for the pane's host picker. The app backs

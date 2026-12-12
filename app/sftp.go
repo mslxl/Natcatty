@@ -405,11 +405,19 @@ func (s sftpHostSource) Hosts(ctx context.Context) ([]apptransfer.HostTarget, er
 	out := make([]apptransfer.HostTarget, 0, len(hosts))
 	for _, host := range hosts {
 		out = append(out, apptransfer.HostTarget{
-			ID:       host.ID,
-			Label:    host.Label,
-			Hostname: host.Hostname,
-			Username: host.Username,
-			Port:     host.Port,
+			ID:              host.ID,
+			Label:           host.Label,
+			Hostname:        host.Hostname,
+			Username:        host.Username,
+			Port:            host.Port,
+			Distro:          host.Distro,
+			DistroMode:      host.DistroMode,
+			ManualDistro:    host.ManualDistro,
+			IconMode:        host.IconMode,
+			IconID:          host.IconID,
+			IconColorMode:   host.IconColorMode,
+			IconColor:       host.IconColor,
+			IconColorCustom: host.IconColorCustom,
 		})
 	}
 	return out, nil

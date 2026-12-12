@@ -492,7 +492,8 @@ func pickerItem(c *ui.Context, row pickerRow, highlighted bool, m locales.Messag
 				ui.Icon(c, icons.Lucide(icons.Monitor)).Size(15, 15).TextColor(t.Accent)
 			})
 		} else {
-			kit.HostAvatar(c, "", kit.AvatarServer, string(row.host.ID), 28)
+			avatar := row.host.AvatarAppearance()
+			kit.HostAvatar(c, avatar.Distro, avatar.IconID, avatar.ColorHex, kit.AvatarServer, string(row.host.ID), 28)
 		}
 		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
 			ui.Text(c, title).FontSize(kit.M(c).Font.Callout).FontWeight(500).SingleLine().MinWidth(0).TextColor(t.Text)
