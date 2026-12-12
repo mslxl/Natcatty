@@ -65,7 +65,9 @@ jobs:
             else
               echo '### Upstream commits not in this branch'
               echo '```'
-              git log --oneline --no-merges "HEAD..$upstream" | head -50
+              # -n, not | head: under pipefail the truncated pipe reports
+              # SIGPIPE (exit 141) once the report has more than 50 commits.
+              git log --oneline --no-merges -n 50 "HEAD..$upstream"
               echo '```'
             fi
             echo
@@ -77,9 +79,11 @@ jobs:
         run: |
           set -euo pipefail
           title="Upstream sync: $UPSTREAM_BRANCH"
+          # sed, not | head: head would close the pipe early, and pipefail
+          # would turn gh's SIGPIPE into a failed step if duplicates exist.
           number="$(gh issue list --state open \
             --search "in:title \"$title\"" --json number,title \
-            --jq ".[] | select(.title == \"$title\") | .number" | head -1)"
+            --jq ".[] | select(.title == \"$title\") | .number" | sed -n '1p')"
           if [ -n "$number" ]; then
             gh issue edit "$number" --body-file "$RUNNER_TEMP/upstream-sync.md"
             echo "updated issue #$number"

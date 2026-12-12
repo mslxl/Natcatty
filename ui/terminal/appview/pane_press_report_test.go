@@ -18,10 +18,10 @@ import (
 // only thing the caller has to go on.
 func TestAPressInsideThePaneIsReportedToTheCaller(t *testing.T) {
 	for _, tc := range []struct {
-		name  string
+		name   string
 		native lens.Node
-		click string
-		hover bool
+		click  string
+		hover  bool
 	}{
 		{name: "copy", native: lens.T("beta rendered"), click: "Copy the raw output", hover: true},
 		{name: "footer", native: lens.T("beta rendered"), click: "exit 0"},

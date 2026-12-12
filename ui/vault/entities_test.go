@@ -678,6 +678,10 @@ func TestVaultHostEditorSelectsAProxyProfile(t *testing.T) {
 
 	state.BeginEdit("host-1")
 	tt.Frame()
+	// The routing disclosure sits at the foot of the Host form. Scroll the
+	// side editor to it: text metrics differ by platform, so at this window
+	// size the form can be a little taller than the runner's font makes it.
+	scrollToEnd(tt, 1400, 1200)
 	if err := tt.Click(m.VaultHostEditorRouting()); err != nil {
 		t.Fatalf("expand Connection routing: %v", err)
 	}

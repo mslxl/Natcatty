@@ -2,6 +2,7 @@ package blockview
 
 import (
 	"bytes"
+	"image"
 	"strings"
 	"testing"
 	"time"
@@ -190,11 +191,20 @@ func TestNativeParagraphSelectionPaintsBehindGlyphs(t *testing.T) {
 	th.Selection = ui.RGBA(255, 0, 0, 1)
 	tester, sel := nativeMarkdown(t, th, "alpha beta gamma")
 	p := paragraphOf(t, tester, "alpha beta gamma")
-	before := tester.Image()
 	p.drag(6, 9)
 	if got, want := sel.Text(), "beta"; got != want {
 		t.Fatalf("drag over a substring copied %q, want %q", got, want)
 	}
+	// Draw the same split with the page's own colour standing in for the
+	// selection, so the glyphs are shaped and rasterized exactly as they are
+	// under the selection. A difference between this frame and the selected
+	// one then comes from the background alone, not from a selection that
+	// split the paragraph's spans differently.
+	th.Selection = th.Background
+	tester.Frame()
+	before := cloneFrame(tester.Image())
+	th.Selection = ui.RGBA(255, 0, 0, 1)
+	tester.Frame()
 	after := tester.Image()
 
 	runes := []rune(p.text)
@@ -223,19 +233,23 @@ func TestNativeParagraphSelectionPaintsBehindGlyphs(t *testing.T) {
 	}
 
 	// Glyph cores inside the selection keep their ink: the background is
-	// painted before the glyphs, not over them.
+	// painted before the glyphs, not over them. A pixel that is merely dark
+	// may still be an antialiased fringe whose subpixel coverage leaks some
+	// of the background, as a Linux renderer with LCD antialiasing draws it.
+	// The frames share their span split, so such a fringe leaks at most the
+	// small distance that makes it dark rather than the selection colour; a
+	// background painted over the glyphs would move every core much further.
 	cores := 0
+	const fringeSlack = 24
 	for y := int(y0); y < int(y1); y++ {
 		for x := int(x0); x < int(x1); x++ {
 			br, bg, bb, _ := before.At(x, y).RGBA()
-			// A glyph's opaque core; the antialiased edges blend with the
-			// background on purpose, so they are not the proof.
 			if br>>8 > 40 || bg>>8 > 40 || bb>>8 > 40 {
 				continue
 			}
 			cores++
 			ar, ag, ab, _ := after.At(x, y).RGBA()
-			if diff8(br>>8, ar>>8) > 8 || diff8(bg>>8, ag>>8) > 8 || diff8(bb>>8, ab>>8) > 8 {
+			if diff8(br>>8, ar>>8) > fringeSlack || diff8(bg>>8, ag>>8) > fringeSlack || diff8(bb>>8, ab>>8) > fringeSlack {
 				t.Fatalf("glyph pixel (%d,%d) changed from RGB(%d,%d,%d) to RGB(%d,%d,%d): the selection covers the glyphs",
 					x, y, br>>8, bg>>8, bb>>8, ar>>8, ag>>8, ab>>8)
 			}
@@ -252,6 +266,13 @@ func diff8(a, b uint32) uint32 {
 		return a - b
 	}
 	return b - a
+}
+
+// cloneFrame copies a rendered frame, so a later frame cannot overwrite it.
+func cloneFrame(img *image.RGBA) *image.RGBA {
+	out := image.NewRGBA(img.Bounds())
+	copy(out.Pix, img.Pix)
+	return out
 }
 func TestNativeParagraphDoubleClickSelectsAWord(t *testing.T) {
 	tester, sel := nativeMarkdown(t, nil, "hello,world foo_bar")

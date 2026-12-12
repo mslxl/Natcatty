@@ -134,7 +134,7 @@ func newSnapshotWindow(t *testing.T, style kit.Style, setting domainpreferences.
 	}
 	waitForRealSurfaces(t, g.state, tabs)
 	reveal := newWorkTabReveal()
-	view, wm := viewWithPaneMotion(g.state, paneMotionMode{labels: true, stripReveal: reveal})
+	view, wm := viewWithPaneMotion(g.state, paneMotionMode{labels: true, stripReveal: reveal, omitHomeTabs: true})
 	tt := ui.NewTester(styletest.Styled(style, finalFrameTheme(), view), width, height)
 	tt.SetLocale("en")
 	w := &snapshotWindow{graph: g, tt: tt, wm: wm, reveal: reveal}
@@ -659,7 +659,7 @@ func newFollowSnapshotWindow(t *testing.T, style kit.Style, topdown bool, tabs i
 	var followBar *tabStripMotion
 	if topdown {
 		reveal = newWorkTabReveal()
-		view, wm = topdownWithPaneMotion(g.state, paneMotionMode{labels: true, stripReveal: reveal})
+		view, wm = topdownWithPaneMotion(g.state, paneMotionMode{labels: true, stripReveal: reveal, omitHomeTabs: true})
 	} else {
 		followBar = &tabStripMotion{positionOnly: true}
 		body, bodyMotion := followWithPaneMotion(g.state)
@@ -770,7 +770,7 @@ func newControlledSnapshotWindow(t *testing.T, style kit.Style, factory appsessi
 		t.Fatalf("NewTab: %v", err)
 	}
 	reveal := newWorkTabReveal()
-	view, wm := viewWithPaneMotion(st, paneMotionMode{labels: true, stripReveal: reveal})
+	view, wm := viewWithPaneMotion(st, paneMotionMode{labels: true, stripReveal: reveal, omitHomeTabs: true})
 	g := &realTerminalGraph{state: st, factory: surfaces}
 	waitForRealSurfaces(t, st, 1)
 	w := newStyledViewWindow(t, style, view, g, wm, 900, 600)

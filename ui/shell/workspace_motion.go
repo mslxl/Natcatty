@@ -53,6 +53,12 @@ type paneMotionMode struct {
 	// with, so a test can read the strip runtime's run, generation and
 	// previous-frame boxes. A window always leaves it nil and builds its own.
 	stripReveal *workTabReveal
+	// omitHomeTabs hides the Vault and SFTP home Tabs. Their labels are
+	// measured with the system font, so their widths differ across platforms
+	// and would shift the Work Tab strip's final-frame fixture. The strip
+	// then starts at the fixed room the bar's divider leaves, which is the
+	// same everywhere. Only the final-frame fixtures set it.
+	omitHomeTabs bool
 }
 
 // zoomRender is which Pane tree a zoom run shows while its spring plays. A

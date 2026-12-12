@@ -15,6 +15,7 @@ import (
 func TestSelectionPaintsBehindGlyphs(t *testing.T) {
 	m := modelOf(t, "A **bold** word and `code` here.", 1)
 	selected := false
+	sel := ui.RGBA(255, 0, 0, 1)
 	tester := ui.NewTester(func(c *ui.Context) {
 		c.SetTheme(ui.LightTheme())
 		from, to := 0, 0
@@ -22,7 +23,7 @@ func TestSelectionPaintsBehindGlyphs(t *testing.T) {
 			to = len(m.Runes)
 		}
 		ui.Column(c).Padding(12, 12, 12, 12).Children(func() {
-			ui.RichText(c, Render(m, from, to, ui.RGBA(255, 0, 0, 1))...).TextColor(ui.RGB(0, 0, 0)).Label("probe")
+			ui.RichText(c, Render(m, from, to, sel)...).TextColor(ui.RGB(0, 0, 0)).Label("probe")
 		})
 	}, 560, 100)
 	tester.Frame()
@@ -30,8 +31,15 @@ func TestSelectionPaintsBehindGlyphs(t *testing.T) {
 	if !ok {
 		t.Fatalf("the text is not drawn: %q", tester.Texts())
 	}
+	// Draw the same span split with the page's colour standing in for the
+	// selection, so the glyphs are shaped and rasterized exactly as they are
+	// under the selection. A difference between this frame and the selected
+	// one then comes from the background alone, not from a selection that
+	// re-shaped the text into different spans.
+	selected, sel = true, ui.RGB(255, 255, 255)
+	tester.Frame()
 	before := cloneImage(tester.Image())
-	selected = true
+	sel = ui.RGBA(255, 0, 0, 1)
 	tester.Frame()
 	after := tester.Image()
 
@@ -42,16 +50,20 @@ func TestSelectionPaintsBehindGlyphs(t *testing.T) {
 	// A glyph's edge is antialiased: the fringe is the glyph blended with
 	// whatever stands behind it, so it must change when that background does.
 	// A pixel the glyph covers completely stands on nothing of the background
-	// and must keep the text's colour exactly. With black text, those are the
-	// pixels near black.
+	// and must keep the text's colour. The frames share their span split, so
+	// the only thing that differs under a core is the background colour: a
+	// fully covered pixel is identical, while a fringe pixel leaks a little
+	// of the background, at most its own small distance from black.
+	const inkMax = 8
+	const fringeSlack = 16
 	var core, moved, background int
 	for y := box.Min.Y; y < box.Max.Y; y++ {
 		for x := box.Min.X; x < box.Max.X; x++ {
 			br, bg, bb := rgbAt(before, x, y)
 			ar, ag, ab := rgbAt(after, x, y)
-			if br <= 8 && bg <= 8 && bb <= 8 {
+			if br <= inkMax && bg <= inkMax && bb <= inkMax {
 				core++
-				if ar > 8 || ag > 8 || ab > 8 {
+				if absDiff(ar, br) > fringeSlack || absDiff(ag, bg) > fringeSlack || absDiff(ab, bb) > fringeSlack {
 					moved++
 				}
 			}

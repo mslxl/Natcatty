@@ -1300,15 +1300,24 @@ func TestDateFilterOpensCalendarBeforeSettingTheDay(t *testing.T) {
 	if *state.From() != "" {
 		t.Fatalf("opening the calendar set the start to %q", *state.From())
 	}
-	if _, ok := tt.Find("12"); !ok {
+	// Pick a mid-month day that is not today. The calendar seeds its draft
+	// at today, and choosing today itself reports no new date, which is the
+	// widget's "did the value change" contract; a mid-month day also cannot
+	// collide with the adjacent months a six-week grid draws.
+	day := 15
+	if time.Now().Day() == day {
+		day = 16
+	}
+	label := fmt.Sprintf("%d", day)
+	if _, ok := tt.Find(label); !ok {
 		t.Fatal("the calendar did not open")
 	}
-	if err := tt.Click("12"); err != nil {
+	if err := tt.Click(label); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !strings.HasSuffix(*state.From(), "-12") {
-		t.Fatalf("choosing the 12th set the start to %q", *state.From())
+	if !strings.HasSuffix(*state.From(), fmt.Sprintf("-%02d", day)) {
+		t.Fatalf("choosing the %dth set the start to %q", day, *state.From())
 	}
 	if state.pickers[0].open {
 		t.Fatal("the calendar stayed open after a day was chosen")

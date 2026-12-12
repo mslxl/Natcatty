@@ -477,6 +477,9 @@ type manualScheduler struct {
 }
 
 type manualTimer struct {
+	// mu guards stopped and fired: the Service calls Stop from its worker
+	// goroutine, while Advance reads them on the test's.
+	mu      sync.Mutex
 	at      time.Time
 	fn      func()
 	stopped bool
@@ -508,7 +511,13 @@ func (s *manualScheduler) Advance(delta time.Duration) {
 	for {
 		var next *manualTimer
 		for _, timer := range s.timers {
-			if timer.stopped || timer.fired || timer.at.After(target) {
+			if timer.at.After(target) {
+				continue
+			}
+			timer.mu.Lock()
+			due := !timer.stopped && !timer.fired
+			timer.mu.Unlock()
+			if !due {
 				continue
 			}
 			if next == nil || timer.at.Before(next.at) {
@@ -518,7 +527,9 @@ func (s *manualScheduler) Advance(delta time.Duration) {
 		if next == nil {
 			break
 		}
+		next.mu.Lock()
 		next.fired = true
+		next.mu.Unlock()
 		s.mu.Unlock()
 		next.fn()
 		s.mu.Lock()
@@ -527,7 +538,9 @@ func (s *manualScheduler) Advance(delta time.Duration) {
 }
 
 func (t *manualTimer) Stop() {
+	t.mu.Lock()
 	t.stopped = true
+	t.mu.Unlock()
 }
 
 // --- helpers ---------------------------------------------------------------

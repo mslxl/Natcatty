@@ -133,8 +133,12 @@ func shellLayout(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme,
 		s.ShowHome()
 		c.Invalidate()
 	}
+	homeTabsSlot := func() { homeTabs(c, s, m) }
+	if wm != nil && wm.mode.omitHomeTabs {
+		homeTabsSlot = func() {}
+	}
 	layout.MainLayout(c, layout.MainSlots{
-		HomeTabs: func() { homeTabs(c, s, m) },
+		HomeTabs: homeTabsSlot,
 		Tabs:     func() { workTabs(c, s, m, t, reveal) },
 		Flush:    terminalVisible(s),
 		Body:     func() { body(c, s, m, t, owner, focusEpoch, wm) },
