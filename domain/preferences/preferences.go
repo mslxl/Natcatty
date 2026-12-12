@@ -746,9 +746,11 @@ type Layout struct {
 	// persisted with the other preferences but stripped from the synced
 	// document: the original kept them in per-device storage, so a phone-sized
 	// card grid never follows the user to a desktop.
-	HostViewMode    HostViewMode `json:"hostViewMode"`
-	HostSortMode    HostSortMode `json:"hostSortMode"`
-	HostEditorWidth int          `json:"hostEditorWidth,omitempty"`
+	HostViewMode HostViewMode `json:"hostViewMode"`
+	HostSortMode HostSortMode `json:"hostSortMode"`
+	// HostEditorWidth is the Vault's side editor width; the Host and Host
+	// Group editors share it.
+	HostEditorWidth int `json:"hostEditorWidth,omitempty"`
 }
 
 // SFTPEditor group.

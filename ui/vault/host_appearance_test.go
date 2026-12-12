@@ -121,7 +121,7 @@ func TestHostEditorResizePersistsAcrossAddAndEdit(t *testing.T) {
 	tester.Frame()
 	tester.Release(x-72, y)
 	tester.Frame()
-	if layout.HostEditorWidth < defaultHostEditorWidth+60 {
+	if layout.HostEditorWidth < defaultSideEditorWidth+60 {
 		t.Fatalf("drag did not persist the new width: %d", layout.HostEditorWidth)
 	}
 	state.CancelEdit()
