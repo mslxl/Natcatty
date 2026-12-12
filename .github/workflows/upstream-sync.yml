@@ -29,6 +29,10 @@ jobs:
       UPSTREAM_URL: https://github.com/binaricat/Netcatty.git
       UPSTREAM_BRANCH: main
       GH_TOKEN: ${{ github.token }}
+      # This repository is a fork, and the workflow adds an `upstream` remote.
+      # gh resolves issue commands against the fork's parent in that case, so
+      # pin the repository the run belongs to: the issue must be opened here.
+      GH_REPO: ${{ github.repository }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
