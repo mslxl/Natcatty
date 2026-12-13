@@ -440,7 +440,7 @@ func TestTerminalSurfaceBuildsFinishedBlockWithoutMutatingTerminalState(t *testi
 	transport.send("\x1b]1337;NetcattyExec;powershell;" +
 		"Qzpcd29yaw;Z2l0IHN0YXR1cyAtLXNob3J0\x07")
 	transport.send("\x1b]133;C\x07 M file.txt\r\n\x1b]133;D;0\x07")
-	waitForTerminalBlock(t, surface, 1)
+	waitForFinishedTerminalBlock(t, surface, 1)
 
 	block := surface.flow.store.Snapshot()[0]
 	if !block.Exited {
@@ -453,9 +453,7 @@ func TestTerminalSurfaceBuildsFinishedBlockWithoutMutatingTerminalState(t *testi
 		t.Fatalf("raw output = %q", block.Raw)
 	}
 
-	if got := surface.terminal.Text(); got == "" {
-		t.Fatal("finished output was removed from the shell terminal; mygo-flow keeps the shell state intact")
-	}
+	waitScreenContains(t, surface, " M file.txt")
 	surface.flow.setSize(40, 4)
 
 	tester := ui.NewTester(func(c *ui.Context) {
