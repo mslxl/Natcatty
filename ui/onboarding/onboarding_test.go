@@ -121,6 +121,13 @@ func TestWizardWalksEveryStepInOrder(t *testing.T) {
 		if !tester.HasText(title) {
 			t.Fatalf("step %d shows no %q: %v", index+1, title, tester.Texts())
 		}
+		backInfo, ok := tester.Access(m.OnboardingBack())
+		if !ok {
+			t.Fatalf("step %d is missing %q button: %v", index+1, m.OnboardingBack(), tester.Texts())
+		}
+		if wantDisabled := index == 0; backInfo.Disabled != wantDisabled {
+			t.Fatalf("step %d %q disabled = %v, want %v", index+1, m.OnboardingBack(), backInfo.Disabled, wantDisabled)
+		}
 		if index == len(want)-1 {
 			break
 		}

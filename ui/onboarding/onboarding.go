@@ -330,7 +330,7 @@ func (w *Wizard) footer(c *ui.Context, m locales.Messages) {
 			return
 		}
 		ui.Box(c).Grow(1)
-		if w.index > 0 && kit.SecondaryButton(c, "", m.OnboardingBack()).Clicked() {
+		if kit.SecondaryButton(c, "", m.OnboardingBack()).Disabled(w.index == 0).Clicked() && w.index > 0 {
 			w.direction = -1
 			w.index--
 			c.Invalidate()

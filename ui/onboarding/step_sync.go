@@ -49,6 +49,7 @@ const (
 )
 
 const (
+	syncProviderNone  = ""
 	syncPendingWebDAV = "webdav"
 	syncPendingS3     = "s3"
 )
@@ -87,10 +88,11 @@ type syncStep struct {
 	// plain-HTTP confirmation warning using AES-256-GCM under a per-run key.
 	secrets *appsession.MemCredentialStore
 
-	busy       bool
-	phase      syncStepPhase
-	lastErr    error
-	deviceCode appsync.DeviceCode
+	busy             bool
+	phase            syncStepPhase
+	lastErr          error
+	deviceCode       appsync.DeviceCode
+	selectedProvider string
 
 	// Non-secret WebDAV form fields.
 	webdavLoaded   bool
@@ -146,7 +148,7 @@ func (s *syncStep) renderUnavailable(c *ui.Context, m locales.Messages, t *ui.Th
 }
 
 func (s *syncStep) renderSetup(c *ui.Context, ctx *Context, snapshot appsync.Snapshot, m locales.Messages, t *ui.Theme) {
-	provider := appsync.NormalizeProvider(snapshot.Provider)
+	provider := s.selectedProvider
 
 	if s.insecurePrompt {
 		// Lock inputs while the plain-HTTP confirmation is open so the
@@ -158,6 +160,9 @@ func (s *syncStep) renderSetup(c *ui.Context, ctx *Context, snapshot appsync.Sna
 	ui.Scroll(c).FillWidth().MinHeight(0).Shrink(1).TrackScroll(&s.scroll).Children(func() {
 		ui.Column(c).FillWidth().Gap(10).Padding(0, 4, 4, 0).Children(func() {
 			s.renderProviderSelector(c, ctx, provider, m)
+			if provider == syncProviderNone {
+				return
+			}
 
 			switch provider {
 			case appsync.ProviderGoogleDrive:
@@ -178,6 +183,10 @@ func (s *syncStep) renderSetup(c *ui.Context, ctx *Context, snapshot appsync.Sna
 			ui.Text(c, m.SettingsSyncSecurityNote()).FontSize(kit.M(c).Font.Caption).TextColor(t.TextMuted)
 		})
 	})
+
+	if provider == syncProviderNone {
+		return
+	}
 
 	// Keep the primary action and status pinned below the scrolling form so
 	// they stay visible and clickable at every viewport height.
@@ -244,6 +253,7 @@ func (s *syncStep) renderConnected(c *ui.Context, ctx *Context, snapshot appsync
 
 func (s *syncStep) renderProviderSelector(c *ui.Context, ctx *Context, provider string, m locales.Messages) {
 	values := []string{
+		syncProviderNone,
 		appsync.ProviderGitHub,
 		appsync.ProviderGoogleDrive,
 		appsync.ProviderOneDrive,
@@ -251,6 +261,7 @@ func (s *syncStep) renderProviderSelector(c *ui.Context, ctx *Context, provider 
 		appsync.ProviderS3,
 	}
 	names := []string{
+		m.VaultNone(),
 		m.SettingsSyncProviderGitHub(),
 		m.SettingsSyncProviderGoogleDrive(),
 		m.SettingsSyncProviderOneDrive(),
@@ -261,7 +272,17 @@ func (s *syncStep) renderProviderSelector(c *ui.Context, ctx *Context, provider 
 	kit.FormRow(c, m.SettingsSyncProvider(), func() {
 		if ui.Select(c, &selected, names).FillWidth().Disabled(s.busy).Changed() {
 			next := values[syncIndexOf(names, selected)]
-			s.startSetProvider(ctx.Sync, next, ctx.Invalidate)
+			s.selectedProvider = next
+			if next == syncProviderNone {
+				s.phase = syncPhaseIdle
+				s.lastErr = nil
+				s.deviceCode = appsync.DeviceCode{}
+				s.insecurePrompt = false
+				s.clearAllSecrets()
+				s.resetProviderForms()
+			} else {
+				s.startSetProvider(ctx.Sync, next, ctx.Invalidate)
+			}
 			c.Invalidate()
 		}
 	})
@@ -816,6 +837,7 @@ func (s *syncStep) Close() {
 	s.clearPendingState()
 	s.insecurePrompt = false
 	s.deviceCode = appsync.DeviceCode{}
+	s.selectedProvider = syncProviderNone
 	s.busy = false
 }
 

@@ -376,17 +376,36 @@ func assertAllStepSecretsCleared(t *testing.T, step *syncStep) {
 
 func TestSyncStepCanBeSkippedWithoutConfiguringSync(t *testing.T) {
 	fake := newFakeSync()
-	wizard, _, tester := openSyncStep(t, fake, 1100, 720)
+	wizard, step, tester := openSyncStep(t, fake, 1100, 720)
 	m := locales.In("en")
 
+	// Default provider selection is None: the provider selector is shown, while
+	// credential fields and Connect stay hidden until the user picks a provider.
 	for _, want := range []string{
 		m.SettingsSyncProvider(),
-		m.SettingsSyncMasterPassword(),
-		m.SettingsSyncConnect(),
+		m.VaultNone(),
 	} {
 		if !tester.HasText(want) {
 			t.Fatalf("sync step missing %q; texts=%v", want, tester.Texts())
 		}
+	}
+	for _, hidden := range []string{
+		m.SettingsSyncMasterPassword(),
+		m.SettingsSyncConnect(),
+	} {
+		if tester.HasText(hidden) {
+			t.Fatalf("sync step showed %q while provider is None; texts=%v", hidden, tester.Texts())
+		}
+	}
+
+	// Switching to a provider and back to None clears any entered secrets and
+	// hides the setup form again.
+	chooseProvider(t, tester, step, m.VaultNone(), m.SettingsSyncProviderGitHub())
+	typeIntoField(t, tester, m.SettingsSyncMasterPassword(), "discarded-secret")
+	chooseProvider(t, tester, step, m.SettingsSyncProviderGitHub(), m.VaultNone())
+	assertAllStepSecretsCleared(t, step)
+	if tester.HasText(m.SettingsSyncConnect()) {
+		t.Fatalf("Connect stayed visible after switching back to None; texts=%v", tester.Texts())
 	}
 
 	if err := tester.Click(m.OnboardingNext()); err != nil {
@@ -452,6 +471,8 @@ func TestSyncStepConfiguresOAuthProfileRunsImmediateSyncAndClearsSecrets(t *test
 	_, step, tester := openSyncStep(t, fake, 1100, 720)
 	m := locales.In("en")
 
+	chooseProvider(t, tester, step, m.VaultNone(), m.SettingsSyncProviderGitHub())
+
 	const masterSecret = "correct-horse-battery-staple"
 	typeIntoField(t, tester, m.SettingsSyncMasterPassword(), masterSecret)
 
@@ -505,7 +526,7 @@ func TestSyncStepConfiguresWebDAVWithInsecureGateAndImmediateSync(t *testing.T) 
 	_, step, tester := openSyncStep(t, fake, 1100, 720)
 	m := locales.In("en")
 
-	chooseProvider(t, tester, step, m.SettingsSyncProviderGitHub(), m.SettingsSyncProviderWebDAV())
+	chooseProvider(t, tester, step, m.VaultNone(), m.SettingsSyncProviderWebDAV())
 
 	const (
 		endpoint     = "http://dav.example.test/vault"
@@ -571,7 +592,7 @@ func TestSyncStepConfiguresS3ProfileRunsImmediateSyncAndClearsSecrets(t *testing
 	_, step, tester := openSyncStep(t, fake, 1100, 720)
 	m := locales.In("en")
 
-	chooseProvider(t, tester, step, m.SettingsSyncProviderGitHub(), m.SettingsSyncProviderS3())
+	chooseProvider(t, tester, step, m.VaultNone(), m.SettingsSyncProviderS3())
 
 	const (
 		endpoint     = "https://s3.example.test"
@@ -620,6 +641,7 @@ func TestSyncStepReportsImmediateSyncFailureWithoutBlockingWizard(t *testing.T) 
 	_, step, tester := openSyncStep(t, fake, 1100, 720)
 	m := locales.In("en")
 
+	chooseProvider(t, tester, step, m.VaultNone(), m.SettingsSyncProviderGitHub())
 	typeIntoField(t, tester, m.SettingsSyncMasterPassword(), "master-pass")
 	clickControl(t, tester, m.SettingsSyncConnect())
 
@@ -651,6 +673,7 @@ func TestSyncStepConnectFailureSkipsImmediateSyncAndDoesNotBlock(t *testing.T) {
 	_, step, tester := openSyncStep(t, fake, 1100, 720)
 	m := locales.In("en")
 
+	chooseProvider(t, tester, step, m.VaultNone(), m.SettingsSyncProviderGitHub())
 	typeIntoField(t, tester, m.SettingsSyncMasterPassword(), "master-pass")
 	clickControl(t, tester, m.SettingsSyncConnect())
 
@@ -690,8 +713,8 @@ func TestSyncStepKeepsWizardFooterVisibleOnDesktopAndMobile(t *testing.T) {
 	for _, tc := range sizes {
 		t.Run(tc.name, func(t *testing.T) {
 			fake := newFakeSync()
-			fake.snapshot.Provider = appsync.ProviderS3
-			_, _, tester := openSyncStep(t, fake, tc.width, tc.height)
+			_, step, tester := openSyncStep(t, fake, tc.width, tc.height)
+			chooseProvider(t, tester, step, m.VaultNone(), m.SettingsSyncProviderS3())
 
 			for _, button := range []string{m.SettingsSyncConnect(), m.OnboardingSkip(), m.OnboardingBack(), m.OnboardingNext()} {
 				rect, ok := tester.Find(button)
@@ -719,6 +742,8 @@ func TestSyncStepShowsValidationErrorsOverNotConfiguredSnapshot(t *testing.T) {
 	fake := newFakeSync()
 	_, step, tester := openSyncStep(t, fake, 1100, 720)
 	m := locales.In("en")
+
+	chooseProvider(t, tester, step, m.VaultNone(), m.SettingsSyncProviderGitHub())
 
 	// Clicking Connect with no master password must report password-required,
 	// not the unconnected snapshot's ProblemNotConfigured.
@@ -760,7 +785,7 @@ func TestSyncStepCancellingUnconfirmedPlainHTTPNeverCallsSetPassword(t *testing.
 	_, step, tester := openSyncStep(t, fake, 1100, 720)
 	m := locales.In("en")
 
-	chooseProvider(t, tester, step, m.SettingsSyncProviderGitHub(), m.SettingsSyncProviderWebDAV())
+	chooseProvider(t, tester, step, m.VaultNone(), m.SettingsSyncProviderWebDAV())
 
 	const (
 		davSecret    = "unconfirmed-dav-secret"
@@ -800,6 +825,8 @@ func TestSyncStepSkipWipesSecretsAndCancelsInFlightWork(t *testing.T) {
 
 	wizard, step, tester := openSyncStep(t, fake, 1100, 720)
 	m := locales.In("en")
+
+	chooseProvider(t, tester, step, m.VaultNone(), m.SettingsSyncProviderGitHub())
 
 	const masterSecret = "wiped-on-skip-secret"
 	typeIntoField(t, tester, m.SettingsSyncMasterPassword(), masterSecret)
