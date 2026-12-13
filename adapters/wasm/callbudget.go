@@ -39,6 +39,12 @@ type callBudget struct {
 	longCancelled  bool
 	onLongProgress func(progress uint32, message string)
 	onLongDone     func(appplugin.LongOperationResult)
+
+	// grantCeiling caps any long-operation grant this budget issues. A
+	// data-provider caller sets it to its own deadline; the ordinary slice is
+	// never shortened by it. Zero means only the host's long-operation ceiling
+	// applies.
+	grantCeiling time.Time
 }
 
 // newCallBudget starts a budget of total guest compute time. onExpire runs at
@@ -55,6 +61,29 @@ func loadCallBudget(ref *atomic.Pointer[callBudget]) *callBudget {
 		return nil
 	}
 	return ref.Load()
+}
+
+// setGrantCeiling caps any long-operation grant this budget issues without
+// shortening the ordinary slice. A data-provider call sets the caller's
+// deadline here after the budget is installed and before the guest runs.
+func (b *callBudget) setGrantCeiling(deadline time.Time) {
+	if b == nil {
+		return
+	}
+	b.mu.Lock()
+	b.grantCeiling = deadline
+	b.mu.Unlock()
+}
+
+// grantCeilingDeadline reports the configured grant ceiling. A zero time means
+// no caller ceiling.
+func (b *callBudget) grantCeilingDeadline() time.Time {
+	if b == nil {
+		return time.Time{}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.grantCeiling
 }
 
 func (b *callBudget) armLocked(after time.Duration) {

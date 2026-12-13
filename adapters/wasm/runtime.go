@@ -537,7 +537,7 @@ func instantiateHost(ctx context.Context, rt wazero.Runtime, sink appplugin.Host
 	// the budget watchdog follows heartbeats instead of the ordinary call
 	// deadline. Ordinary calls never enter this mode.
 	builder.NewFunctionBuilder().
-		WithFunc(func(_ context.Context, desiredMs uint32) uint32 {
+		WithFunc(func(callCtx context.Context, desiredMs uint32) uint32 {
 			budget := loadCallBudget(callBudget)
 			if budget == nil {
 				return 0
@@ -545,6 +545,26 @@ func instantiateHost(ctx context.Context, rt wazero.Runtime, sink appplugin.Host
 			desired := time.Duration(desiredMs) * time.Millisecond
 			if desired <= 0 || desired > limits.LongOperationTimeout {
 				desired = limits.LongOperationTimeout
+			}
+			// A data-provider caller's deadline caps the grant without becoming
+			// a hard call deadline: the guest can still return a partial result
+			// after cancellation.
+			if ceiling := budget.grantCeilingDeadline(); !ceiling.IsZero() {
+				remaining := time.Until(ceiling)
+				if remaining < desired {
+					desired = remaining
+				}
+			}
+			// A grant can never outlive the call's own deadline: the caller
+			// still owns how long the host is willing to wait.
+			if deadline, ok := callCtx.Deadline(); ok {
+				remaining := time.Until(deadline)
+				if remaining < desired {
+					desired = remaining
+				}
+			}
+			if desired <= 0 {
+				return 0
 			}
 			granted, ok := budget.beginLong(desired, limits.LongOperationGrace,
 				sink.LongOperationProgress, sink.LongOperationDone)
@@ -1156,8 +1176,10 @@ func (i *instance) SupportsDataProvider() bool { return i.dataProviderRequest !=
 
 // InvokeDataProvider runs one host-to-guest data-provider call and returns the
 // response the guest wrote through data_provider_respond. The caller supplies
-// the deadline; it is always clamped to the host maximum, and a miss marks the
-// instance unusable like any other guest call.
+// the ordinary compute slice; it is clamped to the host maximum, and a miss
+// marks the instance unusable like any other guest call. A method that may run
+// one long engine step can declare a long operation, which replaces the slice
+// with a bounded grant exactly like a dispatch long operation.
 func (i *instance) InvokeDataProvider(ctx context.Context,
 	request appplugin.DataProviderRequest) ([]byte, error) {
 
@@ -1174,7 +1196,13 @@ func (i *instance) InvokeDataProvider(ctx context.Context,
 	if i.dataBridge == nil {
 		return nil, appplugin.ErrClosed
 	}
-	limit := appplugin.MaxDataCallTimeout
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	limit := request.Budget
+	if limit <= 0 || limit > appplugin.MaxDataCallTimeout {
+		limit = appplugin.MaxDataCallTimeout
+	}
 	if deadline, ok := ctx.Deadline(); ok {
 		remaining := time.Until(deadline)
 		if remaining <= 0 {
@@ -1184,9 +1212,41 @@ func (i *instance) InvokeDataProvider(ctx context.Context,
 			limit = remaining
 		}
 	}
-	callCtx, cancel := context.WithTimeout(ctx, limit)
+	// The call context carries values and, for a direct caller, its absolute
+	// deadline, but not its cancellation: cancellation is cooperative through
+	// the data bridge so a cancelled call can still return its partial result.
+	// The budget enforces the ordinary compute slice and is paused while host
+	// imports run; a guest that declares a long operation replaces the slice
+	// with a bounded grant that follows its heartbeats instead. A caller that
+	// sets LongOperationDeadline caps that grant without turning its own
+	// deadline into a hard call stop.
+	callCtx, cancelCall := context.WithCancel(context.WithoutCancel(ctx))
+	defer cancelCall()
+	cancel := cancelCall
+	if deadline, ok := ctx.Deadline(); ok {
+		callCtx, cancel = context.WithDeadline(callCtx, deadline)
+	}
 	defer cancel()
-	stop := i.startWatchdog(limit + i.limits.WatchdogGrace)
+	budget := newCallBudget(limit, i.markUnusable)
+	budget.setGrantCeiling(request.LongOperationDeadline)
+	storeBudget := i.callBudget
+	if storeBudget != nil {
+		storeBudget.Store(budget)
+	}
+	defer func() {
+		if storeBudget != nil {
+			storeBudget.Store(nil)
+		}
+		budget.stop()
+	}()
+	// The watchdog is the backstop for a host import that ignores context
+	// cancellation while the budget is paused. It must outlive both the
+	// ordinary slice and any long-operation grant.
+	backstop := limit
+	if i.limits.LongOperationTimeout > backstop {
+		backstop = i.limits.LongOperationTimeout
+	}
+	stop := i.startWatchdog(backstop + i.limits.WatchdogGrace)
 	defer stop()
 
 	i.dataBridge.begin(request.ID)
@@ -1195,9 +1255,11 @@ func (i *instance) InvokeDataProvider(ctx context.Context,
 	if err != nil {
 		return nil, err
 	}
-	if err := i.callStatus(callCtx, "data_provider_request", limit, i.dataProviderRequest,
+	err = i.callStatus(callCtx, "data_provider_request", limit, i.dataProviderRequest,
 		request.ID, uint64(uint32(request.Method)), uint64(ptr),
-		uint64(len(request.Payload))); err != nil {
+		uint64(len(request.Payload)))
+	budget.finish(err)
+	if err != nil {
 		return nil, err
 	}
 	payload, ok := i.dataBridge.take(request.ID)

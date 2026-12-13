@@ -47,6 +47,15 @@ type DataLease struct {
 	connection *DataConnection
 	mu         sync.Mutex
 	released   bool
+
+	// txMu serializes transaction transitions with Release and Close, so a
+	// connection is never pooled while a Begin, Commit, or Rollback is in
+	// flight and an open transaction is always rolled back before reuse.
+	// transaction is the one token this lease owns; a lease never commits or
+	// rolls back a token it did not open, and a pooled connection carries no
+	// transaction at all.
+	txMu        sync.Mutex
+	transaction uint64
 }
 
 // ProfileID returns the profile the connection was opened from.
@@ -371,9 +380,10 @@ func (p *DataProvider) ping(ctx context.Context, token uint64,
 	return err
 }
 
-// Release returns the connection to the idle pool. A connection with an
-// unfinished query is closed instead, because a partially consumed result
-// cannot be resumed by the next lease.
+// Release returns the connection to the idle pool. A lease that still owns an
+// open transaction rolls it back first, and a connection with an unfinished
+// query is closed instead, because a partially consumed result cannot be
+// resumed by the next lease.
 func (l *DataLease) Release() {
 	if l == nil || l.host == nil || l.connection == nil {
 		return
@@ -385,11 +395,20 @@ func (l *DataLease) Release() {
 	}
 	l.released = true
 	l.mu.Unlock()
+	l.txMu.Lock()
+	defer l.txMu.Unlock()
+	if l.transaction != 0 &&
+		!l.rollbackOpenTransaction(context.Background(), l.connection) {
+		// A transaction whose rollback failed must never be inherited by the
+		// next lease, so the connection is closed rather than pooled.
+		_ = l.host.closeConnectionNow(l.connection, "rollback-failed")
+		return
+	}
 	l.host.releaseConnection(l.connection)
 }
 
 // Close asks the provider to release the connection immediately and removes
-// it from the pool.
+// it from the pool. An open transaction is rolled back before the close.
 func (l *DataLease) Close(ctx context.Context) error {
 	if l == nil || l.host == nil || l.connection == nil {
 		return nil
@@ -401,7 +420,37 @@ func (l *DataLease) Close(ctx context.Context) error {
 	}
 	l.released = true
 	l.mu.Unlock()
-	return l.host.closeConnectionNow(l.connection, "ok")
+	l.txMu.Lock()
+	result := "ok"
+	if l.transaction != 0 && !l.rollbackOpenTransaction(ctx, l.connection) {
+		result = "rollback-failed"
+	}
+	l.txMu.Unlock()
+	return l.host.closeConnectionNow(l.connection, result)
+}
+
+// rollbackOpenTransaction rolls back the lease's open transaction with a
+// bounded call. It reports whether no transaction remains open. txMu must be
+// held.
+func (l *DataLease) rollbackOpenTransaction(ctx context.Context,
+	connection *DataConnection) bool {
+
+	if l.transaction == 0 {
+		return true
+	}
+	provider := connection.provider
+	callCtx, cancel := context.WithTimeout(nilContext(ctx), l.host.limits.CallTimeout)
+	defer cancel()
+	_, err := provider.invoke(callCtx, domainpluginabi.DataProviderMethodRollback,
+		dataTransactionPayload{Connection: connection.token, Transaction: l.transaction},
+		l.host.limits.CallTimeout, connection.guard)
+	l.host.recordDataEvent(provider, "rollback", dataStatusWord(err),
+		connection.mode, "", 0, 0)
+	if err != nil {
+		return false
+	}
+	l.transaction = 0
+	return true
 }
 
 // Ping checks that the connection is still usable.
@@ -869,7 +918,10 @@ func (l *DataLease) Command(ctx context.Context,
 	return result, nil
 }
 
-// Begin starts one transaction. The transactions feature is required.
+// Begin starts one transaction. The transactions feature is required, and one
+// lease owns at most one transaction at a time: a second View can never share
+// or block on the first View's transaction because it receives a different
+// connection.
 func (l *DataLease) Begin(ctx context.Context) (uint64, error) {
 	connection, err := l.usable()
 	if err != nil {
@@ -880,6 +932,16 @@ func (l *DataLease) Begin(ctx context.Context) (uint64, error) {
 		l.host.recordDataEvent(provider, "begin", "unsupported",
 			connection.mode, "", 0, 0)
 		return 0, err
+	}
+	l.txMu.Lock()
+	defer l.txMu.Unlock()
+	if l.transaction != 0 {
+		l.host.recordDataEvent(provider, "begin", "conflict",
+			connection.mode, "", 0, 0)
+		return 0, &DataError{
+			Kind: DataErrorConflict, Provider: provider.qualifiedID,
+			Message: "the lease already owns an open transaction",
+		}
 	}
 	response, err := provider.invoke(ctx, domainpluginabi.DataProviderMethodBegin,
 		dataConnectionPayload{Connection: connection.token},
@@ -892,6 +954,7 @@ func (l *DataLease) Begin(ctx context.Context) (uint64, error) {
 	if response.Transaction == 0 {
 		return 0, provider.protocolError("provider returned no transaction token")
 	}
+	l.transaction = response.Transaction
 	l.host.recordDataEvent(provider, "begin", "ok", connection.mode, "", 0, 0)
 	return response.Transaction, nil
 }
@@ -926,10 +989,29 @@ func (l *DataLease) finishTransaction(ctx context.Context,
 			Message: "transaction token is required",
 		}
 	}
+	l.txMu.Lock()
+	defer l.txMu.Unlock()
+	if l.transaction == 0 {
+		l.host.recordDataEvent(provider, action, "invalid", connection.mode, "", 0, 0)
+		return &DataError{
+			Kind: DataErrorInvalid, Provider: provider.qualifiedID,
+			Message: "no transaction is open on this lease",
+		}
+	}
+	if l.transaction != transaction {
+		l.host.recordDataEvent(provider, action, "invalid", connection.mode, "", 0, 0)
+		return &DataError{
+			Kind: DataErrorInvalid, Provider: provider.qualifiedID,
+			Message: "the transaction token does not belong to this lease",
+		}
+	}
 	_, err = provider.invoke(ctx, method, dataTransactionPayload{
 		Connection: connection.token, Transaction: transaction,
 	}, l.host.limits.CallTimeout, connection.guard)
 	l.host.recordDataEvent(provider, action, dataStatusWord(err), connection.mode, "", 0, 0)
+	if err == nil {
+		l.transaction = 0
+	}
 	return err
 }
 

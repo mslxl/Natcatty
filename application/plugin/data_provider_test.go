@@ -930,6 +930,15 @@ func TestDataProviderTypedQueryAndEnvelopes(t *testing.T) {
 	if err := lease.Commit(context.Background(), transaction); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
+	// One lease owns one transaction at a time: the committed token is spent,
+	// so a rollback of it is rejected before the guest sees a call, and a new
+	// transaction must be opened first.
+	wantDataKind(t, lease.Rollback(context.Background(), transaction),
+		appplugin.DataErrorInvalid)
+	transaction, err = lease.Begin(context.Background())
+	if err != nil || transaction != 11 {
+		t.Fatalf("second begin = %d, %v", transaction, err)
+	}
 	if err := lease.Rollback(context.Background(), transaction); err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
@@ -2872,5 +2881,411 @@ func TestSaveProfilePreservesPluginData(t *testing.T) {
 	if len(stored.PluginData) != 1 ||
 		string(stored.PluginData["acme.data"].Fields["name"]) != `"ok"` {
 		t.Fatalf("stored profile lost provider data: %+v", stored.PluginData)
+	}
+}
+
+// transactionPayload decodes the connection and transaction token of one
+// commit or rollback request.
+func transactionPayload(t *testing.T, request appplugin.DataProviderRequest) uint64 {
+	t.Helper()
+	var payload struct {
+		Transaction uint64 `json:"transaction"`
+	}
+	if err := json.Unmarshal(request.Payload, &payload); err != nil {
+		t.Fatalf("decode transaction payload: %v", err)
+	}
+	return payload.Transaction
+}
+
+// TestDataLeaseReleaseRollsBackAnOpenTransaction pins the lease contract the
+// pool depends on: a returned connection never carries a transaction, so the
+// next lease can neither inherit it nor be blocked by it.
+func TestDataLeaseReleaseRollsBackAnOpenTransaction(t *testing.T) {
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{})
+	env.saveProfile(dataTestDraft())
+	lease := env.acquire(domainplugin.DataModeReadOnly)
+	connection := lease.ConnectionID()
+
+	var rollbacks []uint64
+	env.server.handler = func(request appplugin.DataProviderRequest,
+		ctx context.Context) ([]byte, error) {
+
+		if request.Method == domainpluginabi.DataProviderMethodRollback {
+			rollbacks = append(rollbacks, transactionPayload(t, request))
+		}
+		return env.server.respond(request, ctx)
+	}
+	transaction, err := lease.Begin(context.Background())
+	if err != nil || transaction != 11 {
+		t.Fatalf("begin = %d, %v", transaction, err)
+	}
+	lease.Release()
+	if len(rollbacks) != 1 || rollbacks[0] != transaction {
+		t.Fatalf("release rollbacks = %v, want one rollback of %d", rollbacks, transaction)
+	}
+	if env.host.DataPoolSize(env.profile.ID, domainplugin.DataModeReadOnly) != 1 {
+		t.Fatal("a rolled-back connection was not pooled")
+	}
+
+	reused := env.acquire(domainplugin.DataModeReadOnly)
+	defer reused.Release()
+	if reused.ConnectionID() != connection {
+		t.Fatalf("reused connection = %d, want %d", reused.ConnectionID(), connection)
+	}
+	// The pooled connection carries no transaction: the old token is spent and
+	// the new lease must open its own.
+	wantDataKind(t, reused.Commit(context.Background(), transaction),
+		appplugin.DataErrorInvalid)
+	if env.server.count(domainpluginabi.DataProviderMethodCommit) != 0 {
+		t.Fatal("the host sent a commit for a token the lease never opened")
+	}
+	fresh, err := reused.Begin(context.Background())
+	if err != nil || fresh != 11 {
+		t.Fatalf("fresh begin = %d, %v", fresh, err)
+	}
+	if err := reused.Commit(context.Background(), fresh); err != nil {
+		t.Fatalf("fresh commit: %v", err)
+	}
+}
+
+// TestDataLeaseOwnsExactlyOneTransaction proves a lease rejects a second Begin
+// and a transaction token it does not own before any guest call.
+func TestDataLeaseOwnsExactlyOneTransaction(t *testing.T) {
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{})
+	env.saveProfile(dataTestDraft())
+	lease := env.acquire(domainplugin.DataModeReadOnly)
+	defer lease.Release()
+
+	transaction, err := lease.Begin(context.Background())
+	if err != nil || transaction != 11 {
+		t.Fatalf("begin = %d, %v", transaction, err)
+	}
+	wantDataKind(t, func() error { _, err := lease.Begin(context.Background()); return err }(),
+		appplugin.DataErrorConflict)
+	if env.server.count(domainpluginabi.DataProviderMethodBegin) != 1 {
+		t.Fatal("a second begin reached the guest")
+	}
+	wantDataKind(t, lease.Commit(context.Background(), transaction+1),
+		appplugin.DataErrorInvalid)
+	wantDataKind(t, lease.Rollback(context.Background(), 0),
+		appplugin.DataErrorInvalid)
+	if env.server.count(domainpluginabi.DataProviderMethodCommit) != 0 ||
+		env.server.count(domainpluginabi.DataProviderMethodRollback) != 0 {
+		t.Fatal("an unowned transaction token reached the guest")
+	}
+	if err := lease.Commit(context.Background(), transaction); err != nil {
+		t.Fatalf("owned commit: %v", err)
+	}
+	if env.server.count(domainpluginabi.DataProviderMethodCommit) != 1 {
+		t.Fatal("the owned commit did not reach the guest")
+	}
+}
+
+// TestDataLeaseCloseRollsBackAnOpenTransaction proves Close tears the
+// transaction down before it asks the provider to release the connection.
+func TestDataLeaseCloseRollsBackAnOpenTransaction(t *testing.T) {
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{})
+	env.saveProfile(dataTestDraft())
+	lease := env.acquire(domainplugin.DataModeReadOnly)
+
+	var rollbacks []uint64
+	env.server.handler = func(request appplugin.DataProviderRequest,
+		ctx context.Context) ([]byte, error) {
+
+		if request.Method == domainpluginabi.DataProviderMethodRollback {
+			rollbacks = append(rollbacks, transactionPayload(t, request))
+		}
+		return env.server.respond(request, ctx)
+	}
+	transaction, err := lease.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if err := lease.Close(context.Background()); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if len(rollbacks) != 1 || rollbacks[0] != transaction {
+		t.Fatalf("close rollbacks = %v, want one rollback of %d", rollbacks, transaction)
+	}
+	if env.server.count(domainpluginabi.DataProviderMethodClose) != 1 {
+		t.Fatal("close did not reach the guest")
+	}
+	if env.host.DataPoolSize(env.profile.ID, domainplugin.DataModeReadOnly) != 0 {
+		t.Fatal("a closed connection was pooled")
+	}
+}
+
+// TestDataLeaseReleaseClosesWhenRollbackFails proves a connection whose
+// rollback failed is never pooled, because the next lease would inherit an
+// unknown transaction state.
+func TestDataLeaseReleaseClosesWhenRollbackFails(t *testing.T) {
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{})
+	env.saveProfile(dataTestDraft())
+	lease := env.acquire(domainplugin.DataModeReadOnly)
+
+	env.server.handler = func(request appplugin.DataProviderRequest,
+		ctx context.Context) ([]byte, error) {
+
+		if request.Method == domainpluginabi.DataProviderMethodRollback {
+			return nil, errors.New("rollback failed")
+		}
+		return env.server.respond(request, ctx)
+	}
+	if _, err := lease.Begin(context.Background()); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	lease.Release()
+	if env.host.DataPoolSize(env.profile.ID, domainplugin.DataModeReadOnly) != 0 {
+		t.Fatal("a connection with a failed rollback was pooled")
+	}
+	if env.server.count(domainpluginabi.DataProviderMethodRollback) != 1 {
+		t.Fatal("release did not attempt the rollback")
+	}
+	if env.server.count(domainpluginabi.DataProviderMethodClose) != 1 {
+		t.Fatal("release did not close the connection after the failed rollback")
+	}
+}
+
+// TestDataProviderInvokeCarriesTheComputeSlice pins the host-to-runtime data
+// contract: every method sends its configured timeout as the ordinary compute
+// budget, and only a method that can run one long engine step keeps the
+// caller's absolute deadline instead of baking the timeout into a detached
+// deadline. The runtime owns the slice and may extend it when the guest
+// declares a long operation; a profile query timeout above the host's 30 s cap
+// therefore reaches the guest as a budget instead of an unmovable 30 s
+// deadline.
+func TestDataProviderInvokeCarriesTheComputeSlice(t *testing.T) {
+	limits := appplugin.DataLimits{
+		OpenTimeout:  400 * time.Millisecond,
+		CallTimeout:  120 * time.Millisecond,
+		FetchTimeout: 260 * time.Millisecond,
+	}
+	env := newDataEnv(t, domainplugin.DataModeFull, limits)
+	draft := dataTestDraft()
+	draft.Mode = domainplugin.DataModeFull
+	env.saveProfile(draft)
+
+	type observation struct {
+		method       domainpluginabi.DataProviderMethod
+		budget       time.Duration
+		longDeadline time.Time
+		ctx          context.Context
+	}
+	var mu sync.Mutex
+	var seen []observation
+	env.server.handler = func(request appplugin.DataProviderRequest,
+		ctx context.Context) ([]byte, error) {
+
+		mu.Lock()
+		seen = append(seen, observation{
+			request.Method, request.Budget, request.LongOperationDeadline, ctx,
+		})
+		mu.Unlock()
+		return env.server.respond(request, ctx)
+	}
+	take := func(method domainpluginabi.DataProviderMethod) observation {
+		t.Helper()
+		mu.Lock()
+		defer mu.Unlock()
+		var found []observation
+		for _, entry := range seen {
+			if entry.method == method {
+				found = append(found, entry)
+			}
+		}
+		if len(found) == 0 {
+			t.Fatalf("method %s never reached the runtime", method)
+		}
+		return found[len(found)-1]
+	}
+
+	lease := env.acquire(domainplugin.DataModeFull)
+	defer lease.Release()
+	if err := lease.Ping(context.Background()); err != nil {
+		t.Fatalf("ping: %v", err)
+	}
+	if _, err := lease.Capabilities(context.Background()); err != nil {
+		t.Fatalf("capabilities: %v", err)
+	}
+	env.server.queryReply["stream"] = domainplugin.DataResult{
+		Kind: domainplugin.DataResultTable,
+		Table: &domainplugin.DataTable{
+			Columns: []domainplugin.DataColumn{{Name: "v", Type: domainplugin.DataValueString}},
+			Rows:    [][]domainplugin.DataValue{{{Kind: domainplugin.DataValueString, String: "x"}}},
+		},
+		More: true, Class: domainplugin.DataClassRead,
+	}
+	env.server.queryToken["stream"] = 9
+	env.server.fetchRows = []domainplugin.DataResult{{
+		Kind:    domainplugin.DataResultSummary,
+		Summary: &domainplugin.DataSummary{},
+		Class:   domainplugin.DataClassRead,
+	}}
+	callerDeadline := time.Now().Add(3 * time.Second)
+	callerCtx, cancel := context.WithDeadline(context.Background(), callerDeadline)
+	defer cancel()
+	query, _, err := lease.Query(callerCtx,
+		appplugin.DataQueryRequest{Query: "stream"})
+	if err != nil {
+		t.Fatalf("query: %v", err)
+	}
+	if _, err := query.Fetch(context.Background()); err != nil {
+		t.Fatalf("fetch: %v", err)
+	}
+	if _, err := lease.Command(context.Background(),
+		appplugin.DataCommandRequest{Command: "select 1"}); err != nil {
+		t.Fatalf("command: %v", err)
+	}
+	if _, err := lease.Metadata(context.Background(), "", ""); err != nil {
+		t.Fatalf("metadata: %v", err)
+	}
+	if _, err := lease.Plan(context.Background(), "select 1", nil); err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	transaction, err := lease.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if err := lease.Commit(context.Background(), transaction); err != nil {
+		t.Fatalf("commit: %v", err)
+	}
+	transaction, err = lease.Begin(context.Background())
+	if err != nil {
+		t.Fatalf("second begin: %v", err)
+	}
+	if err := lease.Rollback(context.Background(), transaction); err != nil {
+		t.Fatalf("rollback: %v", err)
+	}
+
+	// Methods that may declare a long operation carry the caller's absolute
+	// deadline only as a grant ceiling, and the method's ordinary slice. They
+	// never bake the timeout into the call context, and they never turn the
+	// caller's deadline into a hard stop. Open, query, fetch, command,
+	// metadata, plan, and a transaction finish are all one engine step. Query
+	// is checked separately below because this flow gives it a caller deadline.
+	long := map[domainpluginabi.DataProviderMethod]time.Duration{
+		domainpluginabi.DataProviderMethodOpen:     limits.OpenTimeout,
+		domainpluginabi.DataProviderMethodFetch:    limits.FetchTimeout,
+		domainpluginabi.DataProviderMethodCommand:  limits.FetchTimeout,
+		domainpluginabi.DataProviderMethodMetadata: limits.CallTimeout,
+		domainpluginabi.DataProviderMethodPlan:     limits.FetchTimeout,
+		domainpluginabi.DataProviderMethodCommit:   limits.CallTimeout,
+		domainpluginabi.DataProviderMethodRollback: limits.CallTimeout,
+	}
+	for method, want := range long {
+		entry := take(method)
+		if entry.budget != want {
+			t.Fatalf("%s budget = %s, want %s", method, entry.budget, want)
+		}
+		if deadline, ok := entry.ctx.Deadline(); ok {
+			t.Fatalf("%s carried a detached deadline %v; a long-eligible method must not add a deadline the caller did not set",
+				method, time.Until(deadline))
+		}
+		if !entry.longDeadline.IsZero() {
+			t.Fatalf("%s carried a long-operation deadline without a caller deadline: %v",
+				method, entry.longDeadline)
+		}
+	}
+	// The caller's own deadline is preserved as a grant ceiling so the runtime
+	// can bound a declared long operation.
+	queryCall := take(domainpluginabi.DataProviderMethodQuery)
+	if queryCall.budget != limits.FetchTimeout {
+		t.Fatalf("query budget = %s, want %s", queryCall.budget, limits.FetchTimeout)
+	}
+	if !queryCall.longDeadline.Equal(callerDeadline) {
+		t.Fatalf("query grant ceiling = %v, want the caller deadline %v",
+			queryCall.longDeadline, callerDeadline)
+	}
+	if deadline, ok := queryCall.ctx.Deadline(); ok {
+		t.Fatalf("query carried the caller deadline %v into the runtime context", time.Until(deadline))
+	}
+
+	// Ordinary methods keep a detached local deadline so guest code on those
+	// paths cannot turn a short call into an operation grant.
+	ordinary := []domainpluginabi.DataProviderMethod{
+		domainpluginabi.DataProviderMethodPing,
+		domainpluginabi.DataProviderMethodCapabilities,
+		domainpluginabi.DataProviderMethodBegin,
+		domainpluginabi.DataProviderMethodCancel,
+		domainpluginabi.DataProviderMethodClose,
+	}
+	for _, method := range ordinary {
+		if method == domainpluginabi.DataProviderMethodCancel ||
+			method == domainpluginabi.DataProviderMethodClose {
+			continue // not exercised by this flow; their call sites share the pattern
+		}
+		entry := take(method)
+		if entry.budget != limits.CallTimeout {
+			t.Fatalf("%s budget = %s, want %s", method, entry.budget, limits.CallTimeout)
+		}
+		if !entry.longDeadline.IsZero() {
+			t.Fatalf("%s carried a long-operation ceiling: %v", method, entry.longDeadline)
+		}
+		deadline, ok := entry.ctx.Deadline()
+		if !ok {
+			t.Fatalf("%s has no detached deadline", method)
+		}
+		if remaining := time.Until(deadline); remaining <= 0 ||
+			remaining > limits.CallTimeout {
+			t.Fatalf("%s deadline remaining = %s, want within %s",
+				method, remaining, limits.CallTimeout)
+		}
+	}
+}
+
+// TestDataProviderLongEligibleCallDeliversCallerCancellation proves a
+// long-eligible call does not hide the caller's cancellation from the runtime:
+// the host signals it through the in-band cancellation callback, the guest can
+// return the rows it already produced, and the host marks that batch partial
+// instead of running out the ordinary slice or a declared grant.
+func TestDataProviderLongEligibleCallDeliversCallerCancellation(t *testing.T) {
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{})
+	env.saveProfile(dataTestDraft())
+	entered := make(chan struct{})
+	env.server.handler = func(request appplugin.DataProviderRequest,
+		ctx context.Context) ([]byte, error) {
+
+		if request.Method != domainpluginabi.DataProviderMethodQuery {
+			return env.server.respond(request, ctx)
+		}
+		close(entered)
+		for !env.server.cancelRequested(request.ID) {
+			if err := ctx.Err(); err != nil {
+				t.Errorf("the runtime context was cancelled instead of the in-band signal: %v", err)
+				return nil, err
+			}
+			time.Sleep(time.Millisecond)
+		}
+		reply := domainplugin.DataResult{
+			Kind: domainplugin.DataResultTable,
+			Table: &domainplugin.DataTable{
+				Columns: []domainplugin.DataColumn{{Name: "v", Type: domainplugin.DataValueString}},
+				Rows:    [][]domainplugin.DataValue{{{Kind: domainplugin.DataValueString, String: "delivered"}}},
+			},
+			Class: domainplugin.DataClassRead,
+		}
+		return dataOK(map[string]any{"query": uint64(9), "result": reply}), nil
+	}
+	lease := env.acquire(domainplugin.DataModeReadOnly)
+	defer lease.Release()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	go func() {
+		<-entered
+		cancel()
+	}()
+	start := time.Now()
+	_, result, err := lease.Query(ctx, appplugin.DataQueryRequest{Query: "q"})
+	if err != nil {
+		t.Fatalf("cancelled query: %v", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Fatalf("query took %s to observe the caller cancellation", elapsed)
+	}
+	if !result.Partial {
+		t.Fatalf("cancelled result was not marked partial: %+v", result)
+	}
+	if result.Table == nil || len(result.Table.Rows) != 1 {
+		t.Fatalf("cancelled result lost the delivered batch: %+v", result)
 	}
 }

@@ -29,8 +29,11 @@ const (
 	// DefaultDataFetchTimeout bounds one query or fetch batch. A provider may
 	// stream a large result, so the fetch bound matches the open bound.
 	DefaultDataFetchTimeout = 30 * time.Second
-	// MaxDataCallTimeout is the hard cap the runtime applies to one
-	// host-to-guest data-provider call.
+	// MaxDataCallTimeout is the cap the runtime applies to the ordinary
+	// compute slice of one host-to-guest data-provider call. A guest that
+	// declares a long operation may extend the call past this slice up to
+	// the host's long-operation ceiling, exactly like a dispatch long
+	// operation.
 	MaxDataCallTimeout = DefaultDataOpenTimeout
 	// DefaultDataIdleTTL is how long a pooled connection stays idle before the
 	// host closes it.
@@ -203,6 +206,39 @@ type DataProviderRequest struct {
 	// Payload is the UTF-8 JSON method body. It never contains host tunnel
 	// credentials or profile secret references.
 	Payload []byte
+	// Budget is the ordinary compute slice for the call. A zero value uses
+	// the runtime's data-call default. The runtime may extend it when the
+	// guest declares a long operation; it never extends an ordinary call
+	// that does not.
+	Budget time.Duration
+	// LongOperationDeadline is the caller's absolute deadline when it set one.
+	// It caps a long-operation grant the guest declares. It is deliberately
+	// not the call's hard deadline: cancellation is delivered in-band so a
+	// cooperative guest can return the rows it already produced, and the
+	// ordinary slice or a declared grant remains the hard stop. Zero means the
+	// caller set no deadline.
+	LongOperationDeadline time.Time
+}
+
+// dataMethodAllowsLongOperation reports whether a data-provider method may
+// declare a long operation. Opening, querying, fetching, commanding, metadata,
+// planning, and committing or rolling back a transaction can each involve one
+// long engine step. Ping, capabilities, begin, cancel, and close stay on the
+// ordinary call budget.
+func dataMethodAllowsLongOperation(method domainpluginabi.DataProviderMethod) bool {
+	switch method {
+	case domainpluginabi.DataProviderMethodOpen,
+		domainpluginabi.DataProviderMethodQuery,
+		domainpluginabi.DataProviderMethodFetch,
+		domainpluginabi.DataProviderMethodCommand,
+		domainpluginabi.DataProviderMethodCommit,
+		domainpluginabi.DataProviderMethodRollback,
+		domainpluginabi.DataProviderMethodMetadata,
+		domainpluginabi.DataProviderMethodPlan:
+		return true
+	default:
+		return false
+	}
 }
 
 // DataProviderCallbacks are the host-side operations a data provider calls
@@ -4391,9 +4427,27 @@ func (p *DataProvider) invoke(ctx context.Context, method domainpluginabi.DataPr
 	if err := ctx.Err(); err != nil {
 		return dataResponse{}, p.cancelledError("request was cancelled")
 	}
-	callCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
-	defer cancel()
+	// A method that can run one long engine step carries the caller's absolute
+	// deadline as a grant ceiling, not as the call's hard deadline, and keeps
+	// cancellation in-band through the data bridge so the guest can return the
+	// rows it already produced. An ordinary method keeps a detached local
+	// deadline instead, so no guest code on that path may turn a two-second
+	// call into an operation grant.
 	requestID := p.host.next.Next()
+	request := DataProviderRequest{
+		ID: requestID, Method: method, Payload: payload, Budget: timeout,
+	}
+	var callCtx context.Context
+	cancel := func() {}
+	if dataMethodAllowsLongOperation(method) {
+		if deadline, ok := ctx.Deadline(); ok {
+			request.LongOperationDeadline = deadline
+		}
+		callCtx, cancel = context.WithCancel(context.WithoutCancel(ctx))
+	} else {
+		callCtx, cancel = context.WithTimeout(context.WithoutCancel(ctx), timeout)
+	}
+	defer cancel()
 	watchDone := make(chan struct{})
 	if ctx.Done() != nil {
 		go func() {
@@ -4405,9 +4459,7 @@ func (p *DataProvider) invoke(ctx context.Context, method domainpluginabi.DataPr
 			}
 		}()
 	}
-	raw, callErr := p.instance.invoker.InvokeDataProvider(callCtx, DataProviderRequest{
-		ID: requestID, Method: method, Payload: payload,
-	})
+	raw, callErr := p.instance.invoker.InvokeDataProvider(callCtx, request)
 	close(watchDone)
 	cancelledErr := ctx.Err() != nil
 	if callErr != nil {
