@@ -31,6 +31,23 @@ func TestDefaultLimitsMatchTheRuntimeContract(t *testing.T) {
 	}
 }
 
+func TestLongOperationDefaultCoversTheDeclaredRange(t *testing.T) {
+	// A plugin may declare a long operation up to thirty minutes. The host
+	// grant must reach that ceiling, otherwise a legal declared request is
+	// silently shortened while the guest still believes its full budget is in
+	// force.
+	if DefaultLongOperationTimeout != 30*time.Minute {
+		t.Fatalf("long-operation timeout = %s, want 30m", DefaultLongOperationTimeout)
+	}
+	if normalized := (Limits{}).Normalize(); normalized.LongOperationTimeout != 30*time.Minute {
+		t.Fatalf("normalized long-operation timeout = %s, want 30m", normalized.LongOperationTimeout)
+	}
+	shorter := Limits{LongOperationTimeout: time.Minute, LongOperationGrace: 5 * time.Second}.Normalize()
+	if shorter.LongOperationTimeout != time.Minute {
+		t.Fatalf("an explicit long-operation timeout was widened: %s", shorter.LongOperationTimeout)
+	}
+}
+
 func TestQuotaConstantsMatchTheSpec(t *testing.T) {
 	checks := []struct {
 		name string

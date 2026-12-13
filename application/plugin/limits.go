@@ -23,8 +23,10 @@ const (
 	DefaultWatchdogGrace = 500 * time.Millisecond
 	// DefaultLongOperationTimeout bounds one host-granted long operation. A
 	// guest asks for less, never more; the host clamps the request to this
-	// ceiling.
-	DefaultLongOperationTimeout = 5 * time.Minute
+	// ceiling. Thirty minutes covers the longest bounded import, transfer, or
+	// single engine step a guest may declare without weakening the ordinary
+	// call deadline for any other call.
+	DefaultLongOperationTimeout = 30 * time.Minute
 	// DefaultLongOperationGrace is how long a long operation may go without a
 	// heartbeat before the watchdog stops it. Heartbeats re-arm this grace;
 	// the absolute long-operation deadline still bounds the whole operation.

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	domainpluginabi "github.com/mslxl/natcatty/domain/plugin/abi"
@@ -143,119 +144,167 @@ func (h *DataProviderHost) Acquire(ctx context.Context, profileID string,
 		}
 	}
 
-	for {
-		connection := h.takeIdleConnection(profileID, mode)
-		if connection == nil {
-			break
-		}
-		started := h.now()
-		err := connection.provider.ping(ctx, connection.token, connection.guard)
-		h.recordDataEvent(provider, "ping", dataStatusWord(err), mode, "",
-			h.now().Sub(started), 0)
-		if err == nil {
-			// Unregister may have swept the pool while the ping was in flight.
-			// Do not hand out a lease whose registration is gone.
-			h.mu.Lock()
-			live := h.registrationLiveLocked(provider, generation) &&
-				!connection.closed && connection.leaseCount > 0
-			h.mu.Unlock()
-			if !live {
-				h.closeConnectionNow(connection, "unregistered")
-				return nil, &DataError{
-					Kind: DataErrorUnavailable, Provider: provider.qualifiedID,
-					Message: "the data provider was unregistered while the connection was being reused",
-				}
-			}
-			h.recordDataEvent(provider, "reuse", "ok", mode, "", 0, 0)
-			return &DataLease{host: h, connection: connection}, nil
-		}
-		h.closeConnectionNow(connection, "ping-failed")
-	}
-
 	secrets, err := h.resolveDataSecrets(ctx, provider, profile, nil)
 	if err != nil {
 		return nil, err
 	}
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
-		return nil, ErrClosed
-	}
-	count := h.connectionCountLocked(profileID)
-	h.mu.Unlock()
-	if count >= provider.contribution.Capabilities.EffectiveMaxConnections() {
+	// A limit is a retryable condition for five seconds: a concurrent close or
+	// release wakes this loop, which first tries the idle pool and then the
+	// slot count again. The same window covers a provider-enforced bound: the
+	// provider owns its own connection accounting, so its typed limit is
+	// waited out and retried instead of returning at once. Only an expired
+	// wait returns the typed limit.
+	var waitDeadline time.Time
+	waitForSlot := func() error {
+		if waitDeadline.IsZero() {
+			waitDeadline = time.Now().Add(h.limits.ConnectionLimitWait)
+		}
+		if remaining := time.Until(waitDeadline); remaining > 0 {
+			// Capture the broadcast channel under the same lock that owns the
+			// slot accounting, so a release either happened before the check
+			// above or closes this channel and wakes the select below.
+			h.mu.Lock()
+			changed := h.connectionChangeLocked()
+			h.mu.Unlock()
+			timer := time.NewTimer(remaining)
+			defer timer.Stop()
+			select {
+			case <-ctx.Done():
+				return &DataError{
+					Kind: DataErrorCancelled, Provider: provider.qualifiedID,
+					Message: "the connection-limit wait was cancelled",
+				}
+			case <-timer.C:
+			case <-changed:
+				return nil
+			}
+		}
 		h.recordDataEvent(provider, "open", "limit", mode, "", 0, 0)
-		return nil, &DataError{
+		return &DataError{
 			Kind: DataErrorLimit, Provider: provider.qualifiedID,
 			Message: "the profile connection limit is reached",
 		}
 	}
-	openProfile := profile
-	openProfile.Mode = mode
-	started := h.now()
-	response, err := provider.open(ctx, dataOpenRequest{
-		Profile: openProfile, Fields: profile.Fields, Secrets: secrets,
-	})
-	elapsed := h.now().Sub(started)
-	if err != nil {
-		h.recordDataEvent(provider, "open", dataErrorStatus(err), mode, "", elapsed, 0)
-		return nil, err
-	}
-	if response.Connection == 0 {
-		err := provider.protocolError("provider returned no connection token")
-		h.recordDataEvent(provider, "open", string(DataErrorProtocol), mode, "", elapsed, 0)
-		return nil, err
-	}
-	connection := &DataConnection{
-		provider: provider, profileID: profileID, mode: mode,
-		token:      response.Connection,
-		leaseCount: 1, queries: make(map[uint64]*DataQuery),
-		guard: newDataSecretGuard(secrets),
-	}
-	h.mu.Lock()
-	if h.closed {
-		h.mu.Unlock()
-		// The host Close path may have marked the instance inactive before this
-		// in-flight open returned, so the ordinary close path would refuse to
-		// reach the guest. Use the forced close: the connection was never
-		// published, so this path owns the token and closes it exactly once.
-		provider.closeConnection(connection.token)
-		return nil, ErrClosed
-	}
-	// The guest open runs without the host lock, so Unregister can sweep the
-	// registration while it is in flight. Re-check the live registration and
-	// its generation under the same lock that publishes the connection: if the
-	// provider is gone, the freshly opened connection is torn down and never
-	// enters h.connections.
-	if !h.registrationLiveLocked(provider, generation) {
-		h.mu.Unlock()
-		provider.closeConnection(connection.token)
-		h.recordDataEvent(provider, "open", "unregistered", mode, "", elapsed, 0)
-		return nil, &DataError{
-			Kind: DataErrorUnavailable, Provider: provider.qualifiedID,
-			Message: "the data provider was unregistered while the connection was opening",
+	for {
+		for {
+			connection := h.takeIdleConnection(profileID, mode)
+			if connection == nil {
+				break
+			}
+			started := h.now()
+			err := connection.provider.ping(ctx, connection.token, connection.guard)
+			h.recordDataEvent(provider, "ping", dataStatusWord(err), mode, "",
+				h.now().Sub(started), 0)
+			if err == nil {
+				// Unregister may have swept the pool while the ping was in flight.
+				// Do not hand out a lease whose registration is gone.
+				h.mu.Lock()
+				live := h.registrationLiveLocked(provider, generation) &&
+					!connection.closed && connection.leaseCount > 0
+				h.mu.Unlock()
+				if !live {
+					h.closeConnectionNow(connection, "unregistered")
+					return nil, &DataError{
+						Kind: DataErrorUnavailable, Provider: provider.qualifiedID,
+						Message: "the data provider was unregistered while the connection was being reused",
+					}
+				}
+				h.recordDataEvent(provider, "reuse", "ok", mode, "", 0, 0)
+				return &DataLease{host: h, connection: connection}, nil
+			}
+			h.closeConnectionNow(connection, "ping-failed")
 		}
-	}
-	if h.findConnectionLocked(provider, connection.token) != nil {
-		h.mu.Unlock()
-		provider.closeConnection(connection.token)
-		h.recordDataEvent(provider, "open", "duplicate-token", mode, "", elapsed, 0)
-		return nil, provider.protocolError("provider reused an open connection token")
-	}
-	if h.connectionCountLocked(profileID) >=
-		provider.contribution.Capabilities.EffectiveMaxConnections() {
-		h.mu.Unlock()
-		provider.closeConnection(connection.token)
-		h.recordDataEvent(provider, "open", "limit", mode, "", elapsed, 0)
-		return nil, &DataError{
-			Kind: DataErrorLimit, Provider: provider.qualifiedID,
-			Message: "the profile connection limit is reached",
+		h.mu.Lock()
+		if h.closed {
+			h.mu.Unlock()
+			return nil, ErrClosed
 		}
+		count := h.connectionCountLocked(profileID)
+		h.mu.Unlock()
+		if count >= provider.contribution.Capabilities.EffectiveMaxConnections() {
+			if err := waitForSlot(); err != nil {
+				return nil, err
+			}
+			continue
+		}
+		openProfile := profile
+		openProfile.Mode = mode
+		started := h.now()
+		response, err := provider.open(ctx, dataOpenRequest{
+			Profile: openProfile, Fields: profile.Fields, Secrets: secrets,
+		})
+		elapsed := h.now().Sub(started)
+		if err != nil {
+			var dataErr *DataError
+			if errors.As(err, &dataErr) && dataErr.Kind == DataErrorLimit {
+				// The provider enforces a bound the host does not see. A close
+				// or a returned lease may free it, so wait and then retry the
+				// idle pool and the provider within the same window.
+				h.recordDataEvent(provider, "open", string(DataErrorLimit), mode, "", elapsed, 0)
+				if waitErr := waitForSlot(); waitErr != nil {
+					return nil, waitErr
+				}
+				continue
+			}
+			h.recordDataEvent(provider, "open", dataErrorStatus(err), mode, "", elapsed, 0)
+			return nil, err
+		}
+		if response.Connection == 0 {
+			err := provider.protocolError("provider returned no connection token")
+			h.recordDataEvent(provider, "open", string(DataErrorProtocol), mode, "", elapsed, 0)
+			return nil, err
+		}
+		connection := &DataConnection{
+			provider: provider, profileID: profileID, mode: mode,
+			token:      response.Connection,
+			leaseCount: 1, queries: make(map[uint64]*DataQuery),
+			guard: newDataSecretGuard(secrets),
+		}
+		h.mu.Lock()
+		if h.closed {
+			h.mu.Unlock()
+			// The host Close path may have marked the instance inactive before this
+			// in-flight open returned, so the ordinary close path would refuse to
+			// reach the guest. Use the forced close: the connection was never
+			// published, so this path owns the token and closes it exactly once.
+			provider.closeConnection(connection.token)
+			return nil, ErrClosed
+		}
+		// The guest open runs without the host lock, so Unregister can sweep the
+		// registration while it is in flight. Re-check the live registration and
+		// its generation under the same lock that publishes the connection: if the
+		// provider is gone, the freshly opened connection is torn down and never
+		// enters h.connections.
+		if !h.registrationLiveLocked(provider, generation) {
+			h.mu.Unlock()
+			provider.closeConnection(connection.token)
+			h.recordDataEvent(provider, "open", "unregistered", mode, "", elapsed, 0)
+			return nil, &DataError{
+				Kind: DataErrorUnavailable, Provider: provider.qualifiedID,
+				Message: "the data provider was unregistered while the connection was opening",
+			}
+		}
+		if h.findConnectionLocked(provider, connection.token) != nil {
+			h.mu.Unlock()
+			provider.closeConnection(connection.token)
+			h.recordDataEvent(provider, "open", "duplicate-token", mode, "", elapsed, 0)
+			return nil, provider.protocolError("provider reused an open connection token")
+		}
+		if h.connectionCountLocked(profileID) >=
+			provider.contribution.Capabilities.EffectiveMaxConnections() {
+			h.mu.Unlock()
+			provider.closeConnection(connection.token)
+			h.recordDataEvent(provider, "open", "limit", mode, "", elapsed, 0)
+			if waitErr := waitForSlot(); waitErr != nil {
+				return nil, waitErr
+			}
+			continue
+		}
+		h.connections[connection] = struct{}{}
+		h.mu.Unlock()
+		h.recordDataEvent(provider, "open", "ok", mode, "", elapsed, 0)
+		return &DataLease{host: h, connection: connection}, nil
 	}
-	h.connections[connection] = struct{}{}
-	h.mu.Unlock()
-	h.recordDataEvent(provider, "open", "ok", mode, "", elapsed, 0)
-	return &DataLease{host: h, connection: connection}, nil
 }
 
 // resolveDataSecrets resolves every stored reference, with seed values (a
@@ -1072,6 +1121,7 @@ func (h *DataProviderHost) releaseConnection(connection *DataConnection) {
 	connection.idleGen++
 	generation := connection.idleGen
 	h.pool[key] = append(h.pool[key], connection)
+	h.signalConnectionChangeLocked()
 	h.mu.Unlock()
 
 	stop := h.schedule(h.limits.IdleTTL, func() {
@@ -1138,7 +1188,30 @@ func (h *DataProviderHost) claimConnectionCloseLocked(connection *DataConnection
 	connection.closeClaimed = true
 	connection.closed = true
 	h.removeConnectionLocked(connection)
+	h.signalConnectionChangeLocked()
 	return true
+}
+
+// signalConnectionChangeLocked wakes every acquire waiter. h.mu must be held.
+// The channel is closed and replaced, so waiters that checked the slot count
+// just before this change still observe it; a buffered send would wake only
+// one waiter and could leave another free slot unnoticed until the wait
+// expired.
+func (h *DataProviderHost) signalConnectionChangeLocked() {
+	if h == nil || h.connectionChanged == nil {
+		return
+	}
+	close(h.connectionChanged)
+	h.connectionChanged = make(chan struct{})
+}
+
+// connectionChangeLocked returns the current broadcast channel. h.mu must be
+// held so the caller cannot miss a change between its slot check and its wait.
+func (h *DataProviderHost) connectionChangeLocked() <-chan struct{} {
+	if h == nil {
+		return nil
+	}
+	return h.connectionChanged
 }
 
 func (h *DataProviderHost) removeConnectionLocked(connection *DataConnection) {

@@ -506,6 +506,13 @@ func newDataEnv(t *testing.T, maxMode domainplugin.DataAccessMode,
 	limits appplugin.DataLimits) *dataEnv {
 
 	t.Helper()
+	return newDataEnvWithContribution(t, maxMode, limits, dataTestContribution())
+}
+
+func newDataEnvWithContribution(t *testing.T, maxMode domainplugin.DataAccessMode,
+	limits appplugin.DataLimits, contribution domainplugin.DataProvider) *dataEnv {
+
+	t.Helper()
 	env := &dataEnv{
 		t: t,
 		server: &fakeDataServer{
@@ -536,7 +543,7 @@ func newDataEnv(t *testing.T, maxMode domainplugin.DataAccessMode,
 		},
 	})
 	provider, err := env.host.Register(dataTestFiber,
-		appplugin.PluginRef{ID: "acme.data"}, dataTestContribution(), maxMode, env.server)
+		appplugin.PluginRef{ID: "acme.data"}, contribution, maxMode, env.server)
 	if err != nil {
 		t.Fatalf("register provider: %v", err)
 	}
@@ -788,11 +795,15 @@ func TestDataLimitsDefaultsFollowTheContract(t *testing.T) {
 		t.Fatalf("default data limits = %+v", limits)
 	}
 	widened := appplugin.DataLimits{
-		InteractiveRows:  1_000_000,
-		InteractiveBytes: 1 << 30,
+		InteractiveRows:     1_000_000,
+		InteractiveBytes:    1 << 30,
+		ConnectionLimitWait: time.Minute,
 	}.Normalize()
 	if widened.InteractiveRows != 100_000 || widened.InteractiveBytes != 64<<20 {
 		t.Fatalf("widened budgets were accepted: %+v", widened)
+	}
+	if widened.ConnectionLimitWait != 5*time.Second {
+		t.Fatalf("widened connection-limit wait was accepted: %v", widened.ConnectionLimitWait)
 	}
 }
 
@@ -1202,7 +1213,9 @@ func TestDataProviderPoolReopensAfterFailedPing(t *testing.T) {
 }
 
 func TestDataProviderConnectionLimit(t *testing.T) {
-	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{})
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{
+		ConnectionLimitWait: 5 * time.Millisecond,
+	})
 	env.saveProfile(dataTestDraft())
 	first := env.acquire(domainplugin.DataModeReadOnly)
 	defer first.Release()
@@ -1221,6 +1234,171 @@ func TestDataProviderConnectionLimit(t *testing.T) {
 		t.Fatalf("acquire after release: %v", err)
 	}
 	third.Release()
+}
+
+func TestDataProviderConnectionLimitWaitsForAReleasedSlot(t *testing.T) {
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{
+		ConnectionLimitWait: 2 * time.Second,
+	})
+	env.saveProfile(dataTestDraft())
+	first := env.acquire(domainplugin.DataModeReadOnly)
+	second := env.acquire(domainplugin.DataModeReadOnly)
+	defer second.Release()
+
+	released := make(chan struct{})
+	time.AfterFunc(20*time.Millisecond, func() {
+		first.Release()
+		close(released)
+	})
+	third, err := env.host.Acquire(context.Background(), env.profile.ID,
+		domainplugin.DataModeReadOnly)
+	if err != nil {
+		t.Fatalf("acquire after a released slot: %v", err)
+	}
+	third.Release()
+	<-released
+}
+
+func TestDataProviderConnectionLimitWakesEveryWaiterWhenSlotsFree(t *testing.T) {
+	contribution := dataTestContribution()
+	contribution.Capabilities.MaxConnections = 4
+	env := newDataEnvWithContribution(t, domainplugin.DataModeReadOnly,
+		appplugin.DataLimits{ConnectionLimitWait: 2 * time.Second}, contribution)
+	env.saveProfile(dataTestDraft())
+	first := env.acquire(domainplugin.DataModeReadOnly)
+	second := env.acquire(domainplugin.DataModeReadOnly)
+
+	leases := make(chan *appplugin.DataLease, 2)
+	errs := make(chan error, 2)
+	start := make(chan struct{})
+	for range 2 {
+		go func() {
+			<-start
+			lease, err := env.host.Acquire(context.Background(), env.profile.ID,
+				domainplugin.DataModeReadOnly)
+			if err != nil {
+				errs <- err
+				return
+			}
+			leases <- lease
+		}()
+	}
+	close(start)
+	// Let both goroutines enter the wait path. Two slots then become free at
+	// once: waking a single waiter would leave the other asleep until its
+	// wait expired even though an idle connection was available.
+	time.Sleep(50 * time.Millisecond)
+	first.Release()
+	second.Release()
+	for range 2 {
+		select {
+		case lease := <-leases:
+			lease.Release()
+		case err := <-errs:
+			t.Fatalf("waiter did not get a freed slot: %v", err)
+		case <-time.After(3 * time.Second):
+			t.Fatal("a waiter did not wake after two slots were freed")
+		}
+	}
+}
+
+func TestDataProviderConnectionLimitWaitsFiveSecondsThenFails(t *testing.T) {
+	wait := appplugin.DataLimits{}.Normalize().ConnectionLimitWait
+	if wait != 5*time.Second {
+		t.Fatalf("default connection-limit wait = %v, want 5s", wait)
+	}
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{
+		ConnectionLimitWait: 20 * time.Millisecond,
+	})
+	env.saveProfile(dataTestDraft())
+	first := env.acquire(domainplugin.DataModeReadOnly)
+	defer first.Release()
+	second := env.acquire(domainplugin.DataModeReadOnly)
+	defer second.Release()
+
+	started := time.Now()
+	_, err := env.host.Acquire(context.Background(), env.profile.ID,
+		domainplugin.DataModeReadOnly)
+	wantDataKind(t, err, appplugin.DataErrorLimit)
+	if elapsed := time.Since(started); elapsed < 20*time.Millisecond {
+		t.Fatalf("connection limit returned after %v, before its wait expired", elapsed)
+	}
+	if !env.audit.hasReason("data.open:limit") {
+		t.Fatal("connection limit was not audited")
+	}
+}
+
+func TestDataProviderConnectionLimitFromTheProviderWaitsAndRetries(t *testing.T) {
+	// The host slot count is not the bound under test: the provider refuses a
+	// new session with a typed limit, exactly like a guest engine at its own
+	// per-profile cap. Acquire must wait for a provider-side close and retry.
+	contribution := dataTestContribution()
+	contribution.Capabilities.MaxConnections = 8
+	env := newDataEnvWithContribution(t, domainplugin.DataModeReadOnly,
+		appplugin.DataLimits{ConnectionLimitWait: 2 * time.Second}, contribution)
+	env.saveProfile(dataTestDraft())
+	first := env.acquire(domainplugin.DataModeReadOnly)
+	second := env.acquire(domainplugin.DataModeReadOnly)
+	defer second.Release()
+
+	env.server.mu.Lock()
+	env.server.openFail = string(appplugin.DataErrorLimit)
+	env.server.openFailMessage = "the provider profile bound is reached"
+	env.server.mu.Unlock()
+
+	released := make(chan struct{})
+	time.AfterFunc(20*time.Millisecond, func() {
+		// Clear the provider bound before the close signal, so the retry that
+		// the signal wakes sees a free slot rather than the same refusal.
+		env.server.mu.Lock()
+		env.server.openFail = ""
+		env.server.openFailMessage = ""
+		env.server.mu.Unlock()
+		_ = first.Close(context.Background())
+		close(released)
+	})
+	started := time.Now()
+	third, err := env.host.Acquire(context.Background(), env.profile.ID,
+		domainplugin.DataModeReadOnly)
+	if err != nil {
+		t.Fatalf("acquire after a provider-released slot: %v", err)
+	}
+	if elapsed := time.Since(started); elapsed < 20*time.Millisecond {
+		t.Fatalf("provider limit returned after %v, before a slot was freed", elapsed)
+	}
+	third.Release()
+	<-released
+	if !env.audit.hasReason("data.open:limit") {
+		t.Fatal("the provider connection limit was not audited")
+	}
+}
+
+func TestDataProviderConnectionLimitFromTheProviderWaitsThenFails(t *testing.T) {
+	contribution := dataTestContribution()
+	contribution.Capabilities.MaxConnections = 8
+	env := newDataEnvWithContribution(t, domainplugin.DataModeReadOnly,
+		appplugin.DataLimits{ConnectionLimitWait: 20 * time.Millisecond}, contribution)
+	env.saveProfile(dataTestDraft())
+	first := env.acquire(domainplugin.DataModeReadOnly)
+	defer first.Release()
+	second := env.acquire(domainplugin.DataModeReadOnly)
+	defer second.Release()
+
+	env.server.mu.Lock()
+	env.server.openFail = string(appplugin.DataErrorLimit)
+	env.server.openFailMessage = "the provider profile bound is reached"
+	env.server.mu.Unlock()
+
+	started := time.Now()
+	_, err := env.host.Acquire(context.Background(), env.profile.ID,
+		domainplugin.DataModeReadOnly)
+	wantDataKind(t, err, appplugin.DataErrorLimit)
+	if elapsed := time.Since(started); elapsed < 20*time.Millisecond {
+		t.Fatalf("provider limit returned after %v, before its wait expired", elapsed)
+	}
+	if !env.audit.hasReason("data.open:limit") {
+		t.Fatal("the provider connection limit was not audited")
+	}
 }
 
 func TestDataProviderAccessModesAndAudit(t *testing.T) {

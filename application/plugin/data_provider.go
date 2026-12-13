@@ -35,6 +35,12 @@ const (
 	// DefaultDataIdleTTL is how long a pooled connection stays idle before the
 	// host closes it.
 	DefaultDataIdleTTL = 5 * time.Minute
+	// DefaultDataConnectionLimitWait is how long an acquire waits for a slot
+	// when the profile connection limit is reached. The host retries instead
+	// of surfacing the limit immediately.
+	DefaultDataConnectionLimitWait = 5 * time.Second
+	// MaxDataConnectionLimitWait is the hard cap on that wait.
+	MaxDataConnectionLimitWait = DefaultDataConnectionLimitWait
 	// MaxDataRequestBytes bounds the JSON request one data method may send.
 	MaxDataRequestBytes = 4 << 20
 	// MaxDataResponseBytes bounds one data-provider JSON response. The result
@@ -54,12 +60,15 @@ const (
 // DataLimits overrides the data-provider runtime bounds. Zero fields keep the
 // defaults; interactive budgets may be lowered for tests but never raised.
 type DataLimits struct {
-	OpenTimeout      time.Duration
-	CallTimeout      time.Duration
-	FetchTimeout     time.Duration
-	IdleTTL          time.Duration
-	InteractiveRows  int
-	InteractiveBytes int
+	OpenTimeout  time.Duration
+	CallTimeout  time.Duration
+	FetchTimeout time.Duration
+	IdleTTL      time.Duration
+	// ConnectionLimitWait bounds how long Acquire waits for a profile slot.
+	// It may be shortened for tests but never widened past five seconds.
+	ConnectionLimitWait time.Duration
+	InteractiveRows     int
+	InteractiveBytes    int
 }
 
 // Normalize fills zero values with the contract defaults and caps each bound
@@ -76,6 +85,9 @@ func (l DataLimits) Normalize() DataLimits {
 	}
 	if l.IdleTTL <= 0 {
 		l.IdleTTL = DefaultDataIdleTTL
+	}
+	if l.ConnectionLimitWait <= 0 || l.ConnectionLimitWait > MaxDataConnectionLimitWait {
+		l.ConnectionLimitWait = DefaultDataConnectionLimitWait
 	}
 	if l.InteractiveRows <= 0 || l.InteractiveRows > InteractiveDataRows {
 		l.InteractiveRows = InteractiveDataRows
@@ -126,7 +138,12 @@ type DataProviderHost struct {
 	instances   map[domainplugin.FiberID]*dataProviderInstance
 	connections map[*DataConnection]struct{}
 	pool        map[string][]*DataConnection
-	closed      bool
+	// connectionChanged is closed and replaced on every change, so every
+	// acquire waiter wakes at once. Closing broadcasts instead of waking one
+	// waiter that might take the only token and leave a second free slot
+	// unnoticed until the wait expires.
+	connectionChanged chan struct{}
+	closed            bool
 }
 
 // NewDataProviderHost returns an empty host. Profile ports may be attached
@@ -148,18 +165,19 @@ func NewDataProviderHost(options DataHostOptions) *DataProviderHost {
 		newID = newDataProfileID
 	}
 	return &DataProviderHost{
-		audit:       options.Audit,
-		now:         now,
-		schedule:    schedule,
-		limits:      options.Limits.Normalize(),
-		profiles:    options.Profiles,
-		secrets:     options.Secrets,
-		tunnel:      options.Tunnel,
-		newID:       newID,
-		providers:   make(map[string]*dataProviderEntry),
-		instances:   make(map[domainplugin.FiberID]*dataProviderInstance),
-		connections: make(map[*DataConnection]struct{}),
-		pool:        make(map[string][]*DataConnection),
+		audit:             options.Audit,
+		now:               now,
+		schedule:          schedule,
+		limits:            options.Limits.Normalize(),
+		profiles:          options.Profiles,
+		secrets:           options.Secrets,
+		tunnel:            options.Tunnel,
+		newID:             newID,
+		providers:         make(map[string]*dataProviderEntry),
+		instances:         make(map[domainplugin.FiberID]*dataProviderInstance),
+		connections:       make(map[*DataConnection]struct{}),
+		pool:              make(map[string][]*DataConnection),
+		connectionChanged: make(chan struct{}),
 	}
 }
 
@@ -348,6 +366,7 @@ func (h *DataProviderHost) Close() {
 		return
 	}
 	h.closed = true
+	h.signalConnectionChangeLocked()
 	instances := make([]*dataProviderInstance, 0, len(h.instances))
 	for _, entry := range h.providers {
 		instances = append(instances, entry.instance)
