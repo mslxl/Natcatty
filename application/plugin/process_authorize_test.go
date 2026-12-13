@@ -2,6 +2,7 @@ package plugin_test
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	appplugin "github.com/mslxl/natcatty/application/plugin"
@@ -91,6 +92,36 @@ func TestDeclaredProgramAuthorizeRejectsMalformedDescriptors(t *testing.T) {
 			}
 			if requests := consent.snapshot(); len(requests) != 0 {
 				t.Fatalf("a malformed descriptor prompted consent: %+v", requests[0])
+			}
+		})
+	}
+}
+
+// TestDigestBoundAssetAuthorizeRejectsAnyPolicy proves a package asset is also
+// bound to its exact argument vector. A digest alone must not license a
+// different launch argument list under the user's consent.
+func TestDigestBoundAssetAuthorizeRejectsAnyPolicy(t *testing.T) {
+	for _, policy := range []string{
+		domainplugin.ArgPolicyAny,
+		domainplugin.ArgPolicyPrefix,
+	} {
+		t.Run(policy, func(t *testing.T) {
+			consent := &consentStub{decision: domainplugin.ConsentDecision{Allow: true}}
+			fixture := newServiceFixture(t, defaultServiceLimits(), func(deps *appplugin.ServiceDeps) {
+				deps.Consent = consent
+			})
+			_, err := fixture.session.HostsProcessAuthorize(context.Background(),
+				appplugin.ProcessAuthorizeSpec{
+					Host:      "host-a",
+					Program:   processTestAsset,
+					Digest:    strings.Repeat("a", 64),
+					ArgPolicy: policy,
+				})
+			if code := serviceErrorCode(t, err); code != appplugin.ServiceCodeInvalid {
+				t.Fatalf("code = %q, want invalid", code)
+			}
+			if requests := consent.snapshot(); len(requests) != 0 {
+				t.Fatalf("an any-argument asset prompted consent: %+v", requests[0])
 			}
 		})
 	}

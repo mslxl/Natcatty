@@ -50,6 +50,14 @@ func (s *ServiceSession) HostsProcessAuthorize(ctx context.Context,
 		digest = DeclaredProgramDigest
 		argPolicy = domainplugin.ArgPolicyExact
 	} else {
+		// A digest-bound package asset is also consented for an exact argument
+		// vector. An any-argument grant would let a later launch run a different
+		// argument list under the digest the user approved.
+		if argPolicy != "" && argPolicy != domainplugin.ArgPolicyExact {
+			return domainplugin.PermissionGrant{}, s.processFailure("authorize",
+				processAuthorizeScope(host, program),
+				workspaceInvalid("a digest-bound asset is authorized with its exact argument vector"))
+		}
 		if err := validProcessAsset(program); err != nil {
 			return domainplugin.PermissionGrant{}, s.processFailure("authorize",
 				processAuthorizeScope(host, program), err)
