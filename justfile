@@ -16,6 +16,9 @@ prepare-mygo:
 test: prepare-mygo
     go test ./... -count=1
 
+race *packages="./...": prepare-mygo
+    go test -race -count=1 -timeout=40m {{packages}}
+
 # Run a development build. Its Vault and secrets stay in ./.natcatty-test/.
 dev: prepare-mygo
     go run .

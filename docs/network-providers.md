@@ -202,10 +202,13 @@ These are measured values, not the research-probe estimates.
 `.github/workflows/ci.yml` runs its checks on `ubuntu-latest`, `macos-latest`,
 and `windows-latest` with `CGO_ENABLED=0`: each checks job formats, builds,
 vets, and tests, and a cross-compile step builds `windows/amd64`,
-`linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64`. The Linux
-race job runs the suite with the Go race detector. A dedicated
+`linux/amd64`, `linux/arm64`, `darwin/amd64`, and `darwin/arm64`. A dedicated
 step asserts that the real-network variables are unset and that the opt-in
 tests report `SKIP`, so default CI neither needs nor accidentally uses real
 credentials.
+
+Run the Go race detector locally with `just race` for the full suite or
+`just race ./adapters/tailscale ./adapters/wireguard` for the network providers.
+
 `release.yml` builds the macOS universal app, the Windows amd64 installer, and
 the Linux amd64/arm64 packages with the same `CGO_ENABLED=0` constraint.

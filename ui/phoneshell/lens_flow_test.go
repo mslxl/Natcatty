@@ -115,6 +115,10 @@ func newLensTestScreen(t *testing.T, output string) (*ghosttyScreen, *lensTestCo
 // replay and, while the flow follows, is pinned to the bottom of the Pane.
 func cellPoint(t *testing.T, screen *ghosttyScreen, target string) (float32, float32) {
 	t.Helper()
+	// The Lens tap observes a read before the terminal writes it to the grid.
+	awaitTrue(t, "terminal output "+target, func() bool {
+		return strings.Contains(screen.term.Text(), target)
+	})
 	cols, rows := screen.term.Size()
 	if cols <= 0 || rows <= 0 {
 		t.Fatalf("terminal grid is %dx%d", cols, rows)
@@ -290,7 +294,7 @@ func TestLensModeDrawsFinishedCommandsInline(t *testing.T) {
 	deadline := time.Now().Add(2 * time.Second)
 	for {
 		_, known := screen.flow.promptBoundary()
-		if len(screen.flow.store.Snapshot()) > 0 && known {
+		if len(screen.flow.store.Snapshot()) > 0 && known && strings.Contains(screen.term.Text(), "/home/me") {
 			break
 		}
 		if time.Now().After(deadline) {
