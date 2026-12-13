@@ -185,10 +185,9 @@ func TestDataProviderRejectsPathologicalDiagnosticsQuickly(t *testing.T) {
 	err := dataTestR9Plan(env, lease, text)
 	elapsed := time.Since(started)
 	dataTestCheckSecretEchoError(t, err, secret)
-	// The work budget is what rejects this text (pinned directly in
-	// TestDataSecretGuardChargesDecodeExpansionWork), so the ceiling only needs
-	// to catch a return to multi-second decoding. It is deliberately generous:
-	// a 150ms bound flaked at 163.8ms under full-package load, and adjacent
+	// The work budget is what rejects this text, so the ceiling only needs to
+	// catch a return to multi-second decoding. It is deliberately generous: a
+	// 150ms bound flaked at 163.8ms under full-package load, and adjacent
 	// multi-megabyte tests can push GC work into this call.
 	if !dataTestRaceEnabled && elapsed > 2*time.Second {
 		t.Fatalf("pathological %d-byte plan was rejected after %s, want well under 2s",
