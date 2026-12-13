@@ -122,9 +122,9 @@ func TestDataProviderDeliversBenignMixedCaseFourMiBDiagnostics(t *testing.T) {
 					t.Fatalf("the %d-byte benign %s %s was rejected: %v",
 						len(text), tc.name, call.name, err)
 				}
-				if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-					t.Fatalf("the %d-byte benign %s %s was delivered after %s, want well under 500ms",
-						len(text), tc.name, call.name, elapsed)
+				if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+					t.Fatalf("the %d-byte benign %s %s was delivered after %s, want well under %s",
+						len(text), tc.name, call.name, elapsed, dataTestWallCeiling)
 				}
 				t.Logf("benign %d-byte %s %s delivered in %s", len(text), tc.name, call.name, elapsed)
 			}

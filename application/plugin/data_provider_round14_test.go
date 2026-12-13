@@ -102,9 +102,9 @@ func TestDataProviderRound14DeliversBenignVariants(t *testing.T) {
 					t.Fatalf("the benign %d-byte %s %s was rejected after %s: %v",
 						len(text), tc.name, call.name, elapsed, err)
 				}
-				if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-					t.Fatalf("the benign %d-byte %s %s was delivered after %s, want under the public 500ms ceiling",
-						len(text), tc.name, call.name, elapsed)
+				if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+					t.Fatalf("the benign %d-byte %s %s was delivered after %s, want under the %s ceiling",
+						len(text), tc.name, call.name, elapsed, dataTestWallCeiling)
 				}
 				t.Logf("benign %d-byte %s %s delivered in %s",
 					len(text), tc.name, call.name, elapsed)

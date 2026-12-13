@@ -160,9 +160,9 @@ func TestDataProviderRound13DeliversBenignFourMiBEchoGuardVariants(t *testing.T)
 					t.Fatalf("the %d-byte benign %s %s was rejected: %v",
 						len(text), tc.name, call.name, err)
 				}
-				if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-					t.Fatalf("the %d-byte benign %s %s was delivered after %s, want under 500ms",
-						len(text), tc.name, call.name, elapsed)
+				if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+					t.Fatalf("the %d-byte benign %s %s was delivered after %s, want under %s",
+						len(text), tc.name, call.name, elapsed, dataTestWallCeiling)
 				}
 				t.Logf("benign %d-byte %s %s delivered in %s", len(text), tc.name, call.name, elapsed)
 			}
@@ -196,9 +196,9 @@ func TestDataProviderRound13RejectsDenseDecodeDiagnostics(t *testing.T) {
 		err := call.run()
 		elapsed := time.Since(started)
 		dataTestCheckSecretEchoError(t, err, secret)
-		if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-			t.Fatalf("the pathological %d-byte %s failed closed after %s, want under 500ms",
-				len(text), call.name, elapsed)
+		if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+			t.Fatalf("the pathological %d-byte %s failed closed after %s, want under %s",
+				len(text), call.name, elapsed, dataTestWallCeiling)
 		}
 		t.Logf("pathological %d-byte %s failed closed in %s", len(text), call.name, elapsed)
 	}

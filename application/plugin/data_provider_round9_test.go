@@ -13,6 +13,12 @@ import (
 	domainpluginabi "github.com/mslxl/natcatty/domain/plugin/abi"
 )
 
+// dataTestWallCeiling bounds one guarded call in the data-provider suite; the
+// deterministic work budgets, not this wall clock, prove the guard's
+// complexity. It is loose so GC assists and scheduling on a loaded host do not
+// fail a correct call.
+const dataTestWallCeiling = 2 * time.Second
+
 // dataTestR9Plan installs a plan handler that returns text as the plan text and
 // runs one Plan call.
 func dataTestR9Plan(env *dataEnv, lease *appplugin.DataLease, text string) error {

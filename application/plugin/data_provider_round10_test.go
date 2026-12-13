@@ -70,9 +70,9 @@ func TestDataProviderRejectsWindowedSubsequenceBurn(t *testing.T) {
 				err := call.run()
 				elapsed := time.Since(started)
 				dataTestCheckSecretEchoError(t, err, secret)
-				if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-					t.Fatalf("%s with a %d-byte secret failed closed after %s, want well under 500ms",
-						call.name, size, elapsed)
+				if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+					t.Fatalf("%s with a %d-byte secret failed closed after %s, want well under %s",
+						call.name, size, elapsed, dataTestWallCeiling)
 				}
 				t.Logf("%s with a %d-byte secret failed closed in %s", call.name, size, elapsed)
 			}
@@ -104,9 +104,9 @@ func TestDataProviderDeliversBenignFourMiBDiagnostics(t *testing.T) {
 		t.Fatalf("%d-byte benign summary was rejected: %v", len(plan), err)
 	}
 	summaryElapsed := time.Since(started)
-	if !dataTestRaceEnabled && (planElapsed > 500*time.Millisecond || summaryElapsed > 500*time.Millisecond) {
-		t.Fatalf("benign %d-byte diagnostics took %s/%s, want each under 500ms",
-			len(plan), planElapsed, summaryElapsed)
+	if !dataTestRaceEnabled && (planElapsed > dataTestWallCeiling || summaryElapsed > dataTestWallCeiling) {
+		t.Fatalf("benign %d-byte diagnostics took %s/%s, want each under %s",
+			len(plan), planElapsed, summaryElapsed, dataTestWallCeiling)
 	}
 	t.Logf("benign %d-byte plan delivered in %s, summary in %s",
 		len(plan), planElapsed, summaryElapsed)

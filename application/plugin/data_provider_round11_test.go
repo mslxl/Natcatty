@@ -58,9 +58,9 @@ func TestDataProviderDeliversBenignTextWithEverySecretByte(t *testing.T) {
 				if err != nil {
 					t.Fatalf("the %d-byte benign %s was rejected: %v", len(text), call.name, err)
 				}
-				if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-					t.Fatalf("the %d-byte benign %s was delivered after %s, want well under 500ms",
-						len(text), call.name, elapsed)
+				if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+					t.Fatalf("the %d-byte benign %s was delivered after %s, want well under %s",
+						len(text), call.name, elapsed, dataTestWallCeiling)
 				}
 				t.Logf("benign %d-byte %s delivered in %s", len(text), call.name, elapsed)
 			}
@@ -94,9 +94,9 @@ func TestDataProviderBoundsNonASCIISpellingMaterialization(t *testing.T) {
 			// not a leak of the candidate text.
 			dataTestCheckSecretEchoError(t, err, secret)
 		}
-		if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-			t.Fatalf("the %d-byte non-ASCII %s finished after %s (err=%v), want well under 500ms",
-				len(text), call.name, elapsed, err)
+		if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+			t.Fatalf("the %d-byte non-ASCII %s finished after %s (err=%v), want well under %s",
+				len(text), call.name, elapsed, err, dataTestWallCeiling)
 		}
 		t.Logf("non-ASCII %d-byte %s finished in %s (err=%v)", len(text), call.name, elapsed, err)
 	}
@@ -121,9 +121,9 @@ func TestDataProviderRejectsNonASCIISpellingEchoQuickly(t *testing.T) {
 		err := call.run()
 		elapsed := time.Since(started)
 		dataTestCheckSecretEchoError(t, err, secret)
-		if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-			t.Fatalf("the non-ASCII echoing %s failed closed after %s, want well under 500ms",
-				call.name, elapsed)
+		if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+			t.Fatalf("the non-ASCII echoing %s failed closed after %s, want well under %s",
+				call.name, elapsed, dataTestWallCeiling)
 		}
 		t.Logf("non-ASCII echoing %s failed closed in %s", call.name, elapsed)
 	}

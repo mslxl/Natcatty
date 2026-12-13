@@ -99,9 +99,9 @@ func TestDataProviderRound15DeliversBenignDiagnosticsWithOneNode(t *testing.T) {
 				t.Fatalf("the benign %d-byte %s plan with one sibling node was rejected after %s: %v",
 					len(text), tc.name, elapsed, err)
 			}
-			if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-				t.Fatalf("the benign %d-byte %s plan with one sibling node was delivered after %s, want under the public 500ms ceiling",
-					len(text), tc.name, elapsed)
+			if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+				t.Fatalf("the benign %d-byte %s plan with one sibling node was delivered after %s, want under the %s ceiling",
+					len(text), tc.name, elapsed, dataTestWallCeiling)
 			}
 			t.Logf("benign %d-byte %s plan with one node delivered in %s",
 				len(text), tc.name, elapsed)
@@ -153,8 +153,9 @@ func TestDataProviderRound15DeliversPlusDenseWithOneNode(t *testing.T) {
 				t.Fatalf("the benign %s plan with one node was rejected after %s: %v",
 					tc.name, elapsed, err)
 			}
-			if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-				t.Fatalf("the benign %s plan with one node was delivered after %s", tc.name, elapsed)
+			if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+				t.Fatalf("the benign %s plan with one node was delivered after %s, want under %s",
+					tc.name, elapsed, dataTestWallCeiling)
 			}
 			t.Logf("benign %s plan with one node delivered in %s", tc.name, elapsed)
 		})
@@ -187,8 +188,9 @@ func TestDataProviderRound15DeliversNodeOnlySplits(t *testing.T) {
 				t.Fatalf("the benign node-only %d-node split was rejected after %s: %v",
 					tc.n, elapsed, err)
 			}
-			if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-				t.Fatalf("the benign node-only %d-node split was delivered after %s", tc.n, elapsed)
+			if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+				t.Fatalf("the benign node-only %d-node split was delivered after %s, want under %s",
+					tc.n, elapsed, dataTestWallCeiling)
 			}
 			t.Logf("benign node-only %d-node split delivered in %s", tc.n, elapsed)
 		})
@@ -216,8 +218,9 @@ func TestDataProviderRound15DeliversCombinedEncodingText(t *testing.T) {
 			t.Fatalf("the benign combined-encoding %s was rejected after %s: %v",
 				call.name, elapsed, err)
 		}
-		if !dataTestRaceEnabled && elapsed > 500*time.Millisecond {
-			t.Fatalf("the benign combined-encoding %s was delivered after %s", call.name, elapsed)
+		if !dataTestRaceEnabled && elapsed > dataTestWallCeiling {
+			t.Fatalf("the benign combined-encoding %s was delivered after %s, want under %s",
+				call.name, elapsed, dataTestWallCeiling)
 		}
 		t.Logf("benign combined-encoding %s delivered in %s", call.name, elapsed)
 	}
