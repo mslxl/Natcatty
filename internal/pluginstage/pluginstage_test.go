@@ -320,7 +320,13 @@ func webviewSample(t *testing.T, replacements ...string) string {
 func TestStageIncludesAnEmptyWebviewEntry(t *testing.T) {
 	// An empty entry is valid: the domain defaults it to ui/index.html. The
 	// staging closure must use that effective entry instead of skipping ui/.
-	source := webviewSample(t, "entry = \"ui/index.html\"\n", "")
+	// A bridge alone would otherwise pull in ui/, so strip the bridges to
+	// isolate the surface/effective-entry path: a regression that drops the
+	// effective entry leaves entries empty, and the missing page below then
+	// stages successfully instead of failing closed.
+	source := webviewSample(t,
+		"entry = \"ui/index.html\"\n", "",
+		"bridge = [\"greet\", \"report\"]\n", "")
 	root := t.TempDir()
 	expected := filepath.Join(t.TempDir(), "plugins.expected.json")
 	result := stage(t, source, root, expected)
@@ -335,6 +341,62 @@ func TestStageIncludesAnEmptyWebviewEntry(t *testing.T) {
 			t.Fatalf("empty-entry webview omitted %s from %v", name, result.Files)
 		}
 	}
+	// The defaulted entry must still be required: without it the effective-entry
+	// handling is gone and staging would silently ship an incomplete package.
+	if err := os.Remove(filepath.Join(source, "ui", "index.html")); err != nil {
+		t.Fatalf("remove the defaulted page: %v", err)
+	}
+	if _, err := pluginstage.Stage(pluginstage.Options{
+		Source: source, Root: root, Expected: expected,
+	}); err == nil || !strings.Contains(err.Error(), "ui/index.html") {
+		t.Fatalf("missing defaulted entry = %v", err)
+	}
+}
+
+func TestStageIncludesUIPagesForARequiredWebviewPermission(t *testing.T) {
+	// A native View may host a static embedded webview node while declaring an
+	// empty bridge. The manifest still requires ui.webview, so the conventional
+	// ui/ subtree must stage even though no View is a webview surface.
+	nativeWithUIPermission := func(t *testing.T) string {
+		t.Helper()
+		return webviewSample(t,
+			"surface = \"webview\"\nentry = \"ui/index.html\"\n", "",
+			"bridge = [\"greet\", \"report\"]\n", "")
+	}
+	t.Run("embedded page is staged", func(t *testing.T) {
+		source := nativeWithUIPermission(t)
+		root := t.TempDir()
+		expected := filepath.Join(t.TempDir(), "plugins.expected.json")
+		result := stage(t, source, root, expected)
+		for _, name := range []string{"ui/embed.html", "ui/embed.js"} {
+			found := false
+			for _, file := range result.Files {
+				if file == name {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("required ui.webview permission omitted %s from %v",
+					name, result.Files)
+			}
+		}
+	})
+	t.Run("no ui directory still stages", func(t *testing.T) {
+		// The permission declares intent, not the presence of pages: a package
+		// with no ui/ and no declared entry must not be rejected.
+		source := nativeWithUIPermission(t)
+		if err := os.RemoveAll(filepath.Join(source, "ui")); err != nil {
+			t.Fatalf("remove ui/: %v", err)
+		}
+		root := t.TempDir()
+		expected := filepath.Join(t.TempDir(), "plugins.expected.json")
+		result := stage(t, source, root, expected)
+		for _, file := range result.Files {
+			if strings.HasPrefix(file, "ui/") {
+				t.Fatalf("staged %s without a source ui/ directory", file)
+			}
+		}
+	})
 }
 
 func TestStageIncludesAnEmbeddedWebviewNodeDirectory(t *testing.T) {
