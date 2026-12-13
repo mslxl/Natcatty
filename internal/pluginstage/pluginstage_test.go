@@ -292,6 +292,104 @@ func TestStageIncludesAWebviewEntryDirectory(t *testing.T) {
 	}
 }
 
+// webviewSample copies the webview sample and rewrites its manifest, so a test
+// can declare an empty entry or an embedded node without touching the sample.
+func webviewSample(t *testing.T, replacements ...string) string {
+	t.Helper()
+	source := filepath.Join(t.TempDir(), "source")
+	copyTree(t, filepath.Join(testutil.ModuleRoot(t), "sdk", "samples", "webview-view"),
+		source)
+	path := filepath.Join(source, "plugin.toml")
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read sample manifest: %v", err)
+	}
+	text := string(data)
+	for i := 0; i+1 < len(replacements); i += 2 {
+		if !strings.Contains(text, replacements[i]) {
+			t.Fatalf("sample manifest does not contain %q", replacements[i])
+		}
+		text = strings.ReplaceAll(text, replacements[i], replacements[i+1])
+	}
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatalf("rewrite sample manifest: %v", err)
+	}
+	return source
+}
+
+func TestStageIncludesAnEmptyWebviewEntry(t *testing.T) {
+	// An empty entry is valid: the domain defaults it to ui/index.html. The
+	// staging closure must use that effective entry instead of skipping ui/.
+	source := webviewSample(t, "entry = \"ui/index.html\"\n", "")
+	root := t.TempDir()
+	expected := filepath.Join(t.TempDir(), "plugins.expected.json")
+	result := stage(t, source, root, expected)
+	for _, name := range []string{"ui/index.html", "ui/app.js", "ui/style.css"} {
+		found := false
+		for _, file := range result.Files {
+			if file == name {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("empty-entry webview omitted %s from %v", name, result.Files)
+		}
+	}
+}
+
+func TestStageIncludesAnEmbeddedWebviewNodeDirectory(t *testing.T) {
+	// A native View with a bridge hosts an embedded webview node that names
+	// its own page under ui/. No View declares an entry here, so selecting by
+	// Entry alone would drop the whole subtree.
+	source := webviewSample(t, "surface = \"webview\"\nentry = \"ui/index.html\"\n", "")
+	root := t.TempDir()
+	expected := filepath.Join(t.TempDir(), "plugins.expected.json")
+	result := stage(t, source, root, expected)
+	for _, name := range []string{"ui/embed.html", "ui/embed.js", "ui/index.html"} {
+		found := false
+		for _, file := range result.Files {
+			if file == name {
+				found = true
+			}
+		}
+		if !found {
+			t.Fatalf("embedded-node webview omitted %s from %v", name, result.Files)
+		}
+	}
+}
+
+func TestStageRejectsAMissingEffectiveWebviewEntry(t *testing.T) {
+	tests := []struct {
+		name         string
+		replacements []string
+	}{
+		{
+			name:         "empty entry defaults to ui/index.html",
+			replacements: []string{"entry = \"ui/index.html\"\n", ""},
+		},
+		{
+			name:         "explicit entry",
+			replacements: nil,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			source := webviewSample(t, test.replacements...)
+			if err := os.Remove(filepath.Join(source, "ui", "index.html")); err != nil {
+				t.Fatalf("remove the page: %v", err)
+			}
+			root := t.TempDir()
+			expected := filepath.Join(t.TempDir(), "plugins.expected.json")
+			_, err := pluginstage.Stage(pluginstage.Options{
+				Source: source, Root: root, Expected: expected,
+			})
+			if err == nil || !strings.Contains(err.Error(), "ui/index.html") {
+				t.Fatalf("missing effective entry = %v", err)
+			}
+		})
+	}
+}
+
 func TestStageRejectsSymlinksInTheClosure(t *testing.T) {
 	source, root, expected := stageFixture(t)
 	if err := os.Symlink("note.txt", filepath.Join(source, "assets", "link.txt")); err != nil {
@@ -301,6 +399,34 @@ func TestStageRejectsSymlinksInTheClosure(t *testing.T) {
 		Source: source, Root: root, Expected: expected,
 	}); err == nil || !strings.Contains(err.Error(), "symbolic") {
 		t.Fatalf("symlink in the closure = %v", err)
+	}
+}
+
+func TestStageRejectsASymlinkedRuntimeDirectory(t *testing.T) {
+	// A top-level runtime directory replaced by a symlink used to be skipped:
+	// WalkDir reports the link without descending, and the directory-only
+	// include predicate is false for it. The staged tree then looked complete
+	// while the assets it should carry were absent.
+	for _, name := range []string{"ui", "assets", "remote-worker"} {
+		t.Run(name, func(t *testing.T) {
+			source, root, expected := stageFixture(t)
+			external := filepath.Join(t.TempDir(), "external")
+			writeFile(t, filepath.Join(external, "index.html"), []byte("page"), 0o644)
+			target := filepath.Join(source, name)
+			if err := os.RemoveAll(target); err != nil {
+				t.Fatalf("clear %s: %v", name, err)
+			}
+			if err := os.Symlink(external, target); err != nil {
+				t.Skipf("symlinks are unavailable: %v", err)
+			}
+			_, err := pluginstage.Stage(pluginstage.Options{
+				Source: source, Root: root, Expected: expected,
+			})
+			if err == nil || !strings.Contains(err.Error(), "symbolic") ||
+				!strings.Contains(err.Error(), name) {
+				t.Fatalf("symlinked %s directory = %v", name, err)
+			}
+		})
 	}
 }
 

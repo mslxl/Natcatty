@@ -1,9 +1,10 @@
 // Package pluginstage stages an unpacked plugin package's runtime file closure
 // into an install-relative resources root. The closure is derived from the
 // package's own manifest: the manifest, the declared module, the i18n
-// catalogs, package assets, worker assets, and any web-view entry directory.
-// Source-only files (src/, csrc/, vendor/, testdata/, Cargo metadata, build
-// scripts, documentation) never enter the closure.
+// catalogs, package assets, worker assets, and the conventional ui/ runtime
+// subtree for any webview View (including its effective entry) or embedded
+// webview node. Source-only files (src/, csrc/, vendor/, testdata/, Cargo
+// metadata, build scripts, documentation) never enter the closure.
 //
 // A package's committed working tree is a build input; the staged tree is what
 // the host loads. Staging writes package.sha256 over the staged bytes and
@@ -47,7 +48,8 @@ const (
 
 // runtimeDirectories are the conventional package-data directories. Any other
 // top-level entry is source-only unless the manifest names it (the module and a
-// web-view entry).
+// web-view entry) or the package declares a webview surface, which adds the
+// conventional ui/ runtime subtree.
 var runtimeDirectories = []string{"i18n", "assets", "remote-worker"}
 
 // Options select one source package, the resources root to stage into, and the
@@ -232,7 +234,7 @@ func closure(source string) (map[string][]byte, domainplugin.Manifest, []adapter
 		return nil, domainplugin.Manifest{}, nil,
 			fmt.Errorf("pluginstage: package id %q is not a directory name", manifest.ID)
 	}
-	include, keepDirectory, err := runtimeSelection(manifest)
+	include, keepDirectory, entries, err := runtimeSelection(manifest)
 	if err != nil {
 		return nil, domainplugin.Manifest{}, nil, err
 	}
@@ -245,6 +247,20 @@ func closure(source string) (map[string][]byte, domainplugin.Manifest, []adapter
 		if current == source {
 			return nil
 		}
+		relative, err := filepath.Rel(source, current)
+		if err != nil {
+			return fmt.Errorf("pluginstage: resolve %s: %w", current, err)
+		}
+		slash := filepath.ToSlash(relative)
+		// Reject every symbolic link, including a top-level entry that the
+		// closure would otherwise not include. WalkDir does not descend into a
+		// symlinked directory, so checking before the include predicate is the
+		// only way to notice a runtime directory replaced by a link. A skipped
+		// link would make the staged tree and its refreshed declaration
+		// self-consistent while shipping an incomplete package.
+		if entry.Type()&fs.ModeSymlink != 0 {
+			return fmt.Errorf("pluginstage: %s: symbolic links are not allowed", slash)
+		}
 		name := entry.Name()
 		if strings.HasPrefix(name, ".") {
 			if entry.IsDir() {
@@ -252,21 +268,7 @@ func closure(source string) (map[string][]byte, domainplugin.Manifest, []adapter
 			}
 			return nil
 		}
-		relative, err := filepath.Rel(source, current)
-		if err != nil {
-			return fmt.Errorf("pluginstage: resolve %s: %w", current, err)
-		}
-		slash := filepath.ToSlash(relative)
 		if slash == adapterpluginpackage.DigestFile {
-			return nil
-		}
-		if entry.Type()&os.ModeSymlink != 0 {
-			if include(slash) {
-				return fmt.Errorf("pluginstage: %s: symbolic links are not allowed", slash)
-			}
-			if entry.IsDir() {
-				return filepath.SkipDir
-			}
 			return nil
 		}
 		if entry.IsDir() {
@@ -299,6 +301,12 @@ func closure(source string) (map[string][]byte, domainplugin.Manifest, []adapter
 	if err != nil {
 		return nil, domainplugin.Manifest{}, nil, err
 	}
+	for _, entry := range entries {
+		if _, ok := files[entry]; !ok {
+			return nil, domainplugin.Manifest{}, nil, fmt.Errorf(
+				"pluginstage: declared web-view entry %q is missing from the package", entry)
+		}
+	}
 	modulePath := path.Clean(manifest.Wasm.Path)
 	moduleBytes, ok := files[modulePath]
 	if !ok {
@@ -320,36 +328,45 @@ func closure(source string) (map[string][]byte, domainplugin.Manifest, []adapter
 
 // runtimeSelection builds the include predicate from the manifest. It accepts
 // the manifest, the declared module, the conventional runtime directories, and
-// the directory of every declared web-view entry. keepDirectory descends only
-// into a directory that is included or that contains an exactly named runtime
-// file.
-func runtimeSelection(manifest domainplugin.Manifest) (func(string) bool, func(string) bool, error) {
+// every webview View's effective entry (an empty entry defaults to
+// ui/index.html). A package that declares any webview surface or an embedded
+// webview node ships the whole conventional ui/ runtime subtree: an embedded
+// node names its own page, so selecting by the View entry alone would miss it.
+// keepDirectory descends only into a directory that is included or that
+// contains an exactly named runtime file. entries lists every effective entry
+// the staged closure must contain, so staging fails closed when one is absent.
+func runtimeSelection(manifest domainplugin.Manifest) (
+	include func(string) bool, keepDirectory func(string) bool,
+	entries []string, err error) {
 	exact := map[string]bool{
 		adapterpluginmanifest.ManifestFile: true,
 		path.Clean(manifest.Wasm.Path):     true,
 	}
-	directories := make(map[string]bool, len(runtimeDirectories))
+	directories := make(map[string]bool, len(runtimeDirectories)+1)
 	for _, directory := range runtimeDirectories {
 		directories[directory] = true
 	}
+	webview := false
 	for _, view := range manifest.Contributions.Views {
-		if strings.TrimSpace(view.Entry) == "" {
-			continue
+		if view.Surface.Webview() {
+			entry := view.EffectiveEntry()
+			if !domainplugin.ValidWebviewEntry(entry) {
+				return nil, nil, nil, fmt.Errorf(
+					"pluginstage: web-view entry %q is not an .html page under ui/", entry)
+			}
+			entries = append(entries, entry)
+			webview = true
 		}
-		entry := path.Clean(view.Entry)
-		if entry == "." || entry == ".." || strings.HasPrefix(entry, "../") ||
-			path.IsAbs(entry) {
-			return nil, nil, fmt.Errorf(
-				"pluginstage: web-view entry %q escapes the package", view.Entry)
+		// A native View may host an embedded webview node. Its pages live under
+		// ui/ too, so the conventional subtree is the runtime closure.
+		if len(view.Bridge) > 0 {
+			webview = true
 		}
-		top, _, nested := strings.Cut(entry, "/")
-		if !nested {
-			exact[top] = true
-			continue
-		}
-		directories[top] = true
 	}
-	include := func(slash string) bool {
+	if webview {
+		directories["ui"] = true
+	}
+	include = func(slash string) bool {
 		if exact[slash] {
 			return true
 		}
@@ -360,7 +377,7 @@ func runtimeSelection(manifest domainplugin.Manifest) (func(string) bool, func(s
 		}
 		return false
 	}
-	keepDirectory := func(directory string) bool {
+	keepDirectory = func(directory string) bool {
 		if directories[directory] || include(directory) {
 			return true
 		}
@@ -372,7 +389,7 @@ func runtimeSelection(manifest domainplugin.Manifest) (func(string) bool, func(s
 		}
 		return false
 	}
-	return include, keepDirectory, nil
+	return include, keepDirectory, entries, nil
 }
 
 func sortedFiles(files map[string][]byte) []string {
