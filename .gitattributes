@@ -20,6 +20,11 @@ domain/vaultimport/testdata/** -text -eol
 *.icns binary
 *.ttf binary
 
+# A test pins the bundled font files by sha256. Keep the whole directory
+# byte-identical, so a Windows checkout does not rewrite the licence's line
+# endings and change its hash.
+resources/fonts/** -text
+
 # The MyGo patch set is applied with git apply and run by sh; keep the
 # patches, scripts, and justfile LF on Windows checkouts too.
 *.patch text eol=lf
