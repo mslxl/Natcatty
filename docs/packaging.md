@@ -133,7 +133,238 @@ request or release notes:
    adds no prompt beyond the one the unsigned `Natcatty.exe` already shows.
 3. Record the date, release version, platform, and result. A failed check
    should block publication.
+## App-directory plugin packages
 
+Natcatty ships first-party plugin packages as install-relative app-directory
+packages. The package *source* lives under `plugins/<id>`; the *runtime
+closure* is a build product and is never committed. `resources/plugins/` is
+ignored, and the only committed release input is
+`resources/plugins.expected.json`.
+
+Stage the closure before every build that packages resources:
+
+```sh
+nu scripts/release.nu stage-plugins
+# or, without Nushell:
+go run ./internal/tools/pluginstage \
+  -src plugins/natcatty.datadeck -root resources \
+  -expected resources/plugins.expected.json
+```
+
+Staging derives the file closure from the package manifest and conventional
+runtime directories. It copies the manifest, the declared module, `i18n/`,
+`assets/`, `remote-worker/` (the worker assets and their digest record), and
+any web-view entry directory, with mode `0644` and no symlinks. Source-only
+files (`src/`, `csrc/`, `Cargo.*`, `build.rs`, test data, build scripts,
+top-level documentation) never enter the closure. Staging then regenerates
+`package.sha256` over the staged tree and upserts the package's id, version,
+tree digest, and worker digests in `resources/plugins.expected.json`.
+
+`nu scripts/release.nu stage-plugins --check-stale` (or the tool's
+`-check-stale`) fails when an existing staged tree, digest file, or
+declaration no longer matches the source package. CI stages first and then
+runs `git diff --exit-code -- resources/plugins.expected.json`, so a source
+change that was not re-staged fails the build instead of shipping a stale
+declaration. Re-run staging after any package source or worker change.
+
+Every packaged artifact must contain `plugins/<id>/plugin.toml`, `plugin.wasm`,
+`package.sha256`, and the declared worker assets, with the manifest's wasm
+digest, each worker's digest record, and the tree digest matching the
+declaration. The release checks extract each artifact and run
+`plugindigest -check -expected` against the extracted install root:
+
+| Artifact | Install-relative package root |
+| --- | --- |
+| macOS DMG (arm64, amd64) | `Natcatty.app/Contents/Resources/plugins` |
+| Windows Setup (NSIS) | `plugins` beside `Natcatty.exe` |
+| Windows portable zip | `plugins` beside `Natcatty.exe` |
+| Linux tar.gz | `plugins` beside `natcatty` |
+| Linux deb | `/opt/natcatty/plugins` |
+| Nix | `$out/bin/plugins` |
+
+On macOS the resources copy — including `Contents/Resources/plugins` — happens
+before MyGo applies the ad hoc signature, so the staged closure is covered by
+the same signature as the rest of the bundle. The remote worker is a Linux
+ELF with mode `0644`; it is package data, not Mach-O code, so it needs no
+nested signature. Windows arm64 ships the package and its integrity record but
+reports the WebAssembly runtime as unavailable; its artifact job verifies the
+package content and does not run the activation smoke.
+
+The Nix derivation runs the same staging tool in `postInstall`, compares the
+generated declaration with the committed one, and copies only the staged
+closure into `$out/bin/plugins`. `nix build .#natcatty` must produce
+`$out/bin/plugins/<id>/package.sha256`; `nix flake check --no-build` plus
+`nix build .#checks.<system>.plugins` asserts the layout.
+
+The app never pins a package digest in compiled code. First enable goes
+through the existing app-directory approval flow and TOFU record; release
+checks validate the artifact against the committed declaration, not a constant
+baked into the binary. See [plugin-lifecycle.md](plugin-lifecycle.md) for the
+user-facing behavior.
+
+Staging is deterministic: the closure set, file bytes, and digest do not
+depend on checkout timestamps, so a rebuild from the same source produces the
+same `package.sha256`.
+
+## Packaged artifact tests
+
+Ticket 34 Phase 3A adds a hidden packaged-artifact test mode to the normal,
+untagged app. The binary that ships is the binary CI exercises; there is no
+`launchsmoke`-style
+build tag for this path. The mode is dormant unless `NATCATTY_SMOKE` is exactly
+`1`; the boolean flags below are exact for the same reason.
+
+`scripts/artifact-tests.nu` unwraps the shipped artifact, launches the app,
+waits for its exit, and validates the result JSON. Phase 3B added
+`.github/workflows/artifact-tests.yml`, which runs this driver on macOS, Linux,
+and Windows arm64. See [Packaged artifact tests in CI](ci/artifact-tests.md)
+for the six jobs, pinned lab servers, dispatch instructions, and residual
+CI-only risks. The workflow is not wired into `release.yml` and publishes
+nothing; its evidence is recorded in
+[transport-rollout.md](releases/transport-rollout.md#flip-evidence).
+
+### Environment contract
+
+All values are read once, before MyGo opens a window. The first four are
+required. Session-only values are ignored in launch and plugin modes.
+
+| Variable | Meaning |
+| --- | --- |
+| `NATCATTY_SMOKE=1` | The only activation trigger. Any other value leaves the normal app completely inert. |
+| `NATCATTY_SMOKE_MODE=launch\|session\|plugin` | `launch` proves a visible main window. `session` also opens real in-process Mosh and ET Sessions. `plugin` enables the first package the artifact's declaration ships, activates it, and opens its declared Page and Host Pane Views. |
+| `NATCATTY_SMOKE_RESULT=<path>` | Atomic result file. The result file and the process exit code are authoritative; a Windows GUI build has no usable stdout. |
+| `NATCATTY_SMOKE_PROFILE=<dir>` | Isolated MyGo user-data directory. The app calls `mygo.App.SetPath(PathUserData, ...)` before opening the database or preferences. |
+| `NATCATTY_SMOKE_SSH_PORT=<port>` | Lab sshd port for session mode; default `22`. |
+| `NATCATTY_SMOKE_ET_PORT=<port>` | Lab etserver port for session mode; default `2022`. |
+| `NATCATTY_SMOKE_PASSWORD=<value>` | Password for the lab SSH account. Required in session mode, passed only through the environment, and never written to the result or logs. |
+| `NATCATTY_SMOKE_SSH_USER=<name>` | Lab SSH account for session mode; defaults to the current OS user. Set it when the local account cannot authenticate, for example a macOS runner account whose Secure Token blocks a scripted password reset. |
+| `NATCATTY_SMOKE_SESSION_SECRETS=1` | Puts the Vault in session-only credential mode. Use it on a headless Linux runner whose OS credential store is unavailable. |
+| `NATCATTY_SMOKE_ALLOW_UNSUPPORTED_SESSION=1` | Lab-only escape hatch for session mode on a platform outside the Phase 3A gate. It changes no check or result semantics. |
+
+The isolated profile covers user-data files and the Vault database, not every
+OS integration. When an OS credential store is available the app still opens
+it, using a profile-scoped service name so the run does not read or write the
+user's real entries; session-only credential mode is available only when that
+store is missing. The test mode skips the real shell-history import and does not
+register the `ssh` URL handler, so a temporary artifact cannot change the
+user's handler.
+
+Session mode uses the current OS user as the SSH account. It creates two Hosts
+in the temporary profile (`127.0.0.1`, the configured SSH port, the current
+user, the lab secret) with `TransportImplementation=in_process` explicitly,
+so the per-Host choice wins regardless of the release default the build
+ships with.
+It dials the lab sshd with `x/crypto/ssh`, captures the host key before
+authenticating, inserts a `domainconn.KnownHost` through the normal database
+`UpsertKnownHost` path, then opens each Host through the shell's
+`OpenHostForMCP` and runs one fixed command:
+
+```text
+printf 'NATCATTY_SMOKE_MOSH_OK\n'
+printf 'NATCATTY_SMOKE_ET_OK\n'
+```
+
+Opening the Session proves the transport handshake; the command proves a live
+remote shell. Both Sessions are closed afterwards. The only commands the mode
+can run are those two compile-time constants: it reads no command, executable,
+or script path from the environment, and it opens no listener. An internal 90
+second watchdog writes a failure result and exits non-zero so a wedged dial,
+trust prompt, or remote server cannot hang CI. A successful run sets
+`Security.ConfirmCloseSessions=false` and quits through the normal MyGo quit
+sequence.
+
+The host-key capture probe must offer the dialer's preference order
+(`sshadapter.DefaultHostKeyAlgorithms()`), not x/crypto's default order: the
+seeded Known Host is only useful if it names the key the live session actually
+negotiates. On macOS, session runs omit `--session-secrets`; session-only
+credential mode applies only when the OS credential store is unavailable (for
+example, a headless Linux runner).
+
+### Result and exit codes
+
+The result is written atomically in the destination directory:
+
+```json
+{
+  "mode": "launch",
+  "platform": "darwin/arm64",
+  "checks": [
+    { "name": "window_visible", "ok": true },
+    { "name": "close_confirmation_disabled", "ok": true }
+  ]
+}
+```
+
+A failed check includes an `error` string. Session mode adds
+`session_secrets` (when requested), `host_key`, `known_host_trust`, and
+`<kind>_host_create`, `<kind>_session_open`, `<kind>_command`, and
+`<kind>_session_close` for `mosh` and `et`. The app exits `0` only when every
+check passed; a failure exits `1` without entering the quit sequence. The
+driver also accepts a result file written for an invalid contract (for example,
+session mode on Windows) with a failed `activation` check.
+
+The driver is strict about the result it calls green. It rejects a missing or
+empty `checks` list, a `mode` that differs from `--mode`, a missing `platform`,
+and a platform that does not match the driver host's GOOS/GOARCH (`macos` maps
+to `darwin`, `aarch64` to `arm64`, and `x86_64` to `amd64`). It also requires
+every check the selected mode must produce to be present and true: launch
+requires `window_visible`; plugin requires `window_visible`, `plugin_declared`,
+`plugin_approval_required`, `plugin_active`, `plugin_runtime`,
+`plugin_page_open`, and `plugin_pane_open`; session requires `host_key`,
+`known_host_trust`, `mosh_host_create`, `mosh_session_open`, `mosh_command`,
+`mosh_session_close`, `et_host_create`, `et_session_open`, `et_command`,
+`et_session_close`, and `close_confirmation_disabled`, plus `session_secrets`
+when `--session-secrets` was requested. A missing result, malformed JSON,
+non-zero exit, or any failed check still fails as before.
+
+Plugin mode reads `plugins.expected.json` and the manifest from the artifact's
+own resource root. It names no package or domain: the first declared package is
+selected, its first-enable approval is exercised, the package is enabled with
+its required permissions, and its first Page View and first Host Pane View are
+opened through the real shell. Before launching, the driver extracts the
+artifact and runs `plugindigest -check -expected` against its install-relative
+`plugins/` directory. A missing package, missing module or digest record,
+altered worker, or declaration mismatch fails before the app starts.
+
+### What each platform proves
+
+| Artifact | Launch | Plugin | Session | Notes |
+| --- | --- | --- | --- | --- |
+| macOS DMG (CI universal build; releases publish `natcatty-<version>-macos-arm64.dmg` and `natcatty-<version>-macos-amd64.dmg`) | Yes | Yes | Yes, against local stock `sshd`/`etserver` (and `mosh-server` for Mosh) | `hdiutil attach`, run `Natcatty.app/Contents/MacOS/Natcatty`, detach. |
+| Linux `.tar.gz` (`natcatty-<version>-linux-<arch>.tar.gz`) | Yes | Yes | Yes, with a lab server on the runner | Extracts the tarball and runs under `xvfb-run` when no display is available. |
+| Windows portable zip (`natcatty-<version>-windows-amd64-portable.zip`; the artifact-tests workflow builds a windows-arm64 artifact that is not published) | Yes | Yes on amd64; not on arm64 | No by default | Launch mode asserts the window; plugin mode enables the declared package on amd64. Windows arm64 reports the runtime unavailable and is not run in plugin mode. |
+
+Windows arm64 is **launch-only**: hosted arm64 runners cannot provide native
+arm64 mosh/ET servers, and the Windows GUI gives CI no stdout. The
+`launch-windows-arm64` job in `.github/workflows/artifact-tests.yml` asserts
+that the packaged app reaches a visible window; the result file plus exit code
+are the evidence. Full Windows arm64 session coverage remains a ticket-35 gap. Do
+not treat a green launch result as session evidence. The Windows arm64 package
+is CI-only and is not part of the release asset set.
+
+### Running the driver locally
+
+```sh
+# Launch test on a packaged artifact.
+nu scripts/artifact-tests.nu dist/natcatty-0.1.0-macos-arm64.dmg \
+  --mode launch --result build/artifact-tests/launch.json
+
+# Shipped-package test: verify the declared package, approve and enable it,
+# and open its Page and Host Pane Views.
+nu scripts/artifact-tests.nu dist/natcatty-0.1.0-macos-arm64.dmg \
+  --mode plugin --result build/artifact-tests/plugin.json
+
+# Session test against a lab server (macOS/Linux).
+NATCATTY_SMOKE_PASSWORD=... \
+nu scripts/artifact-tests.nu dist/natcatty-0.1.0-linux-arm64.tar.gz \
+  --mode session --result build/artifact-tests/session.json \
+  --ssh-port 2222 --et-port 2022 --session-secrets
+```
+
+The app binary is discovered inside the artifact (`*.app/Contents/MacOS/*`,
+`natcatty`/`Natcatty`, or `Natcatty.exe`). An unexpected layout fails with the
+paths the driver searched. The driver reads the secret only from
+`NATCATTY_SMOKE_PASSWORD`; it is not a command-line argument.
 ## Release workflow
 
 `.github/workflows/release.yml` runs on `workflow_dispatch` with an explicit
@@ -389,6 +620,13 @@ build tag strips either engine. Supported plugin platforms are macOS arm64, macO
 (the universal Intel slice, including Rosetta), Windows amd64, and Linux amd64/arm64.
 Windows arm64, Linux 386/armv7, and BSD build and run the rest of the app, but report
 plugins as unavailable instead of attempting a best-effort engine.
+
+The first-party DataDeck package is staged into every release artifact under
+the install-relative `plugins/` root and is discovered as an app-directory
+package. It is not compiled into the executable; removing the staged tree
+removes the package from discovery. See
+[App-directory plugin packages](#app-directory-plugin-packages) for the
+closure, digest, and per-artifact checks.
 
 The runtime uses `wazero.NewRuntimeConfig()` automatic compiler/interpreter selection
 and never forces the compiler. It shares one in-memory `wazero.NewCompilationCache()`
