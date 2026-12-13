@@ -11,9 +11,12 @@ import (
 )
 
 // DefaultScenario derives the behavioral scenario from the manifest. Every
-// declared command is dispatched; provider, data, and MCP contributions get
-// deterministic fixture calls; the two native UI reference samples get the
-// events their tests use. A caller can replace the whole scenario.
+// declared command is dispatched; the loopback-provider and MCP samples get
+// deterministic fixture calls, and the two native UI reference samples get
+// the events their tests use. Data-provider calls are fixtures of the
+// acme.data sample alone: a production provider may need a real endpoint,
+// credentials, or user consent, so the harness cannot assume what its first
+// call should return. A caller can replace the whole scenario.
 func DefaultScenario(manifest domainplugin.Manifest) fakehost.Scenario {
 	scenario := fakehost.Scenario{}
 	for _, command := range manifest.Contributions.Commands {
@@ -43,7 +46,7 @@ func DefaultScenario(manifest domainplugin.Manifest) fakehost.Scenario {
 				Payload: `{"stream":1}`},
 		}
 	}
-	if len(manifest.Contributions.DataProviders) > 0 {
+	if manifest.ID == "acme.data" {
 		scenario.DataCalls = []fakehost.DataCall{
 			{Method: uint32(domainpluginabi.DataProviderMethodOpen), Payload: `{}`},
 			{Method: uint32(domainpluginabi.DataProviderMethodQuery),

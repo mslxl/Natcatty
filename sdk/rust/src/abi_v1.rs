@@ -1305,6 +1305,14 @@ pub mod host {
         fn data_provider_respond(&mut self, request_id: u64, payload: &[u8]) -> i32;
         /// Reports whether one data-provider call was cancelled.
         fn data_provider_cancelled(&mut self, request_id: u64) -> i32;
+        /// Begins one long-operation grant. The default declines the grant.
+        fn long_operation_begin(&mut self, _desired_ms: u32) -> u32 { 0 }
+        /// Sends one long-operation heartbeat.
+        fn long_operation_heartbeat(&mut self, _progress: u32, _message: &[u8]) -> i32 { 0 }
+        /// Ends one long-operation grant.
+        fn long_operation_end(&mut self, _outcome: i32, _detail: &[u8]) -> i32 { 0 }
+        /// Reports whether the host cancelled a long operation.
+        fn long_operation_cancelled(&mut self) -> i32 { 0 }
     }
 
     static INSTALLED: Mutex<Option<Box<dyn Host>>> = Mutex::new(None);
@@ -1530,6 +1538,49 @@ pub fn data_provider_cancelled(request_id: u64) -> i32 { unsafe { raw::data_prov
 #[cfg(not(target_arch = "wasm32"))]
 pub fn data_provider_cancelled(request_id: u64) -> i32 {
     host::with(|host| host.data_provider_cancelled(request_id)).unwrap_or(0)
+}
+
+/// Begins one host long-operation grant. Returns the granted milliseconds, or
+/// zero when the host declines and the caller keeps the ordinary call slice.
+#[cfg(target_arch = "wasm32")]
+pub fn long_operation_begin(desired_ms: u32) -> u32 { unsafe { raw::long_operation_begin(desired_ms) } }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn long_operation_begin(desired_ms: u32) -> u32 {
+    host::with(|host| host.long_operation_begin(desired_ms)).unwrap_or(0)
+}
+
+/// Sends one long-operation heartbeat.
+#[cfg(target_arch = "wasm32")]
+pub fn long_operation_heartbeat(progress: u32, message: &[u8]) -> i32 {
+    unsafe { raw::long_operation_heartbeat(progress, message.as_ptr() as u32, message.len() as u32) }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn long_operation_heartbeat(progress: u32, message: &[u8]) -> i32 {
+    host::with(|host| host.long_operation_heartbeat(progress, message))
+        .unwrap_or(ServiceStatus::Unavailable.code())
+}
+
+/// Ends one long-operation grant with the closed outcome code.
+#[cfg(target_arch = "wasm32")]
+pub fn long_operation_end(outcome: i32, detail: &[u8]) -> i32 {
+    unsafe { raw::long_operation_end(outcome, detail.as_ptr() as u32, detail.len() as u32) }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn long_operation_end(outcome: i32, detail: &[u8]) -> i32 {
+    host::with(|host| host.long_operation_end(outcome, detail))
+        .unwrap_or(ServiceStatus::Unavailable.code())
+}
+
+/// Reports whether the host cancelled a long operation.
+#[cfg(target_arch = "wasm32")]
+pub fn long_operation_cancelled() -> i32 { unsafe { raw::long_operation_cancelled() } }
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn long_operation_cancelled() -> i32 {
+    host::with(|host| host.long_operation_cancelled()).unwrap_or(0)
 }
 
 /// Host-service import modules. Each exposes one `call` entry and stable

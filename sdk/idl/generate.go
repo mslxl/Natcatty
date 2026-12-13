@@ -709,6 +709,47 @@ func writeRustHelpers(out *strings.Builder, host Host) {
 				fmt.Fprintf(out, "pub fn %s(request_id: u64) -> i32 {\n", function.Name)
 				fmt.Fprintf(out, "    host::with(|host| host.%s(request_id)).unwrap_or(0)\n}\n\n", function.Name)
 			}
+		case "long_operation_begin":
+			if len(function.Params) == 1 && function.Result == "u32" {
+				fmt.Fprintf(out, "/// Begins one host long-operation grant. Returns the granted milliseconds, or\n")
+				fmt.Fprintf(out, "/// zero when the host declines and the caller keeps the ordinary call slice.\n")
+				fmt.Fprintf(out, "#[cfg(target_arch = \"wasm32\")]\n")
+				fmt.Fprintf(out, "pub fn long_operation_begin(desired_ms: u32) -> u32 { unsafe { raw::long_operation_begin(desired_ms) } }\n\n")
+				fmt.Fprintf(out, "#[cfg(not(target_arch = \"wasm32\"))]\n")
+				fmt.Fprintf(out, "pub fn long_operation_begin(desired_ms: u32) -> u32 {\n")
+				fmt.Fprintf(out, "    host::with(|host| host.long_operation_begin(desired_ms)).unwrap_or(0)\n}\n\n")
+			}
+		case "long_operation_heartbeat":
+			if len(function.Params) == 3 && function.Result == "i32" {
+				fmt.Fprintf(out, "/// Sends one long-operation heartbeat.\n")
+				fmt.Fprintf(out, "#[cfg(target_arch = \"wasm32\")]\n")
+				fmt.Fprintf(out, "pub fn long_operation_heartbeat(progress: u32, message: &[u8]) -> i32 {\n")
+				fmt.Fprintf(out, "    unsafe { raw::long_operation_heartbeat(progress, message.as_ptr() as u32, message.len() as u32) }\n}\n\n")
+				fmt.Fprintf(out, "#[cfg(not(target_arch = \"wasm32\"))]\n")
+				fmt.Fprintf(out, "pub fn long_operation_heartbeat(progress: u32, message: &[u8]) -> i32 {\n")
+				fmt.Fprintf(out, "    host::with(|host| host.long_operation_heartbeat(progress, message))\n")
+				fmt.Fprintf(out, "        .unwrap_or(ServiceStatus::Unavailable.code())\n}\n\n")
+			}
+		case "long_operation_end":
+			if len(function.Params) == 3 && function.Result == "i32" {
+				fmt.Fprintf(out, "/// Ends one long-operation grant with the closed outcome code.\n")
+				fmt.Fprintf(out, "#[cfg(target_arch = \"wasm32\")]\n")
+				fmt.Fprintf(out, "pub fn long_operation_end(outcome: i32, detail: &[u8]) -> i32 {\n")
+				fmt.Fprintf(out, "    unsafe { raw::long_operation_end(outcome, detail.as_ptr() as u32, detail.len() as u32) }\n}\n\n")
+				fmt.Fprintf(out, "#[cfg(not(target_arch = \"wasm32\"))]\n")
+				fmt.Fprintf(out, "pub fn long_operation_end(outcome: i32, detail: &[u8]) -> i32 {\n")
+				fmt.Fprintf(out, "    host::with(|host| host.long_operation_end(outcome, detail))\n")
+				fmt.Fprintf(out, "        .unwrap_or(ServiceStatus::Unavailable.code())\n}\n\n")
+			}
+		case "long_operation_cancelled":
+			if len(function.Params) == 0 && function.Result == "i32" {
+				fmt.Fprintf(out, "/// Reports whether the host cancelled a long operation.\n")
+				fmt.Fprintf(out, "#[cfg(target_arch = \"wasm32\")]\n")
+				fmt.Fprintf(out, "pub fn long_operation_cancelled() -> i32 { unsafe { raw::long_operation_cancelled() } }\n\n")
+				fmt.Fprintf(out, "#[cfg(not(target_arch = \"wasm32\"))]\n")
+				fmt.Fprintf(out, "pub fn long_operation_cancelled() -> i32 {\n")
+				fmt.Fprintf(out, "    host::with(|host| host.long_operation_cancelled()).unwrap_or(0)\n}\n\n")
+			}
 		case "mcp_tool_result":
 			if len(function.Params) == 3 && function.Result == "i32" {
 				fmt.Fprintf(out, "/// Delivers one MCP tool result to the host.\n")
@@ -818,6 +859,14 @@ func writeRustHostShim(out *strings.Builder) {
 	fmt.Fprintf(out, "        fn data_provider_respond(&mut self, request_id: u64, payload: &[u8]) -> i32;\n")
 	fmt.Fprintf(out, "        /// Reports whether one data-provider call was cancelled.\n")
 	fmt.Fprintf(out, "        fn data_provider_cancelled(&mut self, request_id: u64) -> i32;\n")
+	fmt.Fprintf(out, "        /// Begins one long-operation grant. The default declines the grant.\n")
+	fmt.Fprintf(out, "        fn long_operation_begin(&mut self, _desired_ms: u32) -> u32 { 0 }\n")
+	fmt.Fprintf(out, "        /// Sends one long-operation heartbeat.\n")
+	fmt.Fprintf(out, "        fn long_operation_heartbeat(&mut self, _progress: u32, _message: &[u8]) -> i32 { 0 }\n")
+	fmt.Fprintf(out, "        /// Ends one long-operation grant.\n")
+	fmt.Fprintf(out, "        fn long_operation_end(&mut self, _outcome: i32, _detail: &[u8]) -> i32 { 0 }\n")
+	fmt.Fprintf(out, "        /// Reports whether the host cancelled a long operation.\n")
+	fmt.Fprintf(out, "        fn long_operation_cancelled(&mut self) -> i32 { 0 }\n")
 	fmt.Fprintf(out, "    }\n\n")
 	fmt.Fprintf(out, "    static INSTALLED: Mutex<Option<Box<dyn Host>>> = Mutex::new(None);\n\n")
 	fmt.Fprintf(out, "    /// Installs the host used by native bindings and returns the previous\n")
