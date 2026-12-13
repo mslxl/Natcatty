@@ -132,8 +132,12 @@ func (d serviceDispatcher) uiCall(ctx context.Context, call ServiceCall) (respon
 		if host == nil {
 			return uiStatus(domainnativeui.StatusUnavailable, ErrViewHostUnavailable.Error())
 		}
+		// The guest names a manifest-local contribution. Qualify it with the
+		// caller's plugin id so a guest can never open another plugin's View by
+		// supplying a bare local id; the host View port still enforces
+		// ownership and rejects an already-foreign qualified id.
 		open := ViewOpenRequest{
-			ViewID:      request.ViewID,
+			ViewID:      domainplugin.QualifiedViewID(d.session.Ref().ID, request.ViewID),
 			ContextKey:  request.ContextKey,
 			Placement:   request.Placement,
 			Mode:        request.Mode,
@@ -290,6 +294,9 @@ func (d serviceDispatcher) uiCall(ctx context.Context, call ServiceCall) (respon
 		}
 		state, err := domainnativeui.DecodeUIViewStateWriteRequest(call.Request)
 		if err != nil {
+			if errors.Is(err, domainnativeui.ErrViewStateTooLarge) {
+				return uiStatus(domainnativeui.StatusLimit, err.Error())
+			}
 			return uiStatus(domainnativeui.StatusInvalid, err.Error())
 		}
 		handle := d.session.AttachedUI()

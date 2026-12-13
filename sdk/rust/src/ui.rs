@@ -450,8 +450,10 @@ fn decode_context_response(payload: &[u8]) -> Result<SessionContext, UiError> {
 }
 
 /// Opens one View Contribution and returns its stable instance handle. The
-/// host resolves the placement and Host context; the guest supplies neither an
-/// instance policy nor a Host id.
+/// `view_id` is the manifest-local id (for example `workbench`); the host
+/// qualifies it with the calling plugin's id. The host resolves the placement
+/// and Host context; the guest supplies neither an instance policy nor a Host
+/// id.
 pub fn open_view(view_id: &str, placement: &str) -> Result<String, UiError> {
     let mut body = Vec::new();
     push_string(&mut body, view_id);
@@ -572,7 +574,7 @@ pub fn set_editor_text(node: u64, text: &str) -> Result<(), UiError> {
 
 /// Reads the whole text of one code editor in bounded chunks.
 pub fn editor_text(node: u64) -> Result<String, UiError> {
-    let mut out = String::new();
+    let mut out = Vec::new();
     let mut offset = 0usize;
     loop {
         let mut body = Vec::with_capacity(16);
@@ -586,7 +588,10 @@ pub fn editor_text(node: u64) -> Result<String, UiError> {
         let status = decode_status(cursor.u32())?;
         let _ = cursor.u32();
         let total = cursor.u32() as usize;
-        let text = cursor.string();
+        // Keep the raw bytes. A chunk boundary may fall inside a multi-byte
+        // rune, so each chunk cannot be decoded on its own; joining first also
+        // keeps the offset measured in bytes, which is what the host expects.
+        let text = cursor.bytes_field().to_vec();
         let message = cursor.string();
         if status != UIStatus::Ok {
             return Err(UiError::Status(status, message));
@@ -595,13 +600,19 @@ pub fn editor_text(node: u64) -> Result<String, UiError> {
             return Err(UiError::Malformed);
         }
         if !text.is_empty() {
-            out.push_str(&text);
+            out.extend_from_slice(&text);
             offset += text.len();
         }
         if offset >= total || text.is_empty() {
-            return Ok(out);
+            return Ok(decode_editor_text(&out));
         }
     }
+}
+
+/// decode_editor_text decodes joined editor bytes. Chunks are concatenated
+/// before this step so a rune split across a host chunk boundary stays valid.
+fn decode_editor_text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 fn chunk_end(text: &str, offset: usize, limit: usize) -> usize {
@@ -701,6 +712,12 @@ impl<'a> Reader<'a> {
         let bytes = self.take(length);
         String::from_utf8_lossy(bytes).into_owned()
     }
+
+    /// bytes_field reads a length-prefixed byte field without decoding it.
+    fn bytes_field(&mut self) -> &'a [u8] {
+        let length = self.u32() as usize;
+        self.take(length)
+    }
 }
 
 fn push_u32(out: &mut Vec<u8>, value: u32) {
@@ -749,6 +766,21 @@ mod tests {
         let result = decode_status_response(&payload).unwrap();
         assert_eq!(result.revision, 7);
         assert_eq!(result.created, vec![(3, 0x0000_0002_0000_0003)]);
+    }
+
+    #[test]
+    fn editor_chunks_may_split_a_multibyte_rune() {
+        // The host chunk boundary lands inside the two-byte "é". Decoding each
+        // chunk alone would replace both halves; joining first preserves it.
+        let text = format!("{}é-tail", "a".repeat(EDITOR_CHUNK_BYTES - 1));
+        let bytes = text.as_bytes();
+        assert_eq!(bytes[EDITOR_CHUNK_BYTES - 1], 0xC3);
+        assert_eq!(bytes[EDITOR_CHUNK_BYTES], 0xA9);
+        let first = &bytes[..EDITOR_CHUNK_BYTES];
+        let second = &bytes[EDITOR_CHUNK_BYTES..];
+        let mut joined = first.to_vec();
+        joined.extend_from_slice(second);
+        assert_eq!(decode_editor_text(&joined), text);
     }
 
     fn context_payload(kind: u32, host_id: &str, label: &str, handle: &str) -> Vec<u8> {

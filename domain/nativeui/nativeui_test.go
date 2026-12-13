@@ -1320,14 +1320,15 @@ func TestUIContextResponseRoundTrips(t *testing.T) {
 }
 
 // TestUIContextResponseConformsToTheStatusEnvelopeLayout pins the exact byte
-// order: the 1.19 status envelope, then kind, Host id, and label.
+// order: the 1.19 status envelope, then kind, Host id, label, and the attached
+// instance handle appended in 1.25.
 func TestUIContextResponseConformsToTheStatusEnvelopeLayout(t *testing.T) {
 	const revision = uint64(0x0102030405060708)
 	encoded := EncodeUIContextResponse(UIContextResponse{
 		StatusResponse: StatusResponse{
 			Status: StatusOK, Revision: revision, Message: "context",
 		},
-		Kind: UIContextHost, HostID: "host-1", HostLabel: "Web",
+		Kind: UIContextHost, HostID: "host-1", HostLabel: "Web", Handle: "vi-1",
 	})
 	expected := binary.LittleEndian.AppendUint32(nil, uint32(StatusOK))
 	expected = binary.LittleEndian.AppendUint64(expected, revision)
@@ -1335,7 +1336,7 @@ func TestUIContextResponseConformsToTheStatusEnvelopeLayout(t *testing.T) {
 	expected = append(expected, "context"...)
 	expected = binary.LittleEndian.AppendUint32(expected, 0) // created count
 	expected = binary.LittleEndian.AppendUint32(expected, uint32(UIContextHost))
-	for _, field := range []string{"host-1", "Web"} {
+	for _, field := range []string{"host-1", "Web", "vi-1"} {
 		expected = binary.LittleEndian.AppendUint32(expected, uint32(len(field)))
 		expected = append(expected, field...)
 	}

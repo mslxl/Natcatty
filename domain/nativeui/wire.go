@@ -487,6 +487,10 @@ type ViewOpenRequest struct {
 // MaxViewStateBytes bounds per-instance restore state on the wire.
 const MaxViewStateBytes = 64 << 10
 
+// ErrViewStateTooLarge marks restore state above MaxViewStateBytes. Callers
+// map it to the protocol's limit status, not a malformed-request status.
+var ErrViewStateTooLarge = errors.New("native ui: view state exceeds the per-instance limit")
+
 // EncodeViewOpenRequest encodes one open_view or restore request.
 func EncodeViewOpenRequest(request ViewOpenRequest) []byte {
 	out := appendString(nil, request.ViewID)
@@ -517,7 +521,8 @@ func DecodeViewOpenRequest(data []byte) (ViewOpenRequest, error) {
 		return request, reader.err
 	}
 	if size > MaxViewStateBytes {
-		return request, fmt.Errorf("native ui: view state of %d bytes exceeds %d", size, MaxViewStateBytes)
+		return request, fmt.Errorf("%w: %d bytes exceeds %d",
+			ErrViewStateTooLarge, size, MaxViewStateBytes)
 	}
 	if !reader.need(int(size)) {
 		return request, reader.err
@@ -586,7 +591,8 @@ func DecodeUIViewStateWriteRequest(data []byte) ([]byte, error) {
 		return nil, reader.err
 	}
 	if size > MaxViewStateBytes {
-		return nil, fmt.Errorf("native ui: view state of %d bytes exceeds %d", size, MaxViewStateBytes)
+		return nil, fmt.Errorf("%w: %d bytes exceeds %d",
+			ErrViewStateTooLarge, size, MaxViewStateBytes)
 	}
 	if !reader.need(int(size)) {
 		return nil, reader.err

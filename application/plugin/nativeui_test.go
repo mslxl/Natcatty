@@ -712,11 +712,17 @@ func TestNativeUIViewSessionsArePerInstance(t *testing.T) {
 	fixture, viewHost := newViewSessionFixture(t)
 
 	first := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
-		ViewID: "plugin.acme.view.counter", Placement: "pane",
+		ViewID: "counter", Placement: "pane",
 	})
 	if first.Status != domainnativeui.StatusOK || first.Handle != "view-1" ||
 		first.ContextKey != "host-1" || first.HostLabel != "Host One" {
 		t.Fatalf("first open_view = %+v", first)
+	}
+	// The guest names a manifest-local id; dispatch qualifies it with the
+	// calling plugin before the host View port sees it.
+	if got := viewHost.opens[0].ViewID; got != domainplugin.QualifiedViewID(
+		fixture.ref.ID, "counter") {
+		t.Fatalf("host open ViewID = %q, want the caller-qualified id", got)
 	}
 	if fixture.session.AttachedUI() != first.Handle {
 		t.Fatalf("attached = %q after open_view", fixture.session.AttachedUI())
@@ -734,7 +740,7 @@ func TestNativeUIViewSessionsArePerInstance(t *testing.T) {
 	}
 
 	second := openUIView(t, fixture, domainpluginabi.UiMethodOpenView, domainnativeui.ViewOpenRequest{
-		ViewID: "plugin.acme.view.counter", Placement: "pane", Mode: "new-instance",
+		ViewID: "counter", Placement: "pane", Mode: "new-instance",
 	})
 	if second.Status != domainnativeui.StatusOK || second.Handle != "view-2" ||
 		second.Handle == first.Handle {
@@ -967,19 +973,29 @@ func TestNativeUIViewStateRequiresTheUIGrant(t *testing.T) {
 	}
 }
 
-// TestNativeUIViewStateLimitIsVisible proves an over-cap write is refused
-// before it reaches the shell, so a guest cannot rely on partial storage.
+// TestNativeUIViewStateLimitIsVisible proves the exact cap is accepted and one
+// byte over is refused with the protocol's limit status before it reaches the
+// shell, so a guest cannot rely on partial storage.
 func TestNativeUIViewStateLimitIsVisible(t *testing.T) {
 	fixture, viewHost := newViewSessionFixture(t)
 	openUIView(t, fixture, domainpluginabi.UiMethodOpenView,
 		domainnativeui.ViewOpenRequest{ViewID: "plugin.acme.view.counter", Placement: "pane"})
-	oversized := make([]byte, domainnativeui.MaxViewStateBytes+1)
+	limit := make([]byte, domainnativeui.MaxViewStateBytes)
 	got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodStateWrite,
+		domainnativeui.EncodeUIViewStateWriteRequest(limit)))
+	if got.Status != domainnativeui.StatusOK {
+		t.Fatalf("max-size state_write = %+v", got)
+	}
+	if len(viewHost.stateWrites) != 1 || len(viewHost.stateWrites[0].state) != len(limit) {
+		t.Fatalf("max-size write reached the shell as %+v", viewHost.stateWrites)
+	}
+	oversized := make([]byte, domainnativeui.MaxViewStateBytes+1)
+	got = decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodStateWrite,
 		domainnativeui.EncodeUIViewStateWriteRequest(oversized)))
-	if got.Status != domainnativeui.StatusInvalid {
+	if got.Status != domainnativeui.StatusLimit {
 		t.Fatalf("oversized state_write = %+v", got)
 	}
-	if len(viewHost.stateWrites) != 0 {
+	if len(viewHost.stateWrites) != 1 {
 		t.Fatalf("oversized write reached the shell: %+v", viewHost.stateWrites)
 	}
 }
