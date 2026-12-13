@@ -772,3 +772,41 @@ func TestRemotePickerAddsOneExactRemotePathGrant(t *testing.T) {
 		t.Fatalf("sibling write code = %q, want consent-required", code)
 	}
 }
+
+// TestWritePickGrantsTheParentDirectoryAndReturnsTheChosenFile proves a save
+// destination pick authorizes the write handle the guest will open: the grant
+// covers the parent directory (temporary siblings included), while the picker
+// response still names the chosen file.
+func TestWritePickGrantsTheParentDirectoryAndReturnsTheChosenFile(t *testing.T) {
+	fixture := newMultiGrantFixture(t)
+	root := canonicalDir(t)
+	target := filepath.Join(root, "out.csv")
+	fixture.picker.picked = []domainplugin.PickedResource{{Path: target, Exact: true}}
+	chosen, grant, err := fixture.session.FilesPickFile(context.Background(),
+		domainplugin.PermissionFilesWrite)
+	if err != nil {
+		t.Fatalf("FilesPickFile: %v", err)
+	}
+	if chosen != filepath.Clean(target) {
+		t.Fatalf("chosen path = %q, want the picked file %q", chosen, target)
+	}
+	if grant.Scope.Path != root || grant.Scope.Exact ||
+		grant.Scope.Access != domainplugin.FileAccessWrite {
+		t.Fatalf("write pick grant = %+v, want the parent directory", grant.Scope)
+	}
+	handle, err := fixture.session.FileOpen(target, "write")
+	if err != nil {
+		t.Fatalf("open the picked destination: %v", err)
+	}
+	if err := fixture.session.FileClose(handle); err != nil {
+		t.Fatalf("close the picked destination: %v", err)
+	}
+	// The sibling the write path may create is inside the same grant.
+	sibling, err := fixture.session.FileOpen(filepath.Join(root, ".out.csv.tmp"), "write")
+	if err != nil {
+		t.Fatalf("open a temporary sibling: %v", err)
+	}
+	if err := fixture.session.FileClose(sibling); err != nil {
+		t.Fatalf("close the temporary sibling: %v", err)
+	}
+}

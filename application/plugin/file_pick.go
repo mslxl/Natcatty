@@ -13,25 +13,36 @@ import (
 // a new grant never replaces another grant.
 func (s *ServiceSession) FilesPick(ctx context.Context,
 	permission domainplugin.Permission) (domainplugin.PermissionGrant, error) {
+	_, grant, err := s.FilesPickFile(ctx, permission)
+	return grant, err
+}
+
+// FilesPickFile is FilesPick plus the canonical path the picker chose. A read
+// pick grants that exact file. A write pick grants the file's parent directory
+// instead: a write handle may create temporary siblings, so the host policy
+// requires a directory grant covering them, while the guest still receives the
+// chosen file path. The two values differ only for a write pick.
+func (s *ServiceSession) FilesPickFile(ctx context.Context,
+	permission domainplugin.Permission) (string, domainplugin.PermissionGrant, error) {
 	access, risk, ok := localFilePickAccess(permission)
 	if !ok {
-		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "pick", permission,
+		return "", domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "pick", permission,
 			domainplugin.Scope{}, workspaceInvalid("permission %q does not pick a local file", permission))
 	}
 	picked, err := s.pickResource(ctx, ServiceFiles, "pick", domainplugin.PickRequest{
 		Permission: permission, Kind: domainplugin.ScopeFiles, Access: access, Reason: "files.pick",
 	})
 	if err != nil {
-		return domainplugin.PermissionGrant{}, err
+		return "", domainplugin.PermissionGrant{}, err
 	}
 	if picked.Path == "" {
-		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "pick", permission,
+		return "", domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "pick", permission,
 			domainplugin.Scope{}, workspaceDenied("the picker returned no path"))
 	}
 	picked.Path = filepath.Clean(picked.Path)
 	scope, err := scopeFromPick(domainplugin.ScopeFiles, picked, access)
 	if err != nil {
-		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "pick", permission,
+		return "", domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "pick", permission,
 			domainplugin.Scope{}, workspaceInvalid("%v", err))
 	}
 	// A file picker may return an existing file without saying it is exact;
@@ -41,8 +52,25 @@ func (s *ServiceSession) FilesPick(ctx context.Context,
 			scope.Exact = true
 		}
 	}
-	return s.authorizeGrant(ctx, ServiceFiles, "pick", permission, scope,
+	grantScope := scope
+	if permission == domainplugin.PermissionFilesWrite {
+		// The picker chose a save destination. Grant its parent namespace,
+		// which is what a write handle actually needs; an exact file grant
+		// could never authorize the temporary siblings the write creates.
+		if info, statErr := os.Stat(scope.Path); statErr != nil || !info.IsDir() {
+			grantScope = domainplugin.Scope{
+				Kind:   domainplugin.ScopeFiles,
+				Path:   filepath.Dir(scope.Path),
+				Access: domainplugin.FileAccessWrite,
+			}
+		}
+	}
+	grant, err := s.authorizeGrant(ctx, ServiceFiles, "pick", permission, grantScope,
 		domainplugin.GrantOriginPicker, risk, "files.pick")
+	if err != nil {
+		return "", domainplugin.PermissionGrant{}, err
+	}
+	return picked.Path, grant, nil
 }
 
 // FilesRemotePick asks the host to pick one remote file or directory on one

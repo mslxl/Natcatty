@@ -475,10 +475,14 @@ func (d serviceDispatcher) uiPickFile(ctx context.Context, method uint32, data [
 		})
 	}
 	var grant domainplugin.PermissionGrant
+	var pickedPath string
 	if remote {
 		grant, err = d.session.FilesRemotePick(ctx, permission, request.Host)
+		if err == nil {
+			pickedPath = grant.Scope.Path
+		}
 	} else {
-		grant, err = d.session.FilesPick(ctx, permission)
+		pickedPath, grant, err = d.session.FilesPickFile(ctx, permission)
 	}
 	if err != nil {
 		return domainnativeui.EncodeFilePickResponse(domainnativeui.FilePickResponse{
@@ -492,7 +496,7 @@ func (d serviceDispatcher) uiPickFile(ctx context.Context, method uint32, data [
 	}
 	return domainnativeui.EncodeFilePickResponse(domainnativeui.FilePickResponse{
 		Status: domainnativeui.StatusOK,
-		Path:   scope.Path,
+		Path:   pickedPath,
 		Host:   scope.Host,
 		Access: access,
 	})
