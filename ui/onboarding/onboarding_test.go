@@ -116,6 +116,21 @@ func TestWizardWalksEveryStepInOrder(t *testing.T) {
 	if len(list) != len(want) {
 		t.Fatalf("the wizard lists %d steps, want %d", len(list), len(want))
 	}
+	// Every sidebar step title must align on the same left X coordinate.
+	firstSidebarTitle, ok := tester.Find(want[0].title)
+	if !ok {
+		t.Fatalf("sidebar missing %q", want[0].title)
+	}
+	for _, item := range want[1:] {
+		r, ok := tester.Find(item.title)
+		if !ok {
+			t.Fatalf("sidebar missing %q", item.title)
+		}
+		if math.Abs(float64(r.X-firstSidebarTitle.X)) > 0.5 {
+			t.Fatalf("sidebar item %q left X = %v, want aligned with %q at %v",
+				item.title, r.X, want[0].title, firstSidebarTitle.X)
+		}
+	}
 	for index, step := range want {
 		if !tester.HasText(m.OnboardingProgress(strconv.Itoa(index+1), strconv.Itoa(len(want)))) {
 			t.Fatalf("step %d reports the wrong progress: %v", index+1, tester.Texts())

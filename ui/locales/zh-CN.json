@@ -4028,5 +4028,9 @@
   "onboardingRecapLigaturesOn": "开启连字",
   "onboardingRecapLigaturesOff": "关闭连字",
   "onboardingRecapEnabled": "已启用",
-  "onboardingRecapDisabled": "已禁用"
+  "onboardingRecapDisabled": "已禁用",
+  "onboardingLensModeBlocks": "Lens 命令块",
+  "onboardingLensModeBlocksDesc": "将每条命令及输出整理为结构化卡片。",
+  "onboardingLensModeRaw": "原始终端",
+  "onboardingLensModeRawDesc": "将每个 shell 显示为传统连续的终端屏幕。"
 }

@@ -4028,5 +4028,9 @@
   "onboardingRecapLigaturesOn": "開啟連字",
   "onboardingRecapLigaturesOff": "關閉連字",
   "onboardingRecapEnabled": "已啟用",
-  "onboardingRecapDisabled": "已停用"
+  "onboardingRecapDisabled": "已停用",
+  "onboardingLensModeBlocks": "Lens 命令區塊",
+  "onboardingLensModeBlocksDesc": "將每條命令與輸出整理為結構化卡片。",
+  "onboardingLensModeRaw": "原始終端機",
+  "onboardingLensModeRawDesc": "將每個 shell 顯示為傳統連續的終端機畫面。"
 }

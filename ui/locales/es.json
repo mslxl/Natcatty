@@ -4028,5 +4028,9 @@
   "onboardingRecapLigaturesOn": "Ligaduras activadas",
   "onboardingRecapLigaturesOff": "Ligaduras desactivadas",
   "onboardingRecapEnabled": "Activado",
-  "onboardingRecapDisabled": "Desactivado"
+  "onboardingRecapDisabled": "Desactivado",
+  "onboardingLensModeBlocks": "Bloques Lens",
+  "onboardingLensModeBlocksDesc": "Agrupa cada comando y su salida en tarjetas estructuradas.",
+  "onboardingLensModeRaw": "Terminal clásica",
+  "onboardingLensModeRawDesc": "Muestra cada shell como una pantalla continua tradicional."
 }

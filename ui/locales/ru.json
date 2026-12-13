@@ -4028,5 +4028,9 @@
   "onboardingRecapLigaturesOn": "Лигатуры вкл.",
   "onboardingRecapLigaturesOff": "Лигатуры выкл.",
   "onboardingRecapEnabled": "Включено",
-  "onboardingRecapDisabled": "Выключено"
+  "onboardingRecapDisabled": "Выключено",
+  "onboardingLensModeBlocks": "Блоки Lens",
+  "onboardingLensModeBlocksDesc": "Группирует каждую команду и вывод в структурированные карточки.",
+  "onboardingLensModeRaw": "Обычный терминал",
+  "onboardingLensModeRawDesc": "Показывает каждый shell как единый классический экран."
 }

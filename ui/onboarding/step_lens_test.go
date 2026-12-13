@@ -67,61 +67,51 @@ func openLensStep(t *testing.T, width, height int, opts ...Option) (*Wizard, *ui
 	return nil, nil
 }
 
-// TestLensStepTogglesLensOffAndOn covers turning Lens off (RawTerminalMode = true)
-// and back on (RawTerminalMode = false) through the terminal settings service.
+// TestLensStepTogglesLensOffAndOn covers choosing Raw terminal (RawTerminalMode = true)
+// and switching back to Lens blocks (RawTerminalMode = false) through the terminal
+// settings service, and verifies both desktop mode cards share the same height.
 func TestLensStepTogglesLensOffAndOn(t *testing.T) {
 	service, store := newTerminalSettingsService(t, domainterminal.Defaults())
 	_, tester := openLensStep(t, 1100, 720, WithTerminalSettings(service))
 	m := locales.In("en")
 
-	box, ok := tester.AccessByRole(ui.RoleCheckBox, m.SettingsRawTerminalModeEnabled())
+	blocksCard, ok := tester.Access(m.OnboardingLensModeBlocks())
 	if !ok {
-		t.Fatalf("Lens step does not show checkbox %q: %v", m.SettingsRawTerminalModeEnabled(), tester.Texts())
+		t.Fatalf("Lens step missing %q card: %v", m.OnboardingLensModeBlocks(), tester.Texts())
 	}
-	if !box.Checked || store.settings.RawTerminalMode {
-		t.Fatalf("Lens should start enabled (checked=%v, raw=%v)", box.Checked, store.settings.RawTerminalMode)
+	rawCard, ok := tester.Access(m.OnboardingLensModeRaw())
+	if !ok {
+		t.Fatalf("Lens step missing %q card: %v", m.OnboardingLensModeRaw(), tester.Texts())
+	}
+	if diff := blocksCard.Bounds.H - rawCard.Bounds.H; diff < -1 || diff > 1 {
+		t.Fatalf("Lens mode cards have unequal height: blocks=%v raw=%v", blocksCard.Bounds.H, rawCard.Bounds.H)
+	}
+	if store.settings.RawTerminalMode {
+		t.Fatal("Lens should start enabled (RawTerminalMode = false)")
 	}
 
-	if err := tester.Click(m.SettingsRawTerminalModeEnabled()); err != nil {
-		t.Fatalf("turning Lens off: %v", err)
+	if err := tester.Click(m.OnboardingLensModeRaw()); err != nil {
+		t.Fatalf("choosing Raw terminal: %v", err)
 	}
 	tester.Frame()
 
 	if !store.settings.RawTerminalMode || !service.Settings().RawTerminalMode {
-		t.Fatal("turning Lens off did not persist RawTerminalMode = true")
+		t.Fatal("choosing Raw terminal did not persist RawTerminalMode = true")
 	}
 	if store.saves != 1 {
 		t.Fatalf("saves = %d, want 1", store.saves)
 	}
-	if box, _ = tester.AccessByRole(ui.RoleCheckBox, m.SettingsRawTerminalModeEnabled()); box.Checked {
-		t.Fatal("Lens checkbox stayed checked after turning Lens off")
-	}
 
-	if err := tester.Click(m.SettingsRawTerminalModeEnabled()); err != nil {
-		t.Fatalf("turning Lens back on: %v", err)
+	if err := tester.Click(m.OnboardingLensModeBlocks()); err != nil {
+		t.Fatalf("choosing Lens blocks: %v", err)
 	}
 	tester.Frame()
 
 	if store.settings.RawTerminalMode || service.Settings().RawTerminalMode {
-		t.Fatal("turning Lens back on did not persist RawTerminalMode = false")
+		t.Fatal("choosing Lens blocks did not persist RawTerminalMode = false")
 	}
 	if store.saves != 2 {
 		t.Fatalf("saves = %d, want 2", store.saves)
-	}
-	if box, _ = tester.AccessByRole(ui.RoleCheckBox, m.SettingsRawTerminalModeEnabled()); !box.Checked {
-		t.Fatal("Lens checkbox did not check after turning Lens back on")
-	}
-
-	// Clicking the visual Terminal mode card also turns Lens off.
-	if err := tester.Click(m.SettingsStartupTerminal()); err != nil {
-		t.Fatalf("clicking Terminal mode card: %v", err)
-	}
-	tester.Frame()
-	if !store.settings.RawTerminalMode {
-		t.Fatal("clicking Terminal mode card did not persist RawTerminalMode = true")
-	}
-	if box, _ = tester.AccessByRole(ui.RoleCheckBox, m.SettingsRawTerminalModeEnabled()); box.Checked {
-		t.Fatal("Lens checkbox stayed checked after selecting Terminal mode card")
 	}
 }
 
@@ -134,15 +124,7 @@ func TestLensStepStartsFromExistingSetting(t *testing.T) {
 	_, tester := openLensStep(t, 1100, 720, WithTerminalSettings(service))
 	m := locales.In("en")
 
-	box, ok := tester.AccessByRole(ui.RoleCheckBox, m.SettingsRawTerminalModeEnabled())
-	if !ok {
-		t.Fatalf("Lens step does not show checkbox %q", m.SettingsRawTerminalModeEnabled())
-	}
-	if box.Checked {
-		t.Fatal("Lens checkbox started checked while RawTerminalMode = true")
-	}
-
-	if err := tester.Click(m.SettingsRawTerminalModeEnabled()); err != nil {
+	if err := tester.Click(m.OnboardingLensModeBlocks()); err != nil {
 		t.Fatalf("turning Lens on: %v", err)
 	}
 	tester.Frame()
@@ -163,15 +145,17 @@ func TestLensStepHandlesNilTerminalSettingsAndFitsViewport(t *testing.T) {
 	for _, size := range [][2]int{{1100, 720}, {390, 844}} {
 		_, tester := openLensStep(t, size[0], size[1])
 
-		box, ok := tester.AccessByRole(ui.RoleCheckBox, m.SettingsRawTerminalModeEnabled())
-		if !ok {
-			t.Fatalf("%dx%d: Lens checkbox not found: %v", size[0], size[1], tester.Texts())
+		for _, label := range []string{m.OnboardingLensModeBlocks(), m.OnboardingLensModeRaw()} {
+			card, ok := tester.Access(label)
+			if !ok {
+				t.Fatalf("%dx%d: Lens card %q not found: %v", size[0], size[1], label, tester.Texts())
+			}
+			if !card.Disabled {
+				t.Fatalf("%dx%d: Lens card %q should be disabled when TerminalSettings is nil", size[0], size[1], label)
+			}
 		}
-		if !box.Disabled {
-			t.Fatalf("%dx%d: Lens checkbox should be disabled when TerminalSettings is nil", size[0], size[1])
-		}
-		if err := tester.Click(m.SettingsRawTerminalModeEnabled()); err != nil {
-			t.Fatalf("%dx%d: clicking disabled Lens checkbox: %v", size[0], size[1], err)
+		if err := tester.Click(m.OnboardingLensModeRaw()); err != nil {
+			t.Fatalf("%dx%d: clicking disabled Raw card: %v", size[0], size[1], err)
 		}
 		tester.Frame()
 
@@ -191,7 +175,7 @@ func TestLensStepHandlesNilTerminalSettingsAndFitsViewport(t *testing.T) {
 			t.Fatalf("%dx%d: clicking Next from Lens step: %v", size[0], size[1], err)
 		}
 		tester.Frame()
-		if !tester.HasText(m.OnboardingStartupTitle()) {
+		if !tester.HasText(m.OnboardingStartupDescription()) {
 			t.Fatalf("%dx%d: Next did not advance past Lens step: %v", size[0], size[1], tester.Texts())
 		}
 	}
@@ -205,8 +189,8 @@ func TestLensStepReportsSaveFailureWithoutBlockingWizard(t *testing.T) {
 	_, tester := openLensStep(t, 1100, 720, WithTerminalSettings(service))
 	m := locales.In("en")
 
-	if err := tester.Click(m.SettingsRawTerminalModeEnabled()); err != nil {
-		t.Fatalf("clicking Lens toggle: %v", err)
+	if err := tester.Click(m.OnboardingLensModeRaw()); err != nil {
+		t.Fatalf("clicking Raw terminal card: %v", err)
 	}
 	tester.Frame()
 
@@ -216,15 +200,12 @@ func TestLensStepReportsSaveFailureWithoutBlockingWizard(t *testing.T) {
 	if service.Settings().RawTerminalMode {
 		t.Fatal("failed save changed RawTerminalMode")
 	}
-	if box, _ := tester.AccessByRole(ui.RoleCheckBox, m.SettingsRawTerminalModeEnabled()); !box.Checked {
-		t.Fatal("checkbox did not remain synced with unchanged persisted setting after failed save")
-	}
 
 	if err := tester.Click(m.OnboardingNext()); err != nil {
 		t.Fatalf("clicking Next after save error: %v", err)
 	}
 	tester.Frame()
-	if !tester.HasText(m.OnboardingStartupTitle()) {
+	if !tester.HasText(m.OnboardingStartupDescription()) {
 		t.Fatalf("save error blocked advancing past Lens step: %v", tester.Texts())
 	}
 }

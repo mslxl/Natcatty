@@ -31577,3 +31577,43 @@ func OnboardingRecapDisabled() string { return In(i18n.Locale()).OnboardingRecap
 func (msgs Messages) OnboardingRecapDisabled() string {
 	return Catalog.Format(msgs.locale, "onboardingRecapDisabled", nil)
 }
+
+// OnboardingLensModeBlocks says "Lens blocks"
+// in the language the app shows.
+func OnboardingLensModeBlocks() string { return In(i18n.Locale()).OnboardingLensModeBlocks() }
+
+// OnboardingLensModeBlocks says "Lens blocks"
+// in the language of msgs.
+func (msgs Messages) OnboardingLensModeBlocks() string {
+	return Catalog.Format(msgs.locale, "onboardingLensModeBlocks", nil)
+}
+
+// OnboardingLensModeBlocksDesc says "Groups each command and its output into structured cards."
+// in the language the app shows.
+func OnboardingLensModeBlocksDesc() string { return In(i18n.Locale()).OnboardingLensModeBlocksDesc() }
+
+// OnboardingLensModeBlocksDesc says "Groups each command and its output into structured cards."
+// in the language of msgs.
+func (msgs Messages) OnboardingLensModeBlocksDesc() string {
+	return Catalog.Format(msgs.locale, "onboardingLensModeBlocksDesc", nil)
+}
+
+// OnboardingLensModeRaw says "Raw terminal"
+// in the language the app shows.
+func OnboardingLensModeRaw() string { return In(i18n.Locale()).OnboardingLensModeRaw() }
+
+// OnboardingLensModeRaw says "Raw terminal"
+// in the language of msgs.
+func (msgs Messages) OnboardingLensModeRaw() string {
+	return Catalog.Format(msgs.locale, "onboardingLensModeRaw", nil)
+}
+
+// OnboardingLensModeRawDesc says "Shows each shell as one continuous traditional screen."
+// in the language the app shows.
+func OnboardingLensModeRawDesc() string { return In(i18n.Locale()).OnboardingLensModeRawDesc() }
+
+// OnboardingLensModeRawDesc says "Shows each shell as one continuous traditional screen."
+// in the language of msgs.
+func (msgs Messages) OnboardingLensModeRawDesc() string {
+	return Catalog.Format(msgs.locale, "onboardingLensModeRawDesc", nil)
+}

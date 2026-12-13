@@ -304,7 +304,7 @@ func (w *Wizard) sidebar(c *ui.Context, m locales.Messages, t *ui.Theme) {
 	accentTint := t.Background.Mix(t.Accent, 0.14)
 	ui.Column(c).Width(232).FillHeight().Shrink(0).Background(kit.Muted(t)).
 		Padding(26, 16).Gap(18).Children(func() {
-		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
+		ui.Row(c).FillWidth().Padding(0, 4).Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
 			ui.Row(c).Size(36, 36).Radius(10).Background(accentTint).
 				Justify(ui.Center).AlignItems(ui.Center).Shrink(0).Children(func() {
 				kit.IconSized(c, icons.Terminal, 18).TextColor(t.Accent)
@@ -323,7 +323,8 @@ func (w *Wizard) sidebar(c *ui.Context, m locales.Messages, t *ui.Theme) {
 				completed := i < w.index
 				row := ui.ButtonBase(c.Key("onboarding-nav-"+strconv.Itoa(i))).
 					Label(s.Title(m)).FillWidth().Padding(8, 10).
-					Radius(kit.M(c).Radius.Control).Gap(10).AlignItems(ui.Center)
+					Radius(kit.M(c).Radius.Control).Gap(10).
+					Justify(ui.Start).AlignItems(ui.Center)
 				switch {
 				case active:
 					row.Background(accentTint)

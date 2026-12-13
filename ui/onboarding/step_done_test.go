@@ -189,8 +189,8 @@ func TestDoneStepRecapsChoicesAcrossAllSevenStepsAndUpdatesOnBack(t *testing.T) 
 	tester.Frame()
 	advance("Fonts")
 
-	// Step 6: Lens -> turn Lens off (RawTerminalMode = true).
-	if err := tester.Click(m.SettingsRawTerminalModeEnabled()); err != nil {
+	// Step 5: Lens -> choose Raw terminal (RawTerminalMode = true).
+	if err := tester.Click(m.OnboardingLensModeRaw()); err != nil {
 		t.Fatalf("turning Lens off: %v", err)
 	}
 	tester.Frame()
