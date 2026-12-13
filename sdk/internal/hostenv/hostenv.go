@@ -31,6 +31,9 @@ type Options struct {
 	RemoteFiles appplugin.RemoteFiles
 	// RemoteProcess is the optional exact-Host execution port.
 	RemoteProcess appplugin.RemoteProcess
+	// Consent is the optional host-rendered grant consent surface. A nil value
+	// keeps the legacy denial behavior for a data path with no covering grant.
+	Consent domainplugin.ConsentPrompter
 }
 
 // Environment is one fully wired host-service environment.
@@ -82,6 +85,7 @@ func New(opts Options) (*Environment, error) {
 		Locale:         "en",
 		RemoteFiles:    opts.RemoteFiles,
 		RemoteProcess:  opts.RemoteProcess,
+		Consent:        opts.Consent,
 	})
 	return &Environment{
 		Services:      services,

@@ -7,8 +7,10 @@ import (
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 )
 
-// ProcessAuthorizeSpec is one exact remote process descriptor. The program is
-// an artifact digest-bound package asset, never a shell command line.
+// ProcessAuthorizeSpec is one exact remote process descriptor. Program names
+// either a package asset (with Digest) or an absolute executable the Host
+// already owns (with an empty Digest). The descriptor is the exact program plus
+// the exact argument vector; there is no shell command line.
 type ProcessAuthorizeSpec struct {
 	Host      string
 	Program   string
@@ -21,34 +23,76 @@ type ProcessAuthorizeSpec struct {
 // process descriptor. It validates the descriptor, asks the host-rendered
 // consent surface, and adds a hosts.process grant. Execution itself is a
 // separate capability and is not part of this call.
+//
+// A declared program (empty Digest with an absolute Program path) is bound to
+// its exact argument vector. There is no blanket any-argument grant: a launch
+// with a different argument list does not match this consent.
 func (s *ServiceSession) HostsProcessAuthorize(ctx context.Context,
 	spec ProcessAuthorizeSpec) (domainplugin.PermissionGrant, error) {
-	digest := strings.TrimSpace(spec.Digest)
+	host := strings.TrimSpace(spec.Host)
 	program := strings.TrimSpace(spec.Program)
+	digest := strings.TrimSpace(spec.Digest)
 	argPolicy := strings.TrimSpace(spec.ArgPolicy)
-	if digest == "" && strings.HasPrefix(program, "/") && argPolicy == "" {
+	declared := digest == ""
+	if declared {
 		// A declared program the Host already owns has no package digest. The
 		// exact absolute path is the consented resource; the fixed label keeps
 		// the scope well-formed and matches the launch descriptor.
+		if argPolicy != "" && argPolicy != domainplugin.ArgPolicyExact {
+			return domainplugin.PermissionGrant{}, s.processFailure("authorize",
+				processAuthorizeScope(host, program),
+				workspaceInvalid("a declared program is authorized with its exact argument vector"))
+		}
+		if err := validDeclaredProgram(program); err != nil {
+			return domainplugin.PermissionGrant{}, s.processFailure("authorize",
+				processAuthorizeScope(host, program), err)
+		}
 		digest = DeclaredProgramDigest
-		argPolicy = domainplugin.ArgPolicyAny
+		argPolicy = domainplugin.ArgPolicyExact
+	} else {
+		if err := validProcessAsset(program); err != nil {
+			return domainplugin.PermissionGrant{}, s.processFailure("authorize",
+				processAuthorizeScope(host, program), err)
+		}
+		if normalized, ok := domainplugin.NormalizeArtifactDigest(digest); ok {
+			digest = normalized
+		} else {
+			return domainplugin.PermissionGrant{}, s.processFailure("authorize",
+				processAuthorizeScope(host, program),
+				workspaceInvalid("artifact digest must be a SHA-256 hex digest"))
+		}
+	}
+	if argPolicy == "" {
+		argPolicy = domainplugin.ArgPolicyExact
 	}
 	scope := domainplugin.Scope{
 		Kind:      domainplugin.ScopeProcess,
-		Host:      strings.TrimSpace(spec.Host),
+		Host:      host,
 		Program:   program,
 		Digest:    digest,
 		ArgPolicy: argPolicy,
 		Arguments: append([]string(nil), spec.Arguments...),
 	}
-	// Canonicalize a well-formed SHA-256 digest so a later launch, whose digest
-	// is always canonical, matches this grant. A descriptor that is not a
-	// well-formed digest is kept verbatim: authorization records what the user
-	// sees, and the data path validates the digest before any bytes move.
-	if digest, ok := domainplugin.NormalizeArtifactDigest(scope.Digest); ok {
-		scope.Digest = digest
+	if err := s.validateProcessArguments(spec.Arguments); err != nil {
+		return domainplugin.PermissionGrant{}, s.processFailure("authorize", scope, err)
+	}
+	details := []domainplugin.ConsentDetail{{Name: "program", Value: program}}
+	if len(spec.Arguments) > 0 {
+		details = append(details, domainplugin.ConsentDetail{
+			Name: "arguments", Value: strings.Join(spec.Arguments, " "),
+		})
 	}
 	return s.authorizeGrant(ctx, ServiceHostsProcess, "authorize",
 		domainplugin.PermissionHostsProcess, scope, domainplugin.GrantOriginConsent,
-		domainplugin.ConsentRiskRemoteCommand, "hosts.process.authorize")
+		domainplugin.ConsentRiskRemoteCommand, "hosts.process.authorize", details...)
+}
+
+// processAuthorizeScope is the best-effort audit descriptor for a request
+// that is rejected before it is well formed.
+func processAuthorizeScope(host, program string) domainplugin.Scope {
+	return domainplugin.Scope{
+		Kind:    domainplugin.ScopeProcess,
+		Host:    host,
+		Program: program,
+	}
 }

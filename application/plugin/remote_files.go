@@ -212,6 +212,31 @@ func (s *ServiceSession) RemoteMkdir(host, remotePath string) error {
 	return nil
 }
 
+// RemoteAuthorize pre-authorizes one exact remote Host and path without a
+// picker. It mirrors FilesRemotePick: an existing covering grant is returned
+// unchanged, otherwise the host-rendered consent surface asks for exactly this
+// Host, path, and access. Data-path methods still never prompt.
+func (s *ServiceSession) RemoteAuthorize(ctx context.Context,
+	permission domainplugin.Permission, host, remotePath string) (domainplugin.PermissionGrant, error) {
+	access, risk, ok := remoteFilePickAccess(permission)
+	if !ok {
+		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "remote_authorize",
+			permission, domainplugin.Scope{},
+			workspaceInvalid("permission %q does not authorize a remote file", permission))
+	}
+	scope := remoteFileScope(host, remotePath, access)
+	if strings.TrimSpace(host) == "" {
+		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "remote_authorize",
+			permission, scope, workspaceInvalid("Host must not be empty"))
+	}
+	if err := s.validRemotePath(remotePath); err != nil {
+		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "remote_authorize",
+			permission, scope, err)
+	}
+	return s.authorizeGrant(ctx, ServiceFiles, "remote_authorize", permission, scope,
+		domainplugin.GrantOriginConsent, risk, "files.remote_authorize")
+}
+
 func hostScope(host string) domainplugin.Scope {
 	return domainplugin.Scope{Kind: domainplugin.ScopeHost, Host: host}
 }

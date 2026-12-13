@@ -874,6 +874,7 @@ const (
 	ServiceFilesMethodRemotePick        uint32 = 22
 	ServiceFilesMethodSyncDir           uint32 = 23
 	ServiceFilesMethodUnlockRange       uint32 = 24
+	ServiceFilesMethodRemoteAuthorize   uint32 = 25
 	ServiceHosts                               = "hosts"
 	ServiceHostsModule                         = "natcatty:svc/hosts_v1"
 	ServiceHostsMethodList              uint32 = 1
@@ -1351,6 +1352,11 @@ func FilesSyncDir(request, response []byte) int32 {
 // FilesUnlockRange calls files.unlock_range with the generated method id.
 func FilesUnlockRange(request, response []byte) int32 {
 	return FilesCall(ServiceFilesMethodUnlockRange, request, response)
+}
+
+// FilesRemoteAuthorize calls files.remote_authorize with the generated method id.
+func FilesRemoteAuthorize(request, response []byte) int32 {
+	return FilesCall(ServiceFilesMethodRemoteAuthorize, request, response)
 }
 
 // HostsList calls hosts.list with the generated method id.

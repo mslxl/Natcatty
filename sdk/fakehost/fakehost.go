@@ -64,6 +64,10 @@ type Options struct {
 	RemoteFiles appplugin.RemoteFiles
 	// RemoteProcess is the optional exact-Host execution port.
 	RemoteProcess appplugin.RemoteProcess
+	// Consent is the host-rendered grant consent surface. A test that wants a
+	// plugin to obtain a grant through the real pre-authorization path wires a
+	// prompter here; a nil value keeps the legacy denial behavior.
+	Consent domainplugin.ConsentPrompter
 	// Grants are exact additional grants applied after the manifest's own
 	// permissions. They let a test or conformance scenario pre-authorize a
 	// resource a plugin would otherwise request through consent.
@@ -367,6 +371,7 @@ func Start(ctx context.Context, opts Options) (*Runner, error) {
 		DataRoot:      dataRoot,
 		RemoteFiles:   opts.RemoteFiles,
 		RemoteProcess: opts.RemoteProcess,
+		Consent:       opts.Consent,
 	})
 	if err != nil {
 		runner.runtime.Close(context.Background())

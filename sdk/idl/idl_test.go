@@ -172,9 +172,10 @@ func TestParseCurrentIDL(t *testing.T) {
 		}
 	}
 	files := definition.Services[8]
-	if len(files.Methods) != 24 || files.Methods[22].Name != "sync_dir" ||
+	if len(files.Methods) != 25 || files.Methods[22].Name != "sync_dir" ||
 		files.Methods[22].ID != 23 || files.Methods[23].Name != "unlock_range" ||
-		files.Methods[23].ID != 24 {
+		files.Methods[23].ID != 24 || files.Methods[24].Name != "remote_authorize" ||
+		files.Methods[24].ID != 25 {
 		t.Fatalf("files methods = %#v", files.Methods)
 	}
 	terminal := definition.Services[12]

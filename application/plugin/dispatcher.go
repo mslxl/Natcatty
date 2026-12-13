@@ -698,6 +698,21 @@ func (d serviceDispatcher) files(ctx context.Context, call ServiceCall) serviceE
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(grantResponse(grant))
+	case domainpluginabi.FilesMethodRemoteAuthorize:
+		var request struct {
+			Permission string `json:"permission"`
+			Host       string `json:"host"`
+			Path       string `json:"path"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		grant, err := d.session.RemoteAuthorize(ctx,
+			domainplugin.Permission(request.Permission), request.Host, request.Path)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(grantResponse(grant))
 	default:
 		return unknownMethodEnvelope(call)
 	}

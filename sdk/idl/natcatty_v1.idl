@@ -144,9 +144,11 @@ idl "natcatty" {
   // response appends the stable instance handle after the Host label; a
   // session with no attached View Instance carries an empty handle. ui.state_read
   // returns that instance's opaque restore state and ui.state_write replaces
-  // it, both capped at the 64 KiB per-instance View state bound. Every earlier
-  // name, signature, and numeric value is unchanged, so the wire ABI major
-  // stays 1.
+  // it, both capped at the 64 KiB per-instance View state bound.
+  // 1.25.0 adds files.remote_authorize. It pre-authorizes one exact Host,
+  // path, and access pair without prompting on the data path, mirroring
+  // hosts.pick and network.authorize. Every earlier name, signature, and
+  // numeric value is unchanged, so the wire ABI major stays 1.
   version "1.25.0"
   abi 1
 
@@ -983,6 +985,10 @@ idl "natcatty" {
     // namespace mutation; unlock_range releases part of a byte-range lock.
     method sync_dir = 23
     method unlock_range = 24
+    // remote_authorize pre-authorizes one exact remote Host and path. It
+    // returns an existing covering grant or asks consent; data-path methods
+    // never prompt and report consent-required when no grant covers them.
+    method remote_authorize = 25
   }
 
   // Hosts are resource-scoped by opaque Host ID. Read covers list/get and

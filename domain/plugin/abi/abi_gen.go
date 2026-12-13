@@ -1881,6 +1881,7 @@ const (
 	FilesMethodRemotePick        uint32 = 22
 	FilesMethodSyncDir           uint32 = 23
 	FilesMethodUnlockRange       uint32 = 24
+	FilesMethodRemoteAuthorize   uint32 = 25
 	ServiceHosts                        = "hosts"
 	ServiceHostsModule                  = "natcatty:svc/hosts_v1"
 	HostsMethodList              uint32 = 1
@@ -2063,6 +2064,7 @@ var Services = []Service{
 		{Name: "remote_pick", ID: 22},
 		{Name: "sync_dir", ID: 23},
 		{Name: "unlock_range", ID: 24},
+		{Name: "remote_authorize", ID: 25},
 	}},
 	{Name: "hosts", Module: "natcatty:svc/hosts_v1", Methods: []ServiceMethod{
 		{Name: "list", ID: 1},

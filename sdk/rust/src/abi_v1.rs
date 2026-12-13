@@ -2320,6 +2320,7 @@ pub mod service {
         pub const METHOD_REMOTE_PICK: u32 = 22;
         pub const METHOD_SYNC_DIR: u32 = 23;
         pub const METHOD_UNLOCK_RANGE: u32 = 24;
+        pub const METHOD_REMOTE_AUTHORIZE: u32 = 25;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/files_v1")]
@@ -2502,6 +2503,12 @@ pub mod service {
         pub fn unlock_range<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_UNLOCK_RANGE, request, response)
+        }
+
+        /// Calls `files.remote_authorize`.
+        pub fn remote_authorize<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_REMOTE_AUTHORIZE, request, response)
         }
     }
 

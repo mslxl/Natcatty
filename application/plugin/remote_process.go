@@ -311,15 +311,16 @@ func (h *HostServices) recordArtifactCleanup(artifact *cachedArtifact,
 	})
 }
 
-// processScope builds the exact descriptor of one launch. Arguments are part
-// of the descriptor; auditScopePointer drops them before an audit row.
+// processScope builds the exact descriptor of one launch or upload. Arguments
+// are part of the descriptor and only an exact grant covers them; an upload
+// has an empty vector. auditScopePointer drops arguments before an audit row.
 func processScope(host, program, digest string, arguments []string) domainplugin.Scope {
 	return domainplugin.Scope{
 		Kind:      domainplugin.ScopeProcess,
 		Host:      strings.TrimSpace(host),
 		Program:   strings.TrimSpace(program),
 		Digest:    digest,
-		ArgPolicy: domainplugin.ArgPolicyAny,
+		ArgPolicy: domainplugin.ArgPolicyExact,
 		Arguments: append([]string(nil), arguments...),
 	}
 }

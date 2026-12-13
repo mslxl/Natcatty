@@ -314,7 +314,7 @@ func TestTwoProcessGrantsCoexistAndAuditNoArguments(t *testing.T) {
 	fixture := newMultiGrantFixture(t)
 	first, err := fixture.session.HostsProcessAuthorize(context.Background(),
 		appplugin.ProcessAuthorizeSpec{
-			Host: "host-a", Program: "worker", Digest: "sha256:111",
+			Host: "host-a", Program: "worker", Digest: "1111111111111111111111111111111111111111111111111111111111111111",
 			ArgPolicy: domainplugin.ArgPolicyExact, Arguments: []string{"--token", "s3cr3t"},
 		})
 	if err != nil {
@@ -322,7 +322,7 @@ func TestTwoProcessGrantsCoexistAndAuditNoArguments(t *testing.T) {
 	}
 	second, err := fixture.session.HostsProcessAuthorize(context.Background(),
 		appplugin.ProcessAuthorizeSpec{
-			Host: "host-b", Program: "worker", Digest: "sha256:222",
+			Host: "host-b", Program: "worker", Digest: "2222222222222222222222222222222222222222222222222222222222222222",
 			ArgPolicy: domainplugin.ArgPolicyExact, Arguments: []string{"--once"},
 		})
 	if err != nil {
@@ -337,10 +337,10 @@ func TestTwoProcessGrantsCoexistAndAuditNoArguments(t *testing.T) {
 	}
 	for _, scope := range []domainplugin.Scope{
 		{Kind: domainplugin.ScopeProcess, Host: "host-a", Program: "worker",
-			Digest: "sha256:111", ArgPolicy: domainplugin.ArgPolicyExact,
+			Digest: "1111111111111111111111111111111111111111111111111111111111111111", ArgPolicy: domainplugin.ArgPolicyExact,
 			Arguments: []string{"--token", "s3cr3t"}},
 		{Kind: domainplugin.ScopeProcess, Host: "host-b", Program: "worker",
-			Digest: "sha256:222", ArgPolicy: domainplugin.ArgPolicyExact,
+			Digest: "2222222222222222222222222222222222222222222222222222222222222222", ArgPolicy: domainplugin.ArgPolicyExact,
 			Arguments: []string{"--once"}},
 	} {
 		if _, err := fixture.authority.Match(fixture.subject(),
