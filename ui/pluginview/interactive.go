@@ -51,7 +51,9 @@ type editorView struct {
 	foldsFP       string
 	completionsFP string
 	selectionFP   string
-	scrollLine    int64
+	// selectionEventFP is the user selection last reported to the guest.
+	selectionEventFP string
+	scrollLine       int64
 
 	pendingReplace string
 	findFP         string
@@ -151,11 +153,32 @@ func (s *Surface) codeEditor(c *ui.Context, tree *domainnativeui.Tree,
 
 	element := editor.View(c, state)
 	element = element.Label(accessibleLabel(tree, node))
+	s.reportEditorSelection(node, view)
 	if node.FloatProp(domainnativeui.PropHeight, 0) <= 0 &&
 		node.FloatProp(domainnativeui.PropGrow, 0) <= 0 {
 		element = element.Height(320)
 	}
 	return element
+}
+
+// reportEditorSelection tells the guest the editor's selected byte range.
+// EventSelection normally names one item by Index; a code editor instead
+// carries the range's start in Index and its end in Width, which is the event
+// set's range-span field. Empty selections are reported too, so a guest that
+// runs the selection can clear the range when the caret collapses.
+func (s *Surface) reportEditorSelection(node *domainnativeui.Node, view *editorView) {
+	selection := view.state.Selection()
+	start, end := selection.Start(), selection.End()
+	fingerprint := strconv.Itoa(start) + ":" + strconv.Itoa(end)
+	if fingerprint == view.selectionEventFP {
+		return
+	}
+	view.selectionEventFP = fingerprint
+	s.emit(node.ID, domainnativeui.Event{
+		Kind:  domainnativeui.EventSelection,
+		Index: int32(start),
+		Width: float32(end),
+	})
 }
 
 // editorView returns the renderer state of one code editor, seeded from the
