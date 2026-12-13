@@ -329,13 +329,13 @@ const (
 	// 133/7 or typed input. It is never a connection failure.
 	NoticeCaptureHookUnavailable NoticeCode = "capture_hook_unavailable"
 	// NoticeHostAtuinDetected reports that the Host already runs Atuin.
-	// Netcatty imports its history read-only and skips its own capture hook, so
-	// the notice explains why commands captured in this Session stay transient.
+	// Netcatty imports its history read-only, so the notice explains why
+	// commands captured in this Session stay transient.
 	NoticeHostAtuinDetected NoticeCode = "host_atuin_detected"
 	// NoticeHostAtuinImportFailed reports that the Host runs Atuin but this
-	// read-only import attempt failed. The capture hook stays skipped and a
-	// later Session retries; the notice makes the failure visible instead of
-	// silently leaving the Host without Netcatty capture.
+	// read-only import attempt failed. A later Session retries; the notice
+	// makes the failure visible instead of silently leaving the Host without
+	// its Atuin history.
 	NoticeHostAtuinImportFailed NoticeCode = "host_atuin_import_failed"
 	// NoticeVNCPlaintext reports that an unrouted VNC Session negotiated a
 	// security type that leaves the wire unencrypted. The app shows it once per
@@ -746,14 +746,13 @@ type CaptureHook interface {
 }
 
 // HostAtuinProbe reports the result of one Host-Atuin detection. Present means
-// the Host runs Atuin, so the Netcatty capture hook is skipped and completions
-// stay transient; Failed reports that detection or import could not complete
-// and the copy retries later.
+// the Host runs Atuin, so completions stay transient; Failed reports that
+// detection or import could not complete and the copy retries later.
 type HostAtuinProbe struct {
 	Present bool
 	// Failed reports that the Host has Atuin but this attempt could not read
-	// its history. The hook stays skipped and the copy retries later, so the
-	// Session publishes a warning instead of failing the Open.
+	// its history. The copy retries later, so the Session publishes a warning
+	// instead of failing the Open.
 	Failed bool
 }
 
@@ -762,8 +761,8 @@ type HostAtuinProbe struct {
 // separate read-only file channel; it must never write the Host or run the
 // Atuin binary. MarkNoticed records and reports the one-time Host-Atuin notice
 // after the Session opens, so a failed Open does not consume it.
-// ImportAfterClose runs once when a Session that skipped the hook ends, to pick
-// up rows Atuin wrote during the Session; it must not block teardown.
+// ImportAfterClose runs once when a Host-Atuin Session ends, to pick up rows
+// Atuin wrote during the Session; it must not block teardown.
 type HostAtuin interface {
 	Probe(ctx context.Context, spec StartSpec) HostAtuinProbe
 	MarkNoticed(ctx context.Context, spec StartSpec) bool
@@ -771,9 +770,9 @@ type HostAtuin interface {
 }
 
 // hostAtuinProbeTimeout bounds detection before the terminal opens. A probe
-// that times out before any evidence is treated as absence, so the Netcatty
-// hook runs; after evidence the Host stays present, the hook stays skipped,
-// and the import-failure notice is shown. A later Session retries.
+// that times out before any evidence is treated as absence; after evidence the
+// Host stays present and its completions stay transient, and the
+// import-failure notice is shown. A later Session retries.
 const hostAtuinProbeTimeout = 15 * time.Second
 
 // ErrClosed reports an operation on a Session that has already ended.
@@ -1173,8 +1172,9 @@ func WithCaptureHook(hook CaptureHook) Option {
 }
 
 // WithHostAtuin installs the Host-Atuin detection and read-only import path.
-// Probe runs before the capture hook; a Host where it reports Present skips
-// the hook for that Session. A nil policy keeps the normal hook behaviour.
+// Probe runs before the capture hook; a Host where it reports Present keeps
+// the hook for Lens and marks every captured completion transient. A nil
+// policy keeps the normal hook behaviour.
 func WithHostAtuin(policy HostAtuin) Option {
 	return func(s *Service) { s.hostAtuin = policy }
 }
@@ -1304,9 +1304,10 @@ func (s *Service) Open(ctx context.Context, spec StartSpec) (*Session, error) {
 	}
 
 	// A Host that already runs Atuin is detected before the terminal opens,
-	// over a separate read-only channel. Present keeps the Netcatty capture
-	// hook out of the startup; MarkNoticed publishes the one-time Host-Atuin
-	// notice once the Session is live. The probe never fails an Open.
+	// over a separate read-only channel. Present keeps captured completions
+	// transient so they are never journaled beside Atuin; MarkNoticed publishes
+	// the one-time Host-Atuin notice once the Session is live. The probe never
+	// fails an Open.
 	hostAtuinActive := false
 	hostAtuinFailed := false
 	if s.hostAtuin != nil && spec.Kind != KindVNC {
@@ -1331,11 +1332,12 @@ func (s *Service) Open(ctx context.Context, spec StartSpec) (*Session, error) {
 	// The capture hook rewrites the startup before the transport opens: local
 	// temp startup files or a remote wrapper command. It never fails an Open;
 	// a failed plan leaves the Session unmodified and reports a capability
-	// notice once per Host. A Host-Atuin Session skips the hook entirely.
+	// notice once per Host. A Host-Atuin Session keeps the hook: the UI Lens
+	// reads its marks, while the completion path stays transient.
 	var captureCleanup func()
 	captureFailed := false
 	hookExpected := false
-	if s.captureHook != nil && !hostAtuinActive && spec.Kind != KindVNC {
+	if s.captureHook != nil && spec.Kind != KindVNC {
 		plan, failed := s.captureHook.Plan(spec)
 		spec = plan.Spec
 		captureCleanup = plan.Cleanup
@@ -1500,9 +1502,9 @@ func (s *Service) Open(ctx context.Context, spec StartSpec) (*Session, error) {
 	}
 	if hostAtuinActive && s.hostAtuin != nil {
 		if hostAtuinFailed {
-			// The Host runs Atuin but this read failed. The hook stays skipped
-			// so Netcatty never double-captures, and the warning says why the
-			// Host's history is temporarily unavailable.
+			// The Host runs Atuin but this read failed. Captured completions
+			// stay transient so Netcatty never double-captures, and the warning
+			// says why the Host's history is temporarily unavailable.
 			session.PublishNotice(Notice{Code: NoticeHostAtuinImportFailed})
 		} else {
 			// The Host-Atuin service persists the one-time marker, so a later
@@ -2524,10 +2526,10 @@ finished:
 		s.captureCleanup = nil
 		cleanup()
 	}
-	// A Host-Atuin Session skipped the hook, so its Atuin history is imported
-	// again now that the terminal has ended. The implementation must return
-	// without waiting; a failure keeps the previous checkpoint for the next
-	// Session to retry.
+	// A Host-Atuin Session keeps its captured completions transient, so its
+	// Atuin history is imported again now that the terminal has ended. The
+	// implementation must return without waiting; a failure keeps the previous
+	// checkpoint for the next Session to retry.
 	if s.hostAtuinActive && s.hostAtuin != nil {
 		s.hostAtuin.ImportAfterClose(s.spec)
 	}
