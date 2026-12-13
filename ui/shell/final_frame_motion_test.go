@@ -849,6 +849,15 @@ func checkMotionSnapshotFile(t *testing.T, styleID string, got map[string]finalF
 					pane.Grid = &snapshotGrid{Cols: grid.Cols, Rows: grid.Rows}
 				}
 			}
+			// A Work Tab's size is its measured title plus its action glyphs,
+			// so the strip's boxes also follow the host's text metrics. The
+			// order, titles and selection are still frozen; the geometry is
+			// taken from this host.
+			if len(wantFrame.Strip) == len(gotFrame.Strip) {
+				for index := range wantFrame.Strip {
+					wantFrame.Strip[index].Box = gotFrame.Strip[index].Box
+				}
+			}
 			wantFrame.Cell = gotFrame.Cell
 		}
 		if !reflect.DeepEqual(wantFrame, gotFrame) {
