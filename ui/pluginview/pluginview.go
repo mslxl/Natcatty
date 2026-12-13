@@ -13,6 +13,7 @@ package pluginview
 import (
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -178,6 +179,10 @@ type Surface struct {
 	options     Options
 	closeOnce   sync.Once
 	unsubscribe func()
+	// pollRequested asks the next frame to poll even when the UI event queue
+	// is empty. Host service events (a deleted Host, for example) arrive on
+	// their own queue, so the host marks the surface from the publish path.
+	pollRequested atomic.Bool
 
 	// UI-thread state.
 	focused      bool
@@ -361,6 +366,16 @@ func (s *Surface) view(c *ui.Context, focused bool) ui.Element {
 	return root
 }
 
+// RequestPoll makes the next frame poll the guest even when the UI event queue
+// is empty. The host calls it when a service event arrives, because those
+// events never enter the UI queue.
+func (s *Surface) RequestPoll() {
+	if s == nil {
+		return
+	}
+	s.pollRequested.Store(true)
+}
+
 // pollPending gives the guest a chance to drain queued events and commit the
 // patches they produce. It runs before the tree snapshot is read, so a patch
 // committed by this poll is drawn in the same frame. The guest call never runs
@@ -370,7 +385,8 @@ func (s *Surface) pollPending() {
 		return
 	}
 	initial := s.initialPoll
-	if !initial && s.session.PendingEvents() == 0 {
+	requested := s.pollRequested.Swap(false)
+	if !initial && !requested && s.session.PendingEvents() == 0 {
 		return
 	}
 	s.initialPoll = false

@@ -280,7 +280,12 @@ func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.
 			close()
 		}
 	}))
+	unregisterPoll := func() {}
+	closers = append(closers, func() { unregisterPoll() })
 	surface := pluginview.New(ui, options...)
+	// Host service events do not enter the UI event queue; the manager wakes
+	// this surface so its next frame polls the guest's event feed.
+	unregisterPoll = current.RegisterViewPoll(ref, instance.ID(), surface.RequestPoll)
 	// Queue a frame for the deferred first poll. The poll itself runs at the
 	// start of that frame, after any enclosing guest dispatch has returned.
 	if invalidate != nil {

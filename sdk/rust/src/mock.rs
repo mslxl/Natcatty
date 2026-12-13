@@ -74,6 +74,9 @@ pub struct MockState {
     pub random_seed: u64,
     /// Service responses that override the shared stub definition.
     pub responses: HashMap<(String, u32), Vec<u8>>,
+    /// Per-call response sequences. A queued payload is consumed before the
+    /// static `responses` entry, so a test can script successive polls.
+    pub response_sequences: HashMap<(String, u32), VecDeque<Vec<u8>>>,
     /// In-flight request ids the mock reports as cancelled.
     pub cancelled: HashSet<u64>,
     /// Provider stream queues.
@@ -91,6 +94,16 @@ pub struct MockState {
 }
 
 impl MockState {
+    /// Queues one response for the next call to (service, method). Queued
+    /// responses are consumed in order before the static `responses` entry,
+    /// which lets a test script a sequence of polls.
+    pub fn queue_response(&mut self, service: &str, method: u32, payload: Vec<u8>) {
+        self.response_sequences
+            .entry((service.to_string(), method))
+            .or_default()
+            .push_back(payload);
+    }
+
     /// Adds input bytes available to one provider stream.
     pub fn feed_stream(&mut self, stream: u32, bytes: &[u8]) {
         self.stream(stream).input.extend(bytes.iter().copied());
@@ -177,6 +190,7 @@ impl MockHost {
                 clock_step_ns: stub_gen::CLOCK_STEP_NS,
                 random_seed: stub_gen::RANDOM_SEED,
                 responses: HashMap::new(),
+                response_sequences: HashMap::new(),
                 cancelled: HashSet::new(),
                 streams: HashMap::new(),
                 responses_sent: Vec::new(),
@@ -258,10 +272,13 @@ impl Host for MockHost {
                     response: &mut [u8]) -> i32 {
         let mut state = lock(&self.state);
         state.last_response_len = 0;
-        let payload = state
-            .responses
-            .get(&(service.to_string(), method_id))
-            .cloned()
+        let key = (service.to_string(), method_id);
+        let queued = state
+            .response_sequences
+            .get_mut(&key)
+            .and_then(|sequence| sequence.pop_front());
+        let payload = queued
+            .or_else(|| state.responses.get(&key).cloned())
             .or_else(|| {
                 stub_gen::service_response(service, method_id).map(|payload| payload.to_vec())
             })

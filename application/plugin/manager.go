@@ -501,6 +501,13 @@ type Manager struct {
 	dataProfilePurger DataProfilePurger
 	pluginDataDiag    PluginDataDiagnosticSource
 
+	// viewPolls lets the host wake open plugin Views when a host service event
+	// is published. Service events use their own queue, separate from the UI
+	// event queue, so a view that reacts to one needs an explicit poll.
+	viewPollMu   sync.Mutex
+	viewPolls    map[PluginRef]map[string]viewPollRegistration
+	nextViewPoll uint64
+
 	appDirectory      AppDirectorySource
 	appDirectoryState AppDirectoryStateStore
 

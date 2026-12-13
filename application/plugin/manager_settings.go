@@ -341,4 +341,67 @@ func (m *Manager) PublishEvent(eventType domainplugin.EventType, data any) {
 		return
 	}
 	m.services.Publish(eventType, data)
+	// A service event never enters a View's UI event queue, so wake every open
+	// View once. A view that did not subscribe observes an empty queue; a
+	// subscribed one drains it on the next frame.
+	m.wakeViewPolls()
+}
+
+// viewPollRegistration binds one open View surface to its frame poller. The
+// generation id keeps a late unregister from a closed surface from deleting a
+// newer surface that reuses the same View instance id.
+type viewPollRegistration struct {
+	id   uint64
+	poll func()
+}
+
+// RegisterViewPoll records the poll request function of one open View surface
+// and returns an unregister function. It is safe to call from the UI thread
+// while host events are published on another.
+func (m *Manager) RegisterViewPoll(ref PluginRef, instanceID string, poll func()) func() {
+	if m == nil || poll == nil || instanceID == "" {
+		return func() {}
+	}
+	m.viewPollMu.Lock()
+	if m.viewPolls == nil {
+		m.viewPolls = make(map[PluginRef]map[string]viewPollRegistration)
+	}
+	byInstance := m.viewPolls[ref]
+	if byInstance == nil {
+		byInstance = make(map[string]viewPollRegistration)
+		m.viewPolls[ref] = byInstance
+	}
+	m.nextViewPoll++
+	id := m.nextViewPoll
+	byInstance[instanceID] = viewPollRegistration{id: id, poll: poll}
+	m.viewPollMu.Unlock()
+	return func() {
+		m.viewPollMu.Lock()
+		defer m.viewPollMu.Unlock()
+		byInstance := m.viewPolls[ref]
+		if byInstance == nil {
+			return
+		}
+		if current, ok := byInstance[instanceID]; ok && current.id == id {
+			delete(byInstance, instanceID)
+		}
+		if len(byInstance) == 0 {
+			delete(m.viewPolls, ref)
+		}
+	}
+}
+
+// wakeViewPolls marks every open View surface for one poll on its next frame.
+func (m *Manager) wakeViewPolls() {
+	m.viewPollMu.Lock()
+	polls := make([]func(), 0, len(m.viewPolls))
+	for _, byInstance := range m.viewPolls {
+		for _, registration := range byInstance {
+			polls = append(polls, registration.poll)
+		}
+	}
+	m.viewPollMu.Unlock()
+	for _, poll := range polls {
+		poll()
+	}
 }
