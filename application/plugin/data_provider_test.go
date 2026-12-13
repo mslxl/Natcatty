@@ -2261,6 +2261,21 @@ func TestDataProviderLoadValueRejectsInvalidEnvelopes(t *testing.T) {
 	_, err = lease.LoadValue(context.Background(), 1, 0)
 	wantDataKind(t, err, appplugin.DataErrorProtocol)
 
+	// A reply that starts at another offset cannot be appended to the value.
+	env.server.value = chunks(domainplugin.DataChunk{Offset: 1, Data: []byte("x")})
+	_, err = lease.LoadValue(context.Background(), 1, 0)
+	wantDataKind(t, err, appplugin.DataErrorProtocol)
+
+	// More with no bytes makes no progress; the load-full loop would spin.
+	env.server.value = &domainplugin.DataResult{
+		Kind:   domainplugin.DataResultChunks,
+		Chunks: &domainplugin.DataChunks{Chunks: []domainplugin.DataChunk{{Offset: 0}}},
+		Class:  domainplugin.DataClassRead,
+		More:   true,
+	}
+	_, err = lease.LoadValue(context.Background(), 1, 0)
+	wantDataKind(t, err, appplugin.DataErrorProtocol)
+
 	// An empty chunks envelope makes no progress; the load-full loop would
 	// never advance.
 	env.server.value = chunks()

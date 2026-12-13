@@ -1187,6 +1187,30 @@ func (l *DataLease) LoadValue(ctx context.Context, reference uint64,
 		return domainplugin.DataResult{}, provider.protocolError(
 			"provider returned an empty value chunk")
 	}
+	// The request names the byte range, so the reply must start there. A
+	// response that claims more data but carries no bytes would make the
+	// load-full loop spin without advancing.
+	if result.Chunks.Chunks[0].Offset != offset {
+		l.host.recordDataEvent(provider, "value", "protocol-error",
+			connection.mode, class, 0, 0)
+		return domainplugin.DataResult{}, provider.protocolError(
+			"provider returned a value chunk at the wrong offset")
+	}
+	if result.More {
+		progress := false
+		for _, chunk := range result.Chunks.Chunks {
+			if len(chunk.Data) > 0 {
+				progress = true
+				break
+			}
+		}
+		if !progress {
+			l.host.recordDataEvent(provider, "value", "protocol-error",
+				connection.mode, class, 0, 0)
+			return domainplugin.DataResult{}, provider.protocolError(
+				"provider returned no value bytes while more remain")
+		}
+	}
 	if connection.guard.echoesResultDiagnostics(result) {
 		l.host.recordDataEvent(provider, "value", "secret-echo",
 			connection.mode, domainplugin.DataClassRead, 0, 0)
