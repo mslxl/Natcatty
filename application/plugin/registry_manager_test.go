@@ -1070,7 +1070,7 @@ func TestDependencySourceChangeNeedsItsOwnConfirmation(t *testing.T) {
 	if dependencyChange == nil {
 		t.Fatalf("plan source changes = %+v, want acme.core", plan.SourceChanges)
 	}
-	if dependencyChange.PinnedSource != localPath ||
+	if dependencyChange.PinnedSource != filepath.ToSlash(localPath) ||
 		dependencyChange.NewSource != "registry-one" {
 		t.Fatalf("dependency source change = %+v", *dependencyChange)
 	}

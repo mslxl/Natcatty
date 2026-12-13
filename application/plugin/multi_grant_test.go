@@ -237,9 +237,9 @@ func TestTwoEndpointGrantsAreUsableConcurrently(t *testing.T) {
 }
 
 func TestTwoFileRootsAreUsableConcurrently(t *testing.T) {
-	fixture := newMultiGrantFixture(t)
 	first := canonicalDir(t)
 	second := canonicalDir(t)
+	fixture := newMultiGrantFixture(t)
 	if err := os.WriteFile(filepath.Join(first, "one.txt"), []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -370,6 +370,8 @@ func TestTwoProcessGrantsCoexistAndAuditNoArguments(t *testing.T) {
 }
 
 func TestPerGrantRevocationClosesOnlyItsResources(t *testing.T) {
+	firstRoot := canonicalDir(t)
+	secondRoot := canonicalDir(t)
 	fixture := newMultiGrantFixture(t)
 	fixture.network.Addresses["one.example"] = []netip.Addr{netip.MustParseAddr("10.0.0.1")}
 	fixture.network.Addresses["two.example"] = []netip.Addr{netip.MustParseAddr("10.0.0.2")}
@@ -403,8 +405,6 @@ func TestPerGrantRevocationClosesOnlyItsResources(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	firstRoot := canonicalDir(t)
-	secondRoot := canonicalDir(t)
 	if err := os.WriteFile(filepath.Join(firstRoot, "one.txt"), []byte("one"), 0o600); err != nil {
 		t.Fatal(err)
 	}

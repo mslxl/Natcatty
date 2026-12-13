@@ -104,7 +104,7 @@ jobs:
         run: go vet ./...
 
       - name: Test
-        run: go test ./... -count=1
+        run: bash scripts/test-desktop.sh
 
       - name: Confirm real-network tests skip without credentials
         # Default CI has no tailnet and no WireGuard peer. The opt-in tests are

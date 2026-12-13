@@ -92,11 +92,11 @@ func TestPluginWebviewBridgeChecksCallerOriginAndPackagedPage(t *testing.T) {
 	var gotCaller any
 	var gotOrigin, gotMethod, gotPayload string
 	const origin = "natcatty-plugin://acme.webview"
+	const windowsURL = "http://acme.webview.natcatty-plugin.localhost/ui/index.html"
 	router.add(page, pluginWebviewRoute{
 		origin: origin,
 		allowPage: func(rawURL string) bool {
-			return strings.HasPrefix(rawURL, origin+"/ui/") &&
-				strings.HasSuffix(rawURL, ".html") && !strings.Contains(rawURL, "missing")
+			return rawURL == origin+"/ui/index.html" || rawURL == windowsURL
 		},
 		bridge: func(_ context.Context, caller any, origin, method, payload string) (string, error) {
 			gotCaller, gotOrigin, gotMethod, gotPayload = caller, origin, method, payload
@@ -152,7 +152,6 @@ func TestPluginWebviewBridgeChecksCallerOriginAndPackagedPage(t *testing.T) {
 
 	// The Windows spelling is the same page only where MyGo serves it that
 	// way; the canonical custom-scheme URL is the page everywhere.
-	windowsURL := "http://acme.webview.natcatty-plugin.localhost/ui/index.html"
 	_, err = bridge.call(context.Background(), page, windowsURL, "acme.webview", "greet", "")
 	if runtime.GOOS == "windows" && err != nil {
 		t.Fatalf("the Windows spelling was denied on Windows: %v", err)

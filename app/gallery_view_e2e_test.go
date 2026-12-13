@@ -624,9 +624,11 @@ func TestGalleryViewSampleSkipsOverBudgetFramesAndCoalescesEvents(t *testing.T) 
 	if !ok {
 		t.Fatal("the sample has no live UI session")
 	}
+	now := time.Unix(0, 0)
 	surface := pluginview.New(uiSession,
-		pluginview.WithFrameBudget(time.Nanosecond),
+		pluginview.WithClock(func() time.Time { return now }),
 		pluginview.WithPoll(func() {
+			now = now.Add(pluginview.GuestFrameBudget + time.Millisecond)
 			if err := run.manager.Container().PollUI(context.Background(), run.ref); err != nil &&
 				!errors.Is(err, appplugin.ErrCallInFlight) {
 				t.Errorf("PollUI: %v", err)

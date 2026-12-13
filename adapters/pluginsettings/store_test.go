@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -29,7 +30,7 @@ func TestStoreRoundTripsScalarsAndCreatesMissingAsEmpty(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat settings: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("settings mode = %o, want 600", info.Mode().Perm())
 	}
 	got, err := store.Load(context.Background(), "acme.settings")
@@ -80,7 +81,7 @@ func TestStorePersistsMonotonicGenerationBesideSettings(t *testing.T) {
 	if err != nil {
 		t.Fatalf("stat generation: %v", err)
 	}
-	if info.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
 		t.Fatalf("generation mode = %o, want 600", info.Mode().Perm())
 	}
 	if _, err := store.LoadGeneration(context.Background(), "../escape"); err == nil {

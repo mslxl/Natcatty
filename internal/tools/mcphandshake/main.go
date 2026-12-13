@@ -1,11 +1,8 @@
 // Command mcphandshake verifies a packaged natcatty-mcp helper without a
 // running Natcatty app.
 //
-// It listens on loopback and answers the helper's mandatory auth/verify
-// handshake, then drives the MCP protocol itself: initialize, load every
-// toolset with load_netcatty_tools, and assert tools/list returns the expected
-// tool count. It also checks that the helper reports the release version and
-// exits cleanly when its stdin closes.
+// An empty plugin catalog makes the expected tool count independent of
+// which plugins are installed on the build machine.
 //
 // The tool is standard library only, so the release workflow can run it on
 // every platform against the helper extracted from the packaged artifact.
@@ -158,8 +155,6 @@ func handshake(ctx context.Context, helper, appVersion string, expectTools int) 
 		}
 	}()
 
-	// Accept exactly one connection: the helper authenticates once and then
-	// speaks MCP on stdio.
 	type accepted struct {
 		conn net.Conn
 		err  error
@@ -184,7 +179,8 @@ func handshake(ctx context.Context, helper, appVersion string, expectTools int) 
 	}
 	defer conn.Close()
 
-	if err := stubAuth(conn, token); err != nil {
+	appReader := bufio.NewReaderSize(conn, 64<<10)
+	if err := stubRequest(conn, appReader, "auth/verify", token, map[string]any{"ok": true}); err != nil {
 		return err
 	}
 
@@ -246,6 +242,9 @@ func handshake(ctx context.Context, helper, appVersion string, expectTools int) 
 	if err := writeMessage(stdin, requestEnvelope(3, "tools/list", nil)); err != nil {
 		return err
 	}
+	if err := stubRequest(conn, appReader, "netcatty/pluginTool/list", "", map[string]any{"ok": true, "tools": []any{}}); err != nil {
+		return err
+	}
 	list, err := awaitResponse(reader, 3)
 	if err != nil {
 		return err
@@ -289,17 +288,13 @@ func handshake(ctx context.Context, helper, appVersion string, expectTools int) 
 	return nil
 }
 
-// stubAuth answers the mandatory first message, auth/verify, with the shared
-// token. The real app does the same; nothing else reaches the app during a
-// handshake.
-func stubAuth(conn net.Conn, token string) error {
+func stubRequest(conn net.Conn, reader *bufio.Reader, method, token string, result any) error {
 	if err := conn.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
 		return err
 	}
-	reader := bufio.NewReaderSize(conn, 64<<10)
 	line, err := readLine(reader)
 	if err != nil {
-		return fmt.Errorf("read auth/verify: %w", err)
+		return fmt.Errorf("read %s: %w", method, err)
 	}
 	var message struct {
 		ID     json.RawMessage `json:"id"`
@@ -309,21 +304,21 @@ func stubAuth(conn net.Conn, token string) error {
 		} `json:"params"`
 	}
 	if err := json.Unmarshal(line, &message); err != nil {
-		return fmt.Errorf("decode auth/verify: %w", err)
+		return fmt.Errorf("decode %s: %w", method, err)
 	}
-	if message.Method != "auth/verify" {
-		return fmt.Errorf("first message was %q, want auth/verify", message.Method)
+	if message.Method != method {
+		return fmt.Errorf("received %q, want %s", message.Method, method)
 	}
-	if message.Params.Token != token {
+	if method == "auth/verify" && message.Params.Token != token {
 		return errors.New("helper presented the wrong auth token")
 	}
 	reply := map[string]any{
 		"jsonrpc": "2.0",
 		"id":      message.ID,
-		"result":  map[string]any{"ok": true},
+		"result":  result,
 	}
 	if err := writeMessage(conn, reply); err != nil {
-		return fmt.Errorf("answer auth/verify: %w", err)
+		return fmt.Errorf("answer %s: %w", method, err)
 	}
 	if err := conn.SetDeadline(time.Time{}); err != nil {
 		return err

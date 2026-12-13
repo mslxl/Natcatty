@@ -437,7 +437,8 @@ func Start(ctx context.Context, opts Options) (*Runner, error) {
 			Cancelled: func(requestID uint64) bool {
 				runner.mu.Lock()
 				defer runner.mu.Unlock()
-				return consumeCancellation(runner.cancelData, requestID)
+				// Unload can start after beginCall but before DataCall registers its ID.
+				return runner.unloading || consumeCancellation(runner.cancelData, requestID)
 			},
 		},
 		ToolResult: func(requestID uint32, payload []byte) int32 {
@@ -669,12 +670,6 @@ func (r *Runner) Unload(ctx context.Context) error {
 		return appplugin.ErrCallInFlight
 	}
 	r.unloading = true
-	// A data or provider fixture that is still running observes cancellation
-	// on its next poll, so the fake host can unload deterministically without
-	// asking the caller to cancel first.
-	for id := range r.cancelData {
-		r.cancelData[id] = 1
-	}
 	r.mu.Unlock()
 
 	limits := r.opts.Limits.Normalize()

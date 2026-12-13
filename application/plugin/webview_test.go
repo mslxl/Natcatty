@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io/fs"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -281,6 +282,14 @@ func TestWebviewSurfaceUsesItsOriginAndServesOnlyPackagedUI(t *testing.T) {
 		}
 	}
 
+	_, err = fixture.webviews.Serve("http://acme.webview.natcatty-plugin.localhost", "/ui/index.html")
+	if runtime.GOOS == "windows" && err != nil {
+		t.Fatalf("Windows plugin origin rejected: %v", err)
+	}
+	if runtime.GOOS != "windows" && !errors.Is(err, appplugin.ErrWebviewCrossOrigin) {
+		t.Fatalf("Windows plugin origin outside Windows: got %v, want cross-origin error", err)
+	}
+
 	for _, test := range []struct {
 		name   string
 		origin string
@@ -288,7 +297,6 @@ func TestWebviewSurfaceUsesItsOriginAndServesOnlyPackagedUI(t *testing.T) {
 	}{
 		{"other plugin origin", "natcatty-plugin://other.plugin", "/ui/index.html"},
 		{"https origin", "https://example.com", "/ui/index.html"},
-		{"windows localhost spelling off windows", "http://acme.webview.natcatty-plugin.localhost", "/ui/index.html"},
 		{"old windows localhost spelling", "http://acme.webview.localhost", "/ui/index.html"},
 		{"path traversal", origin, "/ui/../plugin.wasm"},
 		{"outside the ui subtree", origin, "/plugin.wasm"},

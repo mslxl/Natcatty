@@ -9,6 +9,11 @@
 *.yml text eol=lf
 *.md text eol=lf
 *.nu text eol=lf
+*.toml text eol=lf
+*.idl text eol=lf
+*.rs text eol=lf
+*.c text eol=lf
+*.h text eol=lf
 
 # The CSV import fixtures assert exact bytes (UTF-8 BOM, CRLF row endings), and
 # the rest of the import fixture tree must stay byte-stable too. The JSON rule

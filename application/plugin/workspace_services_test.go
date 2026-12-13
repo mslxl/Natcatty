@@ -192,6 +192,9 @@ func TestFilesPreopensRangeLockingAndEscapes(t *testing.T) {
 	if err := fixture.session.FileUnlock(handle); err != nil {
 		t.Fatalf("FileUnlock exclusive: %v", err)
 	}
+	if err := fixture.session.FileClose(handle); err != nil {
+		t.Fatalf("FileClose: %v", err)
+	}
 
 	if err := fixture.session.FileRename("data.bin", "moved.bin"); err != nil {
 		t.Fatalf("FileRename: %v", err)
@@ -208,9 +211,6 @@ func TestFilesPreopensRangeLockingAndEscapes(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("FileList = %+v, moved.bin missing", entries)
-	}
-	if err := fixture.session.FileClose(handle); err != nil {
-		t.Fatalf("FileClose: %v", err)
 	}
 	if _, _, err := fixture.session.FileRead(handle, 0, 1); err == nil {
 		t.Fatal("read through a closed handle succeeded")

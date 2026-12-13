@@ -167,13 +167,12 @@ func TestPromoteVersionFailureLeavesTheInstalledVersionIntact(t *testing.T) {
 	record := installVersion(t, store, versionedPackage("1.2.3", "hash-1"), "registry-one")
 
 	parent := filepath.Join(userData, "plugins", "acme.notes")
-	if err := os.Chmod(parent, 0o500); err != nil {
+	if err := os.WriteFile(filepath.Join(parent, "1.3.0"), nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = os.Chmod(parent, 0o700) })
 	if _, err := store.PromoteVersion(ctx, versionedPackage("1.3.0", "hash-2"),
 		nextRecord(record, "1.3.0", "hash-2"), time.Now().UTC()); err == nil {
-		t.Fatal("PromoteVersion succeeded with an unwritable plugin directory")
+		t.Fatal("PromoteVersion succeeded with a file blocking the version directory")
 	}
 	stored, ok, err := store.Record(ctx, "acme.notes")
 	if err != nil || !ok {

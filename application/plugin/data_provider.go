@@ -1553,7 +1553,7 @@ func dataTextLongNormalizeWithin(text, stripped string, ascii bool,
 // reports whether the candidate is pure ASCII. The separator check is a table
 // lookup, so a multi-megabyte scan stays linear in the candidate length. The
 // detection and copy are fused: a text with no separators returns the original
-// string and discards the scratch buffer, so the common benign case pays one
+// string without allocating a scratch buffer, so the common benign case pays one
 // charged pass rather than a probe followed by a second copy pass.
 func dataTextLongStrip(text string, budget *dataSecretScanBudget) (string, bool, bool) {
 	stripped, ascii, _, ok := dataTextLongStripCounts(text, budget)
@@ -1575,24 +1575,28 @@ func dataTextLongStripCounts(text string, budget *dataSecretScanBudget) (
 		return "", false, counts, false
 	}
 	ascii := true
-	separators := false
-	out := make([]byte, 0, len(text))
+	var out strings.Builder
+	start := 0
 	for i := 0; i < len(text); i++ {
 		c := text[i]
 		counts[c]++
 		if c >= utf8.RuneSelf {
 			ascii = false
 		}
-		if dataTextSeparatorTable[c] {
-			separators = true
+		if !dataTextSeparatorTable[c] {
 			continue
 		}
-		out = append(out, c)
+		if start == 0 {
+			out.Grow(len(text))
+		}
+		out.WriteString(text[start:i])
+		start = i + 1
 	}
-	if !separators {
+	if start == 0 {
 		return text, ascii, counts, true
 	}
-	return string(out), ascii, counts, true
+	out.WriteString(text[start:])
+	return out.String(), ascii, counts, true
 }
 
 // dataTextLongLowerASCII lower-cases a pure ASCII candidate in one pass. The
@@ -2902,38 +2906,30 @@ func dataTextIsASCII(text string) bool {
 // mostly-ASCII payload with a few invalid bytes stays linear and cheap.
 func foldDataTextUnicode(text string) string {
 	var folded strings.Builder
-	folded.Grow(len(text))
-	changed := false
-	for i := 0; i < len(text); {
-		c := text[i]
-		if c < utf8.RuneSelf {
-			folded.WriteByte(c)
-			i++
+	start := 0
+	for index, char := range text {
+		if char < utf8.RuneSelf || char == utf8.RuneError {
 			continue
 		}
-		r, size := utf8.DecodeRuneInString(text[i:])
-		if r == utf8.RuneError && size == 1 {
-			folded.WriteByte(c)
-			i++
-			continue
+		var replacement string
+		if !unicode.Is(unicode.Mn, char) {
+			mapped, ok := dataTextFoldRunes[char]
+			if !ok {
+				continue
+			}
+			replacement = mapped
 		}
-		if unicode.Is(unicode.Mn, r) {
-			changed = true
-			i += size
-			continue
+		if start == 0 {
+			folded.Grow(len(text))
 		}
-		if mapped, ok := dataTextFoldRunes[r]; ok {
-			folded.WriteString(mapped)
-			changed = true
-			i += size
-			continue
-		}
-		folded.WriteString(text[i : i+size])
-		i += size
+		folded.WriteString(text[start:index])
+		folded.WriteString(replacement)
+		start = index + utf8.RuneLen(char)
 	}
-	if !changed {
+	if start == 0 {
 		return text
 	}
+	folded.WriteString(text[start:])
 	return folded.String()
 }
 
@@ -3409,35 +3405,42 @@ func decodeDataTextPercentUncheckedForms(text string, plusAsSpace bool) (
 	decodedText string, changed, separatorOnly bool) {
 
 	var decoded strings.Builder
-	decoded.Grow(len(text))
+	start := 0
 	changedPlus := false
 	changedPercent := false
-	for i := 0; i < len(text); {
+	for index := 0; index < len(text); {
+		var replacement byte
+		width := 1
 		switch {
-		case plusAsSpace && text[i] == '+':
-			decoded.WriteByte(' ')
+		case plusAsSpace && text[index] == '+':
+			replacement = ' '
 			changedPlus = true
-			i++
-		case text[i] == '%' && i+2 < len(text):
-			high, highOK := dataTextHexValue(text[i+1])
-			low, lowOK := dataTextHexValue(text[i+2])
+		case text[index] == '%' && index+2 < len(text):
+			high, highOK := dataTextHexValue(text[index+1])
+			low, lowOK := dataTextHexValue(text[index+2])
 			if !highOK || !lowOK {
-				decoded.WriteByte(text[i])
-				i++
+				index++
 				continue
 			}
-			decoded.WriteByte(high<<4 | low)
+			replacement = high<<4 | low
 			changedPercent = true
-			i += 3
+			width = 3
 		default:
-			decoded.WriteByte(text[i])
-			i++
+			index++
+			continue
 		}
+		if start == 0 {
+			decoded.Grow(len(text))
+		}
+		decoded.WriteString(text[start:index])
+		decoded.WriteByte(replacement)
+		index += width
+		start = index
 	}
-	changed = changedPlus || changedPercent
-	if !changed {
+	if start == 0 {
 		return "", false, false
 	}
+	decoded.WriteString(text[start:])
 	return decoded.String(), true, changedPlus && !changedPercent
 }
 
@@ -3784,17 +3787,16 @@ func dataTextCouldCarryBase64Token(text string, minBytes int,
 	return found
 }
 
-// dataTextBase64Byte reports whether c belongs to the union of the standard
-// and URL-safe base64 alphabets plus padding.
-func dataTextBase64Byte(c byte) bool {
-	switch {
-	case c >= 'A' && c <= 'Z', c >= 'a' && c <= 'z', c >= '0' && c <= '9':
-		return true
-	case c == '+', c == '/', c == '=', c == '-', c == '_':
-		return true
-	default:
-		return false
+var dataTextBase64Table = func() [256]bool {
+	var table [256]bool
+	for _, char := range "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/=-_" {
+		table[char] = true
 	}
+	return table
+}()
+
+func dataTextBase64Byte(char byte) bool {
+	return dataTextBase64Table[char]
 }
 
 // dataTextBase64DecodedLen bounds the decoded length of one run without
@@ -3886,10 +3888,20 @@ func decodeDataTextEscapesUnchecked(text string) (decodedText, byteDecodedText s
 	changed := false
 	rest := text
 	for len(rest) > 0 {
-		first := rest[0]
+		if offset := strings.IndexByte(rest, '\\'); offset != 0 {
+			if offset < 0 {
+				offset = len(rest)
+			}
+			decoded.WriteString(rest[:offset])
+			if byteAlt {
+				byteDecoded.WriteString(rest[:offset])
+			}
+			rest = rest[offset:]
+			continue
+		}
 		// JSON permits \/ even though Go quoting does not; normalize it before
 		// the Go escape decoder sees it.
-		if first == '\\' && len(rest) > 1 && rest[1] == '/' {
+		if len(rest) > 1 && rest[1] == '/' {
 			decoded.WriteByte('/')
 			if byteAlt {
 				byteDecoded.WriteByte('/')
@@ -3898,29 +3910,15 @@ func decodeDataTextEscapesUnchecked(text string) (decodedText, byteDecodedText s
 			changed = true
 			continue
 		}
-		// quote='"' lets UnquoteChar decode \" (a Go %q or JSON string); an
-		// unescaped quote is simply copied byte by byte below.
 		value, _, tail, err := strconv.UnquoteChar(rest, '"')
 		if err != nil || tail == rest {
 			// An invalid escape or a corner case: keep the byte and continue so
 			// a valid escape later in the text is still decoded.
-			decoded.WriteByte(first)
+			decoded.WriteByte(rest[0])
 			if byteAlt {
-				byteDecoded.WriteByte(first)
+				byteDecoded.WriteByte(rest[0])
 			}
 			rest = rest[1:]
-			continue
-		}
-		if first != '\\' {
-			// Copy the source bytes verbatim. UnquoteChar reports an invalid
-			// UTF-8 byte as U+FFFD, and WriteRune would replace it; a binary
-			// candidate must keep its exact bytes.
-			span := rest[:len(rest)-len(tail)]
-			decoded.WriteString(span)
-			if byteAlt {
-				byteDecoded.WriteString(span)
-			}
-			rest = tail
 			continue
 		}
 		changed = true

@@ -155,6 +155,9 @@ func TestDirectoryDigestIgnoresHiddenEntriesAndTheDigestFile(t *testing.T) {
 }
 
 func TestValidateDirectoryRejectsExecutableFiles(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows file modes have no POSIX executable bit")
+	}
 	dir := writePackageTree(t, baseFiles(t))
 	writeDigest(t, dir)
 	if err := os.Chmod(filepath.Join(dir, "plugin.wasm"), 0o755); err != nil {

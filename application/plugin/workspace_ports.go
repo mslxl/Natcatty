@@ -106,7 +106,7 @@ func (osLocalFileSystem) Rename(oldPath, newPath string) error { return os.Renam
 func (osLocalFileSystem) Remove(path string) error { return os.Remove(path) }
 
 func (osLocalFileSystem) SyncDir(path string) error {
-	directory, err := os.Open(path)
+	directory, err := os.OpenFile(path, directorySyncFlags, 0)
 	if err != nil {
 		return err
 	}

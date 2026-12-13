@@ -67,7 +67,11 @@ func TestUpstreamSyncOnlyReports(t *testing.T) {
 func TestDesktopSuiteStaysInCI(t *testing.T) {
 	wf := readRepoFile(t, ".github/workflows/ci.yml")
 	wantContains(t, "ci.yml", wf,
-		"\n  pull_request:", "go test ./... -count=1")
+		"\n  pull_request:", "bash scripts/test-desktop.sh")
+	suite := readRepoFile(t, "scripts/test-desktop.sh")
+	wantContains(t, "test-desktop.sh", suite,
+		`plugin=$(go list ./application/plugin)`, `go test "$plugin" -count=1`,
+		`go list ./... | grep -Fvx "$plugin" | xargs go test -count=1`)
 }
 
 // TestPhoneGateScriptsAreExecutable keeps the workflows runnable: job steps

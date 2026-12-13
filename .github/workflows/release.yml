@@ -233,7 +233,7 @@ jobs:
         run: go run ./sdk/idl/gen -check
 
       - name: Run the full test suite
-        run: go test ./... -count=1
+        run: bash scripts/test-desktop.sh
 
   plugin-conformance:
     name: plugin conformance (${{ matrix.platform }})
@@ -683,10 +683,7 @@ jobs:
           done
 
       - name: Verify the packaged MCP stdio helper
-        # Run the helper extracted from the produced artifact, not the build
-        # tree: the stub answers auth/verify, then the tool drives initialize,
-        # loads every toolset, asserts tools/list returns 68 tools, checks
-        # --version, and requires a clean exit when stdin closes.
+        # Only the extracted helper exercises the binaries shipped to users.
         #
         # A runner can execute only its own instruction set. The other slice or
         # architecture is verified statically (presence, permissions, file type,

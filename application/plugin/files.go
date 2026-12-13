@@ -436,6 +436,10 @@ func (s *ServiceSession) resolveFileTarget(requested string, needRead, needWrite
 	if err := validateFileRequestPath(requested); err != nil {
 		return fileTarget{}, err
 	}
+	// A drive-less rooted Windows path must never be rebased into a preopen.
+	if !filepath.IsAbs(requested) && os.IsPathSeparator(requested[0]) {
+		return fileTarget{}, workspaceDenied("rooted path has no volume")
+	}
 	grants := s.fileGrants()
 	accessOK := func(grant fileGrant) bool {
 		return (!needRead || grant.read) && (!needWrite || grant.write)
