@@ -335,6 +335,26 @@ func TestRendersTheCoreWidgetSet(t *testing.T) {
 		t.Fatalf("rendering changed the retained revision: %d -> %d", before, after)
 	}
 
+	// A tree row click names the clicked row, not its parent Tree. A nested
+	// row therefore reaches a guest that keys behaviour by node id.
+	if err := tt.Click("main.go"); err != nil {
+		t.Fatalf("click tree row: %v", err)
+	}
+	tt.Frame()
+	foundRow := false
+	for _, event := range session.eventsOf(domainnativeui.EventSelection) {
+		if event.Node == domainnativeui.IDFromNode(15) {
+			t.Fatalf("tree selection was attributed to the parent: %+v", event)
+		}
+		if event.Node == domainnativeui.IDFromNode(30) {
+			foundRow = true
+		}
+	}
+	if !foundRow {
+		t.Fatalf("tree row selection was not reported by row id: %+v",
+			session.eventsOf(domainnativeui.EventSelection))
+	}
+
 	// Close releases the handles through the session reset.
 	surface.Close()
 	if !session.wasReset() {

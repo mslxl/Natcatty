@@ -815,7 +815,7 @@ func (s *Surface) tree(c *ui.Context, tree *domainnativeui.Tree,
 	disabled := node.BoolProp(domainnativeui.PropDisabled, false)
 	element := ui.Tree(c, func() {
 		for i, child := range children {
-			s.treeItem(c, tree, node, child, i, disabled)
+			s.treeItem(c, tree, child, i, disabled)
 		}
 	})
 	if disabled {
@@ -825,7 +825,7 @@ func (s *Surface) tree(c *ui.Context, tree *domainnativeui.Tree,
 }
 
 func (s *Surface) treeItem(c *ui.Context, tree *domainnativeui.Tree,
-	parent *domainnativeui.Node, id domainnativeui.NodeID, index int, disabled bool) {
+	id domainnativeui.NodeID, index int, disabled bool) {
 	item, ok := tree.Nodes[id]
 	if !ok || item == nil || item.BoolProp(domainnativeui.PropHidden, false) {
 		return
@@ -839,18 +839,21 @@ func (s *Surface) treeItem(c *ui.Context, tree *domainnativeui.Tree,
 	children := append([]domainnativeui.NodeID(nil), item.Children...)
 	element := ui.TreeItem(c.Key(nodeKey{id: item.ID}), label, openPtr, func() {
 		for _, child := range children {
-			s.treeItem(c, tree, item, child, index, disabled)
+			s.treeItem(c, tree, child, index, disabled)
 		}
 	})
 	if !disabled {
+		// Report the click on the clicked item's own id. The parent index only
+		// names a top-level branch; a nested row needs its own identity, which
+		// the guest already keeps in its target table.
 		if element.Clicked() {
-			s.emit(parent.ID, domainnativeui.Event{Kind: domainnativeui.EventSelection, Index: int32(index)})
+			s.emit(item.ID, domainnativeui.Event{Kind: domainnativeui.EventSelection, Index: int32(index)})
 		}
 		if element.DoubleClicked() {
-			s.emit(parent.ID, domainnativeui.Event{Kind: domainnativeui.EventDoubleClick, Index: int32(index)})
+			s.emit(item.ID, domainnativeui.Event{Kind: domainnativeui.EventDoubleClick, Index: int32(index)})
 		}
 		if element.RightClicked() {
-			s.emit(parent.ID, domainnativeui.Event{Kind: domainnativeui.EventContextMenu, Index: int32(index)})
+			s.emit(item.ID, domainnativeui.Event{Kind: domainnativeui.EventContextMenu, Index: int32(index)})
 		}
 		if *openPtr != wasOpen {
 			s.emit(item.ID, domainnativeui.Event{Kind: domainnativeui.EventChange, Index: boolIndex(*openPtr)})
