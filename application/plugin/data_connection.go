@@ -1102,6 +1102,102 @@ func (l *DataLease) Plan(ctx context.Context, query string,
 	return result, nil
 }
 
+// LoadValue reads one byte range of a provider-owned streamed value. It is
+// always a read and it streams to the grid's detail consumer, so the
+// interactive row and byte budget does not apply. The reference must be
+// non-zero and the offset non-negative; a stale reference is the guest's typed
+// not-found. The response is the chunks envelope: More stays true until the
+// retained bytes are exhausted, and Limit reports that the provider retained
+// fewer bytes than the value's true size.
+func (l *DataLease) LoadValue(ctx context.Context, reference uint64,
+	offset int64) (domainplugin.DataResult, error) {
+
+	connection, err := l.usable()
+	if err != nil {
+		return domainplugin.DataResult{}, err
+	}
+	provider := connection.provider
+	if reference == 0 {
+		l.host.recordDataEvent(provider, "value", string(DataErrorNotFound),
+			connection.mode, "", 0, 0)
+		return domainplugin.DataResult{}, &DataError{
+			Kind: DataErrorNotFound, Provider: provider.qualifiedID,
+			Message: "the value reference is not active",
+		}
+	}
+	if offset < 0 {
+		l.host.recordDataEvent(provider, "value", string(DataErrorInvalid),
+			connection.mode, "", 0, 0)
+		return domainplugin.DataResult{}, &DataError{
+			Kind: DataErrorInvalid, Provider: provider.qualifiedID,
+			Message: "the value offset is out of range",
+		}
+	}
+	if err := provider.requireFeature(domainplugin.DataFeatureStreaming); err != nil {
+		l.host.recordDataEvent(provider, "value", "unsupported",
+			connection.mode, "", 0, 0)
+		return domainplugin.DataResult{}, err
+	}
+	started := l.host.now()
+	response, err := provider.invoke(ctx, domainpluginabi.DataProviderMethodValue,
+		dataValuePayload{Connection: connection.token, Reference: reference,
+			Offset: offset}, l.host.limits.FetchTimeout, connection.guard)
+	if err != nil {
+		l.host.recordDataEvent(provider, "value", dataErrorStatus(err),
+			connection.mode, "", l.host.now().Sub(started), 0)
+		return domainplugin.DataResult{}, err
+	}
+	if response.Result == nil {
+		l.host.recordDataEvent(provider, "value", "protocol-error",
+			connection.mode, "", 0, 0)
+		return domainplugin.DataResult{}, provider.protocolError(
+			"provider returned no value result")
+	}
+	result := *response.Result
+	// The method is a read by contract. The guest still echoes a class, so map
+	// it onto the host's closed vocabulary and deny anything but read rather
+	// than trusting guest text.
+	class, classValid := hostDataClass(result.Class)
+	result.Class = class
+	if !classValid || class != domainplugin.DataClassRead ||
+		!connection.mode.AllowsClass(class) {
+
+		l.host.recordDataEvent(provider, "value", "denied", connection.mode,
+			class, 0, 0)
+		return domainplugin.DataResult{}, &DataError{
+			Kind: DataErrorDenied, Provider: provider.qualifiedID,
+			Message: "the value operation class is not allowed in this mode",
+		}
+	}
+	if result.Kind != domainplugin.DataResultChunks {
+		l.host.recordDataEvent(provider, "value", "protocol-error",
+			connection.mode, class, 0, 0)
+		return domainplugin.DataResult{}, provider.protocolError(
+			"provider returned a non-chunks value result")
+	}
+	if err := result.Validate(); err != nil {
+		l.host.recordDataEvent(provider, "value", "protocol-error",
+			connection.mode, class, 0, 0)
+		return domainplugin.DataResult{}, provider.protocolError(
+			"invalid value result envelope")
+	}
+	if len(result.Chunks.Chunks) == 0 {
+		l.host.recordDataEvent(provider, "value", "protocol-error",
+			connection.mode, class, 0, 0)
+		return domainplugin.DataResult{}, provider.protocolError(
+			"provider returned an empty value chunk")
+	}
+	if connection.guard.echoesResultDiagnostics(result) {
+		l.host.recordDataEvent(provider, "value", "secret-echo",
+			connection.mode, domainplugin.DataClassRead, 0, 0)
+		return domainplugin.DataResult{}, provider.secretEchoError()
+	}
+	l.host.recordDataEvent(provider, "value", "ok", connection.mode,
+		domainplugin.DataClassRead, l.host.now().Sub(started),
+		result.DataResultBytes())
+	return result, nil
+}
+
 // checkDataStreaming rejects a chunked result from a provider that did not
 // declare the streaming feature.
 func checkDataStreaming(provider *DataProvider, result domainplugin.DataResult) error {

@@ -222,9 +222,9 @@ type DataProviderRequest struct {
 
 // dataMethodAllowsLongOperation reports whether a data-provider method may
 // declare a long operation. Opening, querying, fetching, commanding, metadata,
-// planning, and committing or rolling back a transaction can each involve one
-// long engine step. Ping, capabilities, begin, cancel, and close stay on the
-// ordinary call budget.
+// planning, loading a stored value, and committing or rolling back a
+// transaction can each involve one long engine step. Ping, capabilities,
+// begin, cancel, and close stay on the ordinary call budget.
 func dataMethodAllowsLongOperation(method domainpluginabi.DataProviderMethod) bool {
 	switch method {
 	case domainpluginabi.DataProviderMethodOpen,
@@ -234,7 +234,8 @@ func dataMethodAllowsLongOperation(method domainpluginabi.DataProviderMethod) bo
 		domainpluginabi.DataProviderMethodCommit,
 		domainpluginabi.DataProviderMethodRollback,
 		domainpluginabi.DataProviderMethodMetadata,
-		domainpluginabi.DataProviderMethodPlan:
+		domainpluginabi.DataProviderMethodPlan,
+		domainpluginabi.DataProviderMethodValue:
 		return true
 	default:
 		return false
@@ -4347,6 +4348,12 @@ type dataPlanPayload struct {
 	Connection uint64                   `json:"connection"`
 	Query      string                   `json:"query"`
 	Parameters []domainplugin.DataValue `json:"parameters,omitempty"`
+}
+
+type dataValuePayload struct {
+	Connection uint64 `json:"connection"`
+	Reference  uint64 `json:"reference"`
+	Offset     int64  `json:"offset"`
 }
 
 // open runs one guest open. A test open is not pooled; the caller closes any

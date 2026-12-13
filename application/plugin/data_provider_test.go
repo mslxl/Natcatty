@@ -199,6 +199,8 @@ type fakeDataServer struct {
 	openTunnel      map[string]string
 	openMode        string
 	lastQuery       string
+	lastValueRef    uint64
+	lastValueOff    int64
 	pingFail        bool
 	openFail        string
 	openFailMessage string
@@ -219,6 +221,7 @@ type fakeDataServer struct {
 
 	metadata     *domainplugin.DataMetadata
 	plan         *domainplugin.DataResult
+	value        *domainplugin.DataResult
 	capabilities *domainplugin.DataCapabilities
 	cancelErr    error
 }
@@ -336,6 +339,29 @@ func (s *fakeDataServer) respond(request appplugin.DataProviderRequest,
 			}
 		}
 		return dataOK(map[string]any{"result": plan}), nil
+	case domainpluginabi.DataProviderMethodValue:
+		var value struct {
+			Reference uint64 `json:"reference"`
+			Offset    int64  `json:"offset"`
+		}
+		if err := json.Unmarshal(request.Payload, &value); err != nil {
+			return dataStatus("invalid", "bad value payload"), nil
+		}
+		s.mu.Lock()
+		s.lastValueRef = value.Reference
+		s.lastValueOff = value.Offset
+		reply := s.value
+		s.mu.Unlock()
+		if reply == nil {
+			reply = &domainplugin.DataResult{
+				Kind: domainplugin.DataResultChunks,
+				Chunks: &domainplugin.DataChunks{Chunks: []domainplugin.DataChunk{{
+					Offset: value.Offset, Data: []byte("value"),
+				}}},
+				Class: domainplugin.DataClassRead,
+			}
+		}
+		return dataOK(map[string]any{"result": reply}), nil
 	}
 	return dataStatus("unsupported", "unknown method"), nil
 }
@@ -2124,6 +2150,194 @@ func TestDataProviderUnsupportedFeatures(t *testing.T) {
 	}
 }
 
+func TestDataProviderLoadValue(t *testing.T) {
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{})
+	env.saveProfile(dataTestDraft())
+	lease := env.acquire(domainplugin.DataModeReadOnly)
+	defer lease.Release()
+
+	chunk := bytes.Repeat([]byte("v"), 8192)
+	env.server.value = &domainplugin.DataResult{
+		Kind: domainplugin.DataResultChunks,
+		Chunks: &domainplugin.DataChunks{Chunks: []domainplugin.DataChunk{{
+			Offset: 4096, Data: chunk,
+		}}},
+		More:  true,
+		Class: domainplugin.DataClassRead,
+	}
+	result, err := lease.LoadValue(context.Background(), 42, 4096)
+	if err != nil {
+		t.Fatalf("load value: %v", err)
+	}
+	if result.Kind != domainplugin.DataResultChunks || !result.More || result.Limit ||
+		result.Chunks == nil || len(result.Chunks.Chunks) != 1 ||
+		result.Chunks.Chunks[0].Offset != 4096 ||
+		!bytes.Equal(result.Chunks.Chunks[0].Data, chunk) {
+		t.Fatalf("value result = %+v", result)
+	}
+	if env.server.count(domainpluginabi.DataProviderMethodValue) != 1 {
+		t.Fatalf("value calls = %d", env.server.count(domainpluginabi.DataProviderMethodValue))
+	}
+	if env.server.lastValueRef != 42 || env.server.lastValueOff != 4096 {
+		t.Fatalf("value request = ref %d offset %d",
+			env.server.lastValueRef, env.server.lastValueOff)
+	}
+	if !env.audit.hasReason("data.value:ok") {
+		t.Fatal("a successful load-full call was not audited")
+	}
+
+	// A zero reference is the typed not-found and never reaches the guest.
+	before := env.server.count(domainpluginabi.DataProviderMethodValue)
+	_, err = lease.LoadValue(context.Background(), 0, 0)
+	wantDataKind(t, err, appplugin.DataErrorNotFound)
+	if env.server.count(domainpluginabi.DataProviderMethodValue) != before {
+		t.Fatal("a zero reference reached the guest")
+	}
+	if !env.audit.hasReason("data.value:not-found") {
+		t.Fatal("a zero reference was not audited as not-found")
+	}
+
+	// A negative offset is invalid before the guest sees the request.
+	_, err = lease.LoadValue(context.Background(), 42, -1)
+	wantDataKind(t, err, appplugin.DataErrorInvalid)
+	if env.server.count(domainpluginabi.DataProviderMethodValue) != before {
+		t.Fatal("a negative offset reached the guest")
+	}
+
+	// A stale reference is the guest's typed not-found.
+	env.server.handler = func(appplugin.DataProviderRequest,
+		context.Context) ([]byte, error) {
+		return dataStatus("not-found", "the value reference is not active"), nil
+	}
+	_, err = lease.LoadValue(context.Background(), 99, 0)
+	wantDataKind(t, err, appplugin.DataErrorNotFound)
+	if !env.audit.hasReason("data.value:not-found") {
+		t.Fatal("a stale reference was not audited as not-found")
+	}
+	env.server.handler = nil
+}
+
+func TestDataProviderLoadValueRejectsInvalidEnvelopes(t *testing.T) {
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{})
+	env.saveProfile(dataTestDraft())
+	lease := env.acquire(domainplugin.DataModeReadOnly)
+	defer lease.Release()
+
+	chunks := func(chunks ...domainplugin.DataChunk) *domainplugin.DataResult {
+		return &domainplugin.DataResult{
+			Kind:   domainplugin.DataResultChunks,
+			Chunks: &domainplugin.DataChunks{Chunks: chunks},
+			Class:  domainplugin.DataClassRead,
+		}
+	}
+
+	// The method is always a read; a provider cannot upgrade it.
+	env.server.value = &domainplugin.DataResult{
+		Kind:   domainplugin.DataResultChunks,
+		Chunks: &domainplugin.DataChunks{Chunks: []domainplugin.DataChunk{{Data: []byte("x")}}},
+		Class:  domainplugin.DataClassWrite,
+	}
+	_, err := lease.LoadValue(context.Background(), 1, 0)
+	wantDataKind(t, err, appplugin.DataErrorDenied)
+	if !env.audit.hasReason("data.value:denied") {
+		t.Fatal("a non-read value class was not audited as denied")
+	}
+
+	env.server.value = &domainplugin.DataResult{
+		Kind:  domainplugin.DataResultTable,
+		Table: &domainplugin.DataTable{},
+		Class: domainplugin.DataClassRead,
+	}
+	_, err = lease.LoadValue(context.Background(), 1, 0)
+	wantDataKind(t, err, appplugin.DataErrorProtocol)
+
+	env.server.value = chunks(domainplugin.DataChunk{Offset: -1, Data: []byte("x")})
+	_, err = lease.LoadValue(context.Background(), 1, 0)
+	wantDataKind(t, err, appplugin.DataErrorProtocol)
+
+	env.server.value = chunks(domainplugin.DataChunk{
+		Offset: 0, Data: bytes.Repeat([]byte("x"), domainplugin.MaxDataBatchBytes),
+	})
+	_, err = lease.LoadValue(context.Background(), 1, 0)
+	wantDataKind(t, err, appplugin.DataErrorProtocol)
+
+	// An empty chunks envelope makes no progress; the load-full loop would
+	// never advance.
+	env.server.value = chunks()
+	_, err = lease.LoadValue(context.Background(), 1, 0)
+	wantDataKind(t, err, appplugin.DataErrorProtocol)
+	if !env.audit.hasReason("data.value:protocol-error") {
+		t.Fatal("an invalid value envelope was not audited as a protocol error")
+	}
+
+	// A guest error that echoes a resolved secret is replaced, never relayed.
+	env.server.handler = func(appplugin.DataProviderRequest,
+		context.Context) ([]byte, error) {
+		return dataStatus("invalid", "the password is hunter2"), nil
+	}
+	_, err = lease.LoadValue(context.Background(), 1, 0)
+	wantDataKind(t, err, appplugin.DataErrorProtocol)
+	if dataTestLeaksSecret(err.Error(), "hunter2") {
+		t.Fatalf("load value echoed a secret: %v", err)
+	}
+	env.server.handler = nil
+}
+
+func TestDataProviderLoadValueRequiresStreaming(t *testing.T) {
+	contribution := dataTestContribution()
+	features := make([]domainplugin.DataFeature, 0,
+		len(contribution.Capabilities.Features))
+	for _, feature := range contribution.Capabilities.Features {
+		if feature != domainplugin.DataFeatureStreaming {
+			features = append(features, feature)
+		}
+	}
+	contribution.Capabilities.Features = features
+	env := newDataEnvWithContribution(t, domainplugin.DataModeReadOnly,
+		appplugin.DataLimits{}, contribution)
+	env.saveProfile(dataTestDraft())
+	lease := env.acquire(domainplugin.DataModeReadOnly)
+	defer lease.Release()
+
+	_, err := lease.LoadValue(context.Background(), 1, 0)
+	wantDataKind(t, err, appplugin.DataErrorUnsupported)
+	if env.server.count(domainpluginabi.DataProviderMethodValue) != 0 {
+		t.Fatal("a value request reached a provider without the streaming feature")
+	}
+	if !env.audit.hasReason("data.value:unsupported") {
+		t.Fatal("a missing streaming feature was not audited")
+	}
+}
+
+// Load-full streams to the grid's detail consumer, not the interactive result
+// tree, so the interactive row and byte budget must not trim the chunk.
+func TestDataProviderLoadValueIsNotInteractive(t *testing.T) {
+	env := newDataEnv(t, domainplugin.DataModeReadOnly,
+		appplugin.DataLimits{InteractiveRows: 1, InteractiveBytes: 64})
+	env.saveProfile(dataTestDraft())
+	lease := env.acquire(domainplugin.DataModeReadOnly)
+	defer lease.Release()
+
+	chunk := bytes.Repeat([]byte("d"), 8192)
+	env.server.value = &domainplugin.DataResult{
+		Kind: domainplugin.DataResultChunks,
+		Chunks: &domainplugin.DataChunks{Chunks: []domainplugin.DataChunk{{
+			Offset: 0, Data: chunk,
+		}}},
+		More:  true,
+		Class: domainplugin.DataClassRead,
+	}
+	result, err := lease.LoadValue(context.Background(), 7, 0)
+	if err != nil {
+		t.Fatalf("load value: %v", err)
+	}
+	if !result.More || result.Limit || result.Partial ||
+		len(result.Chunks.Chunks) != 1 ||
+		!bytes.Equal(result.Chunks.Chunks[0].Data, chunk) {
+		t.Fatalf("value result was trimmed: %+v", result)
+	}
+}
+
 // The capability refinement error quotes guest-controlled family and feature
 // names. A secret echoed there must be caught before the message is bounded,
 // including when the provider returns only a long prefix of a resolved secret.
@@ -3179,6 +3393,9 @@ func TestDataProviderInvokeCarriesTheComputeSlice(t *testing.T) {
 	if _, err := lease.Plan(context.Background(), "select 1", nil); err != nil {
 		t.Fatalf("plan: %v", err)
 	}
+	if _, err := lease.LoadValue(context.Background(), 1, 0); err != nil {
+		t.Fatalf("load value: %v", err)
+	}
 	transaction, err := lease.Begin(context.Background())
 	if err != nil {
 		t.Fatalf("begin: %v", err)
@@ -3198,14 +3415,16 @@ func TestDataProviderInvokeCarriesTheComputeSlice(t *testing.T) {
 	// deadline only as a grant ceiling, and the method's ordinary slice. They
 	// never bake the timeout into the call context, and they never turn the
 	// caller's deadline into a hard stop. Open, query, fetch, command,
-	// metadata, plan, and a transaction finish are all one engine step. Query
-	// is checked separately below because this flow gives it a caller deadline.
+	// metadata, plan, load-full, and a transaction finish are all one engine
+	// step. Query and load-full are checked separately below because this flow
+	// gives them a caller deadline.
 	long := map[domainpluginabi.DataProviderMethod]time.Duration{
 		domainpluginabi.DataProviderMethodOpen:     limits.OpenTimeout,
 		domainpluginabi.DataProviderMethodFetch:    limits.FetchTimeout,
 		domainpluginabi.DataProviderMethodCommand:  limits.FetchTimeout,
 		domainpluginabi.DataProviderMethodMetadata: limits.CallTimeout,
 		domainpluginabi.DataProviderMethodPlan:     limits.FetchTimeout,
+		domainpluginabi.DataProviderMethodValue:    limits.FetchTimeout,
 		domainpluginabi.DataProviderMethodCommit:   limits.CallTimeout,
 		domainpluginabi.DataProviderMethodRollback: limits.CallTimeout,
 	}
@@ -3235,6 +3454,26 @@ func TestDataProviderInvokeCarriesTheComputeSlice(t *testing.T) {
 	}
 	if deadline, ok := queryCall.ctx.Deadline(); ok {
 		t.Fatalf("query carried the caller deadline %v into the runtime context", time.Until(deadline))
+	}
+
+	// Load-full is long-eligible for the same reason: one call can read a
+	// 196 KiB range, and the caller's deadline bounds the grant rather than
+	// becoming a detached hard stop.
+	valueCtx, valueCancel := context.WithDeadline(context.Background(), callerDeadline)
+	defer valueCancel()
+	if _, err := lease.LoadValue(valueCtx, 1, 0); err != nil {
+		t.Fatalf("load value with a caller deadline: %v", err)
+	}
+	valueCall := take(domainpluginabi.DataProviderMethodValue)
+	if valueCall.budget != limits.FetchTimeout {
+		t.Fatalf("value budget = %s, want %s", valueCall.budget, limits.FetchTimeout)
+	}
+	if !valueCall.longDeadline.Equal(callerDeadline) {
+		t.Fatalf("value grant ceiling = %v, want the caller deadline %v",
+			valueCall.longDeadline, callerDeadline)
+	}
+	if deadline, ok := valueCall.ctx.Deadline(); ok {
+		t.Fatalf("value carried the caller deadline %v into the runtime context", time.Until(deadline))
 	}
 
 	// Ordinary methods keep a detached local deadline so guest code on those
