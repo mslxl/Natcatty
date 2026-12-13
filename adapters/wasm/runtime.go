@@ -1390,9 +1390,19 @@ func (i *instance) callInt(ctx context.Context, operation string,
 // and never escape as host panics.
 func (i *instance) callError(ctx context.Context, operation string,
 	limit time.Duration, err error) error {
+	// A budget that expired cooperatively or at its watchdog knows which
+	// limit actually ran out: the ordinary slice, the long-operation grant,
+	// or the heartbeat idle grace. Report that instead of a stale default.
+	var expiredLimit time.Duration
+	if budget := loadCallBudget(i.callBudget); budget != nil {
+		expiredLimit = budget.expiredLimitDuration(0)
+	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
 		i.markUnusable()
 		if errors.Is(ctxErr, context.DeadlineExceeded) {
+			if expiredLimit > 0 {
+				limit = expiredLimit
+			}
 			return &appplugin.DeadlineError{Operation: operation, Limit: limit, Hint: i.timeoutHint}
 		}
 		return ctxErr
@@ -1400,6 +1410,17 @@ func (i *instance) callError(ctx context.Context, operation string,
 	var exit *sys.ExitError
 	if errors.As(err, &exit) && exit.ExitCode() == watchdogExitCode {
 		i.markUnusable()
+		if expiredLimit > 0 {
+			limit = expiredLimit
+		} else {
+			// The absolute watchdog, not a cooperative expiry, stopped the
+			// call: it fires one grace past the widest configured bound.
+			backstop := limit
+			if i.limits.LongOperationTimeout > backstop {
+				backstop = i.limits.LongOperationTimeout
+			}
+			limit = backstop + i.limits.WatchdogGrace
+		}
 		return &appplugin.DeadlineError{Operation: operation, Limit: limit, Hint: i.timeoutHint}
 	}
 	i.markUnusable()

@@ -29,12 +29,23 @@ type callBudget struct {
 	expired   bool
 	onExpire  func()
 
+	// slice is the ordinary compute slice this budget enforces. expiredFor
+	// records the limit that actually expired so the runtime can report it in
+	// a DeadlineError instead of always naming the ordinary slice.
+	slice      time.Duration
+	expiredFor time.Duration
+	// killPending marks a long operation that has exhausted its grant or idle
+	// grace: the guest gets one more grace to unwind before the harness kills
+	// the module. stop cancels that pending kill.
+	killPending bool
+
 	// Long-operation state. A long operation replaces the ordinary call
 	// deadline with an absolute granted deadline plus a heartbeat-driven idle
 	// grace, so a guest that keeps heartbeating may run up to the grant while
 	// a guest that stops heartbeating is stopped after the grace.
 	long           bool
 	longDeadline   time.Time
+	longGrant      time.Duration
 	longGrace      time.Duration
 	longCancelled  bool
 	onLongProgress func(progress uint32, message string)
@@ -50,7 +61,7 @@ type callBudget struct {
 // newCallBudget starts a budget of total guest compute time. onExpire runs at
 // most once when the budget is exhausted.
 func newCallBudget(total time.Duration, onExpire func()) *callBudget {
-	budget := &callBudget{remaining: total, onExpire: onExpire}
+	budget := &callBudget{remaining: total, slice: total, onExpire: onExpire}
 	budget.deadline = time.Now().Add(total)
 	budget.armLocked(total)
 	return budget
@@ -92,25 +103,92 @@ func (b *callBudget) armLocked(after time.Duration) {
 	b.timer = time.AfterFunc(after, func() { b.fire(gen) })
 }
 
+// armKillLocked schedules the fallback kill for a long operation that has
+// exhausted its limit. The guest has one grace to unwind; stop cancels it.
+func (b *callBudget) armKillLocked(after time.Duration) {
+	b.gen++
+	gen := b.gen
+	b.timer = time.AfterFunc(after, func() { b.fireKill(gen) })
+}
+
+// fireKill runs a pending cooperative kill. A guest that returned (and whose
+// dispatch called stop) cancels it first, so an expired-then-unwound operation
+// leaves the instance usable.
+func (b *callBudget) fireKill(gen uint64) {
+	b.mu.Lock()
+	if b.stopped || !b.killPending || gen != b.gen {
+		b.mu.Unlock()
+		return
+	}
+	b.killPending = false
+	kill := b.onExpire
+	b.mu.Unlock()
+	if kill != nil {
+		kill()
+	}
+}
+
+// expireLocked records that the budget is spent and reports how to finish.
+// An ordinary call is killed immediately. A long operation instead reports
+// its terminal timed-out (or cancelled) outcome once and arms the kill one
+// grace later, so the guest can observe the expiry and unwind before the
+// harness closes the module. grantExpired selects the limit recorded for the
+// DeadlineError: the absolute grant or the heartbeat idle grace.
+func (b *callBudget) expireLocked(grantExpired bool) (kill func(),
+	done func(appplugin.LongOperationResult), report *appplugin.LongOperationResult) {
+	b.expired = true
+	if !b.long {
+		b.expiredFor = b.slice
+		return b.onExpire, nil, nil
+	}
+	if grantExpired && b.longGrant > 0 {
+		b.expiredFor = b.longGrant
+	} else {
+		b.expiredFor = b.longGrace
+	}
+	if b.onLongDone != nil {
+		outcome := appplugin.LongOperationTimedOut
+		if b.longCancelled {
+			outcome = appplugin.LongOperationCancelled
+		}
+		report = &appplugin.LongOperationResult{Outcome: outcome}
+		done = b.onLongDone
+	}
+	if b.onExpire != nil && !b.killPending {
+		b.killPending = true
+		b.armKillLocked(b.longGrace)
+	}
+	return nil, done, report
+}
+
+// expiredLimitDuration reports the limit that actually expired, or fallback
+// when this budget never expired. It lets the runtime name the configured
+// operation limit (or the idle grace) instead of the ordinary slice.
+func (b *callBudget) expiredLimitDuration(fallback time.Duration) time.Duration {
+	if b == nil {
+		return fallback
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.expired && b.expiredFor > 0 {
+		return b.expiredFor
+	}
+	return fallback
+}
+
 // fire expires the budget unless it was paused, stopped, or re-armed first.
+// A long operation is expired cooperatively: the guest is told timed_out (or
+// cancelled) and gets one grace to unwind before the fallback kill.
 func (b *callBudget) fire(gen uint64) {
 	b.mu.Lock()
 	if b.stopped || b.paused || b.expired || gen != b.gen {
 		b.mu.Unlock()
 		return
 	}
-	b.expired = true
-	long := b.long
-	cancelled := b.longCancelled
-	done := b.onLongDone
-	kill := b.onExpire
+	kill, done, report := b.expireLocked(false)
 	b.mu.Unlock()
-	if long && done != nil {
-		outcome := appplugin.LongOperationTimedOut
-		if cancelled {
-			outcome = appplugin.LongOperationCancelled
-		}
-		done(appplugin.LongOperationResult{Outcome: outcome})
+	if done != nil && report != nil {
+		done(*report)
 	}
 	if kill != nil {
 		kill()
@@ -137,25 +215,19 @@ func (b *callBudget) pause() {
 		b.timer = nil
 	}
 	spent := b.remaining <= 0
+	var kill func()
+	var done func(appplugin.LongOperationResult)
+	var report *appplugin.LongOperationResult
 	if spent {
-		b.expired = true
+		grantExpired := b.long && !time.Now().Before(b.longDeadline)
+		kill, done, report = b.expireLocked(grantExpired)
 	}
-	long := b.long
-	cancelled := b.longCancelled
-	done := b.onLongDone
-	kill := b.onExpire
 	b.mu.Unlock()
-	if spent {
-		if long && done != nil {
-			outcome := appplugin.LongOperationTimedOut
-			if cancelled {
-				outcome = appplugin.LongOperationCancelled
-			}
-			done(appplugin.LongOperationResult{Outcome: outcome})
-		}
-		if kill != nil {
-			kill()
-		}
+	if done != nil && report != nil {
+		done(*report)
+	}
+	if kill != nil {
+		kill()
 	}
 }
 
@@ -170,22 +242,15 @@ func (b *callBudget) resume() {
 		return
 	}
 	b.paused = false
-	if b.long && !time.Now().Before(b.longDeadline) {
+	grantExpired := b.long && !time.Now().Before(b.longDeadline)
+	if grantExpired {
 		b.remaining = 0
 	}
 	if b.remaining <= 0 {
-		b.expired = true
-		long := b.long
-		cancelled := b.longCancelled
-		done := b.onLongDone
-		kill := b.onExpire
+		kill, done, report := b.expireLocked(grantExpired)
 		b.mu.Unlock()
-		if long && done != nil {
-			outcome := appplugin.LongOperationTimedOut
-			if cancelled {
-				outcome = appplugin.LongOperationCancelled
-			}
-			done(appplugin.LongOperationResult{Outcome: outcome})
+		if done != nil && report != nil {
+			done(*report)
 		}
 		if kill != nil {
 			kill()
@@ -206,6 +271,7 @@ func (b *callBudget) stop() {
 	b.mu.Lock()
 	b.stopped = true
 	b.gen++
+	b.killPending = false
 	if b.timer != nil {
 		b.timer.Stop()
 		b.timer = nil
@@ -236,8 +302,10 @@ func (b *callBudget) beginLong(grant, idleGrace time.Duration,
 	}
 	b.long = true
 	b.longDeadline = time.Now().Add(grant)
+	b.longGrant = grant
 	b.longGrace = idleGrace
 	b.longCancelled = false
+	b.killPending = false
 	b.onLongProgress = progress
 	b.onLongDone = done
 	b.deadline = time.Now().Add(idleGrace)
@@ -284,12 +352,10 @@ func (b *callBudget) longHeartbeat(progress uint32, message string) int32 {
 	}
 	remaining := time.Until(b.longDeadline)
 	if remaining <= 0 {
-		b.expired = true
-		done := b.onLongDone
-		kill := b.onExpire
+		kill, done, report := b.expireLocked(true)
 		b.mu.Unlock()
-		if done != nil {
-			done(appplugin.LongOperationResult{Outcome: appplugin.LongOperationTimedOut})
+		if done != nil && report != nil {
+			done(*report)
 		}
 		if kill != nil {
 			kill()
@@ -309,14 +375,17 @@ func (b *callBudget) longHeartbeat(progress uint32, message string) int32 {
 }
 
 // longEnd records the guest's terminal outcome. It accepts completed, failed,
-// or cancelled; timed_out is host-observed. It re-arms a short unwind window
-// so the dispatch export can return.
+// cancelled, or timed_out: a guest that observes its own expiry reports the
+// typed timeout itself. An already expired operation returns Expired and does
+// not re-arm anything, so the pending cooperative kill stays cancellable by
+// stop. A live operation is re-armed with a short unwind window so the
+// dispatch export can return.
 func (b *callBudget) longEnd(outcome int32, detail string) int32 {
 	if b == nil {
 		return LongHeartbeatInvalid
 	}
 	if outcome < int32(appplugin.LongOperationCompleted) ||
-		outcome > int32(appplugin.LongOperationCancelled) {
+		outcome > int32(appplugin.LongOperationTimedOut) {
 		return LongHeartbeatInvalid
 	}
 	b.mu.Lock()
