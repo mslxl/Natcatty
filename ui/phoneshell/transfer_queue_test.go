@@ -15,6 +15,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
+
 	adaptersftp "github.com/mslxl/natcatty/adapters/sftp"
 	apptransfer "github.com/mslxl/natcatty/application/transfer"
 	"github.com/mslxl/natcatty/domain/model"
@@ -139,12 +141,24 @@ func (f *filesFixture) queueTask(t *testing.T, id domainsftp.TaskID, want domain
 	}
 }
 
-func waitGate(t *testing.T, gate *gateTree) {
+func waitGate(t *testing.T, tt *ui.Tester, gate *gateTree) {
 	t.Helper()
-	select {
-	case <-gate.entered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("the copy never reached the gated file")
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		select {
+		case <-gate.entered:
+			return
+		default:
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the copy never reached the gated file")
+		}
+		// The Files page enqueues the copy when it applies the finished
+		// preflight, and outcomes are applied while the view is drawn. Keep
+		// drawing, or a runner slow enough to finish the preflight after the
+		// click's last frame would wait for an event that never comes.
+		tt.Frame()
+		time.Sleep(time.Millisecond)
 	}
 }
 
@@ -232,7 +246,7 @@ func TestTransferQueueProgressContinuesAfterLeavingFiles(t *testing.T) {
 	fixture.opener.setTree("prod", gate)
 	fixture.openHostFiles(t)
 	fixture.startCopy(t, "report.txt")
-	waitGate(t, gate)
+	waitGate(t, fixture.tester, gate)
 	fixture.await(t, "the running row on the Files page", func() bool {
 		return fixture.tester.HasText("Transferring")
 	})
@@ -259,7 +273,7 @@ func TestTransferQueueBackgroundingKeepsWorkRunning(t *testing.T) {
 	fixture.opener.setTree("prod", gate)
 	fixture.openHostFiles(t)
 	fixture.startCopy(t, "report.txt")
-	waitGate(t, gate)
+	waitGate(t, fixture.tester, gate)
 	fixture.shell.Background()
 	if fixture.queue.Stats().Active != 1 {
 		t.Fatalf("backgrounding stopped the queue: %+v", fixture.queue.Stats())
@@ -282,7 +296,7 @@ func TestTransferQueueResumesFromCheckpoint(t *testing.T) {
 	gate := newGateTree(t, fixture.source, gatePath)
 	fixture.opener.setTree("prod", gate)
 	id := fixture.startBatchCopy(t, gate, nil)
-	waitGate(t, gate)
+	waitGate(t, fixture.tester, gate)
 	if err := fixture.queue.Pause(id); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
@@ -326,7 +340,7 @@ func TestTransferQueueRestartsFromTheBeginning(t *testing.T) {
 	gate := newGateTree(t, fixture.source, gatePath)
 	fixture.opener.setTree("prod", gate)
 	id := fixture.startBatchCopy(t, gate, nil)
-	waitGate(t, gate)
+	waitGate(t, fixture.tester, gate)
 	if err := fixture.queue.Pause(id); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
@@ -387,7 +401,7 @@ func TestTransferQueueReselectsAnEvictedSource(t *testing.T) {
 	if err != nil {
 		t.Fatalf("enqueue upload: %v", err)
 	}
-	waitGate(t, pickTree)
+	waitGate(t, fixture.tester, pickTree)
 	if err := fixture.queue.Pause(id); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
@@ -523,7 +537,7 @@ func TestTransferQueueRestoredReselectionPersistsReplacementSource(t *testing.T)
 	if err := fixture.tester.Click("Re-select source"); err != nil {
 		t.Fatalf("click Re-select source: %v; texts: %q", err, fixture.tester.Texts())
 	}
-	waitGate(t, device)
+	waitGate(t, fixture.tester, device)
 	waitTaskState(t, queue, saved.ID, domainsftp.TaskTransferring)
 	fixture.tester.Frame()
 	if fixture.tester.HasText("Re-select source") || fixture.tester.HasText("Needs attention") {

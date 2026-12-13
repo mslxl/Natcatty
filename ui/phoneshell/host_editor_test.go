@@ -279,7 +279,21 @@ func openNewHostEditor(t *testing.T, f *phoneFixture) {
 func typeInto(t *testing.T, tt *ui.Tester, label, text string) {
 	t.Helper()
 	if err := tt.Click(label); err != nil {
-		t.Fatalf("focus %q: %v", label, err)
+		// The form scrolls. A host whose text metrics make it taller can put
+		// a lower field below the fold, so bring it into view one wheel step
+		// at a time; that also keeps the field's group header on screen.
+		bounds := tt.Image().Bounds()
+		x, y := float32(bounds.Dx())/2, float32(bounds.Dy())/2
+		focused := false
+		for step := 0; step < 20 && !focused; step++ {
+			tt.Move(x, y)
+			tt.Scroll(x, y, 0, 120)
+			tt.Frame()
+			focused = tt.Click(label) == nil
+		}
+		if !focused {
+			t.Fatalf("focus %q: %v", label, err)
+		}
 	}
 	tt.Frame()
 	tt.Type(text)
