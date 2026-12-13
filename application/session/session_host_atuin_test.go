@@ -63,9 +63,9 @@ func waitForSessionEnd(t *testing.T, session *Session) {
 	}
 }
 
-// The Host-Atuin probe runs before the capture hook is planned, so a Host with
-// Atuin skips the Netcatty hook entirely and the terminal spec is untouched.
-func TestHostAtuinPresentSkipsTheCaptureHookAndAnnouncesOnce(t *testing.T) {
+// The Host-Atuin probe runs before the capture hook is planned. The hook still
+// installs for Lens, while every captured completion stays transient.
+func TestHostAtuinPresentKeepsTheCaptureHookAndAnnouncesOnce(t *testing.T) {
 	factory := &fakeFactory{transport: newFakeTransport()}
 	hookCalls := 0
 	hook := captureHookFunc(func(spec StartSpec) (CaptureHookPlan, bool) {
@@ -83,11 +83,11 @@ func TestHostAtuinPresentSkipsTheCaptureHookAndAnnouncesOnce(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	if hookCalls != 0 {
-		t.Fatalf("the capture hook ran %d times for a Host Atuin Session", hookCalls)
+	if hookCalls != 1 {
+		t.Fatalf("the capture hook ran %d times for a Host Atuin Session, want 1", hookCalls)
 	}
-	if len(factory.spec.Command) != 1 || factory.spec.Command[0] != "/bin/sh" {
-		t.Fatalf("factory command = %v, want the unhooked command", factory.spec.Command)
+	if len(factory.spec.Command) != 1 || factory.spec.Command[0] != "/bin/hooked" {
+		t.Fatalf("factory command = %v, want the hooked command", factory.spec.Command)
 	}
 	if policy.probeCount() != 1 {
 		t.Fatalf("probes = %d, want 1", policy.probeCount())
@@ -211,8 +211,8 @@ func TestHostAtuinAbsentKeepsTheCaptureHookAndPublishesNoNotice(t *testing.T) {
 	}
 }
 
-// A Host that skipped the hook does not import again on teardown, so the
-// Netcatty hook is never installed next to a Host Atuin session.
+// A Host without Atuin has no post-Session import, so its normal capture path
+// stays the only history writer.
 func TestHostAtuinAbsentHasNoPostSessionImport(t *testing.T) {
 	factory := &fakeFactory{transport: newFakeTransport()}
 	policy := &fakeHostAtuin{}
@@ -231,8 +231,8 @@ func TestHostAtuinAbsentHasNoPostSessionImport(t *testing.T) {
 	}
 }
 
-// A Host whose Atuin history could not be read keeps the hook skipped, shows
-// a warning, and does not consume the one-time Host-Atuin notice.
+// A Host whose Atuin history could not be read still installs the hook for
+// Lens, shows a warning, and does not consume the one-time Host-Atuin notice.
 func TestHostAtuinImportFailurePublishesAWarningWithoutConsumingTheNotice(t *testing.T) {
 	factory := &fakeFactory{transport: newFakeTransport()}
 	hookCalls := 0
@@ -255,8 +255,8 @@ func TestHostAtuinImportFailurePublishesAWarningWithoutConsumingTheNotice(t *tes
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
-	if hookCalls != 0 {
-		t.Fatalf("the capture hook ran %d times, want 0", hookCalls)
+	if hookCalls != 1 {
+		t.Fatalf("the capture hook ran %d times, want 1", hookCalls)
 	}
 	snapshot := session.Snapshot()
 	if snapshot.Notice == nil || snapshot.Notice.Code != NoticeHostAtuinImportFailed {
@@ -284,7 +284,7 @@ func TestHostAtuinImportFailurePublishesAWarningWithoutConsumingTheNotice(t *tes
 	}
 }
 
-func TestHostAtuinPresentAlreadyNoticedStillSkipsTheHook(t *testing.T) {
+func TestHostAtuinPresentAlreadyNoticedStillKeepsTheHook(t *testing.T) {
 	factory := &fakeFactory{transport: newFakeTransport()}
 	hookCalls := 0
 	hook := captureHookFunc(func(spec StartSpec) (CaptureHookPlan, bool) {
@@ -301,8 +301,8 @@ func TestHostAtuinPresentAlreadyNoticedStillSkipsTheHook(t *testing.T) {
 		t.Fatalf("Open: %v", err)
 	}
 	t.Cleanup(func() { _ = session.Close() })
-	if hookCalls != 0 {
-		t.Fatalf("the capture hook ran %d times, want 0", hookCalls)
+	if hookCalls != 1 {
+		t.Fatalf("the capture hook ran %d times, want 1", hookCalls)
 	}
 	if session.Snapshot().Notice != nil {
 		t.Fatalf("a previously announced Host repeated its notice: %+v", session.Snapshot().Notice)

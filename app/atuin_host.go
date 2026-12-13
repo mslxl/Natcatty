@@ -113,10 +113,10 @@ func (p atuinHostPolicy) Probe(ctx context.Context, spec appsession.StartSpec) a
 }
 
 // atuinProbeReport maps one Host-Atuin service result to the Session port. A
-// failed import still reports Present: the Host runs Atuin, so the capture hook
-// stays skipped and a later Session retries the copy. Failed only makes sense
-// together with Present and is surfaced to the Session so the failure is not
-// silent.
+// failed import still reports Present: the Host runs Atuin, so captured
+// completions stay transient and a later Session retries the copy. Failed only
+// makes sense together with Present and is surfaced to the Session so the
+// failure is not silent.
 func atuinProbeReport(result apphostatuin.ProbeResult, probeErr error) appsession.HostAtuinProbe {
 	return appsession.HostAtuinProbe{
 		Present: result.Present,

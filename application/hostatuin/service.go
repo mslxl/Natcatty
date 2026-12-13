@@ -161,8 +161,8 @@ type Recorder interface {
 }
 
 // ProbeResult reports one detection attempt. Present means the Host runs
-// Atuin, so the Netcatty capture hook is skipped and the Session captures
-// commands transiently. It stays true when detection or the import could not
+// Atuin, so the Session captures commands transiently instead of journaling
+// them beside Atuin. It stays true when detection or the import could not
 // complete after evidence was seen: a Stat/Open failure, a timeout, an
 // inconsistent copy, or an unknown schema. Present false means the check found
 // no usable evidence, so the normal capture hook runs; a pre-evidence check
@@ -330,7 +330,8 @@ type snapshot struct {
 
 // attempt reads the Host's Atuin database and imports it, returning the number
 // of newly written rows. Absence and failure stay distinct: a failure after
-// detection keeps Present true so the hook stays skipped and retries later.
+// detection keeps Present true so the completion path stays transient and the
+// import retries later.
 func (s *Service) attempt(ctx context.Context, ref HostRef) (snapshot, int, error) {
 	snapshot, err := s.read(ctx, ref)
 	if !snapshot.Present || err != nil || len(snapshot.rows) == 0 || s.recorder == nil {
@@ -523,8 +524,8 @@ func (s *Service) readRemote(ctx context.Context, ref HostRef, handle *remoteHan
 	candidates, installed, err := s.detectionCandidates(ctx, files, root, found)
 	if err != nil {
 		// Detection could not finish after (or while looking for) evidence.
-		// Keep the Host present so the hook stays skipped and a later Session
-		// retries.
+		// Keep the Host present so completions stay transient and a later
+		// Session retries.
 		return snapshot{Present: true}, errors.Join(ErrProbeUnavailable, err)
 	}
 	if !installed {

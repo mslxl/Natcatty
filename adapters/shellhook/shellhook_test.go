@@ -763,27 +763,39 @@ func TestHooksKeepAnUnknownExitUnknown(t *testing.T) {
 }
 
 func TestScriptsGuardAgainstExistingIntegrations(t *testing.T) {
-	// Atuin and Starship are checked but not skipped: they draw the prompt and
-	// keep their own state, yet neither reports the command line on the start
-	// mark, so a terminal reading only the mark never learns what ran. The hook
-	// has to install beside them; skipping on their presence left every command
-	// unclaimed on a shell that loads either (a picture printed its bytes as
-	// text, with no toolbar on its block).
-	common := []string{
-		"NETCATTY_HOOK",
-		"ITERM_SHELL_INTEGRATION_INSTALLED",
-		"ATUIN_SESSION",
-		"STARSHIP_SHELL",
-	}
+	// iTerm2 owns the same marks and stands down. Atuin and Starship draw the
+	// prompt without reporting the command line, so the hook installs beside
+	// them and adds that field.
 	matrix := map[string]struct {
 		script string
 		guards []string
+		absent []string
 	}{
-		"zsh":     {zshHookScript, append(append([]string{}, common...), "atuin_preexec", "iterm2_preexec")},
-		"bash":    {bashHookScript, append(append([]string{}, common...), "atuin_preexec", "iterm2_preexec")},
-		"fish":    {fishHookText, append(append([]string{}, common...), "functions -q atuin_preexec", "set -q fish_private_mode")},
-		"nushell": {nuHookText, common},
-		"xonsh":   {xonshHookText, common},
+		"zsh": {
+			zshHookScript,
+			[]string{"NETCATTY_HOOK", "ITERM_SHELL_INTEGRATION_INSTALLED", "iterm2_preexec", "iterm2_prompt_mark"},
+			[]string{"atuin_preexec"},
+		},
+		"bash": {
+			bashHookScript,
+			[]string{"NETCATTY_HOOK", "ITERM_SHELL_INTEGRATION_INSTALLED", "iterm2_preexec", "__iterm2_prompt_mark"},
+			[]string{"atuin_preexec"},
+		},
+		"fish": {
+			fishHookText,
+			[]string{"NETCATTY_HOOK", "ITERM_SHELL_INTEGRATION_INSTALLED", "functions -q iterm2_preexec", "set -q fish_private_mode"},
+			[]string{"atuin_preexec"},
+		},
+		"nushell": {
+			nuHookText,
+			[]string{"NETCATTY_HOOK", "ITERM_SHELL_INTEGRATION_INSTALLED"},
+			nil,
+		},
+		"xonsh": {
+			xonshHookText,
+			[]string{"NETCATTY_HOOK", "ITERM_SHELL_INTEGRATION_INSTALLED"},
+			nil,
+		},
 	}
 	for name, entry := range matrix {
 		name, entry := name, entry
@@ -791,6 +803,11 @@ func TestScriptsGuardAgainstExistingIntegrations(t *testing.T) {
 			for _, guard := range entry.guards {
 				if !strings.Contains(entry.script, guard) {
 					t.Errorf("%s does not check %s", name, guard)
+				}
+			}
+			for _, guard := range entry.absent {
+				if strings.Contains(entry.script, guard) {
+					t.Errorf("%s still stands down for %s", name, guard)
 				}
 			}
 		})
