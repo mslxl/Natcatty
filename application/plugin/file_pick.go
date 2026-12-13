@@ -65,65 +65,126 @@ func (s *ServiceSession) FilesPickFile(ctx context.Context,
 			}
 		}
 	}
+	writeCovered := false
+	if permission == domainplugin.PermissionFilesWrite && s.host != nil && s.host.authority != nil {
+		if _, matchErr := s.host.authority.Match(s.subject,
+			domainplugin.PermissionFilesWrite, grantScope); matchErr == nil {
+			writeCovered = true
+		}
+	}
 	grant, err := s.authorizeGrant(ctx, ServiceFiles, "pick", permission, grantScope,
 		domainplugin.GrantOriginPicker, risk, "files.pick")
 	if err != nil {
 		return "", domainplugin.PermissionGrant{}, err
 	}
 	if permission == domainplugin.PermissionFilesWrite {
-		s.addReadBackGrant(grantScope, grant.Persistence)
+		// The read companion names the chosen file. A save destination often
+		// does not exist yet, so a directory is the only case that is not an
+		// exact file; the write grant's widened directory is never mirrored.
+		exact := true
+		if info, statErr := os.Stat(scope.Path); statErr == nil && info.IsDir() {
+			exact = false
+		}
+		read := readBackScope(scope.Path, exact)
+		if err := s.addReadBackGrant(ctx, ServiceFiles, "pick", read, writeCovered,
+			domainplugin.GrantOriginPicker, grant.Persistence,
+			"files.pick.read-back"); err != nil {
+			return "", domainplugin.PermissionGrant{}, err
+		}
 	}
 	return picked.Path, grant, nil
 }
 
-// addReadBackGrant records the read half of a save pick. Choosing a
-// destination in the picker is one explicit user action; a native engine that
-// writes the file (SQLite VACUUM INTO) also opens, stats, and locks its
-// journal siblings through the files service, so the same action must
-// authorize reading the namespace the write grant covers. A write grant alone
-// can never satisfy that read. The companion grant mirrors the write scope:
-// the same directory, with read access, and the same persistence and audit as
-// any other grant.
-func (s *ServiceSession) addReadBackGrant(writable domainplugin.Scope,
-	persistence domainplugin.GrantPersistence) {
-	if s == nil || s.host == nil || s.host.authority == nil || writable.Path == "" {
-		return
+// readBackScope is the read companion of one write-consented resource. It is
+// the very path the user chose, never the parent directory a write grant is
+// widened to, so a save does not open a broader namespace for reading than the
+// consent named.
+func readBackScope(chosen string, exact bool) domainplugin.Scope {
+	return domainplugin.Scope{
+		Kind: domainplugin.ScopeFiles, Path: chosen,
+		Access: domainplugin.FileAccessRead, Exact: exact,
 	}
-	scope := domainplugin.Scope{
-		Kind: writable.Kind, Path: writable.Path,
-		Access: domainplugin.FileAccessRead, Exact: writable.Exact,
+}
+
+// addReadBackGrant records the read half of a write consent. A write handle on
+// a file also opens and reads it, so the same user action must authorize
+// reading what the write touches; a write grant alone can never satisfy a read.
+// The caller decides the read scope and the write consent prompt discloses it.
+// When a covering write grant already existed no prompt described the read, so
+// the read goes through its own consent instead of being added silently.
+func (s *ServiceSession) addReadBackGrant(ctx context.Context,
+	service, method string, read domainplugin.Scope, writeWasCovered bool,
+	origin domainplugin.GrantOrigin, persistence domainplugin.GrantPersistence,
+	reason string) error {
+	if s == nil || s.host == nil || s.host.authority == nil || read.Path == "" {
+		return nil
 	}
-	if _, err := s.host.authority.Match(s.subject, domainplugin.PermissionFilesRead, scope); err == nil {
-		return
+	if _, err := s.host.authority.Match(s.subject,
+		domainplugin.PermissionFilesRead, read); err == nil {
+		return nil
+	}
+	detail := domainplugin.ConsentDetail{Name: "Read access", Value: read.Path}
+	if writeWasCovered {
+		// The user never saw this read on a prompt, so ask for it explicitly.
+		_, err := s.authorizeGrant(ctx, service, method,
+			domainplugin.PermissionFilesRead, read, origin,
+			domainplugin.ConsentRiskRead, reason, detail)
+		return err
 	}
 	grant := domainplugin.PermissionGrant{
-		Permission: domainplugin.PermissionFilesRead, Scope: scope,
-		Persistence: persistence, Origin: domainplugin.GrantOriginPicker,
+		Permission: domainplugin.PermissionFilesRead, Scope: read,
+		Persistence: persistence, Origin: origin,
 		Instance: string(s.subject), GrantedAt: s.host.now().UTC(),
 	}
 	stored := s.host.authority.AddGrant(s.subject, grant)
 	if stored.Persistence == domainplugin.GrantPersistencePersistent && s.host.grantStore != nil {
 		if err := s.host.grantStore.SaveGrant(context.Background(), s.subject, stored); err != nil {
 			_, _ = s.host.authority.RevokeGrant(s.subject, stored.ID)
-			return
+			return s.recordFailure(service, method, domainplugin.PermissionFilesRead, read,
+				&workspaceFailure{Code: ServiceCodeFault,
+					Problem: "the persistent grant could not be saved", Cause: err})
 		}
 	}
-	s.auditGrant(domainplugin.PermissionFilesRead, scope, stored, "authorize:files.pick.read-back")
+	s.auditGrant(domainplugin.PermissionFilesRead, read, stored, reason)
+	return nil
 }
 
 // FilesAuthorize asks the host to grant one already-known local path without
-// showing a picker. It is the generic consent path for an in-place save: the
-// user approves writing the file the editor already has open. A write request
-// is widened to the file's parent directory, exactly like a save pick, because
-// a write handle may create siblings; the same namespace receives a companion
-// read grant so a later stat or read-back is authorized.
+// showing a picker, with an exact read companion. It is the generic consent
+// path for an in-place save: the user approves writing the file the editor
+// already has open.
 func (s *ServiceSession) FilesAuthorize(ctx context.Context,
 	permission domainplugin.Permission, path, access string) (domainplugin.PermissionGrant, error) {
+	return s.FilesAuthorizeReadBack(ctx, permission, path, access, "exact")
+}
+
+// FilesAuthorizeReadBack is FilesAuthorize with the guest declaring how much
+// read access the write needs afterwards. "exact" (the default) names the
+// chosen file; "parent" names the containing directory, which an in-place
+// writer needs when it creates auxiliary files beside a new destination. Both
+// are disclosed on the write consent prompt and both stay inside the namespace
+// the write grant covers; the host never widens silently.
+func (s *ServiceSession) FilesAuthorizeReadBack(ctx context.Context,
+	permission domainplugin.Permission, path, access, readBack string) (domainplugin.PermissionGrant, error) {
 	if path == "" || path != filepath.Clean(path) || !filepath.IsAbs(path) {
 		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "authorize",
 			permission, domainplugin.Scope{}, workspaceInvalid("the path must be absolute and clean"))
 	}
-	var scope domainplugin.Scope
+	if readBack == "" {
+		readBack = "exact"
+	}
+	if readBack != "exact" && readBack != "parent" {
+		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "authorize",
+			permission, domainplugin.Scope{},
+			workspaceInvalid("the read-back must be exact or the parent directory"))
+	}
+	if readBack != "exact" && permission != domainplugin.PermissionFilesWrite {
+		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "authorize",
+			permission, domainplugin.Scope{},
+			workspaceInvalid("a read-back scope applies only to a write authorization"))
+	}
+	var writeScope domainplugin.Scope
+	readCompanion := domainplugin.Scope{}
 	var risk domainplugin.ConsentRisk
 	switch permission {
 	case domainplugin.PermissionFilesRead:
@@ -131,7 +192,7 @@ func (s *ServiceSession) FilesAuthorize(ctx context.Context,
 			return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "authorize",
 				permission, domainplugin.Scope{}, workspaceInvalid("a read grant needs read access"))
 		}
-		scope = domainplugin.Scope{Kind: domainplugin.ScopeFiles, Path: path,
+		writeScope = domainplugin.Scope{Kind: domainplugin.ScopeFiles, Path: path,
 			Access: domainplugin.FileAccessRead, Exact: true}
 		risk = domainplugin.ConsentRiskRead
 	case domainplugin.PermissionFilesWrite:
@@ -139,11 +200,27 @@ func (s *ServiceSession) FilesAuthorize(ctx context.Context,
 			return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "authorize",
 				permission, domainplugin.Scope{}, workspaceInvalid("a write grant needs write access"))
 		}
-		scope = domainplugin.Scope{Kind: domainplugin.ScopeFiles, Path: path,
+		writeScope = domainplugin.Scope{Kind: domainplugin.ScopeFiles, Path: path,
 			Access: domainplugin.FileAccessWrite, Exact: true}
 		if info, statErr := os.Stat(path); statErr != nil || !info.IsDir() {
-			scope = domainplugin.Scope{Kind: domainplugin.ScopeFiles,
+			writeScope = domainplugin.Scope{Kind: domainplugin.ScopeFiles,
 				Path: filepath.Dir(path), Access: domainplugin.FileAccessWrite}
+			switch readBack {
+			case "parent":
+				// An in-place writer that creates companions beside a new
+				// destination needs the containing directory. The write grant
+				// already covers that namespace, and the consent prompt names
+				// it.
+				readCompanion = readBackScope(filepath.Dir(path), false)
+			default:
+				// A file keeps an exact read companion; the widened write
+				// directory is never mirrored for reading.
+				readCompanion = readBackScope(path, true)
+			}
+		} else {
+			// A chosen directory is one resource; its read companion keeps the
+			// same directory scope rather than naming every child.
+			readCompanion = readBackScope(path, false)
 		}
 		risk = domainplugin.ConsentRiskDirectoryWrite
 	default:
@@ -151,17 +228,33 @@ func (s *ServiceSession) FilesAuthorize(ctx context.Context,
 			permission, domainplugin.Scope{},
 			workspaceInvalid("permission %q does not authorize a local file", permission))
 	}
-	if err := scope.Validate(); err != nil {
+	if err := writeScope.Validate(); err != nil {
 		return domainplugin.PermissionGrant{}, s.recordFailure(ServiceFiles, "authorize",
-			permission, scope, workspaceInvalid("%v", err))
+			permission, writeScope, workspaceInvalid("%v", err))
 	}
-	grant, err := s.authorizeGrant(ctx, ServiceFiles, "authorize", permission, scope,
-		domainplugin.GrantOriginConsent, risk, "files.authorize")
+	var details []domainplugin.ConsentDetail
+	writeCovered := false
+	if permission == domainplugin.PermissionFilesWrite {
+		details = append(details,
+			domainplugin.ConsentDetail{Name: "Read access", Value: readCompanion.Path})
+		if s.host != nil && s.host.authority != nil {
+			if _, matchErr := s.host.authority.Match(s.subject,
+				domainplugin.PermissionFilesWrite, writeScope); matchErr == nil {
+				writeCovered = true
+			}
+		}
+	}
+	grant, err := s.authorizeGrant(ctx, ServiceFiles, "authorize", permission, writeScope,
+		domainplugin.GrantOriginConsent, risk, "files.authorize", details...)
 	if err != nil {
 		return domainplugin.PermissionGrant{}, err
 	}
 	if permission == domainplugin.PermissionFilesWrite {
-		s.addReadBackGrant(scope, grant.Persistence)
+		if err := s.addReadBackGrant(ctx, ServiceFiles, "authorize", readCompanion, writeCovered,
+			domainplugin.GrantOriginConsent, grant.Persistence,
+			"files.authorize.read-back"); err != nil {
+			return domainplugin.PermissionGrant{}, err
+		}
 	}
 	return grant, nil
 }

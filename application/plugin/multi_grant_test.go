@@ -6,6 +6,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -809,8 +810,9 @@ func TestWritePickGrantsTheParentDirectoryAndReturnsTheChosenFile(t *testing.T) 
 	if err := fixture.session.FileClose(sibling); err != nil {
 		t.Fatalf("close the temporary sibling: %v", err)
 	}
-	// The same user action authorizes the read-back a native engine needs:
-	// SQLite opens, stats, and locks the file and its journal siblings.
+	// The same user action authorizes reading the chosen file itself. The
+	// read-back is exact: the parent directory the write grant covers is not
+	// silently opened for reading.
 	read, err := fixture.session.FileOpen(target, "read")
 	if err != nil {
 		t.Fatalf("read back the picked destination: %v", err)
@@ -818,23 +820,58 @@ func TestWritePickGrantsTheParentDirectoryAndReturnsTheChosenFile(t *testing.T) 
 	if err := fixture.session.FileClose(read); err != nil {
 		t.Fatalf("close the read-back handle: %v", err)
 	}
+	readGrant := grantsWith(fixture, domainplugin.PermissionFilesRead)
+	if len(readGrant) != 1 {
+		t.Fatalf("read grants = %+v, want exactly the chosen file", readGrant)
+	}
+	if readGrant[0].Scope.Path != filepath.Clean(target) || !readGrant[0].Scope.Exact ||
+		readGrant[0].Scope.Access != domainplugin.FileAccessRead {
+		t.Fatalf("read-back grant = %+v, want the exact chosen file", readGrant[0].Scope)
+	}
+	if readGrant[0].Origin != domainplugin.GrantOriginPicker {
+		t.Fatalf("read-back origin = %q, want the picker", readGrant[0].Origin)
+	}
+	// A journal sibling in the same directory stays outside the read grant.
 	journalPath := filepath.Join(root, "out.csv-journal")
 	if err := os.WriteFile(journalPath, nil, 0o644); err != nil {
 		t.Fatalf("write journal sibling: %v", err)
 	}
-	journal, err := fixture.session.FileOpen(journalPath, "read")
-	if err != nil {
-		t.Fatalf("read a journal sibling after a save pick: %v", err)
+	if _, err := fixture.session.FileOpen(journalPath, "read"); err == nil {
+		t.Fatal("a journal sibling became readable through a save pick")
 	}
-	if err := fixture.session.FileClose(journal); err != nil {
-		t.Fatalf("close the journal read handle: %v", err)
+	if !multiGrantAuditHasReason(fixture, "files.pick.read-back") {
+		t.Fatalf("the read-back grant was not audited: %+v", fixture.audit.events)
 	}
+}
+
+// grantsWith returns every grant of one permission the fixture's plugin holds.
+func grantsWith(fixture *multiGrantFixture,
+	permission domainplugin.Permission) []domainplugin.PermissionGrant {
+	var out []domainplugin.PermissionGrant
+	for _, grant := range fixture.authority.Grants(fixture.subject()) {
+		if grant.Permission == permission {
+			out = append(out, grant)
+		}
+	}
+	return out
+}
+
+// auditHasReason reports whether the recorded audit carries one reason.
+func multiGrantAuditHasReason(fixture *multiGrantFixture, reason string) bool {
+	fixture.audit.mu.Lock()
+	defer fixture.audit.mu.Unlock()
+	for _, event := range fixture.audit.events {
+		if strings.Contains(event.Reason, reason) {
+			return true
+		}
+	}
+	return false
 }
 
 // TestFileAuthorizeWidensAWriteToItsDirectoryAndGrantsReadBack proves the
 // in-place save consent: the user names an existing file, the host widens the
 // write grant to its directory (a write handle may create siblings), and the
-// same action permits the read-back and journal sibling access.
+// only read companion is the chosen file itself.
 func TestFileAuthorizeWidensAWriteToItsDirectoryAndGrantsReadBack(t *testing.T) {
 	fixture := newMultiGrantFixture(t)
 	root := canonicalDir(t)
@@ -851,20 +888,279 @@ func TestFileAuthorizeWidensAWriteToItsDirectoryAndGrantsReadBack(t *testing.T) 
 		grant.Scope.Access != domainplugin.FileAccessWrite {
 		t.Fatalf("authorize grant = %+v, want the parent directory", grant.Scope)
 	}
-	if err := os.WriteFile(filepath.Join(root, "in-place.sql-journal"), nil, 0o644); err != nil {
+	readGrant := grantsWith(fixture, domainplugin.PermissionFilesRead)
+	if len(readGrant) != 1 || readGrant[0].Scope.Path != target ||
+		!readGrant[0].Scope.Exact {
+		t.Fatalf("authorize read-back = %+v, want the exact chosen file", readGrant)
+	}
+	if readGrant[0].Origin != domainplugin.GrantOriginConsent {
+		t.Fatalf("read-back origin = %q, want consent", readGrant[0].Origin)
+	}
+	if !multiGrantAuditHasReason(fixture, "files.authorize.read-back") {
+		t.Fatalf("the authorize read-back was not audited: %+v", fixture.audit.events)
+	}
+	// The consent modal discloses the read companion beside the write scope.
+	consents := fixture.consent.snapshot()
+	if len(consents) != 1 {
+		t.Fatalf("consent prompts = %d, want 1", len(consents))
+	}
+	disclosed := false
+	for _, detail := range consents[0].Details {
+		if detail.Value == target && strings.Contains(strings.ToLower(detail.Name), "read") {
+			disclosed = true
+		}
+	}
+	if !disclosed {
+		t.Fatalf("the write consent did not disclose the read companion: %+v", consents[0].Details)
+	}
+	handle, err := fixture.session.FileOpen(target, "read")
+	if err != nil {
+		t.Fatalf("read back the authorized file: %v", err)
+	}
+	if err := fixture.session.FileClose(handle); err != nil {
+		t.Fatalf("close the read-back handle: %v", err)
+	}
+	// A journal sibling in the same directory is not covered by the exact
+	// read-back.
+	journalPath := filepath.Join(root, "in-place.sql-journal")
+	if err := os.WriteFile(journalPath, nil, 0o644); err != nil {
 		t.Fatalf("write journal sibling: %v", err)
 	}
-	for _, name := range []string{"in-place.sql", "in-place.sql-journal"} {
-		handle, err := fixture.session.FileOpen(filepath.Join(root, name), "read")
-		if err != nil {
-			t.Fatalf("read %q after authorize: %v", name, err)
-		}
-		if err := fixture.session.FileClose(handle); err != nil {
-			t.Fatalf("close %q: %v", name, err)
-		}
+	if _, err := fixture.session.FileOpen(journalPath, "read"); err == nil {
+		t.Fatal("a journal sibling became readable through an in-place save")
 	}
 	if _, err := fixture.session.FilesAuthorize(context.Background(),
 		domainplugin.PermissionFilesWrite, "relative.sql", ""); err == nil {
 		t.Fatal("a relative path was authorized")
+	}
+	if _, err := fixture.session.FilesAuthorize(context.Background(),
+		domainplugin.PermissionFilesWrite, root+"/../escape.sql", ""); err == nil {
+		t.Fatal("an unclean path was authorized")
+	}
+}
+
+// TestFileAuthorizeCanRequestTheParentReadBackForCompanionFiles proves the
+// disclosed parent option: a writer that creates companion files beside its
+// destination names the directory it must read, and the consent prompt shows
+// that directory rather than only the chosen file.
+func TestFileAuthorizeCanRequestTheParentReadBackForCompanionFiles(t *testing.T) {
+	fixture := newMultiGrantFixture(t)
+	root := canonicalDir(t)
+	target := filepath.Join(root, "snapshot.db")
+	grant, err := fixture.session.FilesAuthorizeReadBack(context.Background(),
+		domainplugin.PermissionFilesWrite, target, domainplugin.FileAccessWrite, "parent")
+	if err != nil {
+		t.Fatalf("FilesAuthorizeReadBack: %v", err)
+	}
+	if grant.Scope.Path != root || grant.Scope.Exact ||
+		grant.Scope.Access != domainplugin.FileAccessWrite {
+		t.Fatalf("authorize grant = %+v, want the parent directory", grant.Scope)
+	}
+	readGrants := grantsWith(fixture, domainplugin.PermissionFilesRead)
+	if len(readGrants) != 1 || readGrants[0].Scope.Path != root ||
+		readGrants[0].Scope.Exact {
+		t.Fatalf("parent read-back = %+v, want the disclosed directory", readGrants)
+	}
+	if readGrants[0].Origin != domainplugin.GrantOriginConsent {
+		t.Fatalf("read-back origin = %q, want consent", readGrants[0].Origin)
+	}
+	consents := fixture.consent.snapshot()
+	if len(consents) != 1 {
+		t.Fatalf("consent prompts = %d, want 1", len(consents))
+	}
+	disclosed := false
+	for _, detail := range consents[0].Details {
+		if detail.Value == root && strings.Contains(strings.ToLower(detail.Name), "read") {
+			disclosed = true
+		}
+	}
+	if !disclosed {
+		t.Fatalf("the write consent did not disclose the parent read: %+v", consents[0].Details)
+	}
+	// A companion the writer creates beside its destination is readable.
+	companion := filepath.Join(root, "snapshot-1700.db-journal")
+	if err := os.WriteFile(companion, nil, 0o644); err != nil {
+		t.Fatalf("write companion: %v", err)
+	}
+	handle, err := fixture.session.FileOpen(companion, "read")
+	if err != nil {
+		t.Fatalf("read a companion beside the destination: %v", err)
+	}
+	if err := fixture.session.FileClose(handle); err != nil {
+		t.Fatalf("close the companion handle: %v", err)
+	}
+	// The grant stays inside the disclosed directory.
+	outsideDir := canonicalDir(t)
+	outside := filepath.Join(outsideDir, "elsewhere.db")
+	if err := os.WriteFile(outside, nil, 0o644); err != nil {
+		t.Fatalf("write outside file: %v", err)
+	}
+	if _, err := fixture.session.FileOpen(outside, "read"); err == nil {
+		t.Fatal("the parent read-back covered a different directory")
+	}
+	// Only the two known read-back shapes are accepted, and only for a write.
+	if _, err := fixture.session.FilesAuthorizeReadBack(context.Background(),
+		domainplugin.PermissionFilesWrite, target, domainplugin.FileAccessWrite,
+		"everything"); err == nil {
+		t.Fatal("an unknown read-back was accepted")
+	}
+	if _, err := fixture.session.FilesAuthorizeReadBack(context.Background(),
+		domainplugin.PermissionFilesRead, target, domainplugin.FileAccessRead,
+		"parent"); err == nil {
+		t.Fatal("a read request was given a write read-back")
+	}
+}
+
+// TestFileAuthorizeIsIdempotentAndScopedToItsCaller proves the new capability
+// does not re-prompt or duplicate grants, does not leak another plugin's grant,
+// and does not authorize a path outside the consented resource.
+func TestFileAuthorizeIsIdempotentAndScopedToItsCaller(t *testing.T) {
+	fixture := newMultiGrantFixture(t)
+	root := canonicalDir(t)
+	target := filepath.Join(root, "in-place.sql")
+	if err := os.WriteFile(target, []byte("select 1;\n"), 0o644); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	first, err := fixture.session.FilesAuthorize(context.Background(),
+		domainplugin.PermissionFilesWrite, target, domainplugin.FileAccessWrite)
+	if err != nil {
+		t.Fatalf("first authorize: %v", err)
+	}
+	before := fixture.authority.Grants(fixture.subject())
+	second, err := fixture.session.FilesAuthorize(context.Background(),
+		domainplugin.PermissionFilesWrite, target, domainplugin.FileAccessWrite)
+	if err != nil {
+		t.Fatalf("second authorize: %v", err)
+	}
+	if first.StableID() != second.StableID() {
+		t.Fatalf("second authorize returned grant %q, want %q", second.StableID(), first.StableID())
+	}
+	after := fixture.authority.Grants(fixture.subject())
+	if len(after) != len(before) {
+		t.Fatalf("grants grew from %d to %d on a repeat authorize", len(before), len(after))
+	}
+	if prompts := len(fixture.consent.snapshot()); prompts != 1 {
+		t.Fatalf("consent prompts = %d, want 1 for two identical authorizes", prompts)
+	}
+
+	// A path outside the consented directory is not covered by either grant;
+	// the data path reports consent-required instead of opening it.
+	outsideRoot := canonicalDir(t)
+	outsidePath := filepath.Join(outsideRoot, "away.sql")
+	if _, err := fixture.session.FileOpen(outsidePath, "write"); err == nil {
+		t.Fatal("a path outside the consented directory was authorized")
+	} else if code := serviceErrorCode(t, err); code != appplugin.ServiceCodeConsentRequired {
+		t.Fatalf("outside write code = %q, want consent-required", code)
+	}
+	if _, err := fixture.session.FileOpen(outsidePath, "read"); err == nil {
+		t.Fatal("reading a path outside the consented file was authorized")
+	}
+
+	// Another plugin never matches this plugin's grant.
+	otherRef := appplugin.PluginRef{
+		ID: "acme.other", Name: "Other", Version: "1.0.0",
+		Source: domainplugin.SourceLocalFile,
+	}
+	otherFiber := domainplugin.NewFiberID("installed", otherRef.ID, 1)
+	other := fixture.host.Open(otherRef, otherFiber, nil)
+	other.BindHandles(appplugin.NewHandleTable(appplugin.MaxHandles))
+	if _, err := other.FileOpen(target, "read"); err == nil {
+		t.Fatal("another plugin used this plugin's authorize grant")
+	} else if code := serviceErrorCode(t, err); code != appplugin.ServiceCodeConsentRequired {
+		t.Fatalf("another plugin's read code = %q, want consent-required", code)
+	}
+}
+
+// TestAuthorizingAReadBackWhenAWriteGrantAlreadyCoversPrompts proves the read
+// half is never minted silently: when an earlier write grant already covers
+// the path, the host asks for the read on its own prompt instead of
+// AddGrant'ing it without the user seeing it.
+func TestAuthorizingAReadBackWhenAWriteGrantAlreadyCoversPrompts(t *testing.T) {
+	fixture := newMultiGrantFixture(t)
+	root := canonicalDir(t)
+	target := filepath.Join(root, "in-place.sql")
+	if err := os.WriteFile(target, []byte("select 1;\n"), 0o644); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	// An earlier directory write grant (install scope or an allow-always
+	// authorize) already covers the file.
+	existing := fixture.grant(domainplugin.PermissionFilesWrite, domainplugin.Scope{
+		Kind: domainplugin.ScopeFiles, Path: root,
+		Access: domainplugin.FileAccessWrite,
+	})
+	grant, err := fixture.session.FilesAuthorize(context.Background(),
+		domainplugin.PermissionFilesWrite, target, domainplugin.FileAccessWrite)
+	if err != nil {
+		t.Fatalf("FilesAuthorize: %v", err)
+	}
+	if grant.StableID() != existing.StableID() {
+		t.Fatalf("authorize replaced the covering write grant: %+v", grant)
+	}
+	consents := fixture.consent.snapshot()
+	if len(consents) != 1 {
+		t.Fatalf("consent prompts = %d, want one prompt for the read", len(consents))
+	}
+	if consents[0].Permission != domainplugin.PermissionFilesRead {
+		t.Fatalf("the prompt asked for %q, not the undisclosed read", consents[0].Permission)
+	}
+	disclosed := false
+	for _, detail := range consents[0].Details {
+		if detail.Value == target {
+			disclosed = true
+		}
+	}
+	if !disclosed {
+		t.Fatalf("the read prompt did not name its path: %+v", consents[0].Details)
+	}
+	readGrant := grantsWith(fixture, domainplugin.PermissionFilesRead)
+	if len(readGrant) != 1 || readGrant[0].Scope.Path != target || !readGrant[0].Scope.Exact ||
+		readGrant[0].Origin != domainplugin.GrantOriginConsent {
+		t.Fatalf("read-back grant = %+v, want an exact consent grant", readGrant)
+	}
+}
+
+// TestRevokingAnAuthorizedGrantClosesItsHandles proves revoking either half of
+// an in-place save stops the already-open handles, not just future opens.
+func TestRevokingAnAuthorizedGrantClosesItsHandles(t *testing.T) {
+	fixture := newMultiGrantFixture(t)
+	root := canonicalDir(t)
+	target := filepath.Join(root, "in-place.sql")
+	if err := os.WriteFile(target, []byte("select 1;\n"), 0o644); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	writeGrant, err := fixture.session.FilesAuthorize(context.Background(),
+		domainplugin.PermissionFilesWrite, target, domainplugin.FileAccessWrite)
+	if err != nil {
+		t.Fatalf("FilesAuthorize: %v", err)
+	}
+	readGrants := grantsWith(fixture, domainplugin.PermissionFilesRead)
+	if len(readGrants) != 1 {
+		t.Fatalf("read grants = %+v", readGrants)
+	}
+	readHandle, err := fixture.session.FileOpen(target, "read")
+	if err != nil {
+		t.Fatalf("open read: %v", err)
+	}
+	writeHandle, err := fixture.session.FileOpen(target, "write")
+	if err != nil {
+		t.Fatalf("open write: %v", err)
+	}
+	if _, _, err := fixture.session.FileRead(readHandle, 0, 1); err != nil {
+		t.Fatalf("read before revoke: %v", err)
+	}
+	if _, err := fixture.session.FileWrite(writeHandle, 0, []byte("x")); err != nil {
+		t.Fatalf("write before revoke: %v", err)
+	}
+	if _, ok := fixture.authority.RevokeGrant(fixture.subject(), readGrants[0].ID); !ok {
+		t.Fatalf("revoke read grant %q", readGrants[0].ID)
+	}
+	if _, _, err := fixture.session.FileRead(readHandle, 0, 1); err == nil {
+		t.Fatal("a revoked read grant still read the open handle")
+	}
+	if _, ok := fixture.authority.RevokeGrant(fixture.subject(), writeGrant.ID); !ok {
+		t.Fatalf("revoke write grant %q", writeGrant.ID)
+	}
+	if _, err := fixture.session.FileWrite(writeHandle, 0, []byte("x")); err == nil {
+		t.Fatal("a revoked write grant still wrote the open handle")
 	}
 }

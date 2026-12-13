@@ -677,12 +677,13 @@ func (d serviceDispatcher) files(ctx context.Context, call ServiceCall) serviceE
 			Permission string `json:"permission"`
 			Path       string `json:"path"`
 			Access     string `json:"access"`
+			ReadBack   string `json:"read_back"`
 		}
 		if err := decodeServiceRequest(call, &request); err != nil {
 			return invalidEnvelope(call, err.Error())
 		}
-		grant, err := d.session.FilesAuthorize(ctx,
-			domainplugin.Permission(request.Permission), request.Path, request.Access)
+		grant, err := d.session.FilesAuthorizeReadBack(ctx,
+			domainplugin.Permission(request.Permission), request.Path, request.Access, request.ReadBack)
 		if err != nil {
 			return errorEnvelope(call, err)
 		}
