@@ -101,25 +101,30 @@ func TestWizardWalksEveryStepInOrder(t *testing.T) {
 	m := locales.In("en")
 
 	list := steps()
-	want := []string{
-		m.OnboardingLanguageTitle(),
-		m.OnboardingSyncTitle(),
-		m.OnboardingAppearanceTitle(),
-		m.OnboardingBackgroundTitle(),
-		m.OnboardingFontsTitle(),
-		m.OnboardingLensTitle(),
-		m.OnboardingStartupTitle(),
-		m.OnboardingDoneTitle(),
+	want := []struct {
+		title string
+		desc  string
+	}{
+		{m.OnboardingLanguageTitle(), m.OnboardingLanguageDescription()},
+		{m.OnboardingSyncTitle(), m.OnboardingSyncDescription()},
+		{m.OnboardingAppearanceTitle(), m.OnboardingAppearanceDescription()},
+		{m.OnboardingFontsTitle(), m.OnboardingFontsDescription()},
+		{m.OnboardingLensTitle(), m.OnboardingLensDescription()},
+		{m.OnboardingStartupTitle(), m.OnboardingStartupDescription()},
+		{m.OnboardingDoneTitle(), m.OnboardingDoneDescription()},
 	}
 	if len(list) != len(want) {
 		t.Fatalf("the wizard lists %d steps, want %d", len(list), len(want))
 	}
-	for index, title := range want {
+	for index, step := range want {
 		if !tester.HasText(m.OnboardingProgress(strconv.Itoa(index+1), strconv.Itoa(len(want)))) {
 			t.Fatalf("step %d reports the wrong progress: %v", index+1, tester.Texts())
 		}
-		if !tester.HasText(title) {
-			t.Fatalf("step %d shows no %q: %v", index+1, title, tester.Texts())
+		if !tester.HasText(step.title) {
+			t.Fatalf("step %d shows no %q: %v", index+1, step.title, tester.Texts())
+		}
+		if !tester.HasText(step.desc) {
+			t.Fatalf("step %d shows no description %q: %v", index+1, step.desc, tester.Texts())
 		}
 		backInfo, ok := tester.Access(m.OnboardingBack())
 		if !ok {
@@ -144,6 +149,15 @@ func TestWizardWalksEveryStepInOrder(t *testing.T) {
 	tester.Frame()
 	if !tester.HasText(m.OnboardingProgress(strconv.Itoa(len(want)-1), strconv.Itoa(len(want)))) {
 		t.Fatalf("Back did not return to the previous step: %v", tester.Texts())
+	}
+
+	// Clicking a step in the desktop sidebar jumps directly to that step.
+	if err := tester.Click(m.OnboardingAppearanceTitle()); err != nil {
+		t.Fatalf("clicking sidebar step %q: %v", m.OnboardingAppearanceTitle(), err)
+	}
+	tester.Frame()
+	if !tester.HasText(m.OnboardingAppearanceDescription()) {
+		t.Fatalf("sidebar click did not jump to Appearance step: %v", tester.Texts())
 	}
 }
 
@@ -324,10 +338,12 @@ func TestWizardStepTransitionAnimatesByDirectionAndRespectsMotion(t *testing.T) 
 	tester := run.tester(t)
 	m := locales.In("en")
 
-	// Initial Show places step 0 at its resting X immediately.
-	restRect, ok := tester.Find(m.OnboardingLanguageTitle())
+	// Initial Show places step 0's stage content at its resting X immediately.
+	// Use step descriptions (rendered only inside the animated stage, never in
+	// the static desktop sidebar) so Find measures the transitioning page.
+	restRect, ok := tester.Find(m.OnboardingLanguageDescription())
 	if !ok {
-		t.Fatalf("step 0 title not found: %v", tester.Texts())
+		t.Fatalf("step 0 description not found: %v", tester.Texts())
 	}
 	restX := restRect.X
 
@@ -336,41 +352,41 @@ func TestWizardStepTransitionAnimatesByDirectionAndRespectsMotion(t *testing.T) 
 		t.Fatalf("clicking Next: %v", err)
 	}
 	tester.Advance(50 * time.Millisecond)
-	midForward, ok := tester.Find(m.OnboardingSyncTitle())
+	midForward, ok := tester.Find(m.OnboardingSyncDescription())
 	if !ok {
-		t.Fatalf("step 1 title not found mid-forward transition: %v", tester.Texts())
+		t.Fatalf("step 1 description not found mid-forward transition: %v", tester.Texts())
 	}
 	if midForward.X <= restX+1 {
 		t.Fatalf("mid-forward X = %v, want > %v (gliding in from the right)", midForward.X, restX)
 	}
 	tester.Advance(250 * time.Millisecond)
-	settledForward, ok := tester.Find(m.OnboardingSyncTitle())
+	settledForward, ok := tester.Find(m.OnboardingSyncDescription())
 	if !ok {
-		t.Fatalf("step 1 title not found after settling: %v", tester.Texts())
+		t.Fatalf("step 1 description not found after settling: %v", tester.Texts())
 	}
 	if math.Abs(float64(settledForward.X-restX)) > 0.5 {
 		t.Fatalf("settled forward X = %v, want %v", settledForward.X, restX)
 	}
 
 	// Back: step 0 enters from the left and settles at restRect. Because the
-	// stage clips at its left edge (restX), the visible right edge (X+W) is
-	// left of restRect's right edge while gliding in, then settles back.
+	// stage clips at its left edge, the visible right edge (X+W) is left of
+	// restRect's right edge while gliding in, then settles back.
 	if err := tester.Click(m.OnboardingBack()); err != nil {
 		t.Fatalf("clicking Back: %v", err)
 	}
 	tester.Advance(50 * time.Millisecond)
-	midBack, ok := tester.Find(m.OnboardingLanguageTitle())
+	midBack, ok := tester.Find(m.OnboardingLanguageDescription())
 	if !ok {
-		t.Fatalf("step 0 title not found mid-back transition: %v", tester.Texts())
+		t.Fatalf("step 0 description not found mid-back transition: %v", tester.Texts())
 	}
 	restRight := restRect.X + restRect.W
 	if midRight := midBack.X + midBack.W; midRight >= restRight-1 {
 		t.Fatalf("mid-back right edge = %v, want < %v (gliding in from the left)", midRight, restRight)
 	}
 	tester.Advance(250 * time.Millisecond)
-	settledBack, ok := tester.Find(m.OnboardingLanguageTitle())
+	settledBack, ok := tester.Find(m.OnboardingLanguageDescription())
 	if !ok {
-		t.Fatalf("step 0 title not found after settling back: %v", tester.Texts())
+		t.Fatalf("step 0 description not found after settling back: %v", tester.Texts())
 	}
 	if math.Abs(float64((settledBack.X+settledBack.W)-restRight)) > 0.5 {
 		t.Fatalf("settled back right edge = %v, want %v", settledBack.X+settledBack.W, restRight)
@@ -382,9 +398,9 @@ func TestWizardStepTransitionAnimatesByDirectionAndRespectsMotion(t *testing.T) 
 		t.Fatalf("clicking Next with ReduceMotion: %v", err)
 	}
 	tester.Frame()
-	reducedRect, ok := tester.Find(m.OnboardingSyncTitle())
+	reducedRect, ok := tester.Find(m.OnboardingSyncDescription())
 	if !ok {
-		t.Fatalf("step 1 title not found with ReduceMotion: %v", tester.Texts())
+		t.Fatalf("step 1 description not found with ReduceMotion: %v", tester.Texts())
 	}
 	if math.Abs(float64(reducedRect.X-restX)) > 0.5 {
 		t.Fatalf("ReduceMotion X = %v, want immediate %v", reducedRect.X, restX)
@@ -401,9 +417,9 @@ func TestWizardStepTransitionAnimatesByDirectionAndRespectsMotion(t *testing.T) 
 		t.Fatalf("clicking Back with Motion disabled: %v", err)
 	}
 	tester.Frame()
-	disabledRect, ok := tester.Find(m.OnboardingLanguageTitle())
+	disabledRect, ok := tester.Find(m.OnboardingLanguageDescription())
 	if !ok {
-		t.Fatalf("step 0 title not found with Motion disabled: %v", tester.Texts())
+		t.Fatalf("step 0 description not found with Motion disabled: %v", tester.Texts())
 	}
 	if math.Abs(float64((disabledRect.X+disabledRect.W)-restRight)) > 0.5 {
 		t.Fatalf("Motion disabled right edge = %v, want immediate %v", disabledRect.X+disabledRect.W, restRight)

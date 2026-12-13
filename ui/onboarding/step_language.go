@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 
+	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
 )
@@ -13,6 +14,8 @@ import (
 // mechanism (mygo.App.SetLocale), which applies the language immediately and
 // persists it for subsequent launches.
 type languageStep struct{}
+
+func (languageStep) Icon() string { return icons.Languages }
 
 func (languageStep) Title(m locales.Messages) string { return m.OnboardingLanguageTitle() }
 
@@ -34,7 +37,7 @@ func (languageStep) Body(c *ui.Context, ctx *Context) {
 		groupLabel = ctx.Locale.NavLanguage()
 	}
 
-	kit.Card(c, false).FillWidth().MaxWidth(360).Padding(8).Children(func() {
+	kit.Card(c, false).FillWidth().Padding(8).Children(func() {
 		ui.RadioGroup(c, func() {
 			for _, tag := range tags {
 				c.Key("onboarding-language-" + tag)

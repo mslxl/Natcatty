@@ -310,7 +310,7 @@ func scrollFieldIntoView(t *testing.T, tester *ui.Tester, label string) {
 		if r, ok := tester.Find(label); ok && r.H > 0 && r.Y >= 160 && r.Y+r.H <= 540 {
 			return
 		}
-		tester.Scroll(240, 320, 0, 140)
+		tester.Scroll(600, 320, 0, 140)
 		tester.Frame()
 	}
 }
@@ -325,7 +325,7 @@ func chooseProvider(t *testing.T, tester *ui.Tester, step *syncStep, currentLabe
 		if r, ok := tester.Find(currentLabel); ok && r.H > 0 && r.Y >= 160 && r.Y+r.H <= 540 {
 			break
 		}
-		tester.Scroll(240, 320, 0, -200)
+		tester.Scroll(600, 320, 0, -200)
 		tester.Frame()
 	}
 	if err := tester.Click(currentLabel); err != nil {

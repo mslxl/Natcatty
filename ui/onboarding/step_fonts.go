@@ -6,6 +6,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
+	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
 )
@@ -18,6 +19,8 @@ type fontsStep struct {
 	syncedUIFont string
 	hasSynced    bool
 }
+
+func (*fontsStep) Icon() string { return icons.SquareTerminal }
 
 func (*fontsStep) Title(m locales.Messages) string { return m.OnboardingFontsTitle() }
 
@@ -40,31 +43,63 @@ func (s *fontsStep) Body(c *ui.Context, ctx *Context) {
 		s.hasSynced = true
 	}
 
-	ui.Column(c).FillWidth().MaxWidth(480).Gap(12).Disabled(disabled).Children(func() {
-		kit.FormCard(c, "", "", func() {
-			kit.FormRow(c, m.SettingsUIFont(), func() {
-				if ui.TextInput(c, &s.uiFont).Width(230).MaxWidthPercent(100).Changed() && !disabled {
-					next := s.uiFont
-					if err := ctx.Preferences.Update(func(d *domainpreferences.Settings) {
-						d.Appearance.UIFont = next
-					}); err == nil {
-						s.syncedUIFont = ctx.Preferences.Settings().Appearance.UIFont
+	ui.Scroll(c).FillWidth().Shrink(1).MinHeight(0).Children(func() {
+		ui.Column(c).FillWidth().Gap(12).Padding(0, 4, 4, 0).Disabled(disabled).Children(func() {
+			kit.FormCard(c, "", "", func() {
+				kit.FormRow(c, m.SettingsUIFont(), func() {
+					if ui.TextInput(c, &s.uiFont).Width(230).MaxWidthPercent(100).Changed() && !disabled {
+						next := s.uiFont
+						if err := ctx.Preferences.Update(func(d *domainpreferences.Settings) {
+							d.Appearance.UIFont = next
+						}); err == nil {
+							s.syncedUIFont = ctx.Preferences.Settings().Appearance.UIFont
+						}
+						s.invalidate(c, ctx)
 					}
+				})
+			}).FillWidth()
+
+			kit.FormCard(c, "", "", func() {
+				s.terminalFontPicker(c, ctx, m, settings.Appearance.TerminalFontFamily, disabled)
+				ligatures := !settings.Appearance.TerminalFontLigaturesOff
+				if kit.FormToggle(c, m.SettingsTerminalFontLigatures(), &ligatures, nil) && !disabled {
+					_ = ctx.Preferences.Update(func(d *domainpreferences.Settings) {
+						d.Appearance.TerminalFontLigaturesOff = !ligatures
+					})
 					s.invalidate(c, ctx)
 				}
-			})
-		}).FillWidth()
+			}).FillWidth()
 
-		kit.FormCard(c, "", "", func() {
-			s.terminalFontPicker(c, ctx, m, settings.Appearance.TerminalFontFamily, disabled)
-			ligatures := !settings.Appearance.TerminalFontLigaturesOff
-			if kit.FormToggle(c, m.SettingsTerminalFontLigatures(), &ligatures, nil) && !disabled {
-				_ = ctx.Preferences.Update(func(d *domainpreferences.Settings) {
-					d.Appearance.TerminalFontLigaturesOff = !ligatures
-				})
-				s.invalidate(c, ctx)
-			}
-		}).FillWidth()
+			s.terminalPreview(c, settings.Appearance)
+		})
+	})
+}
+
+func (*fontsStep) terminalPreview(c *ui.Context, appearance domainpreferences.Appearance) {
+	t := c.Theme()
+	family := domainpreferences.TerminalFontFamily(appearance.TerminalFontFamily)
+	features := domainpreferences.TerminalFontFeatures(!appearance.TerminalFontLigaturesOff)
+
+	ui.Column(c).FillWidth().Radius(kit.M(c).Radius.Card).
+		Background(t.Background).Border(1, t.Border).Clip().Children(func() {
+		ui.Row(c).FillWidth().Padding(8, 12).Gap(6).AlignItems(ui.Center).
+			Background(kit.Muted(t)).Children(func() {
+			ui.Box(c).Size(8, 8).Radius(4).Background(ui.Hex("#EF4444"))
+			ui.Box(c).Size(8, 8).Radius(4).Background(ui.Hex("#F59E0B"))
+			ui.Box(c).Size(8, 8).Radius(4).Background(ui.Hex("#22C55E"))
+			ui.Box(c).Grow(1)
+			ui.Text(c, terminalFontLabel(appearance.TerminalFontFamily, family)).
+				FontSize(11).TextColor(t.TextMuted)
+		})
+		ui.Box(c).FillWidth().Height(1).Background(t.Border)
+		ui.Column(c).FillWidth().Padding(12, 14).Gap(4).Children(func() {
+			ui.Text(c, "$ ssh prod@natcatty.dev --port 22").
+				Font(family).FontFeatures(features...).FontSize(13).TextColor(t.Accent)
+			ui.Text(c, "if status !== 0 && retry >= 3 => reconnect()").
+				Font(family).FontFeatures(features...).FontSize(13).TextColor(t.Text)
+			ui.Text(c, "=> connected (0x1F) != null  /* <= >= === -> */").
+				Font(family).FontFeatures(features...).FontSize(12).TextColor(t.TextMuted)
+		})
 	})
 }
 

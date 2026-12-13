@@ -27,7 +27,7 @@ func openDoneStep(t *testing.T, wizard *Wizard, width, height int, locale string
 
 	m := locales.In(locale)
 	for range steps() {
-		if tester.HasText(m.OnboardingDoneTitle()) {
+		if tester.HasText(m.OnboardingDoneDescription()) {
 			return tester
 		}
 		if err := tester.Click(m.OnboardingNext()); err != nil {
@@ -154,7 +154,7 @@ func TestDoneStepRecapsChoicesAcrossAllSevenStepsAndUpdatesOnBack(t *testing.T) 
 	}
 	advance("Sync")
 
-	// Step 3: Appearance -> Dark theme + Amber accent.
+	// Step 3: Appearance & Background -> Dark theme + Amber accent + import wallpaper.
 	if err := tester.Click(m.SettingsThemeDark()); err != nil {
 		t.Fatalf("choosing Dark theme: %v", err)
 	}
@@ -163,14 +163,11 @@ func TestDoneStepRecapsChoicesAcrossAllSevenStepsAndUpdatesOnBack(t *testing.T) 
 		t.Fatalf("choosing Amber accent: %v", err)
 	}
 	tester.Frame()
-	advance("Appearance")
-
-	// Step 4: Background -> import a wallpaper image.
 	if err := tester.Click(m.SettingsWallpaperChoose()); err != nil {
 		t.Fatalf("choosing wallpaper image: %v", err)
 	}
 	tester.Frame()
-	advance("Background")
+	advance("Appearance")
 
 	// Step 5: Fonts -> UI font "Inter", terminal font "Fira Code", ligatures off.
 	if err := tester.Click(m.SettingsUIFont()); err != nil {

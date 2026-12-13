@@ -55,7 +55,7 @@ func openLensStep(t *testing.T, width, height int, opts ...Option) (*Wizard, *ui
 
 	m := locales.In("en")
 	for range steps() {
-		if tester.HasText(m.OnboardingLensTitle()) {
+		if tester.HasText(m.OnboardingLensDescription()) {
 			return wizard, tester
 		}
 		if err := tester.Click(m.OnboardingNext()); err != nil {
@@ -110,6 +110,18 @@ func TestLensStepTogglesLensOffAndOn(t *testing.T) {
 	}
 	if box, _ = tester.AccessByRole(ui.RoleCheckBox, m.SettingsRawTerminalModeEnabled()); !box.Checked {
 		t.Fatal("Lens checkbox did not check after turning Lens back on")
+	}
+
+	// Clicking the visual Terminal mode card also turns Lens off.
+	if err := tester.Click(m.SettingsStartupTerminal()); err != nil {
+		t.Fatalf("clicking Terminal mode card: %v", err)
+	}
+	tester.Frame()
+	if !store.settings.RawTerminalMode {
+		t.Fatal("clicking Terminal mode card did not persist RawTerminalMode = true")
+	}
+	if box, _ = tester.AccessByRole(ui.RoleCheckBox, m.SettingsRawTerminalModeEnabled()); box.Checked {
+		t.Fatal("Lens checkbox stayed checked after selecting Terminal mode card")
 	}
 }
 

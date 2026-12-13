@@ -4,6 +4,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
+	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
 )
@@ -12,6 +13,8 @@ import (
 // persisting the choice through the preferences service's Layout.StartupLanding
 // field (the same setting Settings exposes under Open on launch).
 type startupStep struct{}
+
+func (startupStep) Icon() string { return icons.House }
 
 type startupLandingOption struct {
 	value domainpreferences.StartupLanding
@@ -56,21 +59,30 @@ func (startupStep) Body(c *ui.Context, ctx *Context) {
 		}
 	}
 
+	t := c.Theme()
 	changed := false
-	ui.Column(c).FillWidth().MaxWidth(480).Gap(10).Children(func() {
+	ui.Column(c).FillWidth().Gap(10).Children(func() {
 		ui.Text(c, m.SettingsStartupLanding()).
 			FontSize(kit.M(c).Font.Footnote).
 			FontWeight(600).
-			TextColor(c.Theme().TextMuted)
-		ui.RadioGroup(c, func() {
-			for _, option := range startupLandingOptions(m) {
-				if ui.Radio(c.Key("startup-"+string(option.value)), &selected, option.value, option.label).
-					Disabled(!hasPrefs).
-					Changed() {
-					changed = true
+			TextColor(t.TextMuted)
+		kit.Card(c, false).FillWidth().Padding(8).Children(func() {
+			ui.RadioGroup(c, func() {
+				for _, option := range startupLandingOptions(m) {
+					radio := ui.Radio(c.Key("startup-"+string(option.value)), &selected, option.value, option.label).
+						FillWidth().Padding(6, 10).Radius(kit.M(c).Radius.Control).
+						Disabled(!hasPrefs)
+					if selected == option.value {
+						radio.Background(kit.Subtle(t))
+					} else if hasPrefs && radio.Hovered() {
+						radio.Background(kit.Muted(t))
+					}
+					if radio.Changed() {
+						changed = true
+					}
 				}
-			}
-		}).Label(m.SettingsStartupLanding()).Gap(10)
+			}).FillWidth().Label(m.SettingsStartupLanding()).Gap(4)
+		})
 	})
 
 	if changed && hasPrefs {

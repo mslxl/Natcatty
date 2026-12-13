@@ -12,6 +12,7 @@ import (
 	appsession "github.com/mslxl/natcatty/application/session"
 	appsync "github.com/mslxl/natcatty/application/sync"
 	domainsync "github.com/mslxl/natcatty/domain/sync"
+	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
@@ -117,6 +118,8 @@ type syncStep struct {
 	scroll ui.ScrollState
 }
 
+func (*syncStep) Icon() string { return icons.Cloud }
+
 func (*syncStep) Title(m locales.Messages) string { return m.OnboardingSyncTitle() }
 
 func (*syncStep) Description(m locales.Messages) string { return m.OnboardingSyncDescription() }
@@ -126,7 +129,7 @@ func (s *syncStep) Body(c *ui.Context, ctx *Context) {
 	m := ctx.Locale
 	t := c.Theme()
 
-	ui.Column(c).FillWidth().MaxWidth(520).MinHeight(0).Shrink(1).Gap(10).Children(func() {
+	ui.Column(c).FillWidth().MinHeight(0).Shrink(1).Gap(10).Children(func() {
 		if ctx.Sync == nil {
 			s.renderUnavailable(c, m, t)
 			return

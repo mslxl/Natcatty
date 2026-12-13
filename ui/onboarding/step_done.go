@@ -8,6 +8,7 @@ import (
 	appsync "github.com/mslxl/natcatty/application/sync"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	domainterminal "github.com/mslxl/natcatty/domain/terminal"
+	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/wallpaper"
@@ -18,6 +19,8 @@ import (
 // the user can confirm their setup or go back to adjust anything before
 // finishing. The "Start using" action itself belongs to the wizard footer.
 type doneStep struct{}
+
+func (doneStep) Icon() string { return icons.CircleCheck }
 
 type recapRow struct {
 	key   string
@@ -38,7 +41,7 @@ func (doneStep) Body(c *ui.Context, ctx *Context) {
 	rows := recapRows(c, ctx, m)
 
 	ui.Scroll(c).FillWidth().Shrink(1).MinHeight(0).Children(func() {
-		kit.Card(c, false).FillWidth().MaxWidth(520).Padding(8, 16).Gap(0).Children(func() {
+		kit.Card(c, false).FillWidth().Padding(8, 16).Gap(0).Children(func() {
 			for i, row := range rows {
 				if i > 0 {
 					ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Border)

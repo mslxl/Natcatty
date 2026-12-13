@@ -63,9 +63,9 @@ func openBackgroundStep(t *testing.T, wallpapers Wallpapers, width, height int) 
 	tester.Frame()
 
 	m := locales.In("en")
-	for !tester.HasText(m.OnboardingBackgroundTitle()) {
+	for !tester.HasText(m.OnboardingBackgroundDescription()) {
 		if err := tester.Click(m.OnboardingNext()); err != nil {
-			t.Fatalf("advancing to Background step: %v", err)
+			t.Fatalf("advancing to Background section in Appearance step: %v", err)
 		}
 		tester.Frame()
 	}

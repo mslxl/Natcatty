@@ -27,10 +27,18 @@ func steps() []Step {
 		&languageStep{},
 		&syncStep{},
 		&appearanceStep{},
-		&backgroundStep{},
 		&fontsStep{},
 		&lensStep{},
 		&startupStep{},
 		&doneStep{},
 	}
+}
+
+// stepIcon returns the Lucide icon name a step chooses for its badge and
+// sidebar indicator, or empty when a step (such as a test double) declares none.
+func stepIcon(step Step) string {
+	if iconed, ok := step.(interface{ Icon() string }); ok {
+		return iconed.Icon()
+	}
+	return ""
 }

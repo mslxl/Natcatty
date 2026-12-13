@@ -196,7 +196,7 @@ func TestFontsStepHandlesNilPreferencesAndFitsDesktopAndMobile(t *testing.T) {
 			tester.Frame()
 
 			// Advance to the Fonts step.
-			for !tester.HasText(m.OnboardingFontsTitle()) {
+			for !tester.HasText(m.OnboardingFontsDescription()) {
 				if err := tester.Click(m.OnboardingNext()); err != nil {
 					t.Fatalf("%dx%d: advancing to Fonts step: %v", size[0], size[1], err)
 				}
@@ -208,6 +208,7 @@ func TestFontsStepHandlesNilPreferencesAndFitsDesktopAndMobile(t *testing.T) {
 				m.SettingsTerminalFontFamily(),
 				domainpreferences.BundledTerminalFontFamily,
 				m.SettingsTerminalFontLigatures(),
+				"$ ssh prod@natcatty.dev --port 22",
 				m.OnboardingSkip(),
 				m.OnboardingBack(),
 				m.OnboardingNext(),
@@ -226,7 +227,7 @@ func TestFontsStepHandlesNilPreferencesAndFitsDesktopAndMobile(t *testing.T) {
 				t.Fatalf("%dx%d: clicking Next from Fonts step: %v", size[0], size[1], err)
 			}
 			tester.Frame()
-			if !tester.HasText(m.OnboardingLensTitle()) {
+			if !tester.HasText(m.OnboardingLensDescription()) {
 				t.Fatalf("%dx%d: Next did not advance past Fonts step: %v", size[0], size[1], tester.Texts())
 			}
 		}

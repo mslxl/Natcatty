@@ -14,17 +14,9 @@ import (
 	"github.com/mslxl/natcatty/ui/wallpaperui"
 )
 
-// backgroundStep lets the user import an image from the device as the app-wide
-// Wallpaper, preview its current state, or leave the default backdrop untouched.
-type backgroundStep struct{}
-
-func (backgroundStep) Title(m locales.Messages) string { return m.OnboardingBackgroundTitle() }
-
-func (backgroundStep) Description(m locales.Messages) string {
-	return m.OnboardingBackgroundDescription()
-}
-
-func (backgroundStep) Body(c *ui.Context, ctx *Context) {
+// renderBackgroundSection draws the Wallpaper section inside the Appearance
+// step: an image preview, Choose/Clear actions, and inline import/error status.
+func renderBackgroundSection(c *ui.Context, ctx *Context) {
 	m := locales.In(c.Locale())
 	var wallpapers Wallpapers
 	invalidate := c.Invalidate
@@ -46,55 +38,65 @@ func (backgroundStep) Body(c *ui.Context, ctx *Context) {
 	disabled := wallpapers == nil || highContrast
 	importing := view.State == wallpaper.StateImporting
 
-	ui.Column(c).Gap(12).FillWidth().Children(func() {
+	kit.Card(c, false).FillWidth().Padding(14, 16).Gap(10).Children(func() {
+		ui.Column(c).FillWidth().Gap(2).Children(func() {
+			ui.Text(c, m.OnboardingBackgroundTitle()).Bold()
+			ui.Text(c, m.OnboardingBackgroundDescription()).
+				FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+		})
+
 		if highContrast {
 			ui.Text(c, m.SettingsWallpaperHighContrast()).
 				FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
 		}
 
-		backgroundPreview(c, wallpapers, view, disabled, importing, m, t, invalidate)
+		ui.Row(c).FillWidth().Gap(14).AlignItems(ui.Center).Wrap().Children(func() {
+			backgroundPreview(c, wallpapers, view, disabled, importing, m, t, invalidate)
 
-		ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-			choose := kit.SecondaryButton(c, "", m.SettingsWallpaperChoose())
-			if disabled || importing {
-				choose = choose.Disabled(true)
-			}
-			if !disabled && !importing && choose.Clicked() {
-				wallpapers.Choose(wallpaper.Target{})
-				invalidate()
-			}
-			if view.Block.File != "" {
-				clearButton := kit.GhostButton(c, "", m.SettingsWallpaperClear())
-				if disabled {
-					clearButton = clearButton.Disabled(true)
+			ui.Column(c).Gap(8).MinWidth(140).Grow(1).Children(func() {
+				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
+					choose := kit.SecondaryButton(c, "", m.SettingsWallpaperChoose())
+					if disabled || importing {
+						choose = choose.Disabled(true)
+					}
+					if !disabled && !importing && choose.Clicked() {
+						wallpapers.Choose(wallpaper.Target{})
+						invalidate()
+					}
+					if view.Block.File != "" {
+						clearButton := kit.GhostButton(c, "", m.SettingsWallpaperClear())
+						if disabled {
+							clearButton = clearButton.Disabled(true)
+						}
+						if !disabled && clearButton.Clicked() {
+							wallpapers.ClearImage(wallpaper.Target{})
+							invalidate()
+						}
+					}
+				})
+
+				switch view.State {
+				case wallpaper.StateImporting:
+					ui.Text(c, m.SettingsWallpaperImporting()).
+						FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+				case wallpaper.StateMissing:
+					if view.Block.File == "" {
+						ui.Text(c, m.SettingsWallpaperMissing()).
+							FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
+					}
+				case wallpaper.StateFailed:
+					ui.Text(c, wallpaperui.ProblemMessage(m, view.Problem)).
+						FontSize(kit.M(c).Font.Footnote).TextColor(uitheme.DangerText(t))
 				}
-				if !disabled && clearButton.Clicked() {
-					wallpapers.ClearImage(wallpaper.Target{})
-					invalidate()
-				}
-			}
+			})
 		})
-
-		switch view.State {
-		case wallpaper.StateImporting:
-			ui.Text(c, m.SettingsWallpaperImporting()).
-				FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-		case wallpaper.StateMissing:
-			if view.Block.File == "" {
-				ui.Text(c, m.SettingsWallpaperMissing()).
-					FontSize(kit.M(c).Font.Footnote).TextColor(t.TextMuted)
-			}
-		case wallpaper.StateFailed:
-			ui.Text(c, wallpaperui.ProblemMessage(m, view.Problem)).
-				FontSize(kit.M(c).Font.Footnote).TextColor(uitheme.DangerText(t))
-		}
 	})
 }
 
 func backgroundPreview(c *ui.Context, wallpapers Wallpapers, view wallpaper.ViewModel,
 	disabled, importing bool, m locales.Messages, t *ui.Theme, invalidate func()) {
 	preview := ui.ButtonBase(c).Label(backgroundPreviewLabel(m, view)).
-		Width(288).MaxWidthPercent(100).Height(160).Shrink(0).
+		Width(210).MaxWidthPercent(100).Height(118).Shrink(0).
 		Radius(kit.M(c).Radius.Card).Border(1, t.Border).Background(t.Background).
 		Justify(ui.Center).AlignItems(ui.Center)
 	if disabled || importing {

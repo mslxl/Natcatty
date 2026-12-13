@@ -23,7 +23,7 @@ func openAppearanceStep(t *testing.T, run *harness, width, height int) *ui.Teste
 
 	m := locales.In("en")
 	for step := 0; step < len(steps()); step++ {
-		if tester.HasText(m.OnboardingAppearanceTitle()) {
+		if tester.HasText(m.OnboardingAppearanceDescription()) {
 			return tester
 		}
 		if err := tester.Click(m.OnboardingNext()); err != nil {
@@ -45,6 +45,12 @@ func TestAppearanceStepThemeChangesApplyImmediately(t *testing.T) {
 
 	if run.store.settings.Appearance.ThemeMode != domainpreferences.ThemeSystem {
 		t.Fatalf("initial theme = %q, want %q", run.store.settings.Appearance.ThemeMode, domainpreferences.ThemeSystem)
+	}
+	if themeCtrl, ok := tester.AccessByRole(ui.RoleRadioGroup, m.SettingsThemeMode()); !ok || themeCtrl.Bounds.W <= 0 || themeCtrl.Bounds.W > 360 {
+		t.Fatalf("theme segmented control should stay compact instead of stretching full-screen: %+v (ok=%v)", themeCtrl.Bounds, ok)
+	}
+	if !tester.HasText(m.OnboardingBackgroundTitle()) {
+		t.Fatalf("merged Appearance step missing Background section %q: %v", m.OnboardingBackgroundTitle(), tester.Texts())
 	}
 
 	cases := []struct {
@@ -254,7 +260,7 @@ func TestAppearanceStepKeepsFooterVisibleAcrossSizes(t *testing.T) {
 				t.Fatalf("%s %dx%d: click Next: %v", style.ID(), size[0], size[1], err)
 			}
 			tester.Frame()
-			if !tester.HasText(m.OnboardingBackgroundTitle()) {
+			if !tester.HasText(m.OnboardingFontsDescription()) {
 				t.Fatalf("%s %dx%d: Next did not advance from appearance step: %v",
 					style.ID(), size[0], size[1], tester.Texts())
 			}

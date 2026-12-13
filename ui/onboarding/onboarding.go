@@ -19,6 +19,7 @@ import (
 	appsync "github.com/mslxl/natcatty/application/sync"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	domainterminal "github.com/mslxl/natcatty/domain/terminal"
+	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/motion"
@@ -32,6 +33,9 @@ const (
 	// stepSlideDistance is the subtle horizontal glide offset in pixels used
 	// with fade when advancing or returning between steps.
 	stepSlideDistance float32 = 32
+	// desktopCardBreakpoint switches between the centered two-column desktop
+	// card and the compact full-bleed mobile layout.
+	desktopCardBreakpoint float32 = 760
 )
 
 type stepPageKey struct{ index int }
@@ -264,59 +268,188 @@ func (w *Wizard) View(c *ui.Context) {
 	}
 
 	width, _ := c.Size()
-	pad := float32(48)
-	gap := float32(12)
-	if width > 0 && width < 600 {
-		pad = 20
-		gap = 10
-	}
 	safeTop, safeRight, safeBottom, safeLeft := c.SafeArea()
 
-	ui.Column(c).Fill().
+	if width >= desktopCardBreakpoint {
+		ui.Column(c).Fill().Background(kit.Muted(t)).
+			Padding(24+safeTop, 24+safeRight, 24+safeBottom, 24+safeLeft).
+			Justify(ui.Center).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Width(840).MaxWidthPercent(100).Height(580).MaxHeightPercent(100).
+				Background(t.Surface).Border(1, t.Border).Radius(16).
+				Shadow(0, 12, 32, 0, kit.CardShadow(t)).Clip().Children(func() {
+				w.sidebar(c, m, t)
+				ui.Box(c).Width(1).FillHeight().Shrink(0).Background(t.Border)
+				ui.Column(c).Grow(1).FillHeight().MinWidth(0).Padding(26, 30).Gap(14).Children(func() {
+					w.stage(c, ctx, step, m, t, 14)
+					ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Border)
+					w.footer(c, m)
+				})
+			})
+		})
+		return
+	}
+
+	pad := float32(20)
+	ui.Column(c).Fill().Background(t.Background).
 		Padding(pad+safeTop, pad+safeRight, pad+safeBottom, pad+safeLeft).
-		Gap(gap).Children(func() {
-		ui.Text(c, m.OnboardingTitle()).FontSize(24).Bold().Shrink(0)
-		ui.Text(c, m.OnboardingProgress(
-			strconv.Itoa(w.index+1), strconv.Itoa(len(w.steps)))).TextColor(t.TextMuted).Shrink(0)
+		Gap(12).Children(func() {
+		w.compactHeader(c, m, t)
+		w.stage(c, ctx, step, m, t, 12)
+		ui.Box(c).FillWidth().Height(1).Shrink(0).Background(t.Border)
+		w.footer(c, m)
+	})
+}
 
-		duration, animate := w.stepTransitionDurationFor(c)
-		dir := float32(w.direction)
-		stage := ui.Column(c).Key("onboarding-step-stage").Grow(1).FillWidth().MinHeight(0).Clip()
-		tr := ui.ElementTransition{
-			Duration:     -1,
-			ExitDuration: -1,
-			Position:     true,
-		}
-		if animate {
-			tr = ui.ElementTransition{
-				Duration:     duration,
-				ExitDuration: duration,
-				Ease:         ui.EaseOut,
-				ExitEase:     ui.EaseOut,
-				Position:     true,
-				Exit:         &ui.Motion{X: -stepSlideDistance},
-			}
-			if dir != 0 {
-				stage.ChildExit(ui.Motion{X: -stepSlideDistance * dir})
-				tr.Enter = &ui.Motion{X: stepSlideDistance * dir}
-			} else {
-				// First frame after Show() appears immediately while keeping
-				// Exit ready for the first forward transition.
-				tr.Duration = -1
-			}
-		}
-		stage.Children(func() {
-			ui.Column(c).Key(stepPageKey{index: w.index}).Absolute().Fill().Gap(gap).Transition(tr).Children(func() {
-				ui.Text(c, step.Title(m)).FontSize(18).Bold().Shrink(0)
-				ui.Text(c, step.Description(m)).TextColor(t.TextMuted).Shrink(0)
-
-				ui.Box(c).Grow(1)
-				step.Body(c, ctx)
-				ui.Box(c).Grow(1)
+func (w *Wizard) sidebar(c *ui.Context, m locales.Messages, t *ui.Theme) {
+	accentTint := t.Background.Mix(t.Accent, 0.14)
+	ui.Column(c).Width(232).FillHeight().Shrink(0).Background(kit.Muted(t)).
+		Padding(26, 16).Gap(18).Children(func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Shrink(0).Children(func() {
+			ui.Row(c).Size(36, 36).Radius(10).Background(accentTint).
+				Justify(ui.Center).AlignItems(ui.Center).Shrink(0).Children(func() {
+				kit.IconSized(c, icons.Terminal, 18).TextColor(t.Accent)
+			})
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+				ui.Text(c, m.OnboardingTitle()).FontSize(16).Bold()
+				ui.Text(c, m.OnboardingProgress(
+					strconv.Itoa(w.index+1), strconv.Itoa(len(w.steps)))).
+					FontSize(12).TextColor(t.TextMuted)
 			})
 		})
 
-		w.footer(c, m)
+		ui.Column(c).FillWidth().Gap(4).Children(func() {
+			for i, s := range w.steps {
+				active := i == w.index
+				completed := i < w.index
+				row := ui.ButtonBase(c.Key("onboarding-nav-"+strconv.Itoa(i))).
+					Label(s.Title(m)).FillWidth().Padding(8, 10).
+					Radius(kit.M(c).Radius.Control).Gap(10).AlignItems(ui.Center)
+				switch {
+				case active:
+					row.Background(accentTint)
+				case row.Hovered():
+					row.Background(kit.Subtle(t))
+				}
+				if row.Clicked() && !active {
+					if i > w.index {
+						w.direction = 1
+					} else {
+						w.direction = -1
+					}
+					w.index = i
+					c.Invalidate()
+				}
+				row.Children(func() {
+					icon := stepIcon(s)
+					badge := ui.Row(c).Size(24, 24).Radius(12).
+						Justify(ui.Center).AlignItems(ui.Center).Shrink(0)
+					switch {
+					case active:
+						badge.Background(t.Accent).Children(func() {
+							if icon != "" {
+								kit.IconSized(c, icon, 13).TextColor(t.AccentText)
+							}
+						})
+					case completed:
+						badge.Background(accentTint).Children(func() {
+							kit.IconSized(c, icons.Check, 13).TextColor(t.Accent)
+						})
+					default:
+						badge.Background(t.Surface).Border(1, t.Border).Children(func() {
+							if icon != "" {
+								kit.IconSized(c, icon, 12).TextColor(t.TextMuted)
+							}
+						})
+					}
+
+					label := ui.Text(c, s.Title(m)).FontSize(13)
+					switch {
+					case active:
+						label.Bold().TextColor(t.Text)
+					case completed:
+						label.TextColor(t.Text)
+					default:
+						label.TextColor(t.TextMuted)
+					}
+				})
+			}
+		})
+	})
+}
+
+func (w *Wizard) compactHeader(c *ui.Context, m locales.Messages, t *ui.Theme) {
+	accentTint := t.Background.Mix(t.Accent, 0.14)
+	ui.Column(c).FillWidth().Gap(8).Shrink(0).Children(func() {
+		ui.Row(c).FillWidth().Gap(10).AlignItems(ui.Center).Children(func() {
+			ui.Row(c).Size(30, 30).Radius(8).Background(accentTint).
+				Justify(ui.Center).AlignItems(ui.Center).Shrink(0).Children(func() {
+				kit.IconSized(c, icons.Terminal, 16).TextColor(t.Accent)
+			})
+			ui.Text(c, m.OnboardingTitle()).FontSize(18).Bold().Grow(1).MinWidth(0)
+			ui.Text(c, m.OnboardingProgress(
+				strconv.Itoa(w.index+1), strconv.Itoa(len(w.steps)))).
+				FontSize(12).TextColor(t.TextMuted).Shrink(0)
+		})
+		ui.Row(c).FillWidth().Gap(4).Children(func() {
+			for i := range w.steps {
+				color := kit.Strong(t)
+				if i <= w.index {
+					color = t.Accent
+				}
+				ui.Box(c).Grow(1).Height(4).Radius(2).Background(color)
+			}
+		})
+	})
+}
+
+func (w *Wizard) stage(c *ui.Context, ctx *Context, step Step, m locales.Messages, t *ui.Theme, gap float32) {
+	duration, animate := w.stepTransitionDurationFor(c)
+	dir := float32(w.direction)
+	stage := ui.Column(c).Key("onboarding-step-stage").Grow(1).FillWidth().MinHeight(0).Clip()
+	tr := ui.ElementTransition{
+		Duration:     -1,
+		ExitDuration: -1,
+		Position:     true,
+	}
+	if animate {
+		tr = ui.ElementTransition{
+			Duration:     duration,
+			ExitDuration: duration,
+			Ease:         ui.EaseOut,
+			ExitEase:     ui.EaseOut,
+			Position:     true,
+			Exit:         &ui.Motion{X: -stepSlideDistance},
+		}
+		if dir != 0 {
+			stage.ChildExit(ui.Motion{X: -stepSlideDistance * dir})
+			tr.Enter = &ui.Motion{X: stepSlideDistance * dir}
+		} else {
+			// First frame after Show() appears immediately while keeping
+			// Exit ready for the first forward transition.
+			tr.Duration = -1
+		}
+	}
+	stage.Children(func() {
+		ui.Column(c).Key(stepPageKey{index: w.index}).Absolute().Fill().Gap(gap).Transition(tr).Children(func() {
+			ui.Row(c).FillWidth().Gap(12).AlignItems(ui.Center).Shrink(0).Children(func() {
+				if icon := stepIcon(step); icon != "" {
+					ui.Row(c).Size(40, 40).Radius(10).
+						Background(t.Background.Mix(t.Accent, 0.13)).
+						Border(1, t.Background.Mix(t.Accent, 0.24)).
+						Justify(ui.Center).AlignItems(ui.Center).Shrink(0).Children(func() {
+						kit.IconSized(c, icon, 20).TextColor(t.Accent)
+					})
+				}
+				ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+					ui.Text(c, step.Title(m)).FontSize(18).Bold()
+					ui.Text(c, step.Description(m)).FontSize(13).TextColor(t.TextMuted)
+				})
+			})
+
+			ui.Column(c).Grow(1).FillWidth().MinHeight(0).Children(func() {
+				step.Body(c, ctx)
+			})
+		})
 	})
 }
 
