@@ -1174,6 +1174,21 @@ var _ appplugin.DataProviderCapableInstance = (*instance)(nil)
 // needs it; without it the container rejects the contribution at activation.
 func (i *instance) SupportsDataProvider() bool { return i.dataProviderRequest != nil }
 
+// dataGrantCeiling combines a data caller's explicit long-operation deadline
+// with its context deadline, keeping the earlier value. Either may be absent.
+// The caller's context deadline no longer reaches the wazero call context (it
+// would become a hard stop), so the grant machinery is the only place that
+// deadline still bounds the guest.
+func dataGrantCeiling(explicit time.Time, ctx context.Context) time.Time {
+	ceiling := explicit
+	if deadline, ok := ctx.Deadline(); ok {
+		if ceiling.IsZero() || deadline.Before(ceiling) {
+			ceiling = deadline
+		}
+	}
+	return ceiling
+}
+
 // InvokeDataProvider runs one host-to-guest data-provider call and returns the
 // response the guest wrote through data_provider_respond. The caller supplies
 // the ordinary compute slice; it is clamped to the host maximum, and a miss
@@ -1212,23 +1227,21 @@ func (i *instance) InvokeDataProvider(ctx context.Context,
 			limit = remaining
 		}
 	}
-	// The call context carries values and, for a direct caller, its absolute
-	// deadline, but not its cancellation: cancellation is cooperative through
-	// the data bridge so a cancelled call can still return its partial result.
-	// The budget enforces the ordinary compute slice and is paused while host
-	// imports run; a guest that declares a long operation replaces the slice
-	// with a bounded grant that follows its heartbeats instead. A caller that
-	// sets LongOperationDeadline caps that grant without turning its own
-	// deadline into a hard call stop.
+	// The call context carries values but never the caller's cancellation:
+	// cancellation is cooperative through the data bridge so a cancelled call
+	// can still return its partial result. The caller's deadline is likewise a
+	// grant ceiling, not a hard call stop: a guest blocked in a host import
+	// cannot observe its own (earlier) deadline until the import returns, so a
+	// host stop at the caller's deadline would replace the guest's typed
+	// timeout with a DeadlineError. The budget still bounds the call: an
+	// ordinary slice expires at the caller's remaining time, a long-operation
+	// grant is capped by the caller deadline or an explicit
+	// LongOperationDeadline (whichever is earlier), and a guest that ignores
+	// both is recycled after the watchdog grace.
 	callCtx, cancelCall := context.WithCancel(context.WithoutCancel(ctx))
 	defer cancelCall()
-	cancel := cancelCall
-	if deadline, ok := ctx.Deadline(); ok {
-		callCtx, cancel = context.WithDeadline(callCtx, deadline)
-	}
-	defer cancel()
 	budget := newCallBudget(limit, i.markUnusable)
-	budget.setGrantCeiling(request.LongOperationDeadline)
+	budget.setGrantCeiling(dataGrantCeiling(request.LongOperationDeadline, ctx))
 	storeBudget := i.callBudget
 	if storeBudget != nil {
 		storeBudget.Store(budget)
@@ -1398,7 +1411,14 @@ func (i *instance) callError(ctx context.Context, operation string,
 		expiredLimit = budget.expiredLimitDuration(0)
 	}
 	if ctxErr := ctx.Err(); ctxErr != nil {
-		i.markUnusable()
+		// A cooperative long-operation expiry already told the guest timed_out
+		// or cancelled and gave it one grace to unwind, so the module stays
+		// usable. Every other context error is a hard call stop the guest did
+		// not observe: recycle the module rather than trust its state.
+		budget := loadCallBudget(i.callBudget)
+		if budget == nil || !budget.cooperativeLongExpiry() {
+			i.markUnusable()
+		}
 		if errors.Is(ctxErr, context.DeadlineExceeded) {
 			if expiredLimit > 0 {
 				limit = expiredLimit

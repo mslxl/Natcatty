@@ -319,6 +319,60 @@ func TestLongOperationGrantIsBoundedByTheHostCap(t *testing.T) {
 	}
 }
 
+// TestUserCancellationWithoutACooperativeExpiryRecyclesTheInstance pins the
+// other half of runtime.callError's rule: a dispatch that never entered a long
+// operation and whose budget did not expire was stopped mid-execution, so the
+// module is recycled instead of trusted. The cooperative long-operation case
+// is the narrow exception covered by the cancellation tests above.
+func TestUserCancellationWithoutACooperativeExpiryRecyclesTheInstance(t *testing.T) {
+	limits := longOpLimits
+	limits.CallTimeout = 5 * time.Second
+	limits.LongOperationTimeout = 5 * time.Second
+	rt := wasm.NewRuntime(wasm.WithLimits(limits))
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
+
+	started := make(chan struct{}, 1)
+	instance, err := rt.Instantiate(context.Background(),
+		longOpFixture(t, "infinite-loop"), appplugin.HostSink{
+			Output: func([]byte) {
+				select {
+				case started <- struct{}{}:
+				default:
+				}
+			},
+		})
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	t.Cleanup(func() { _ = instance.Close(context.Background()) })
+	if err := instance.Init(context.Background()); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- instance.Dispatch(ctx, "spin") }()
+
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the dispatch never announced that it started spinning")
+	}
+	cancel()
+	select {
+	case err := <-done:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("dispatch after cancellation = %v, want context.Canceled", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the cancelled dispatch did not return")
+	}
+	if err := instance.Dispatch(context.Background(), "spin"); !errors.Is(err, appplugin.ErrClosed) {
+		t.Fatalf("Dispatch after a hard cancellation = %v, want ErrClosed", err)
+	}
+}
+
 // TestOrdinaryCallsStayBoundedDuringLongOperationSupport re-checks the
 // ordinary call deadline on the same runtime limits the long-operation tests
 // use. A module that never begins an operation gets no extra time.

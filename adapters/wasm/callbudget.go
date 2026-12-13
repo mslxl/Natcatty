@@ -38,6 +38,10 @@ type callBudget struct {
 	// grace: the guest gets one more grace to unwind before the harness kills
 	// the module. stop cancels that pending kill.
 	killPending bool
+	// reported records that this dispatch already delivered its one terminal
+	// LongOperationResult. A recovery grant opened after a failed operation
+	// must not emit a second terminal outcome.
+	reported bool
 
 	// Long-operation state. A long operation replaces the ordinary call
 	// deadline with an absolute granted deadline plus a heartbeat-driven idle
@@ -136,17 +140,26 @@ func (b *callBudget) fireKill(gen uint64) {
 // DeadlineError: the absolute grant or the heartbeat idle grace.
 func (b *callBudget) expireLocked(grantExpired bool) (kill func(),
 	done func(appplugin.LongOperationResult), report *appplugin.LongOperationResult) {
+	// The first limit that expires is the one the caller must see in its
+	// DeadlineError. A later recovery grant that also expires must not relabel
+	// the dispatch after the terminal outcome was already reported.
+	first := !b.expired
 	b.expired = true
 	if !b.long {
-		b.expiredFor = b.slice
+		if first {
+			b.expiredFor = b.slice
+		}
 		return b.onExpire, nil, nil
 	}
-	if grantExpired && b.longGrant > 0 {
-		b.expiredFor = b.longGrant
-	} else {
-		b.expiredFor = b.longGrace
+	if first {
+		if grantExpired && b.longGrant > 0 {
+			b.expiredFor = b.longGrant
+		} else {
+			b.expiredFor = b.longGrace
+		}
 	}
-	if b.onLongDone != nil {
+	if b.onLongDone != nil && !b.reported {
+		b.reported = true
 		outcome := appplugin.LongOperationTimedOut
 		if b.longCancelled {
 			outcome = appplugin.LongOperationCancelled
@@ -159,6 +172,19 @@ func (b *callBudget) expireLocked(grantExpired bool) (kill func(),
 		b.armKillLocked(b.longGrace)
 	}
 	return nil, done, report
+}
+
+// cooperativeLongExpiry reports whether the budget expired while a long
+// operation was active. In that case the host already told the guest
+// timed_out or cancelled and gave it one grace to unwind, so a call that
+// returns concurrently with the context error does not need to be recycled.
+func (b *callBudget) cooperativeLongExpiry() bool {
+	if b == nil {
+		return false
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return !b.stopped && b.long && b.expired
 }
 
 // expiredLimitDuration reports the limit that actually expired, or fallback
@@ -185,7 +211,12 @@ func (b *callBudget) fire(gen uint64) {
 		b.mu.Unlock()
 		return
 	}
-	kill, done, report := b.expireLocked(false)
+	// The timer can fire for either limit: the idle watchdog (which is armed
+	// no later than the grant) or the absolute grant itself. Record which one
+	// actually ran out so DeadlineError names the configured limit instead of
+	// always blaming the idle grace.
+	grantExpired := b.long && !time.Now().Before(b.longDeadline)
+	kill, done, report := b.expireLocked(grantExpired)
 	b.mu.Unlock()
 	if done != nil && report != nil {
 		done(*report)
@@ -292,7 +323,7 @@ func (b *callBudget) beginLong(grant, idleGrace time.Duration,
 	if grant <= 0 {
 		return 0, false
 	}
-	if idleGrace <= 0 || idleGrace > grant {
+	if idleGrace <= 0 {
 		idleGrace = grant
 	}
 	b.mu.Lock()
@@ -303,14 +334,18 @@ func (b *callBudget) beginLong(grant, idleGrace time.Duration,
 	b.long = true
 	b.longDeadline = time.Now().Add(grant)
 	b.longGrant = grant
+	// The configured idle grace is kept unclamped: it is also the window a
+	// host import that outlives the grant gets to return before the fallback
+	// kill. The idle watchdog itself is armed no later than the grant.
 	b.longGrace = idleGrace
 	b.longCancelled = false
 	b.killPending = false
 	b.onLongProgress = progress
 	b.onLongDone = done
-	b.deadline = time.Now().Add(idleGrace)
-	b.remaining = idleGrace
-	b.armLocked(idleGrace)
+	idle := minDuration(idleGrace, grant)
+	b.deadline = time.Now().Add(idle)
+	b.remaining = idle
+	b.armLocked(idle)
 	b.mu.Unlock()
 	return grant, true
 }
@@ -406,7 +441,11 @@ func (b *callBudget) longEnd(outcome int32, detail string) int32 {
 	b.deadline = time.Now().Add(unwind)
 	b.remaining = unwind
 	b.armLocked(unwind)
-	done := b.onLongDone
+	var done func(appplugin.LongOperationResult)
+	if !b.reported {
+		b.reported = true
+		done = b.onLongDone
+	}
 	b.onLongProgress = nil
 	b.mu.Unlock()
 	if done != nil {
@@ -464,8 +503,15 @@ func (b *callBudget) finish(err error) {
 		return
 	}
 	b.long = false
-	done := b.onLongDone
 	b.onLongProgress = nil
+	if b.reported {
+		// The dispatch already delivered its terminal outcome; a recovery
+		// operation must not produce a second one.
+		b.mu.Unlock()
+		return
+	}
+	b.reported = true
+	done := b.onLongDone
 	b.mu.Unlock()
 	if done == nil {
 		return
