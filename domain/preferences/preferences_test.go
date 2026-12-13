@@ -457,3 +457,54 @@ func TestPortableStripsDeviceLocalPreferences(t *testing.T) {
 		t.Fatalf("merged Sync = %+v, want the device-local value", merged.Sync)
 	}
 }
+
+// TestOnboardingFlagIsDeviceLocal covers the onboarding lifecycle flag: it
+// starts unset so a fresh and an upgrading profile both see the wizard once,
+// and it never travels, so a device the user has already set up is not asked
+// again by another device's document.
+func TestOnboardingFlagIsDeviceLocal(t *testing.T) {
+	if Defaults().Layout.OnboardingCompleted {
+		t.Fatal("a fresh profile reports the onboarding as completed")
+	}
+
+	// A document written before the field existed has no value for it.
+	var legacy Settings
+	if err := json.Unmarshal([]byte(`{"layout":{"startupLanding":"vault"}}`), &legacy); err != nil {
+		t.Fatal(err)
+	}
+	if Normalize(legacy).Layout.OnboardingCompleted {
+		t.Fatal("a pre-onboarding document reports the onboarding as completed")
+	}
+
+	settings := Defaults()
+	settings.Layout.OnboardingCompleted = true
+	portable := Portable(settings)
+	if portable.Layout.OnboardingCompleted {
+		t.Fatal("the onboarding flag was carried into the portable document")
+	}
+
+	// Another device that has not finished its own onboarding must not undo
+	// this device's completion.
+	other := Portable(Defaults())
+	merged := MergePortable(settings, other)
+	if !merged.Layout.OnboardingCompleted {
+		t.Fatal("merging a synced document lost the local onboarding flag")
+	}
+}
+
+// TestResettingLayoutKeepsTheOnboardingFlag covers the guard in ResetGroup:
+// the flag is this device's history rather than a layout preference, so
+// restoring the Layout defaults must not bring the wizard back.
+func TestResettingLayoutKeepsTheOnboardingFlag(t *testing.T) {
+	settings := Defaults()
+	settings.Layout.OnboardingCompleted = true
+	settings.Layout.HostViewMode = HostViewTree
+
+	reset := ResetGroup(settings, GroupLayout)
+	if !reset.Layout.OnboardingCompleted {
+		t.Fatal("resetting the Layout group cleared the onboarding flag")
+	}
+	if reset.Layout.HostViewMode != HostViewGrid {
+		t.Fatalf("resetting the Layout group left the view mode at %q", reset.Layout.HostViewMode)
+	}
+}

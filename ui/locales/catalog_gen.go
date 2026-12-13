@@ -34043,3 +34043,339 @@ func ViewStateDropped() string { return In(i18n.Locale()).ViewStateDropped() }
 func (msgs Messages) ViewStateDropped() string {
 	return Catalog.Format(msgs.locale, "viewStateDropped", nil)
 }
+
+// OnboardingTitle says "Set up Natcatty"
+// in the language the app shows.
+func OnboardingTitle() string { return In(i18n.Locale()).OnboardingTitle() }
+
+// OnboardingTitle says "Set up Natcatty"
+// in the language of msgs.
+func (msgs Messages) OnboardingTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingTitle", nil)
+}
+
+// OnboardingProgress says "Step {current} of {total}"
+// in the language the app shows.
+func OnboardingProgress(current string, total string) string {
+	return In(i18n.Locale()).OnboardingProgress(current, total)
+}
+
+// OnboardingProgress says "Step {current} of {total}"
+// in the language of msgs.
+func (msgs Messages) OnboardingProgress(current string, total string) string {
+	return Catalog.Format(msgs.locale, "onboardingProgress", map[string]any{"current": current, "total": total})
+}
+
+// OnboardingNext says "Next"
+// in the language the app shows.
+func OnboardingNext() string { return In(i18n.Locale()).OnboardingNext() }
+
+// OnboardingNext says "Next"
+// in the language of msgs.
+func (msgs Messages) OnboardingNext() string {
+	return Catalog.Format(msgs.locale, "onboardingNext", nil)
+}
+
+// OnboardingBack says "Back"
+// in the language the app shows.
+func OnboardingBack() string { return In(i18n.Locale()).OnboardingBack() }
+
+// OnboardingBack says "Back"
+// in the language of msgs.
+func (msgs Messages) OnboardingBack() string {
+	return Catalog.Format(msgs.locale, "onboardingBack", nil)
+}
+
+// OnboardingSkip says "Skip"
+// in the language the app shows.
+func OnboardingSkip() string { return In(i18n.Locale()).OnboardingSkip() }
+
+// OnboardingSkip says "Skip"
+// in the language of msgs.
+func (msgs Messages) OnboardingSkip() string {
+	return Catalog.Format(msgs.locale, "onboardingSkip", nil)
+}
+
+// OnboardingFinish says "Start using"
+// in the language the app shows.
+func OnboardingFinish() string { return In(i18n.Locale()).OnboardingFinish() }
+
+// OnboardingFinish says "Start using"
+// in the language of msgs.
+func (msgs Messages) OnboardingFinish() string {
+	return Catalog.Format(msgs.locale, "onboardingFinish", nil)
+}
+
+// OnboardingLanguageTitle says "Language"
+// in the language the app shows.
+func OnboardingLanguageTitle() string { return In(i18n.Locale()).OnboardingLanguageTitle() }
+
+// OnboardingLanguageTitle says "Language"
+// in the language of msgs.
+func (msgs Messages) OnboardingLanguageTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingLanguageTitle", nil)
+}
+
+// OnboardingLanguageDescription says "Choose the language the app shows."
+// in the language the app shows.
+func OnboardingLanguageDescription() string { return In(i18n.Locale()).OnboardingLanguageDescription() }
+
+// OnboardingLanguageDescription says "Choose the language the app shows."
+// in the language of msgs.
+func (msgs Messages) OnboardingLanguageDescription() string {
+	return Catalog.Format(msgs.locale, "onboardingLanguageDescription", nil)
+}
+
+// OnboardingSyncTitle says "Sync"
+// in the language the app shows.
+func OnboardingSyncTitle() string { return In(i18n.Locale()).OnboardingSyncTitle() }
+
+// OnboardingSyncTitle says "Sync"
+// in the language of msgs.
+func (msgs Messages) OnboardingSyncTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingSyncTitle", nil)
+}
+
+// OnboardingSyncDescription says "Set up a Sync Profile so your Vault and settings follow you to your other devices."
+// in the language the app shows.
+func OnboardingSyncDescription() string { return In(i18n.Locale()).OnboardingSyncDescription() }
+
+// OnboardingSyncDescription says "Set up a Sync Profile so your Vault and settings follow you to your other devices."
+// in the language of msgs.
+func (msgs Messages) OnboardingSyncDescription() string {
+	return Catalog.Format(msgs.locale, "onboardingSyncDescription", nil)
+}
+
+// OnboardingAppearanceTitle says "Appearance"
+// in the language the app shows.
+func OnboardingAppearanceTitle() string { return In(i18n.Locale()).OnboardingAppearanceTitle() }
+
+// OnboardingAppearanceTitle says "Appearance"
+// in the language of msgs.
+func (msgs Messages) OnboardingAppearanceTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingAppearanceTitle", nil)
+}
+
+// OnboardingAppearanceDescription says "Choose the theme and the accent color."
+// in the language the app shows.
+func OnboardingAppearanceDescription() string {
+	return In(i18n.Locale()).OnboardingAppearanceDescription()
+}
+
+// OnboardingAppearanceDescription says "Choose the theme and the accent color."
+// in the language of msgs.
+func (msgs Messages) OnboardingAppearanceDescription() string {
+	return Catalog.Format(msgs.locale, "onboardingAppearanceDescription", nil)
+}
+
+// OnboardingBackgroundTitle says "Background"
+// in the language the app shows.
+func OnboardingBackgroundTitle() string { return In(i18n.Locale()).OnboardingBackgroundTitle() }
+
+// OnboardingBackgroundTitle says "Background"
+// in the language of msgs.
+func (msgs Messages) OnboardingBackgroundTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingBackgroundTitle", nil)
+}
+
+// OnboardingBackgroundDescription says "Choose a Wallpaper, or keep the default."
+// in the language the app shows.
+func OnboardingBackgroundDescription() string {
+	return In(i18n.Locale()).OnboardingBackgroundDescription()
+}
+
+// OnboardingBackgroundDescription says "Choose a Wallpaper, or keep the default."
+// in the language of msgs.
+func (msgs Messages) OnboardingBackgroundDescription() string {
+	return Catalog.Format(msgs.locale, "onboardingBackgroundDescription", nil)
+}
+
+// OnboardingFontsTitle says "Fonts"
+// in the language the app shows.
+func OnboardingFontsTitle() string { return In(i18n.Locale()).OnboardingFontsTitle() }
+
+// OnboardingFontsTitle says "Fonts"
+// in the language of msgs.
+func (msgs Messages) OnboardingFontsTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingFontsTitle", nil)
+}
+
+// OnboardingFontsDescription says "Choose the interface font and the terminal font, and whether the terminal shows ligatures."
+// in the language the app shows.
+func OnboardingFontsDescription() string { return In(i18n.Locale()).OnboardingFontsDescription() }
+
+// OnboardingFontsDescription says "Choose the interface font and the terminal font, and whether the terminal shows ligatures."
+// in the language of msgs.
+func (msgs Messages) OnboardingFontsDescription() string {
+	return Catalog.Format(msgs.locale, "onboardingFontsDescription", nil)
+}
+
+// OnboardingLensTitle says "Lens"
+// in the language the app shows.
+func OnboardingLensTitle() string { return In(i18n.Locale()).OnboardingLensTitle() }
+
+// OnboardingLensTitle says "Lens"
+// in the language of msgs.
+func (msgs Messages) OnboardingLensTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingLensTitle", nil)
+}
+
+// OnboardingLensDescription says "Choose between Lens command blocks and one raw terminal screen."
+// in the language the app shows.
+func OnboardingLensDescription() string { return In(i18n.Locale()).OnboardingLensDescription() }
+
+// OnboardingLensDescription says "Choose between Lens command blocks and one raw terminal screen."
+// in the language of msgs.
+func (msgs Messages) OnboardingLensDescription() string {
+	return Catalog.Format(msgs.locale, "onboardingLensDescription", nil)
+}
+
+// OnboardingStartupTitle says "Startup"
+// in the language the app shows.
+func OnboardingStartupTitle() string { return In(i18n.Locale()).OnboardingStartupTitle() }
+
+// OnboardingStartupTitle says "Startup"
+// in the language of msgs.
+func (msgs Messages) OnboardingStartupTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingStartupTitle", nil)
+}
+
+// OnboardingStartupDescription says "Choose what the app opens at launch."
+// in the language the app shows.
+func OnboardingStartupDescription() string { return In(i18n.Locale()).OnboardingStartupDescription() }
+
+// OnboardingStartupDescription says "Choose what the app opens at launch."
+// in the language of msgs.
+func (msgs Messages) OnboardingStartupDescription() string {
+	return Catalog.Format(msgs.locale, "onboardingStartupDescription", nil)
+}
+
+// OnboardingDoneTitle says "You are set up"
+// in the language the app shows.
+func OnboardingDoneTitle() string { return In(i18n.Locale()).OnboardingDoneTitle() }
+
+// OnboardingDoneTitle says "You are set up"
+// in the language of msgs.
+func (msgs Messages) OnboardingDoneTitle() string {
+	return Catalog.Format(msgs.locale, "onboardingDoneTitle", nil)
+}
+
+// OnboardingDoneDescription says "Start using Natcatty. You can change any of this later in Settings."
+// in the language the app shows.
+func OnboardingDoneDescription() string { return In(i18n.Locale()).OnboardingDoneDescription() }
+
+// OnboardingDoneDescription says "Start using Natcatty. You can change any of this later in Settings."
+// in the language of msgs.
+func (msgs Messages) OnboardingDoneDescription() string {
+	return Catalog.Format(msgs.locale, "onboardingDoneDescription", nil)
+}
+
+// OnboardingRecapDefault says "Default"
+// in the language the app shows.
+func OnboardingRecapDefault() string { return In(i18n.Locale()).OnboardingRecapDefault() }
+
+// OnboardingRecapDefault says "Default"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapDefault() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapDefault", nil)
+}
+
+// OnboardingRecapNotConfigured says "Not configured"
+// in the language the app shows.
+func OnboardingRecapNotConfigured() string { return In(i18n.Locale()).OnboardingRecapNotConfigured() }
+
+// OnboardingRecapNotConfigured says "Not configured"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapNotConfigured() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapNotConfigured", nil)
+}
+
+// OnboardingRecapWallpaperSet says "Custom image"
+// in the language the app shows.
+func OnboardingRecapWallpaperSet() string { return In(i18n.Locale()).OnboardingRecapWallpaperSet() }
+
+// OnboardingRecapWallpaperSet says "Custom image"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapWallpaperSet() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapWallpaperSet", nil)
+}
+
+// OnboardingRecapLigaturesOn says "Ligatures on"
+// in the language the app shows.
+func OnboardingRecapLigaturesOn() string { return In(i18n.Locale()).OnboardingRecapLigaturesOn() }
+
+// OnboardingRecapLigaturesOn says "Ligatures on"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapLigaturesOn() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapLigaturesOn", nil)
+}
+
+// OnboardingRecapLigaturesOff says "Ligatures off"
+// in the language the app shows.
+func OnboardingRecapLigaturesOff() string { return In(i18n.Locale()).OnboardingRecapLigaturesOff() }
+
+// OnboardingRecapLigaturesOff says "Ligatures off"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapLigaturesOff() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapLigaturesOff", nil)
+}
+
+// OnboardingRecapEnabled says "Enabled"
+// in the language the app shows.
+func OnboardingRecapEnabled() string { return In(i18n.Locale()).OnboardingRecapEnabled() }
+
+// OnboardingRecapEnabled says "Enabled"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapEnabled() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapEnabled", nil)
+}
+
+// OnboardingRecapDisabled says "Disabled"
+// in the language the app shows.
+func OnboardingRecapDisabled() string { return In(i18n.Locale()).OnboardingRecapDisabled() }
+
+// OnboardingRecapDisabled says "Disabled"
+// in the language of msgs.
+func (msgs Messages) OnboardingRecapDisabled() string {
+	return Catalog.Format(msgs.locale, "onboardingRecapDisabled", nil)
+}
+
+// OnboardingLensModeBlocks says "Lens blocks"
+// in the language the app shows.
+func OnboardingLensModeBlocks() string { return In(i18n.Locale()).OnboardingLensModeBlocks() }
+
+// OnboardingLensModeBlocks says "Lens blocks"
+// in the language of msgs.
+func (msgs Messages) OnboardingLensModeBlocks() string {
+	return Catalog.Format(msgs.locale, "onboardingLensModeBlocks", nil)
+}
+
+// OnboardingLensModeBlocksDesc says "Groups each command and its output into structured cards."
+// in the language the app shows.
+func OnboardingLensModeBlocksDesc() string { return In(i18n.Locale()).OnboardingLensModeBlocksDesc() }
+
+// OnboardingLensModeBlocksDesc says "Groups each command and its output into structured cards."
+// in the language of msgs.
+func (msgs Messages) OnboardingLensModeBlocksDesc() string {
+	return Catalog.Format(msgs.locale, "onboardingLensModeBlocksDesc", nil)
+}
+
+// OnboardingLensModeRaw says "Raw terminal"
+// in the language the app shows.
+func OnboardingLensModeRaw() string { return In(i18n.Locale()).OnboardingLensModeRaw() }
+
+// OnboardingLensModeRaw says "Raw terminal"
+// in the language of msgs.
+func (msgs Messages) OnboardingLensModeRaw() string {
+	return Catalog.Format(msgs.locale, "onboardingLensModeRaw", nil)
+}
+
+// OnboardingLensModeRawDesc says "Shows each shell as one continuous traditional screen."
+// in the language the app shows.
+func OnboardingLensModeRawDesc() string { return In(i18n.Locale()).OnboardingLensModeRawDesc() }
+
+// OnboardingLensModeRawDesc says "Shows each shell as one continuous traditional screen."
+// in the language of msgs.
+func (msgs Messages) OnboardingLensModeRawDesc() string {
+	return Catalog.Format(msgs.locale, "onboardingLensModeRawDesc", nil)
+}

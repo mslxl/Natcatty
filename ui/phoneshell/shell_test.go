@@ -9,6 +9,8 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	domainvault "github.com/mslxl/natcatty/domain/vault"
+	"github.com/mslxl/natcatty/ui/locales"
+	uionboarding "github.com/mslxl/natcatty/ui/onboarding"
 )
 
 func texts(t *testing.T, tt *ui.Tester) []string {
@@ -162,5 +164,47 @@ func TestSelectIgnoresUnknownSection(t *testing.T) {
 	shell.Select(Section(99))
 	if got := shell.Selected(); got != Hosts {
 		t.Fatalf("Selected = %d after an out-of-range Select, want %d", got, Hosts)
+	}
+}
+
+// TestOnboardingReplacesEverySection pins the phone half of the first-run
+// lifecycle: while the wizard is showing it takes each section's frame, so a
+// device is set up before it works, and finishing or skipping it uncovers the
+// sections the same way on every one of them.
+func TestOnboardingReplacesEverySection(t *testing.T) {
+	wizard := uionboarding.New()
+	shell := New(WithOnboarding(wizard))
+	m := locales.In("en")
+
+	tt := ui.NewTester(shell.View(Sessions), 390, 844)
+	tt.SetLocale("en")
+	tt.Frame()
+	if hasText(tt, m.OnboardingTitle()) {
+		t.Fatal("a shell with no onboarding pending drew the wizard")
+	}
+
+	wizard.Show()
+	tt.Frame()
+	for _, sec := range []Section{Sessions, Hosts, Monitoring, Vault, Settings} {
+		frame := ui.NewTester(shell.View(sec), 390, 844)
+		frame.SetLocale("en")
+		frame.Frame()
+		if !hasText(frame, m.OnboardingTitle()) {
+			t.Fatalf("section %d drew its own frame over the wizard: %v", sec, texts(t, frame))
+		}
+	}
+
+	if err := tt.Click(m.OnboardingSkip()); err != nil {
+		t.Fatalf("clicking %q: %v", m.OnboardingSkip(), err)
+	}
+	tt.Frame()
+	if wizard.Visible() {
+		t.Fatal("skipping left the wizard showing")
+	}
+	frame := ui.NewTester(shell.View(Sessions), 390, 844)
+	frame.SetLocale("en")
+	frame.Frame()
+	if !hasText(frame, shell.Info(Sessions).Title) {
+		t.Fatalf("the Sessions section did not come back: %v", texts(t, frame))
 	}
 }
