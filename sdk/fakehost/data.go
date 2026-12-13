@@ -4,10 +4,30 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	appplugin "github.com/mslxl/natcatty/application/plugin"
 	domainpluginabi "github.com/mslxl/natcatty/domain/plugin/abi"
 )
+
+// fakeDataBudget keeps the fake host's control-method deadline aligned with
+// the shipped provider limits. The runtime supplies the longer method default
+// for open/query/fetch/command calls when Budget is zero.
+func fakeDataBudget(method domainpluginabi.DataProviderMethod) time.Duration {
+	switch method {
+	case domainpluginabi.DataProviderMethodMetadata,
+		domainpluginabi.DataProviderMethodPing,
+		domainpluginabi.DataProviderMethodCapabilities,
+		domainpluginabi.DataProviderMethodBegin,
+		domainpluginabi.DataProviderMethodCommit,
+		domainpluginabi.DataProviderMethodRollback,
+		domainpluginabi.DataProviderMethodCancel,
+		domainpluginabi.DataProviderMethodClose:
+		return appplugin.DefaultDataCallTimeout
+	default:
+		return 0
+	}
+}
 
 // InvokeData runs one raw data-provider request and returns the guest's raw
 // response envelope. DataCall normalizes the response for conformance; a test
@@ -35,7 +55,7 @@ func (r *Runner) InvokeData(
 	requestID := r.nextDataID
 	r.mu.Unlock()
 	return invoker.InvokeDataProvider(ctx, appplugin.DataProviderRequest{
-		ID: requestID, Method: method, Payload: payload,
+		ID: requestID, Method: method, Payload: payload, Budget: fakeDataBudget(method),
 	})
 }
 
@@ -63,7 +83,7 @@ func (r *Runner) DataCall(ctx context.Context, call DataCall) (DataObservation, 
 	}
 	r.mu.Unlock()
 	response, err := invoker.InvokeDataProvider(ctx, appplugin.DataProviderRequest{
-		ID: requestID, Method: method, Payload: []byte(call.Payload),
+		ID: requestID, Method: method, Payload: []byte(call.Payload), Budget: fakeDataBudget(method),
 	})
 	observation := dataObservation(method.String(), response)
 	if err != nil {
