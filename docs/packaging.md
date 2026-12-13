@@ -475,7 +475,11 @@ Cargo derives its metadata hash and rustc records source paths from the package
 location, so a plain build in two different checkouts is not byte-identical.
 The first-party plugin packages ship a `reproducible-build.sh` wrapper that
 stages the package and its path dependencies at a fixed canonical path under
-`/tmp`, builds there under a lock, and copies the module out. For the DataDeck
-package, `sh plugins/natcatty.datadeck/reproducible-build.sh` in any export
-produces the committed `plugin.wasm`; `natcatty-plugin build --artifact` then
+`/tmp`, builds there under a lock, and copies the module out. Reproducing the
+committed DataDeck module additionally requires the same pinned toolchain:
+the flake's clang/LLD 21.1.8, rustc 1.97.0 with a provisioned
+`wasm32-unknown-unknown` standard library, and
+`sh plugins/natcatty.datadeck/reproducible-build.sh`. A different C compiler
+(such as the host's Apple clang) produces different bytes, so an ordinary
+export is not sufficient on its own; `natcatty-plugin build --artifact` then
 refreshes the manifest sha256 and the package tree digest.
