@@ -329,9 +329,12 @@ func closure(source string) (map[string][]byte, domainplugin.Manifest, []adapter
 // runtimeSelection builds the include predicate from the manifest. It accepts
 // the manifest, the declared module, the conventional runtime directories, and
 // every webview View's effective entry (an empty entry defaults to
-// ui/index.html). A package that declares any webview surface or an embedded
-// webview node ships the whole conventional ui/ runtime subtree: an embedded
-// node names its own page, so selecting by the View entry alone would miss it.
+// ui/index.html). A package that declares any webview surface, an embedded
+// webview node, or the ui.webview permission ships the whole conventional ui/
+// runtime subtree: an embedded node names its own page, so selecting by the
+// View entry alone would miss it. A native View hosting an embedded node may
+// declare neither a surface nor a bridge, leaving the permission as the only
+// signal.
 // keepDirectory descends only into a directory that is included or that
 // contains an exactly named runtime file. entries lists every effective entry
 // the staged closure must contain, so staging fails closed when one is absent.
@@ -346,7 +349,12 @@ func runtimeSelection(manifest domainplugin.Manifest) (
 	for _, directory := range runtimeDirectories {
 		directories[directory] = true
 	}
-	webview := false
+	// A native View may host a static embedded webview node while declaring no
+	// surface and an empty bridge, so the manifest's ui.webview permission is
+	// the only signal that its pages live under ui/. Honor it as a trigger
+	// alongside the surface and bridge checks, while keeping the conventional
+	// whole-ui/ subtree.
+	webview := manifest.Permissions.Declares(domainplugin.PermissionUIWebview)
 	for _, view := range manifest.Contributions.Views {
 		if view.Surface.Webview() {
 			entry := view.EffectiveEntry()
