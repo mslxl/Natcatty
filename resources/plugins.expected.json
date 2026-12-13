@@ -1,4 +1,17 @@
 {
   "$comment": "The complete app-directory package set this release ships. Every package staged under resources/plugins or a platform resources directory must be declared here with its version and tree digest (the value in package.sha256); every declared package must be present.",
-  "packages": []
+  "packages": [
+    {
+      "id": "natcatty.datadeck",
+      "version": "0.1.0",
+      "sha256": "6b30d9845e8271697cc93e6b618e76aba8b9b514c7122200823976090418ef86",
+      "workers": [
+        {
+          "arch": "amd64",
+          "path": "remote-worker/datadeck-worker-linux-amd64",
+          "sha256": "9dde6e845a751afd9fe8d7e5549d56bdc83dfa3b8b3e5de63998ce3faeb87ebe"
+        }
+      ]
+    }
+  ]
 }
