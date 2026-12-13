@@ -2336,7 +2336,10 @@ func run(options runOptions) error {
 				return
 			}
 			if onboarding.Visible() {
-				onboarding.View(c)
+				// The wizard replaces the shell, and with it the Tab bar that
+				// is a frameless window's only drag handle; the wizard fills
+				// the window, so its whole surface becomes the handle.
+				ui.Column(c).Fill().DragWindow().Children(func() { onboarding.View(c) })
 				return
 			}
 			mainShellView(c)
