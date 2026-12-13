@@ -318,6 +318,55 @@ func TestPreferredViewSidePlacesTheSplit(t *testing.T) {
 	}
 }
 
+// TestViewInstanceStateAccessorsAndFocusedInstance proves the guest-facing
+// state accessors address live instances only and that the focused-instance
+// handle follows the shown Page.
+func TestViewInstanceStateAccessorsAndFocusedInstance(t *testing.T) {
+	fixture := newPlacementFixture(t, domainplugin.InstanceMulti,
+		domainplugin.PlacementPage, domainplugin.PlacementPane)
+	if _, err := fixture.state.OpenView(appview.OpenRequest{
+		ViewID: counterViewID, Placement: domainplugin.PlacementPage,
+	}); err != nil {
+		t.Fatalf("page open: %v", err)
+	}
+	if _, err := fixture.state.OpenView(appview.OpenRequest{
+		ViewID: counterViewID, Placement: domainplugin.PlacementPane, Mode: appview.OpenNewInstance,
+	}); err != nil {
+		t.Fatalf("pane open: %v", err)
+	}
+	pages := fixture.registry.PageInstances(counterViewID)
+	if len(pages) != 1 {
+		t.Fatalf("page instances = %d", len(pages))
+	}
+	page := pages[0]
+
+	if !fixture.state.ShowPage(page.ID()) {
+		t.Fatalf("show page %q failed", page.ID())
+	}
+	if got := fixture.state.FocusedViewInstance(); got != page.ID() {
+		t.Fatalf("focused instance = %q, want the shown page %q", got, page.ID())
+	}
+	if state, ok := fixture.state.ViewInstanceState(page.ID()); !ok || len(state) != 0 {
+		t.Fatalf("initial state = %q ok=%v", state, ok)
+	}
+	if err := fixture.state.SetViewInstanceState(page.ID(), []byte("restore")); err != nil {
+		t.Fatalf("set state: %v", err)
+	}
+	if state, ok := fixture.state.ViewInstanceState(page.ID()); !ok || string(state) != "restore" {
+		t.Fatalf("state after write = %q ok=%v", state, ok)
+	}
+	if _, ok := fixture.state.ViewInstanceState("missing"); ok {
+		t.Fatal("a missing instance reported state")
+	}
+	oversized := bytes.Repeat([]byte("x"), domainworkspace.MaxViewStateBytes+1)
+	if err := fixture.state.SetViewInstanceState(page.ID(), oversized); err != appview.ErrStateTooLarge {
+		t.Fatalf("oversized set = %v", err)
+	}
+	if state, _ := fixture.state.ViewInstanceState(page.ID()); string(state) != "restore" {
+		t.Fatalf("oversized write changed the state to %q", state)
+	}
+}
+
 // TestViewFocusRoutesToTheFocusedView covers the focus predicate behind the
 // view.plugin.<id>.focused when-context: the focused View wins, the terminal
 // takes it back when focused, and a shown Page owns it regardless of the

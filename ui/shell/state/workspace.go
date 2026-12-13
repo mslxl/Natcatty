@@ -1027,6 +1027,29 @@ func (s *State) ViewFocused(pluginID string) bool {
 	return pluginID != "" && s.FocusedViewPlugin() == pluginID
 }
 
+// FocusedViewInstance returns the stable instance handle of the View that owns
+// keyboard focus, or "" when no live View has focus. Command dispatch uses it
+// to attach the guest to the instance the command was invoked from.
+func (s *State) FocusedViewInstance() string {
+	if s == nil {
+		return ""
+	}
+	if s.PageVisible() {
+		if entry := s.pages[s.pageShown]; entry != nil && entry.instance != nil && !entry.instance.Closed() {
+			return entry.instance.ID()
+		}
+	}
+	tab, _ := s.activeTab()
+	if tab == nil {
+		return ""
+	}
+	value, _ := tab.focusedPane()
+	if instance := liveViewInstance(value); instance != nil {
+		return instance.ID()
+	}
+	return ""
+}
+
 // ActiveSnapshot returns the Session snapshot of the focused Pane in the
 // active Tab. It reports false when there is no Tab or no live Session.
 func (s *State) ActiveSnapshot() (appsession.Snapshot, bool) {

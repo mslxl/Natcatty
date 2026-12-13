@@ -1904,6 +1904,26 @@ func run(options runOptions) error {
 		}
 		return shellState.ViewFocused(pluginID)
 	})
+	// A command invoked while one of the plugin's Views has focus runs against
+	// that instance. The guest reads the handle from ui.context and never has to
+	// guess which of several workbenches is active.
+	pluginSurfaceState.SetFocusedViewAttacher(func(ref appplugin.PluginRef) error {
+		if shellState == nil || pluginManager == nil {
+			return nil
+		}
+		handle := shellState.FocusedViewInstance()
+		if handle == "" {
+			return nil
+		}
+		owner, ok := shellState.ViewInstanceOwner(handle)
+		if !ok || !viewOwnerMatches(owner, ref) {
+			return nil
+		}
+		if !pluginManager.Container().AttachUI(ref, handle) {
+			return fmt.Errorf("plugin %s: focused view %s is not attachable", ref.ID, handle)
+		}
+		return nil
+	})
 	// The terminal owns its copy, paste, and signal chords. A conditional View
 	// binding never claims one at window scope, so the terminal keeps them.
 	pluginSurfaceState.SetReservedShortcuts(func(mods ui.Modifiers, key ui.Key) bool {

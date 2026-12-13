@@ -1632,6 +1632,33 @@ func (s *State) ViewContributionOwner(viewID string) (appview.Owner, bool) {
 	return contribution.Owner, true
 }
 
+// ViewContributionContext returns the declared context scope of one View
+// contribution. The guest View port records it with the instance's context so
+// ui.context can name the scope without reinterpreting the context key.
+func (s *State) ViewContributionContext(viewID string) (domainplugin.ViewContextKind, bool) {
+	if s == nil || s.views == nil {
+		return "", false
+	}
+	contribution, ok := s.views.Contribution(viewID)
+	if !ok {
+		return "", false
+	}
+	return contribution.Context.Effective(), true
+}
+
+// ViewInstanceContext returns the declared context scope of one live View
+// Instance. A missing or closed instance reports false.
+func (s *State) ViewInstanceContext(instanceID string) (domainplugin.ViewContextKind, bool) {
+	if s == nil || s.views == nil {
+		return "", false
+	}
+	instance, ok := s.views.Instance(instanceID)
+	if !ok || instance.Closed() {
+		return "", false
+	}
+	return instance.Contribution().Context.Effective(), true
+}
+
 // ViewInstanceOwner returns the plugin that owns a live View Instance. The
 // guest View port uses it to refuse controlling another plugin's instance.
 func (s *State) ViewInstanceOwner(instanceID string) (appview.Owner, bool) {
@@ -1643,6 +1670,32 @@ func (s *State) ViewInstanceOwner(instanceID string) (appview.Owner, bool) {
 		return appview.Owner{}, false
 	}
 	return instance.Owner(), true
+}
+
+// ViewInstanceState returns a copy of the opaque restore state of one live
+// View Instance. A missing or closed instance reports false.
+func (s *State) ViewInstanceState(instanceID string) ([]byte, bool) {
+	if s == nil || s.views == nil {
+		return nil, false
+	}
+	instance, ok := s.views.Instance(instanceID)
+	if !ok || instance.Closed() {
+		return nil, false
+	}
+	return instance.State(), true
+}
+
+// SetViewInstanceState replaces the opaque restore state of one live View
+// Instance. The per-instance cap is enforced by the instance.
+func (s *State) SetViewInstanceState(instanceID string, state []byte) error {
+	if s == nil || s.views == nil {
+		return appview.ErrUnknownInstance
+	}
+	instance, ok := s.views.Instance(instanceID)
+	if !ok || instance.Closed() {
+		return appview.ErrUnknownInstance
+	}
+	return instance.SetState(state)
 }
 
 // ResolveViewContext resolves the context key a guest open request must use.
