@@ -138,7 +138,7 @@ idl "natcatty" {
   // open_view itself can render for the right scope.
   // 1.24.0 adds data-provider value. It reads one byte range of a
   // provider-owned streamed value and answers with the chunks envelope, so a
-  // workbench can load the full value behind an oversized placeholder. Every
+  // consumer can load the full value behind an oversized placeholder. Every
   // earlier name, signature, and numeric value is unchanged, so the wire ABI
   // major stays 1.
   version "1.24.0"
