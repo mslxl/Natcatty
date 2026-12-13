@@ -185,10 +185,10 @@ func pluginViewPoll(manager func() *appplugin.Manager, viewID string) func(apppl
 // newPluginViewSurface builds the native UI renderer for one live View
 // Instance. It resolves the plugin's UISession through the container, so the
 // renderer never owns a second registry or a second permission path. Polling
-// runs at the start of the next frame, and a new native session is polled once
-// during construction so the guest's first tree renders without waiting for
-// input; the guest commits patches through the same UI session the renderer
-// reads.
+// runs at the start of the next frame; a new native session gets one deferred
+// first poll so the guest's first tree renders without waiting for input. The
+// first poll must not run during construction: construction can happen inside
+// the guest's command dispatch, which already holds the fiber call mutex.
 func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.Manager,
 	host pluginViewHost, invalidate func()) (state.Surface, error) {
 	if instance == nil {
@@ -248,7 +248,8 @@ func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.
 			current.Container().AttachUI(ref, instance.ID())
 			poll(ref)
 		}
-		options = append(options, pluginview.WithPoll(attachAndPoll))
+		options = append(options, pluginview.WithPoll(attachAndPoll),
+			pluginview.WithInitialPoll())
 	}
 	if host.ResetOnClose != nil {
 		options = append(options, pluginview.WithResetOnClose(host.ResetOnClose))
@@ -280,14 +281,10 @@ func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.
 		}
 	}))
 	surface := pluginview.New(ui, options...)
-	// A fresh native View session has no queued input, so a guest that builds
-	// its first tree only in the poll export would otherwise render an empty
-	// frame until the user interacts. One initial poll gives every new session
-	// its first tree; a guest that already rendered during init leaves it a
-	// no-op. A call already in flight keeps the usual path: the next queued
-	// event drives the poll.
-	if attachAndPoll != nil {
-		attachAndPoll()
+	// Queue a frame for the deferred first poll. The poll itself runs at the
+	// start of that frame, after any enclosing guest dispatch has returned.
+	if invalidate != nil {
+		invalidate()
 	}
 	return surface, nil
 }

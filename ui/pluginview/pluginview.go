@@ -71,6 +71,11 @@ type Options struct {
 	// never calls the guest from an input callback: the renderer notices the
 	// queued events at the start of the next frame.
 	Poll func()
+	// InitialPoll gives a fresh native session one poll on its first frame
+	// even when the event queue is empty. The app uses it instead of polling
+	// during surface construction, which can run inside the guest's command
+	// dispatch and deadlock on the fiber call mutex.
+	InitialPoll bool
 	// FrameBudget is the guest budget inside one frame. A poll that overruns
 	// it makes the renderer skip the next guest frame, leaving queued events
 	// coalescing in the bounded queue. Zero uses GuestFrameBudget.
@@ -139,6 +144,13 @@ func WithCommandRunner(fn func(string)) Option {
 // the event, so the guest cannot re-enter the UI.
 func WithPoll(fn func()) Option {
 	return func(o *Options) { o.Poll = fn }
+}
+
+// WithInitialPoll polls a fresh session once on its first frame, before any
+// renderer event exists. The call is deferred to the frame loop so surface
+// construction may run inside a guest dispatch without re-entering the guest.
+func WithInitialPoll() Option {
+	return func(o *Options) { o.InitialPoll = true }
 }
 
 // WithFrameBudget sets the guest budget for one frame. A poll longer than
@@ -210,6 +222,9 @@ type Surface struct {
 	frameBudget time.Duration
 	now         func() time.Time
 	skipFrame   bool
+	// initialPoll keeps the deferred first poll armed until a frame actually
+	// runs it. A skipped over-budget frame must not consume it.
+	initialPoll bool
 
 	// scrollFrame counts built frames. MyGo 0.7.4 offers a scroll to every
 	// handler in the hit chain until one takes it, so an ancestor would
@@ -254,6 +269,7 @@ func New(session Session, optionList ...Option) *Surface {
 		anchors:        make(map[domainnativeui.NodeID]ui.Element),
 		richSelections: make(map[domainnativeui.NodeID]string),
 		animations:     make(map[domainnativeui.NodeID]*animationState),
+		initialPoll:    options.InitialPoll && options.Poll != nil,
 	}
 	surface.frameBudget = options.FrameBudget
 	if surface.frameBudget == 0 {
@@ -353,9 +369,11 @@ func (s *Surface) pollPending() {
 	if s.options.Poll == nil || s.session == nil {
 		return
 	}
-	if s.session.PendingEvents() == 0 {
+	initial := s.initialPoll
+	if !initial && s.session.PendingEvents() == 0 {
 		return
 	}
+	s.initialPoll = false
 	start := s.now()
 	s.options.Poll()
 	if s.frameBudget > 0 && s.now().Sub(start) > s.frameBudget {
