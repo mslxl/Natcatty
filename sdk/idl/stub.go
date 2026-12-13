@@ -201,7 +201,7 @@ func (d *Definition) GenerateRustStub(stub Stub) ([]byte, error) {
 	fmt.Fprintf(&out, "pub fn stubbed_calls() -> impl Iterator<Item = (&'static str, u32)> {\n")
 	fmt.Fprintf(&out, "    RESPONSES.iter().map(|(name, id, _)| (*name, *id))\n")
 	fmt.Fprintf(&out, "}\n\n")
-	fmt.Fprintf(&out, "/// Every IDL service method, used to describe a missing shared stub.\n")
+	fmt.Fprintf(&out, "/// Every IDL service method, used to label a missing shared stub.\n")
 	fmt.Fprintf(&out, "const METHODS: &[(&str, u32, &str)] = &[\n")
 	for _, service := range d.Services {
 		for _, method := range service.Methods {

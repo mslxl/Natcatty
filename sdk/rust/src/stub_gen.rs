@@ -95,7 +95,7 @@ pub fn stubbed_calls() -> impl Iterator<Item = (&'static str, u32)> {
     RESPONSES.iter().map(|(name, id, _)| (*name, *id))
 }
 
-/// Every IDL service method, used to describe a missing shared stub.
+/// Every IDL service method, used to label a missing shared stub.
 const METHODS: &[(&str, u32, &str)] = &[
     ("storage", 1, "get"),
     ("storage", 2, "set"),
