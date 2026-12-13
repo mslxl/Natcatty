@@ -4279,12 +4279,19 @@ type dataResponse struct {
 }
 
 // dataOpenRequest is one internal connection open. Secrets are resolved only
-// for this call and never become part of a profile record.
+// for this call and never become part of a profile record. They are always
+// kept for the response echo guard; DeliverSecrets controls whether the guest
+// also receives the plaintext values in its payload.
 type dataOpenRequest struct {
 	Profile domainplugin.DataProfile
 	Fields  map[string]string
 	Secrets map[string]string
-	Test    bool
+	// DeliverSecrets puts the resolved values in the guest open payload. Only
+	// a draft test, which has no stored profile record to lease, takes this
+	// path. A stored profile resolves its own values through the Vault lease
+	// services, so the host never serializes its secrets into the payload.
+	DeliverSecrets bool
+	Test           bool
 }
 
 type dataOpenPayload struct {
@@ -4352,8 +4359,10 @@ func (p *DataProvider) open(ctx context.Context, request dataOpenRequest) (dataR
 		Mode:      string(request.Profile.Mode),
 		ViaHost:   boundedDataText(request.Profile.ViaHost, domainplugin.MaxDataViaHost),
 		Fields:    copyDataFields(request.Fields),
-		Secrets:   copyDataFields(request.Secrets),
 		Test:      request.Test,
+	}
+	if request.DeliverSecrets {
+		payload.Secrets = copyDataFields(request.Secrets)
 	}
 	if request.Profile.ViaHost != "" {
 		if p.host.tunnel == nil {

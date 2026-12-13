@@ -855,6 +855,9 @@ func (h *DataProviderHost) testDataProfile(ctx context.Context,
 	started := h.now()
 	response, err := provider.open(ctx, dataOpenRequest{
 		Profile: profile, Fields: profile.Fields, Secrets: secrets, Test: true,
+		// A draft has no stored profile and therefore no lease surface; its
+		// unsaved input is the only path that sends secret values to the guest.
+		DeliverSecrets: profile.ID == "",
 	})
 	elapsed := h.now().Sub(started)
 	if err != nil {

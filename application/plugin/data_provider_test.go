@@ -203,6 +203,10 @@ type fakeDataServer struct {
 	openFail        string
 	openFailMessage string
 	echoSecret      bool
+	// echoValue is echoed as the server identity regardless of the open
+	// payload. It models a provider that knows a credential out of band, so
+	// the host echo guard stays testable when no plaintext is delivered.
+	echoValue string
 
 	queryReply map[string]domainplugin.DataResult
 	queryToken map[string]uint64
@@ -361,6 +365,7 @@ func (s *fakeDataServer) respondOpen(payload []byte) ([]byte, error) {
 	fail := s.openFail
 	failMessage := s.openFailMessage
 	echo := s.echoSecret
+	echoValue := s.echoValue
 	s.mu.Unlock()
 	if fail != "" {
 		if failMessage == "" {
@@ -375,6 +380,8 @@ func (s *fakeDataServer) respondOpen(payload []byte) ([]byte, error) {
 	}
 	if echo {
 		response["serverIdentity"] = "identity:" + open.Secrets["password"]
+	} else if echoValue != "" {
+		response["serverIdentity"] = "identity:" + echoValue
 	}
 	return json.Marshal(response)
 }
@@ -649,8 +656,8 @@ func TestDataProfilesPersistSecretReferences(t *testing.T) {
 		result.AuthResult != "accepted" {
 		t.Fatalf("test result = %+v", result)
 	}
-	if !env.server.openTest || env.server.openSecret["password"] != "hunter2" {
-		t.Fatalf("test open payload = test %v secrets %v",
+	if !env.server.openTest || len(env.server.openSecret) != 0 {
+		t.Fatalf("stored profile test delivered plaintext secrets: test %v secrets %v",
 			env.server.openTest, env.server.openSecret)
 	}
 	if env.server.openFields["endpoint"] != "warehouse.example.test:443" {
@@ -701,6 +708,36 @@ func TestDataProfilesPersistSecretReferences(t *testing.T) {
 	if strings.Contains(env.audit.encoded(), "hunter2") ||
 		strings.Contains(env.audit.encoded(), "tok-1") {
 		t.Fatal("audit recorded secret content")
+	}
+}
+
+// A stored profile's secrets reach the guest only through the Vault lease
+// services, never as plaintext in the data-provider open payload. The host
+// still resolves them internally for the response echo guard.
+func TestStoredProfileOpenNeverSerializesPlaintextSecrets(t *testing.T) {
+	env := newDataEnv(t, domainplugin.DataModeReadOnly, appplugin.DataLimits{})
+	profile := env.saveProfile(dataTestDraft())
+
+	lease := env.acquire(domainplugin.DataModeReadOnly)
+	if len(env.server.openSecret) != 0 {
+		t.Fatalf("acquire delivered plaintext secrets: %v", env.server.openSecret)
+	}
+	if env.server.openFields["endpoint"] != "warehouse.example.test:443" {
+		t.Fatalf("acquire fields = %v", env.server.openFields)
+	}
+	if env.server.openTest {
+		t.Fatal("a pooled acquire was marked as a test open")
+	}
+	lease.Release()
+
+	if _, err := env.host.TestProfile(context.Background(), profile.ID); err != nil {
+		t.Fatalf("test profile: %v", err)
+	}
+	if len(env.server.openSecret) != 0 {
+		t.Fatalf("stored profile test delivered plaintext secrets: %v", env.server.openSecret)
+	}
+	if !env.server.openTest {
+		t.Fatal("the stored profile test did not carry the test flag")
 	}
 }
 
@@ -1669,7 +1706,7 @@ func TestDataProfileTestRejectsSecretEchoBeforeTruncation(t *testing.T) {
 
 	// A secret longer than the 512-byte identity display bound is echoed in
 	// full by the provider. Scanning only the truncated value would miss it.
-	env.server.echoSecret = true
+	env.server.echoValue = longSecret
 	_, err := env.host.TestProfile(context.Background(), profile.ID)
 	wantDataKind(t, err, appplugin.DataErrorProtocol)
 	if strings.Contains(err.Error(), longSecret) ||
@@ -1679,7 +1716,7 @@ func TestDataProfileTestRejectsSecretEchoBeforeTruncation(t *testing.T) {
 
 	// The same secret in a provider error message is longer than the 256-byte
 	// message bound and must still be caught before truncation.
-	env.server.echoSecret = false
+	env.server.echoValue = ""
 	env.server.openFail = "auth-failed"
 	env.server.openFailMessage = "credential " + longSecret + " was rejected"
 	_, err = env.host.TestProfile(context.Background(), profile.ID)
