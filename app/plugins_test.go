@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -282,9 +283,12 @@ func TestPluginCommandAttachesTheFocusedView(t *testing.T) {
 	surface := newPluginSurface(registry)
 	ref := appplugin.PluginRef{ID: "acme.workbench", Name: "Workbench", Version: "1.0.0"}
 	var attached []appplugin.PluginRef
-	surface.SetFocusedViewAttacher(func(caller appplugin.PluginRef) bool {
+	surface.SetFocusedViewAttacher(func(caller appplugin.PluginRef) error {
 		attached = append(attached, caller)
-		return caller.ID == ref.ID
+		if caller.ID != ref.ID {
+			return fmt.Errorf("focused view belongs to %s", caller.ID)
+		}
+		return nil
 	})
 	var ran bool
 	dispose, err := surface.RegisterCommand(ref, domainplugin.Command{ID: "run", Title: "Run"},
@@ -305,6 +309,35 @@ func TestPluginCommandAttachesTheFocusedView(t *testing.T) {
 	}
 	if !ran {
 		t.Fatal("the command handler did not run")
+	}
+}
+
+// TestPluginCommandStopsWhenTheFocusedViewCannotAttach proves a focused
+// instance that fails to attach blocks the handler instead of running against
+// whichever session was attached last.
+func TestPluginCommandStopsWhenTheFocusedViewCannotAttach(t *testing.T) {
+	registry := command.NewRegistry()
+	surface := newPluginSurface(registry)
+	ref := appplugin.PluginRef{ID: "acme.workbench", Name: "Workbench", Version: "1.0.0"}
+	want := errors.New("focused view is gone")
+	surface.SetFocusedViewAttacher(func(appplugin.PluginRef) error { return want })
+	ran := false
+	dispose, err := surface.RegisterCommand(ref, domainplugin.Command{ID: "run", Title: "Run"},
+		func(context.Context) error {
+			ran = true
+			return nil
+		})
+	if err != nil {
+		t.Fatalf("RegisterCommand: %v", err)
+	}
+	t.Cleanup(func() { _ = dispose(context.Background()) })
+	err = registry.Dispatch(context.Background(),
+		command.ID(domainplugin.QualifiedCommandID(ref.ID, "run")))
+	if !errors.Is(err, want) {
+		t.Fatalf("Dispatch error = %v, want %v", err, want)
+	}
+	if ran {
+		t.Fatal("the handler ran after the focused View failed to attach")
 	}
 }
 

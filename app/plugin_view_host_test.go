@@ -9,6 +9,7 @@ import (
 	appplugin "github.com/mslxl/natcatty/application/plugin"
 	appview "github.com/mslxl/natcatty/application/view"
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
+	domainworkspace "github.com/mslxl/natcatty/domain/workspace"
 	"github.com/mslxl/natcatty/ui/shell/state"
 )
 
@@ -137,6 +138,47 @@ func TestGuestViewPortRefusesAnotherPluginsHandle(t *testing.T) {
 	}
 	if _, ok := registry.Instance(handle); ok {
 		t.Fatal("the owner close did not dispose the instance")
+	}
+}
+
+// TestGuestViewPortOwnsStateAndEnforcesTheCap proves ViewState and
+// SetViewState are owner-gated like every other View handle operation and map
+// the shell's size failure onto the typed guest limit.
+func TestGuestViewPortOwnsStateAndEnforcesTheCap(t *testing.T) {
+	shell, _, alpha, beta, alphaView, _ := newViewHostPortFixture(t)
+	port := pluginViewHostPort{shell: func() *state.State { return shell },
+		runOnMain: func(fn func()) { fn() }}
+
+	view, err := port.OpenView(alpha, appplugin.ViewOpenRequest{
+		ViewID: alphaView, Placement: "page", State: []byte("initial"),
+	})
+	if err != nil {
+		t.Fatalf("owner open: %v", err)
+	}
+	handle := view.Handle
+	state, err := port.ViewState(alpha, handle)
+	if err != nil || string(state) != "initial" {
+		t.Fatalf("owner ViewState = %q, %v", state, err)
+	}
+	if err := port.SetViewState(alpha, handle, []byte("next")); err != nil {
+		t.Fatalf("owner SetViewState: %v", err)
+	}
+	state, err = port.ViewState(alpha, handle)
+	if err != nil || string(state) != "next" {
+		t.Fatalf("updated ViewState = %q, %v", state, err)
+	}
+	if _, err := port.ViewState(beta, handle); !errors.Is(err, appplugin.ErrViewTargetUnknown) {
+		t.Fatalf("foreign ViewState error = %v", err)
+	}
+	if err := port.SetViewState(beta, handle, []byte("steal")); !errors.Is(err, appplugin.ErrViewTargetUnknown) {
+		t.Fatalf("foreign SetViewState error = %v", err)
+	}
+	tooLarge := make([]byte, domainworkspace.MaxViewStateBytes+1)
+	if err := port.SetViewState(alpha, handle, tooLarge); !errors.Is(err, appplugin.ErrViewStateLimit) {
+		t.Fatalf("oversized SetViewState error = %v", err)
+	}
+	if _, err := port.ViewState(alpha, "vi-missing"); !errors.Is(err, appplugin.ErrViewTargetUnknown) {
+		t.Fatalf("unknown ViewState error = %v", err)
 	}
 }
 

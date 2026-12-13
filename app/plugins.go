@@ -42,7 +42,7 @@ type pluginSurface struct {
 	// attachFocused selects the focused View Instance's native UI session for
 	// the plugin that owns it, so a command invoked from a View can read
 	// ui.context and address that instance without guessing a handle.
-	attachFocused func(appplugin.PluginRef) bool
+	attachFocused func(appplugin.PluginRef) error
 	// reserved reports a terminal-owned chord. A conditional ("when") plugin
 	// binding must not claim one window-wide: the terminal keeps copy, paste,
 	// and signal chords even while another View holds focus.
@@ -523,20 +523,24 @@ func (s *pluginSurface) SetViewFocus(fn func(string) bool) {
 // focused View Instance of the calling plugin before its command runs. A
 // command invoked from a View then sees that instance's ui.context and events
 // instead of whichever session was attached last.
-func (s *pluginSurface) SetFocusedViewAttacher(fn func(appplugin.PluginRef) bool) {
+func (s *pluginSurface) SetFocusedViewAttacher(fn func(appplugin.PluginRef) error) {
 	s.mu.Lock()
 	s.attachFocused = fn
 	s.mu.Unlock()
 }
 
-// attachCommandView runs the focused-View attach hook for one command.
-func (s *pluginSurface) attachCommandView(ref appplugin.PluginRef) {
+// attachCommandView runs the focused-View attach hook for one command. A nil
+// hook means the host has no View focus integration; a non-nil hook reports a
+// typed failure when the focused instance exists but cannot be attached, so
+// the command never runs against the last-polled session.
+func (s *pluginSurface) attachCommandView(ref appplugin.PluginRef) error {
 	s.mu.Lock()
 	attach := s.attachFocused
 	s.mu.Unlock()
 	if attach != nil {
-		attach(ref)
+		return attach(ref)
 	}
+	return nil
 }
 
 // SetReservedShortcuts gives the surface the predicate that reports a chord
@@ -618,7 +622,9 @@ func (s *pluginSurface) RegisterCommand(ref appplugin.PluginRef,
 	contribution domainplugin.Command, run appplugin.Handler) (appplugin.Disposer, error) {
 	qualified := command.ID(domainplugin.QualifiedCommandID(ref.ID, contribution.ID))
 	if err := s.registry.Register(qualified, func(ctx context.Context) error {
-		s.attachCommandView(ref)
+		if err := s.attachCommandView(ref); err != nil {
+			return err
+		}
 		return run(ctx)
 	}); err != nil {
 		return nil, fmt.Errorf("command %q: %w", qualified, err)
