@@ -332,7 +332,7 @@ altered worker, or declaration mismatch fails before the app starts.
 | --- | --- | --- | --- | --- |
 | macOS DMG (CI universal build; releases publish `natcatty-<version>-macos-arm64.dmg` and `natcatty-<version>-macos-amd64.dmg`) | Yes | Yes | Yes, against local stock `sshd`/`etserver` (and `mosh-server` for Mosh) | `hdiutil attach`, run `Natcatty.app/Contents/MacOS/Natcatty`, detach. |
 | Linux `.tar.gz` (`natcatty-<version>-linux-<arch>.tar.gz`) | Yes | Yes | Yes, with a lab server on the runner | Extracts the tarball and runs under `xvfb-run` when no display is available. |
-| Windows portable zip (`natcatty-<version>-windows-amd64-portable.zip`; the artifact-tests workflow builds a windows-arm64 artifact that is not published) | Yes | Yes on amd64; not on arm64 | No by default | Launch mode asserts the window; plugin mode enables the declared package on amd64. Windows arm64 reports the runtime unavailable and is not run in plugin mode. |
+| Windows portable zip (`natcatty-<version>-windows-amd64-portable.zip`; the artifact-tests workflow builds a windows-arm64 artifact that is not published) | Yes on the CI-only arm64 artifact; the amd64 release zip is not launched here | No | No by default | Launch mode asserts the window on the arm64 artifact. No Windows artifact runs `--mode plugin`: plugin activation is proven on macOS and Linux only. The amd64 release zip is built and its packaged plugin tree is digest-verified. |
 
 Windows arm64 is **launch-only**: hosted arm64 runners cannot provide native
 arm64 mosh/ET servers, and the Windows GUI gives CI no stdout. The
