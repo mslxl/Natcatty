@@ -2027,18 +2027,17 @@ func (t *sessionTabs) adoptRestored(restored []RestoredTab, lookup func(string) 
 			tab.label = tab.focusedPane().label
 		}
 		t.tabs = append(t.tabs, tab)
-		for _, pane := range tab.panes {
-			launches = append(launches, pendingLaunch{tabID: tab.id, paneID: string(pane.id)})
+		if t.launch != nil {
+			for _, pane := range tab.panes {
+				// A startup notification can trigger syncVisible before the
+				// restore finishes. A dormant Pane would dial twice.
+				pane.status = tabConnecting
+				launches = append(launches, pendingLaunch{tabID: tab.id, paneID: string(pane.id)})
+			}
 		}
 	}
 	t.mu.Unlock()
 
-	// Every restorable Pane gets its own restore, in Tab then tree order. The
-	// launch runs off the UI thread; finish records each outcome by Tab and
-	// identity, so a failed Pane stays dormant while the others connect.
-	if t.launch == nil {
-		return
-	}
 	for _, launch := range launches {
 		t.launch(launch.tabID, launch.paneID)
 	}

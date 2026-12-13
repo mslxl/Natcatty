@@ -510,6 +510,9 @@ func TestPhoneETResumesAfterRelaunchWithoutBootstrap(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Attach: %v", err)
 	}
+	if err := server.WaitTerminalInfo(ctx); err != nil {
+		t.Fatalf("first terminal info: %v", err)
+	}
 	if err := server.SendText(ctx, "before the restart\r\n"); err != nil {
 		t.Fatalf("send before: %v", err)
 	}
@@ -557,7 +560,6 @@ func TestPhoneETResumesAfterRelaunchWithoutBootstrap(t *testing.T) {
 			},
 		}
 	})
-	server.AnswerStart(ctx)
 	handle2, err := second.runtime.OpenHostWithResume(ctx, host, resumeKey)
 	if err != nil {
 		t.Fatalf("reattach OpenHostWithResume: %v", err)
@@ -566,6 +568,9 @@ func TestPhoneETResumesAfterRelaunchWithoutBootstrap(t *testing.T) {
 	conn2, err := real2.Attach()
 	if err != nil {
 		t.Fatalf("Attach after relaunch: %v", err)
+	}
+	if err := server.WaitTerminalInfo(ctx); err != nil {
+		t.Fatalf("reattached terminal info: %v", err)
 	}
 	if err := server.SendText(ctx, "after the restart\r\n"); err != nil {
 		t.Fatalf("send after: %v", err)

@@ -114,7 +114,7 @@ func (s *Surface) gridState(node *domainnativeui.Node) *gridState {
 }
 
 // dataGrid renders the visible window of a possibly huge row set.
-func (s *Surface) dataGrid(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) dataGrid(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	state := s.gridState(node)
 	disabled := node.BoolProp(domainnativeui.PropDisabled, false)
@@ -340,7 +340,7 @@ func (s *Surface) dataGrid(c *ui.Context, tree *domainnativeui.Tree,
 					gridCellInvalid(tree, cellID, columnNodes[column], rowNode))
 				return
 			}
-			element := s.dataGridCell(c, tree, cellID)
+			element := s.dataGridCell(c, anchors, tree, cellID)
 			if gridCellInvalid(tree, cellID, columnNodes[column], rowNode) {
 				element = element.TextColor(c.Theme().Danger)
 			}
@@ -850,7 +850,7 @@ func gridCellText(tree *domainnativeui.Tree, id domainnativeui.NodeID) string {
 // the innermost element that has a handler, so cells stay inert and the
 // grid's own scroll handler receives the gesture and attributes it to the
 // data_grid node.
-func (s *Surface) dataGridCell(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) dataGridCell(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	id domainnativeui.NodeID) ui.Element {
 	cell, ok := tree.Nodes[id]
 	if !ok || cell == nil || cell.BoolProp(domainnativeui.PropHidden, false) {
@@ -867,7 +867,7 @@ func (s *Surface) dataGridCell(c *ui.Context, tree *domainnativeui.Tree,
 	case domainnativeui.NodeImage:
 		return s.image(nc, tree, cell)
 	default:
-		return s.renderNode(c, tree, id)
+		return s.renderNode(c, anchors, tree, id)
 	}
 }
 

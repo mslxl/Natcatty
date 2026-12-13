@@ -253,9 +253,15 @@ jobs:
         shell: bash
     env:
       CGO_ENABLED: "0"
+      GOFLAGS: -tags=nodynamic
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Prepare MyGo
+        uses: ./.github/actions/prepare-mygo
 
       - name: Set up Go
         uses: actions/setup-go@v5

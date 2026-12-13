@@ -40,7 +40,7 @@ func (s *Surface) virtualState(node *domainnativeui.Node) *virtualState {
 
 // virtualList renders the visible window and pulls missing items. The item
 // count may be arbitrarily large; only supplied item nodes exist in memory.
-func (s *Surface) virtualList(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) virtualList(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	state := s.virtualState(node)
 	s.syncListChoice(node, state.list)
@@ -92,7 +92,7 @@ func (s *Surface) virtualList(c *ui.Context, tree *domainnativeui.Tree,
 			ui.Box(c).Height(virtualRowHeight)
 			return
 		}
-		rowElement := s.renderNode(c, tree, childID)
+		rowElement := s.renderNode(c, anchors, tree, childID)
 		if disabled {
 			return
 		}
@@ -155,7 +155,7 @@ func (s *Surface) virtualList(c *ui.Context, tree *domainnativeui.Tree,
 
 // virtualItem renders one supplied item. A plain item shows its text; an item
 // with children renders its own row content.
-func (s *Surface) virtualItem(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) virtualItem(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	if len(node.Children) == 0 {
 		return ui.Text(c, node.Text).Height(virtualRowHeight)
@@ -167,7 +167,7 @@ func (s *Surface) virtualItem(c *ui.Context, tree *domainnativeui.Tree,
 	}
 	return element.Children(func() {
 		for _, child := range children {
-			s.renderNode(c, tree, child)
+			s.renderNode(c, anchors, tree, child)
 		}
 	})
 }

@@ -19,5 +19,5 @@ func fileChangeTime(info os.FileInfo) time.Time {
 	if !ok || stat == nil {
 		return info.ModTime().UTC()
 	}
-	return time.Unix(stat.Ctim.Sec, stat.Ctim.Nsec).UTC()
+	return time.Unix(stat.Ctim.Unix()).UTC()
 }

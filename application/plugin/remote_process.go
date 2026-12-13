@@ -1327,8 +1327,9 @@ type remoteProcess struct {
 	done     chan struct{}
 	stop     chan struct{}
 
-	stopOnce   sync.Once
-	finishOnce sync.Once
+	stopOnce      sync.Once
+	finishOnce    sync.Once
+	terminateOnce sync.Once
 	// quotaHeld is guarded by ServiceSession.mu. It is the exactly-once claim
 	// on one concurrency slot: a revocation sweep that resets the counters
 	// clears it under the same lock, so a late terminate from the old epoch can
@@ -1473,14 +1474,14 @@ func (p *remoteProcess) watch(hard, idle time.Duration) {
 	}
 }
 
-// terminate closes the transport once and records the reason. It is safe to
-// call from the guest, the watcher, and a revocation sweep.
+// A guest closing a timed-out process must wait for the watcher to release
+// its slot before the guest can launch a replacement.
 func (p *remoteProcess) terminate(reason string) {
+	p.terminateOnce.Do(func() { p.closeStream(reason) })
+}
+
+func (p *remoteProcess) closeStream(reason string) {
 	p.mu.Lock()
-	if p.closed {
-		p.mu.Unlock()
-		return
-	}
 	p.closed = true
 	switch reason {
 	case "cancelled":

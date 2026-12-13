@@ -80,7 +80,7 @@ type jsonHost struct {
 	IconColorMode          string          `json:"iconColorMode"`
 	IconColor              string          `json:"iconColor"`
 	IconColorCustom        string          `json:"iconColorCustom"`
-	HostChain  *struct {
+	HostChain              *struct {
 		HostIDs []string `json:"hostIds"`
 	} `json:"hostChain"`
 	// PluginData is retained as raw JSON so this package never interprets a

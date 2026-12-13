@@ -188,11 +188,16 @@ jobs:
         shell: bash
     env:
       CGO_ENABLED: "0"
+      GOFLAGS: -tags=nodynamic
     steps:
       - name: Checkout
         uses: actions/checkout@v7
         with:
           fetch-depth: 0
+          submodules: recursive
+
+      - name: Prepare MyGo
+        uses: ./.github/actions/prepare-mygo
 
       - name: Set up Go
         uses: actions/setup-go@v5
@@ -200,9 +205,15 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      - name: Install CJK fonts
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
+          fc-cache -f
+
       - name: Check formatting
         run: |
-          unformatted="$(gofmt -l .)"
+          unformatted="$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
           if [ -n "$unformatted" ]; then
             echo "gofmt needed for:"
             echo "$unformatted"
@@ -245,9 +256,15 @@ jobs:
         shell: bash
     env:
       CGO_ENABLED: "0"
+      GOFLAGS: -tags=nodynamic
     steps:
       - name: Checkout
         uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      - name: Prepare MyGo
+        uses: ./.github/actions/prepare-mygo
 
       - name: Set up Go
         uses: actions/setup-go@v5

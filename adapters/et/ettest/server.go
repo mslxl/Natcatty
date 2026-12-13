@@ -67,6 +67,17 @@ func (s *Server) AnswerStart(ctx context.Context) {
 	}()
 }
 
+// WaitTerminalInfo waits for the client to use the current stream keys.
+// A reset discards output queued before the server finishes rekeying.
+func (s *Server) WaitTerminalInfo(ctx context.Context) error {
+	for {
+		packet, err := s.server.Recv(ctx)
+		if err != nil || packet.Header == protocol.HeaderTerminalInfo {
+			return err
+		}
+	}
+}
+
 // SendText delivers one terminal buffer to the connected client, as a running
 // remote program would.
 func (s *Server) SendText(ctx context.Context, text string) error {

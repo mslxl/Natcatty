@@ -82,21 +82,3 @@ func TestUsesSSHAuthResolvesThroughTheProtocolRegistry(t *testing.T) {
 		})
 	}
 }
-
-func TestGroupDefaultsStillRejectProtocolsWithoutGroupSupport(t *testing.T) {
-	// Host Group defaults cover SSH and Telnet only; provider protocols and the
-	// other built-ins must not sneak in through the registry.
-	for _, protocol := range []Protocol{"local", "mosh", "et", "x-acme-loop"} {
-		t.Run(string(protocol), func(t *testing.T) {
-			_, err := NormalizeGroupDraft(GroupDraft{Path: "lab", Protocol: protocol})
-			var validation *ValidationError
-			if !errors.As(err, &validation) {
-				t.Fatalf("NormalizeGroupDraft error = %v, want a ValidationError", err)
-			}
-			if validation.Field != FieldProtocol || validation.Rule != RuleUnsupported {
-				t.Fatalf("validation = %s/%s, want protocol/unsupported",
-					validation.Field, validation.Rule)
-			}
-		})
-	}
-}

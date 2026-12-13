@@ -1,3 +1,5 @@
+//go:build !ios && !android
+
 // Plugin-contributed external MCP tools. This file is the app's one tool
 // registry: the manifest's static declarations are published here when a fiber
 // becomes ACTIVE, the policy handler lists and invokes them through it, and the

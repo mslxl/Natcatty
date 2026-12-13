@@ -465,7 +465,7 @@ func TestHostShortcutWinsUnlessTheNodeCapturesKeys(t *testing.T) {
 	tt := ui.NewTester(func(c *ui.Context) { surface.ViewFocused(c, true) }, 480, 400)
 	tt.Frame()
 
-	tt.Key(ui.Cmd, ui.KeyS)
+	tt.Key(ui.Super, ui.KeyS)
 	tt.Frame()
 	if len(commands) != 1 || commands[0] != "save" {
 		t.Fatalf("host commands = %v", commands)
@@ -484,7 +484,7 @@ func TestHostShortcutWinsUnlessTheNodeCapturesKeys(t *testing.T) {
 		t.Fatalf("capture patch: %v", err)
 	}
 	tt.Frame()
-	tt.Key(ui.Cmd, ui.KeyS)
+	tt.Key(ui.Super, ui.KeyS)
 	tt.Frame()
 	if len(commands) != 1 {
 		t.Fatalf("capturing node let the host command run: %v", commands)

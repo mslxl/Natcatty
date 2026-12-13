@@ -1,3 +1,5 @@
+//go:build !ios && !android
+
 // Policy handler branches for plugin-contributed MCP tools. The registry and
 // its plugin-side gate live in plugin_mcp.go; this file runs the external MCP
 // gate (scope, mode, approval, target), forwards progress, records audit and

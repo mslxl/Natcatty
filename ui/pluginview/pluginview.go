@@ -173,6 +173,8 @@ func WithWebview(fn func(c *ui.Context, node *domainnativeui.Node) ui.Element) O
 	return func(o *Options) { o.Webview = fn }
 }
 
+type popupAnchors map[domainnativeui.NodeID]ui.Element
+
 // Surface renders one View Instance.
 type Surface struct {
 	session     Session
@@ -207,13 +209,8 @@ type Surface struct {
 	virtuals map[domainnativeui.NodeID]*virtualState
 	hover    map[domainnativeui.NodeID]bool
 
-	// editors keeps the renderer state of each code editor, popups the open
-	// state of each popup, and anchors the elements drawn this frame that a
-	// popup can attach to. pendingPopups collects the popups met while the
-	// tree is built; they are drawn after it, once their anchors exist.
 	editors       map[domainnativeui.NodeID]*editorView
 	popups        map[domainnativeui.NodeID]*popupState
-	anchors       map[domainnativeui.NodeID]ui.Element
 	pendingPopups []popupRequest
 
 	// richSelections fingerprints each rich text's selected parts so a
@@ -271,7 +268,6 @@ func New(session Session, optionList ...Option) *Surface {
 		hover:          make(map[domainnativeui.NodeID]bool),
 		editors:        make(map[domainnativeui.NodeID]*editorView),
 		popups:         make(map[domainnativeui.NodeID]*popupState),
-		anchors:        make(map[domainnativeui.NodeID]ui.Element),
 		richSelections: make(map[domainnativeui.NodeID]string),
 		animations:     make(map[domainnativeui.NodeID]*animationState),
 		initialPoll:    options.InitialPoll && options.Poll != nil,
@@ -351,16 +347,16 @@ func (s *Surface) view(c *ui.Context, focused bool) ui.Element {
 	s.shortcuts(c, env)
 	s.observed = 0
 	s.pendingPopups = s.pendingPopups[:0]
-	clear(s.anchors)
 	root = root.Children(func() {
 		if tree == nil || tree.Root == 0 {
 			ui.Text(c, "").Invisible()
 			return
 		}
-		s.renderNode(c, tree, tree.Root)
+		anchors := make(popupAnchors)
+		s.renderNode(c, anchors, tree, tree.Root)
 		// Popups are overlays: draw them once the tree that anchors them is
 		// built.
-		s.renderPopups(c, tree)
+		s.renderPopups(c, anchors, tree)
 	})
 	s.applyObservedFocus()
 	return root
@@ -468,7 +464,8 @@ func (s *Surface) applyObservedFocus() {
 	}
 }
 
-func (s *Surface) renderNode(c *ui.Context, tree *domainnativeui.Tree, id domainnativeui.NodeID) ui.Element {
+func (s *Surface) renderNode(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
+	id domainnativeui.NodeID) ui.Element {
 	node, ok := tree.Nodes[id]
 	if !ok || node == nil || node.BoolProp(domainnativeui.PropHidden, false) {
 		return ui.Element{}
@@ -477,7 +474,7 @@ func (s *Surface) renderNode(c *ui.Context, tree *domainnativeui.Tree, id domain
 	var element ui.Element
 	switch node.Kind {
 	case domainnativeui.NodeContainer:
-		element = s.container(nc, tree, node)
+		element = s.container(nc, anchors, tree, node)
 	case domainnativeui.NodeText:
 		element = s.textNode(nc, node)
 	case domainnativeui.NodeButton:
@@ -501,23 +498,23 @@ func (s *Surface) renderNode(c *ui.Context, tree *domainnativeui.Tree, id domain
 	case domainnativeui.NodeImage:
 		element = s.image(nc, tree, node)
 	case domainnativeui.NodeList:
-		element = s.list(nc, tree, node)
+		element = s.list(nc, anchors, tree, node)
 	case domainnativeui.NodeTable:
-		element = s.table(nc, tree, node)
+		element = s.table(nc, anchors, tree, node)
 	case domainnativeui.NodeTree:
 		element = s.tree(nc, tree, node)
 	case domainnativeui.NodeTabs:
-		element = s.tabs(nc, tree, node)
+		element = s.tabs(nc, anchors, tree, node)
 	case domainnativeui.NodeTooltip:
-		element = s.tooltip(nc, tree, node)
+		element = s.tooltip(nc, anchors, tree, node)
 	case domainnativeui.NodeDialog:
-		element = s.dialog(nc, tree, node)
+		element = s.dialog(nc, anchors, tree, node)
 	case domainnativeui.NodeMenu:
 		element = s.menu(nc, tree, node)
 	case domainnativeui.NodeToast:
 		element = s.toast(nc, node)
 	case domainnativeui.NodeDataGrid:
-		element = s.dataGrid(nc, tree, node)
+		element = s.dataGrid(nc, anchors, tree, node)
 	case domainnativeui.NodeGraph:
 		element = s.graph(nc, tree, node)
 	case domainnativeui.NodePlanGraph:
@@ -527,9 +524,9 @@ func (s *Surface) renderNode(c *ui.Context, tree *domainnativeui.Tree, id domain
 	case domainnativeui.NodeRichText:
 		element = s.richText(nc, tree, node)
 	case domainnativeui.NodeVirtualList:
-		element = s.virtualList(nc, tree, node)
+		element = s.virtualList(nc, anchors, tree, node)
 	case domainnativeui.NodeVirtualItem:
-		element = s.virtualItem(nc, tree, node)
+		element = s.virtualItem(nc, anchors, tree, node)
 	case domainnativeui.NodeWebview:
 		if s.options.Webview != nil {
 			element = s.options.Webview(nc, node)
@@ -539,9 +536,9 @@ func (s *Surface) renderNode(c *ui.Context, tree *domainnativeui.Tree, id domain
 	case domainnativeui.NodeCodeEditor:
 		element = s.codeEditor(nc, tree, node)
 	case domainnativeui.NodeSplit:
-		element = s.split(nc, tree, node)
+		element = s.split(nc, anchors, tree, node)
 	case domainnativeui.NodeStatus:
-		element = s.status(nc, tree, node)
+		element = s.status(nc, anchors, tree, node)
 	case domainnativeui.NodePopup:
 		element = s.popup(node)
 	case domainnativeui.NodeDataColumn, domainnativeui.NodeDataRow,
@@ -565,12 +562,12 @@ func (s *Surface) renderNode(c *ui.Context, tree *domainnativeui.Tree, id domain
 	}
 	element = s.bindKeyCapture(node, element)
 	if node.Kind != domainnativeui.NodePopup {
-		s.anchors[node.ID] = element
+		anchors[node.ID] = element
 	}
 	return element
 }
 
-func (s *Surface) container(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) container(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	var element ui.Element
 	switch domainnativeui.Layout(node.IntProp(domainnativeui.PropLayout, int64(domainnativeui.LayoutColumn))) {
@@ -589,7 +586,7 @@ func (s *Surface) container(c *ui.Context, tree *domainnativeui.Tree,
 	children := append([]domainnativeui.NodeID(nil), node.Children...)
 	element = element.Children(func() {
 		for _, child := range children {
-			s.renderNode(c, tree, child)
+			s.renderNode(c, anchors, tree, child)
 		}
 	})
 	return element
@@ -754,7 +751,7 @@ func (s *Surface) image(c *ui.Context, tree *domainnativeui.Tree,
 	})
 }
 
-func (s *Surface) list(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) list(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	state := s.listState(node)
 	s.syncListChoice(node, state)
@@ -763,7 +760,7 @@ func (s *Surface) list(c *ui.Context, tree *domainnativeui.Tree,
 	children := append([]domainnativeui.NodeID(nil), node.Children...)
 	disabled := node.BoolProp(domainnativeui.PropDisabled, false)
 	element := ui.List(c, state, rows, func(row int) {
-		rowElement := s.renderNode(c, tree, children[row])
+		rowElement := s.renderNode(c, anchors, tree, children[row])
 		if disabled {
 			return
 		}
@@ -810,7 +807,7 @@ func (s *Surface) list(c *ui.Context, tree *domainnativeui.Tree,
 	return s.bindScroll(node, element)
 }
 
-func (s *Surface) table(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) table(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	state := s.listState(node)
 	s.syncListChoice(node, state)
@@ -829,7 +826,7 @@ func (s *Surface) table(c *ui.Context, tree *domainnativeui.Tree,
 		if !ok || rowNode == nil || column >= len(rowNode.Children) {
 			return
 		}
-		s.renderNode(c, tree, rowNode.Children[column])
+		s.renderNode(c, anchors, tree, rowNode.Children[column])
 	})
 	if node.BoolProp(domainnativeui.PropDisabled, false) {
 		element = element.Disabled(true)
@@ -895,10 +892,10 @@ func (s *Surface) treeItem(c *ui.Context, tree *domainnativeui.Tree,
 	}
 }
 
-func (s *Surface) tabs(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) tabs(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	if richTabs(tree, node) {
-		return s.tabbed(c, tree, node)
+		return s.tabbed(c, anchors, tree, node)
 	}
 	labels := make([]string, 0, len(node.Children))
 	for _, child := range node.Children {
@@ -926,7 +923,7 @@ func (s *Surface) tabs(c *ui.Context, tree *domainnativeui.Tree,
 	return element
 }
 
-func (s *Surface) tooltip(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) tooltip(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	text := node.Text
 	if text == "" {
@@ -937,11 +934,11 @@ func (s *Surface) tooltip(c *ui.Context, tree *domainnativeui.Tree,
 		element = element.Tooltip(text)
 		return element
 	}
-	anchor := s.renderNode(c, tree, node.Children[0])
+	anchor := s.renderNode(c, anchors, tree, node.Children[0])
 	return anchor.Tooltip(text)
 }
 
-func (s *Surface) dialog(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) dialog(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	children := append([]domainnativeui.NodeID(nil), node.Children...)
 	return ui.Column(c).Padding(16).Gap(10).Radius(c.Theme().Radius).
@@ -951,7 +948,7 @@ func (s *Surface) dialog(c *ui.Context, tree *domainnativeui.Tree,
 				ui.Text(c, node.Text).Bold().FontSize(14)
 			}
 			for _, child := range children {
-				s.renderNode(c, tree, child)
+				s.renderNode(c, anchors, tree, child)
 			}
 		})
 }

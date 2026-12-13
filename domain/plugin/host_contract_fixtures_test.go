@@ -20,6 +20,13 @@ func TestHostContractFixturesMatchTheClosedEnvelopes(t *testing.T) {
 		t.Fatalf("list plugin host-contract fixtures: %v", err)
 	}
 	if len(paths) == 0 {
+		manifests, err := filepath.Glob("../../plugins/*/plugin.toml")
+		if err != nil {
+			t.Fatalf("list guest plugin manifests: %v", err)
+		}
+		if len(manifests) == 0 {
+			t.Skip("no guest plugin packages in this checkout")
+		}
 		t.Fatal("no plugin host-contract fixtures found")
 	}
 	var results, metadata int

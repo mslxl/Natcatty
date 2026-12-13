@@ -275,20 +275,18 @@ func waitUntil(t *testing.T, tester *ui.Tester, desc string, cond func() bool) {
 	}
 }
 
-// typeIntoField focuses the text input labeled label (scrolling the step body
-// if needed) and types value into it.
 func typeIntoField(t *testing.T, tester *ui.Tester, label, value string) {
 	t.Helper()
-	scrollFieldIntoView(t, tester, label)
-	info, ok := tester.Access(label)
-	if !ok {
-		t.Fatalf("no accessible control labeled %q; texts=%v", label, tester.Texts())
+	// A field's label may be visible while its input is clipped by the footer.
+	for range tester.AccessAll() {
+		if field, ok := tester.AccessByRole(ui.RoleTextField, label); ok && field.Focused {
+			tester.Type(value)
+			tester.Frame()
+			return
+		}
+		tester.Key(0, ui.KeyTab)
 	}
-	r := info.Bounds
-	tester.ClickAt(r.X+r.W/2, r.Y+r.H/2)
-	tester.Frame()
-	tester.Type(value)
-	tester.Frame()
+	t.Fatalf("could not focus text field %q", label)
 }
 
 // clickControl scrolls a control into view if needed and clicks it by label.
@@ -624,9 +622,14 @@ func TestSyncStepConfiguresS3ProfileRunsImmediateSyncAndClearsSecrets(t *testing
 		t.Fatalf("s3 calls = %d, want 1", len(fake.s3Calls))
 	}
 	got := fake.s3Calls[0].settings
-	if got.Endpoint != endpoint || got.Region != region || got.Bucket != bucket ||
-		got.AccessKeyID != accessKey || got.SecretAccessKey != secretKey || got.SessionToken != sessionToken {
-		t.Fatalf("s3 settings = %+v", got)
+	for field, matches := range map[string]bool{
+		"endpoint": got.Endpoint == endpoint, "region": got.Region == region, "bucket": got.Bucket == bucket,
+		"access key": got.AccessKeyID == accessKey, "secret key": got.SecretAccessKey == secretKey,
+		"session token": got.SessionToken == sessionToken,
+	} {
+		if !matches {
+			t.Errorf("S3 %s did not match the form input", field)
+		}
 	}
 	if len(fake.syncCalls) != 1 || fake.syncCalls[0] != appsync.TriggerManual {
 		t.Fatalf("sync calls = %v, want [manual]", fake.syncCalls)

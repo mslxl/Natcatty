@@ -52,16 +52,15 @@ func TestBuiltinsResolveToTheirTransportFacts(t *testing.T) {
 		transport    Transport
 		defaultPort  int
 		usesSSHAuth  bool
-		groupDefault bool
 		hostProtocol bool
 	}{
-		{SSH, TransportSSH, 22, true, true, true},
-		{Telnet, TransportTelnet, 23, false, true, true},
-		{VNC, TransportVNC, 5900, false, true, true},
-		{Local, TransportLocal, 0, false, false, false},
-		{Mosh, TransportMosh, 22, true, false, false},
-		{ET, TransportET, 22, true, false, false},
-		{Serial, TransportSerial, 0, false, false, false},
+		{SSH, TransportSSH, 22, true, true},
+		{Telnet, TransportTelnet, 23, false, true},
+		{VNC, TransportVNC, 5900, false, true},
+		{Local, TransportLocal, 0, false, false},
+		{Mosh, TransportMosh, 22, true, false},
+		{ET, TransportET, 22, true, false},
+		{Serial, TransportSerial, 0, false, false},
 	}
 	for _, test := range tests {
 		t.Run(string(test.id), func(t *testing.T) {
@@ -72,11 +71,9 @@ func TestBuiltinsResolveToTheirTransportFacts(t *testing.T) {
 			if descriptor.Transport != test.transport ||
 				descriptor.DefaultPort != test.defaultPort ||
 				descriptor.SSHAuth != test.usesSSHAuth ||
-				descriptor.GroupDefault != test.groupDefault ||
 				descriptor.HostProtocol != test.hostProtocol {
-				t.Fatalf("descriptor = %+v, want transport=%q port=%d ssh=%v group=%v host=%v",
-					descriptor, test.transport, test.defaultPort, test.usesSSHAuth,
-					test.groupDefault, test.hostProtocol)
+				t.Fatalf("descriptor = %+v, want transport=%q port=%d ssh=%v host=%v",
+					descriptor, test.transport, test.defaultPort, test.usesSSHAuth, test.hostProtocol)
 			}
 			if !descriptor.Builtin() || descriptor.ProviderOwned() {
 				t.Fatalf("built-in descriptor classified as builtin=%v provider=%v",

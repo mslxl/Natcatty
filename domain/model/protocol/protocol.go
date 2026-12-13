@@ -88,8 +88,8 @@ type Descriptor struct {
 	ID ID
 	// Transport is the Session transport the protocol opens.
 	Transport Transport
-	// DefaultPort is the port a Host uses when neither the Host nor its Group
-	// sets one. Zero means the protocol has no TCP port.
+	// DefaultPort applies when the Host omits its port. Zero means the protocol
+	// has no TCP port.
 	DefaultPort int
 	// SSHAuth reports whether the protocol authenticates with the shared SSH
 	// credential bundle (Identity, SSH Key, Method, agent, MFA).
@@ -305,12 +305,12 @@ func builtinDescriptors() []Descriptor {
 		{
 			ID: Telnet, Transport: TransportTelnet, DefaultPort: 23,
 			HostProtocol: true,
-			Proxy: true, Plaintext: true,
+			Proxy:        true, Plaintext: true,
 		},
 		{
 			ID: VNC, Transport: TransportVNC, DefaultPort: 5900,
 			HostProtocol: true,
-			Proxy: true, Plaintext: true,
+			Proxy:        true, Plaintext: true,
 		},
 		{ID: Local, Transport: TransportLocal},
 		{

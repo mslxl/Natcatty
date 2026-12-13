@@ -735,7 +735,7 @@ func richTabs(tree *domainnativeui.Tree, node *domainnativeui.Node) bool {
 
 // tabbed renders tabs with labels, dirty markers, close buttons, and drag
 // reordering. The row scrolls sideways when the tabs overflow.
-func (s *Surface) tabbed(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) tabbed(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	var items []*domainnativeui.Node
 	for _, childID := range node.Children {
@@ -760,7 +760,7 @@ func (s *Surface) tabbed(c *ui.Context, tree *domainnativeui.Tree,
 		list = parts.List.Gap(2)
 		list = list.Children(func() {
 			for index, item := range items {
-				s.tabItem(c, node, parts, item, index, *selectedPtr == index, disabled)
+				s.tabItem(c, anchors, node, parts, item, index, *selectedPtr == index, disabled)
 			}
 		})
 	})
@@ -776,7 +776,7 @@ func (s *Surface) tabbed(c *ui.Context, tree *domainnativeui.Tree,
 }
 
 // tabItem draws one tab and its close affordance, and reports drops on it.
-func (s *Surface) tabItem(c *ui.Context, tabs *domainnativeui.Node,
+func (s *Surface) tabItem(c *ui.Context, anchors popupAnchors, tabs *domainnativeui.Node,
 	parts ui.TabsParts, item *domainnativeui.Node, index int, selected, disabled bool) {
 	label := item.Text
 	if label == "" {
@@ -806,7 +806,7 @@ func (s *Surface) tabItem(c *ui.Context, tabs *domainnativeui.Node,
 			}
 		}
 	})
-	s.anchors[item.ID] = tab
+	anchors[item.ID] = tab
 	if disabled || closed {
 		return
 	}
@@ -829,23 +829,23 @@ func (s *Surface) popup(node *domainnativeui.Node) ui.Element {
 
 // renderPopups draws every popup found in this frame's tree and follows the
 // open state of each. A popup reopens when the plugin patches its content.
-func (s *Surface) renderPopups(c *ui.Context, tree *domainnativeui.Tree) {
+func (s *Surface) renderPopups(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree) {
 	for round := 0; round < 8 && len(s.pendingPopups) > 0; round++ {
 		requests := s.pendingPopups
 		s.pendingPopups = nil
 		for _, request := range requests {
-			s.renderPopup(c, tree, request.node)
+			s.renderPopup(c, anchors, tree, request.node)
 		}
 	}
 }
 
-func (s *Surface) renderPopup(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) renderPopup(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) {
 	state := s.popupState(node, tree)
 	if state == nil || !state.open {
 		return
 	}
-	anchor, hasAnchor := s.popupAnchor(tree, node)
+	anchor, hasAnchor := anchors.popupAnchor(tree, node)
 	modal := node.BoolProp(domainnativeui.PropModal, false) || !hasAnchor
 	var element ui.Element
 	if modal {
@@ -919,7 +919,7 @@ func popupFingerprint(tree *domainnativeui.Tree, node *domainnativeui.Node) stri
 
 // popupAnchor resolves the anchor element the popup attaches to. It is
 // available only when the anchor node was drawn in this frame.
-func (s *Surface) popupAnchor(tree *domainnativeui.Tree,
+func (anchors popupAnchors) popupAnchor(tree *domainnativeui.Tree,
 	node *domainnativeui.Node) (ui.Element, bool) {
 	value, ok := node.Prop(domainnativeui.PropAnchor)
 	if !ok || value.Kind != domainnativeui.PropRef {
@@ -932,7 +932,7 @@ func (s *Surface) popupAnchor(tree *domainnativeui.Tree,
 	if _, exists := tree.Nodes[id]; !exists {
 		return ui.Element{}, false
 	}
-	anchor, ok := s.anchors[id]
+	anchor, ok := anchors[id]
 	return anchor, ok
 }
 
@@ -1012,7 +1012,7 @@ func (s *Surface) popupPanel(c *ui.Context, tree *domainnativeui.Tree,
 
 // split lays out at most two children horizontally or vertically, sharing
 // the room by ratio.
-func (s *Surface) split(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) split(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	orientation := domainnativeui.Orientation(node.IntProp(domainnativeui.PropOrientation, 0))
 	ratio := node.FloatProp(domainnativeui.PropRatio, 0.5)
@@ -1044,7 +1044,7 @@ func (s *Surface) split(c *ui.Context, tree *domainnativeui.Tree,
 					grow = 1 - ratio
 				}
 			}
-			child := s.renderNode(c, tree, childID)
+			child := s.renderNode(c, anchors, tree, childID)
 			child.Grow(float32(grow))
 		}
 	})
@@ -1053,7 +1053,7 @@ func (s *Surface) split(c *ui.Context, tree *domainnativeui.Tree,
 
 // status renders a one-line status row: its label, an optional progress bar,
 // and any child content.
-func (s *Surface) status(c *ui.Context, tree *domainnativeui.Tree,
+func (s *Surface) status(c *ui.Context, anchors popupAnchors, tree *domainnativeui.Tree,
 	node *domainnativeui.Node) ui.Element {
 	text := node.Text
 	if text == "" {
@@ -1073,7 +1073,7 @@ func (s *Surface) status(c *ui.Context, tree *domainnativeui.Tree,
 			s.progress(c, node).Width(120)
 		}
 		for _, childID := range children {
-			s.renderNode(c, tree, childID)
+			s.renderNode(c, anchors, tree, childID)
 		}
 	})
 }

@@ -549,6 +549,11 @@ func (s *subsystemChannel) Close() error {
 	s.once.Do(func() {
 		_ = s.stdin.Close()
 		err = s.session.Close()
+		// The peer can close this channel as soon as it sees stdin EOF.
+		// Its close acknowledgement says nothing about the shared transport.
+		if errors.Is(err, io.EOF) {
+			err = nil
+		}
 	})
 	return err
 }
