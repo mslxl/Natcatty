@@ -30,6 +30,25 @@ func (s fixedManifests) Load(string) (domainplugin.Manifest, error) {
 	return s.manifest, nil
 }
 
+// mutableManifests lets one test swap the manifest a development directory
+// declares between loads.
+type mutableManifests struct {
+	mu       sync.Mutex
+	manifest domainplugin.Manifest
+}
+
+func (m *mutableManifests) Load(string) (domainplugin.Manifest, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.manifest, nil
+}
+
+func (m *mutableManifests) Set(manifest domainplugin.Manifest) {
+	m.mu.Lock()
+	m.manifest = manifest
+	m.mu.Unlock()
+}
+
 type fixedValidator struct {
 	pkg  appplugin.Package
 	err  error
@@ -819,6 +838,56 @@ func TestDevelopmentDirectoryIsAPathGrantAndNeverAnInstalledPackage(t *testing.T
 	}
 }
 
+// TestAFailedDevelopmentReloadRestoresTheRegisteredGrants is the regression
+// for pre-granting a candidate manifest before activation: when the reload
+// fails, the copy that is still registered must keep its previous grants
+// instead of inheriting the candidate's widened or narrowed set.
+func TestAFailedDevelopmentReloadRestoresTheRegisteredGrants(t *testing.T) {
+	initial := managerManifest("acme.dev", []string{"commands"}, nil, nil)
+	widened := managerManifest("acme.dev", []string{"commands", "vault.secrets"}, nil, nil)
+	manifests := &mutableManifests{manifest: initial}
+	manager := appplugin.NewManager(fake.New(), manifests, &registrar{}, nil, nil)
+	t.Cleanup(func() { _ = manager.Close(context.Background()) })
+
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "plugin.wasm"), []byte("module"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.LoadDevelopment(context.Background(), dir); err != nil {
+		t.Fatalf("LoadDevelopment: %v", err)
+	}
+	development := appplugin.SubjectForDevelopment(initial.ID)
+	canonical, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pathScope := domainplugin.Scope{Kind: domainplugin.ScopeFiles, Path: filepath.ToSlash(canonical)}
+	before := manager.Authority().Grants(development)
+	if len(before) == 0 {
+		t.Fatal("development load granted nothing")
+	}
+
+	manifests.Set(widened)
+	if _, err := manager.LoadDevelopment(context.Background(), dir); err == nil {
+		t.Fatal("reloading an active development directory succeeded")
+	}
+	if err := manager.Authority().Check(development,
+		domainplugin.PermissionVaultSecrets, domainplugin.Scope{}); !errors.Is(err, appplugin.ErrPermissionNotGranted) {
+		t.Fatalf("failed reload left the candidate grant in place: %v", err)
+	}
+	if err := manager.Authority().Check(development,
+		domainplugin.PermissionCommands, domainplugin.Scope{}); err != nil {
+		t.Fatalf("failed reload dropped the registered grant: %v", err)
+	}
+	if err := manager.Authority().Check(development,
+		domainplugin.PermissionFilesRead, pathScope); err != nil {
+		t.Fatalf("failed reload dropped the path grant: %v", err)
+	}
+	if after := manager.Authority().Grants(development); len(after) != len(before) {
+		t.Fatalf("failed reload grants = %d, want the registered %d", len(after), len(before))
+	}
+}
+
 // TestAuthorityIsIsolatedBetweenInstalledAndDevelopmentCopies is the
 // regression for authority keyed only by plugin id: an installed package and a
 // development directory sharing an id must not share grants, and disabling or
@@ -857,8 +926,12 @@ func TestAuthorityIsIsolatedBetweenInstalledAndDevelopmentCopies(t *testing.T) {
 		t.Fatalf("development path grant check: %v", err)
 	}
 	if err := manager.Authority().Check(development,
-		domainplugin.PermissionCommands, domainplugin.Scope{}); !errors.Is(err, appplugin.ErrPermissionNotGranted) {
-		t.Fatalf("development copy inherited the installed grant: %v", err)
+		domainplugin.PermissionCommands, domainplugin.Scope{}); err != nil {
+		t.Fatalf("development copy did not receive its declared grant: %v", err)
+	}
+	if err := manager.Authority().Check(development,
+		domainplugin.PermissionVaultSecrets, domainplugin.Scope{}); !errors.Is(err, appplugin.ErrPermissionNotGranted) {
+		t.Fatalf("development copy holds an undeclared grant: %v", err)
 	}
 	if err := manager.Authority().Check(installed,
 		domainplugin.PermissionFilesRead, devScope); !errors.Is(err, appplugin.ErrPermissionNotGranted) {

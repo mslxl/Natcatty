@@ -312,6 +312,23 @@ func (u *UISession) Poll(max int) []domainnativeui.Event {
 	return u.queue.Drain(max)
 }
 
+// PollWithinBudget drains the oldest events whose encoded poll response fits
+// the ordinary host budget, leaving the rest queued in order. It returns
+// domainnativeui.ErrPollEventTooLarge and drains nothing when even the oldest
+// event alone cannot fit the maximum poll response.
+func (u *UISession) PollWithinBudget(max int) ([]domainnativeui.Event, error) {
+	if u == nil {
+		return nil, nil
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if u.closed {
+		return nil, nil
+	}
+	return u.queue.DrainPoll(max, domainnativeui.PollResponseBudgetBytes,
+		domainnativeui.MaxPollResponseBytes)
+}
+
 // PendingEvents returns how many events wait for the guest to poll. A
 // renderer uses it to drive the guest poll export only when there is work.
 func (u *UISession) PendingEvents() int {

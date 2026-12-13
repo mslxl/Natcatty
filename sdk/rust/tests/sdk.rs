@@ -47,6 +47,15 @@ fn status_response(revision: u64, created: &[(u32, u64)]) -> Vec<u8> {
     out
 }
 
+fn poll_response(events: &[Event]) -> Vec<u8> {
+    let mut out = Vec::new();
+    push_u32(&mut out, UIStatus::Ok.code() as u32);
+    push_string(&mut out, "");
+    push_u32(&mut out, events.len() as u32);
+    out.extend_from_slice(&event::encode_events(events));
+    out
+}
+
 #[test]
 fn generated_typed_methods_use_the_shared_stub() {
     let (handle, _guard) = install();
@@ -207,6 +216,59 @@ fn ui_listen_and_poll_decode_events_in_queue_order() {
     assert_eq!(events[0].text, "first");
     assert_eq!(events[1].text, "second");
     assert_eq!(events[1].kind, abi_v1::EventKind::Input);
+    handle.uninstall();
+}
+
+#[test]
+fn ui_poll_drains_a_backlog_larger_than_one_response_buffer() {
+    let (handle, _guard) = install();
+    let text = "w".repeat(60 * 1024);
+    let events: Vec<Event> = (0..5)
+        .map(|i| Event {
+            kind: abi_v1::EventKind::Webview, node: 0, time: i + 1,
+            key: abi_v1::Key::Unknown, modifiers: 0, button: 0, index: 0,
+            x: 0.0, y: 0.0, dx: 0.0, dy: 0.0, width: 0.0, height: 0.0,
+            related: 0, text: text.clone(),
+        })
+        .collect();
+    let full = poll_response(&events);
+    assert!(full.len() > ui::MAX_POLL_RESPONSE_BYTES,
+        "the whole backlog is {} bytes, want above the {} byte response cap",
+        full.len(), ui::MAX_POLL_RESPONSE_BYTES);
+
+    // A fixed 256 KiB guest buffer reports a transport limit for this valid
+    // response. The helper grows and retries instead of losing the backlog.
+    handle.with(|state| {
+        state.responses.insert(("ui".to_string(), service::ui::METHOD_POLL), full);
+    });
+    let polled = ui::poll(0).unwrap();
+    assert_eq!(polled.len(), events.len());
+    for (i, event) in polled.iter().enumerate() {
+        assert_eq!(event.time, i as i64 + 1);
+        assert_eq!(event.kind, abi_v1::EventKind::Webview);
+        assert_eq!(event.text.len(), text.len());
+    }
+
+    handle.with(|state| {
+        state.responses.insert(("ui".to_string(), service::ui::METHOD_POLL), poll_response(&[]));
+    });
+    assert!(ui::poll(0).unwrap().is_empty());
+    handle.uninstall();
+}
+
+#[test]
+fn ui_poll_with_a_small_buffer_is_rejected_without_draining() {
+    let (handle, _guard) = install();
+    let error = ui::poll_with_buffer(0, ui::MAX_POLL_RESPONSE_BYTES - 1).unwrap_err();
+    match error {
+        ui::UiError::Status(status, message) => {
+            assert_eq!(status, UIStatus::Limit);
+            assert!(message.contains("below"));
+        }
+        other => panic!("poll error = {other:?}, want a typed limit"),
+    }
+    let calls = handle.with(|state| state.calls.len());
+    assert_eq!(calls, 0, "a too-small buffer must not call or drain the host");
     handle.uninstall();
 }
 

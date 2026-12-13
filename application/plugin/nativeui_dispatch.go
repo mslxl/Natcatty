@@ -110,9 +110,15 @@ func (d serviceDispatcher) uiCall(ctx context.Context, call ServiceCall) (respon
 				Status: domainnativeui.StatusInvalid, Message: err.Error(),
 			})
 		}
+		events, err := ui.PollWithinBudget(max)
+		if err != nil {
+			return domainnativeui.EncodePollResponse(domainnativeui.PollResponse{
+				Status: domainnativeui.StatusLimit, Message: err.Error(),
+			})
+		}
 		return domainnativeui.EncodePollResponse(domainnativeui.PollResponse{
 			Status: domainnativeui.StatusOK,
-			Events: ui.Poll(max),
+			Events: events,
 		})
 	case domainpluginabi.UiMethodOpenView, domainpluginabi.UiMethodRestore:
 		if denied := d.uiDenied(method, d.uiEventPipelinePermission()); denied != nil {
@@ -146,6 +152,7 @@ func (d serviceDispatcher) uiCall(ctx context.Context, call ServiceCall) (respon
 		if _, ok := d.session.OpenUIView(viewContext.Handle); !ok {
 			return uiStatus(domainnativeui.StatusUnavailable, "native ui is not configured")
 		}
+		d.session.SetUIViewContext(viewContext.Handle, viewContext)
 		return domainnativeui.EncodeViewResponse(domainnativeui.ViewResponse{
 			Status: domainnativeui.StatusOK, Handle: viewContext.Handle,
 			ContextKey: viewContext.ContextKey, HostLabel: viewContext.HostLabel,
@@ -221,10 +228,28 @@ func (d serviceDispatcher) uiCall(ctx context.Context, call ServiceCall) (respon
 		if !d.session.AttachUI(request.Handle) {
 			return uiStatus(domainnativeui.StatusStaleHandle, "unknown view instance")
 		}
+		// Refresh the recorded context on every attach so ui.context follows a
+		// Host rename without another open.
+		d.session.SetUIViewContext(request.Handle, viewContext)
 		return domainnativeui.EncodeViewAttachResponse(domainnativeui.ViewAttachResponse{
 			StatusResponse: domainnativeui.StatusResponse{Status: domainnativeui.StatusOK},
 			Handle:         request.Handle,
 			ContextKey:     viewContext.ContextKey, HostLabel: viewContext.HostLabel,
+		})
+	case domainpluginabi.UiMethodContext:
+		if denied := d.uiDenied(method, d.uiEventPipelinePermission()); denied != nil {
+			return denied
+		}
+		context := d.session.AttachedUIContext()
+		kind := domainnativeui.UIContextLocal
+		if context.Kind == domainplugin.ViewContextHost {
+			kind = domainnativeui.UIContextHost
+		}
+		return domainnativeui.EncodeUIContextResponse(domainnativeui.UIContextResponse{
+			StatusResponse: domainnativeui.StatusResponse{Status: domainnativeui.StatusOK},
+			Kind:           kind,
+			HostID:         context.HostID,
+			HostLabel:      context.HostLabel,
 		})
 	case domainpluginabi.UiMethodTextSet, domainpluginabi.UiMethodTextAppend:
 		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
@@ -527,6 +552,8 @@ func uiMethodName(method uint32) (string, bool) {
 		return "pick_file", true
 	case domainpluginabi.UiMethodPickRemoteFile:
 		return "pick_remote_file", true
+	case domainpluginabi.UiMethodContext:
+		return "context", true
 	}
 	return "", false
 }
@@ -545,7 +572,8 @@ func uiNativeMethod(method uint32) bool {
 		domainpluginabi.UiMethodTextSpans, domainpluginabi.UiMethodTextDiagnostics,
 		domainpluginabi.UiMethodTextFolds, domainpluginabi.UiMethodTextCompletions,
 		domainpluginabi.UiMethodTextDirty,
-		domainpluginabi.UiMethodPickFile, domainpluginabi.UiMethodPickRemoteFile:
+		domainpluginabi.UiMethodPickFile, domainpluginabi.UiMethodPickRemoteFile,
+		domainpluginabi.UiMethodContext:
 		return true
 	}
 	return false

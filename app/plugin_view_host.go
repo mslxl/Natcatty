@@ -107,14 +107,26 @@ func (h pluginViewHostPort) OpenView(caller appplugin.PluginRef,
 			return
 		}
 		if err == nil {
+			kind, _ := shell.ViewContributionContext(request.ViewID)
 			context = appplugin.ViewContext{
 				Handle:     handle,
+				Kind:       kind,
 				ContextKey: contextKey,
+				HostID:     viewContextHostID(kind, contextKey),
 				HostLabel:  shell.ViewHostLabel(request.ViewID, contextKey),
 			}
 		}
 	})
 	return context, err
+}
+
+// viewContextHostID returns the stable Host id only for a host-scoped View.
+// A local View carries no Host id even when its context key is not "global".
+func viewContextHostID(kind domainplugin.ViewContextKind, contextKey string) string {
+	if kind != domainplugin.ViewContextHost {
+		return ""
+	}
+	return contextKey
 }
 
 // ViewDisplay returns the host-derived context of one live View Instance of
@@ -142,8 +154,10 @@ func (h pluginViewHostPort) ViewDisplay(caller appplugin.PluginRef,
 			err = viewTargetUnknown()
 			return
 		}
+		kind, _ := shell.ViewInstanceContext(instanceID)
 		context = appplugin.ViewContext{
-			Handle: instanceID, ContextKey: contextKey, HostLabel: hostLabel,
+			Handle: instanceID, Kind: kind, ContextKey: contextKey,
+			HostID: viewContextHostID(kind, contextKey), HostLabel: hostLabel,
 		}
 	})
 	return context, err

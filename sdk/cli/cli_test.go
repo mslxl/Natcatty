@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	adapterpluginmanifest "github.com/mslxl/natcatty/adapters/pluginmanifest"
+	adapterpluginpackage "github.com/mslxl/natcatty/adapters/pluginpackage"
 	"github.com/mslxl/natcatty/internal/testutil"
 	"github.com/mslxl/natcatty/sdk/cli"
 )
@@ -192,6 +193,60 @@ func TestBuildRefreshesTheManifestAndStaysConformant(t *testing.T) {
 	}
 }
 
+// TestBuildRefreshesThePackageDigest proves a fresh build leaves a package
+// the loader accepts: package.sha256 matches the structural tree digest, and
+// editing the module without a rebuild makes the tree digest disagree.
+func TestBuildRefreshesThePackageDigest(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "digest")
+	if _, _, err := run(t, cli.Options{}, "init", dir); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	sampleWasm, err := os.ReadFile(filepath.Join(sampleDirectory(t), "plugin.wasm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := func(_ context.Context, workDir, name string, args []string,
+		_, _ io.Writer) error {
+		target := filepath.Join(workDir, "target", "wasm32-wasip1", "release", "acme_hello.wasm")
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, sampleWasm, 0o644)
+	}
+	if _, _, err := run(t, cli.Options{Runner: runner}, "build", dir); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	declared, err := os.ReadFile(filepath.Join(dir, adapterpluginpackage.DigestFile))
+	if err != nil {
+		t.Fatalf("build did not write %s: %v", adapterpluginpackage.DigestFile, err)
+	}
+	digest, err := adapterpluginpackage.DirectoryDigest(dir)
+	if err != nil {
+		t.Fatalf("DirectoryDigest: %v", err)
+	}
+	if strings.TrimSpace(string(declared)) != digest {
+		t.Fatalf("package digest = %q, tree digest = %q", declared, digest)
+	}
+	if _, err := adapterpluginpackage.ValidateDirectory(context.Background(), dir, nil); err != nil {
+		t.Fatalf("a freshly built package failed validation: %v", err)
+	}
+
+	edited := append(append([]byte(nil), sampleWasm...), 0)
+	if err := os.WriteFile(filepath.Join(dir, "plugin.wasm"), edited, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	changed, err := adapterpluginpackage.DirectoryDigest(dir)
+	if err != nil {
+		t.Fatalf("DirectoryDigest after edit: %v", err)
+	}
+	if changed == digest {
+		t.Fatal("the tree digest did not change after editing the module")
+	}
+	if _, err := adapterpluginpackage.ValidateDirectory(context.Background(), dir, nil); err == nil {
+		t.Fatal("a package edited without a rebuild passed validation")
+	}
+}
+
 func TestBuildDispatchesTheDeclaredCToolchain(t *testing.T) {
 	dir := t.TempDir()
 	sampleWasm, err := os.ReadFile(filepath.Join(sampleDirectory(t), "plugin.wasm"))
@@ -299,19 +354,19 @@ func TestBuildDispatchesTheDeclaredScriptToolchains(t *testing.T) {
 	}
 }
 
-func TestBuildUsesTheCargoTargetFromConfig(t *testing.T) {
+func TestBuildUsesTheCargoTargetFromPackageMetadata(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "custom-target")
 	if _, _, err := run(t, cli.Options{}, "init", dir); err != nil {
 		t.Fatalf("init: %v", err)
 	}
-	configPath := filepath.Join(dir, ".cargo", "config.toml")
-	config, err := os.ReadFile(configPath)
+	cargoPath := filepath.Join(dir, "Cargo.toml")
+	cargo, err := os.ReadFile(cargoPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	config = bytes.Replace(config, []byte(`target = "wasm32-wasip1"`),
+	cargo = bytes.Replace(cargo, []byte(`target = "wasm32-wasip1"`),
 		[]byte(`target = "wasm32-unknown-unknown"`), 1)
-	if err := os.WriteFile(configPath, config, 0o644); err != nil {
+	if err := os.WriteFile(cargoPath, cargo, 0o644); err != nil {
 		t.Fatal(err)
 	}
 	sampleWasm, err := os.ReadFile(filepath.Join(sampleDirectory(t), "plugin.wasm"))
@@ -334,6 +389,70 @@ func TestBuildUsesTheCargoTargetFromConfig(t *testing.T) {
 	}
 	if !strings.Contains(strings.Join(gotArgs, " "), "--target wasm32-unknown-unknown") {
 		t.Fatalf("cargo args = %v, want the configured target", gotArgs)
+	}
+}
+
+// TestScaffoldDoesNotPinACargoDefaultTarget proves a scaffolded crate can run
+// `cargo test` on the host target: Cargo.toml carries the build target in an
+// ignored metadata table and .cargo/config.toml has no [build] target.
+func TestScaffoldDoesNotPinACargoDefaultTarget(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "host-testable")
+	if _, _, err := run(t, cli.Options{}, "init", dir); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	config, err := os.ReadFile(filepath.Join(dir, ".cargo", "config.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(config), "target = ") {
+		t.Fatalf("cargo config pins a default target:\n%s", config)
+	}
+	cargo, err := os.ReadFile(filepath.Join(dir, "Cargo.toml"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(cargo), "[package.metadata.natcatty]") ||
+		!strings.Contains(string(cargo), `target = "wasm32-wasip1"`) {
+		t.Fatalf("Cargo.toml has no natcatty target metadata:\n%s", cargo)
+	}
+}
+
+func TestBuildUsesTheCargoTargetDirFromConfig(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "redirected-target")
+	if _, _, err := run(t, cli.Options{}, "init", dir); err != nil {
+		t.Fatalf("init: %v", err)
+	}
+	configPath := filepath.Join(dir, ".cargo", "config.toml")
+	config, err := os.ReadFile(configPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	config = bytes.Replace(config, []byte(`target-dir = "target"`),
+		[]byte(`target-dir = "build/cargo-target"`), 1)
+	if err := os.WriteFile(configPath, config, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	sampleWasm, err := os.ReadFile(filepath.Join(sampleDirectory(t), "plugin.wasm"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner := func(_ context.Context, workDir, name string, args []string,
+		_, _ io.Writer) error {
+		if name != "cargo" {
+			t.Fatalf("runner command = %q", name)
+		}
+		target := filepath.Join(workDir, "build", "cargo-target", "wasm32-wasip1",
+			"release", "acme_hello.wasm")
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
+			return err
+		}
+		return os.WriteFile(target, sampleWasm, 0o644)
+	}
+	if _, _, err := run(t, cli.Options{Runner: runner}, "build", dir); err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "plugin.wasm")); err != nil {
+		t.Fatalf("build did not copy the redirected artifact: %v", err)
 	}
 }
 

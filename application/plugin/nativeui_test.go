@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	appplugin "github.com/mslxl/natcatty/application/plugin"
@@ -305,6 +306,131 @@ func TestNativeUIEventRelatedNodeIsAGenerationTaggedHandle(t *testing.T) {
 	}
 }
 
+func TestNativeUIPollDrainsLargeEventsAcrossBoundedResponses(t *testing.T) {
+	fixture := newServiceFixture(t, defaultServiceLimits())
+	fixture.grant(domainplugin.PermissionUINative, domainplugin.Scope{})
+	ui := fixture.session.NativeUI()
+	if _, err := ui.Listen(0, domainnativeui.EventWebview); err != nil {
+		t.Fatalf("listen for webview events: %v", err)
+	}
+
+	const eventCount = 5
+	texts := make([]string, eventCount)
+	for i := range texts {
+		texts[i] = strings.Repeat(string(rune('a'+i)), 60<<10)
+		if !ui.Enqueue(domainnativeui.Event{Kind: domainnativeui.EventWebview, Text: texts[i]}) {
+			t.Fatalf("webview event %d was not queued", i)
+		}
+	}
+
+	var delivered []domainnativeui.Event
+	polls := 0
+	for len(delivered) < eventCount {
+		polls++
+		if polls > eventCount {
+			t.Fatalf("poll made no progress: %d events delivered", len(delivered))
+		}
+		payload := dispatchUI(t, fixture, domainpluginabi.UiMethodPoll,
+			domainnativeui.EncodePollRequest(0))
+		if len(payload) > domainnativeui.PollResponseBudgetBytes {
+			t.Fatalf("poll %d response is %d bytes, budget is %d", polls, len(payload),
+				domainnativeui.PollResponseBudgetBytes)
+		}
+		response, err := domainnativeui.DecodePollResponse(payload)
+		if err != nil {
+			t.Fatalf("DecodePollResponse: %v", err)
+		}
+		if response.Status != domainnativeui.StatusOK || len(response.Events) == 0 {
+			t.Fatalf("poll %d = %+v", polls, response)
+		}
+		delivered = append(delivered, response.Events...)
+	}
+	if polls < 2 {
+		t.Fatalf("five 60 KiB events drained in %d poll, want several", polls)
+	}
+	if len(delivered) != eventCount {
+		t.Fatalf("delivered %d events, want %d", len(delivered), eventCount)
+	}
+	for i, event := range delivered {
+		if event.Kind != domainnativeui.EventWebview || event.Text != texts[i] {
+			t.Fatalf("event %d = kind %v text %d bytes, want kind webview text %d bytes",
+				i, event.Kind, len(event.Text), len(texts[i]))
+		}
+	}
+	if ui.PendingEvents() != 0 {
+		t.Fatalf("%d events still pending", ui.PendingEvents())
+	}
+	empty, err := domainnativeui.DecodePollResponse(dispatchUI(t, fixture,
+		domainpluginabi.UiMethodPoll, domainnativeui.EncodePollRequest(0)))
+	if err != nil || empty.Status != domainnativeui.StatusOK || len(empty.Events) != 0 {
+		t.Fatalf("final poll = %+v, %v", empty, err)
+	}
+}
+
+func TestNativeUIPollReturns1024TinyEventsInOneResponse(t *testing.T) {
+	fixture := newServiceFixture(t, defaultServiceLimits())
+	fixture.grant(domainplugin.PermissionUINative, domainplugin.Scope{})
+	ui := fixture.session.NativeUI()
+	if _, err := ui.Listen(0, domainnativeui.EventWebview); err != nil {
+		t.Fatalf("listen for webview events: %v", err)
+	}
+	for i := 0; i < domainnativeui.MaxQueuedEvents; i++ {
+		if !ui.Enqueue(domainnativeui.Event{
+			Kind: domainnativeui.EventWebview, Text: string(rune('a' + i%26)),
+		}) {
+			t.Fatalf("webview event %d was not queued", i)
+		}
+	}
+	payload := dispatchUI(t, fixture, domainpluginabi.UiMethodPoll,
+		domainnativeui.EncodePollRequest(0))
+	if len(payload) > domainnativeui.PollResponseBudgetBytes {
+		t.Fatalf("poll response is %d bytes, budget is %d", len(payload),
+			domainnativeui.PollResponseBudgetBytes)
+	}
+	response, err := domainnativeui.DecodePollResponse(payload)
+	if err != nil {
+		t.Fatalf("DecodePollResponse: %v", err)
+	}
+	if response.Status != domainnativeui.StatusOK ||
+		len(response.Events) != domainnativeui.MaxQueuedEvents {
+		t.Fatalf("poll returned status %v and %d events, want %d",
+			response.Status, len(response.Events), domainnativeui.MaxQueuedEvents)
+	}
+	for i, event := range response.Events {
+		if event.Kind != domainnativeui.EventWebview || event.Text != string(rune('a'+i%26)) {
+			t.Fatalf("event %d = %+v", i, event)
+		}
+	}
+	if ui.PendingEvents() != 0 {
+		t.Fatalf("%d events still pending", ui.PendingEvents())
+	}
+}
+
+func TestNativeUIPollReturnsATypedLimitWithoutDrainingAnOversizedEvent(t *testing.T) {
+	fixture := newServiceFixture(t, defaultServiceLimits())
+	fixture.grant(domainplugin.PermissionUINative, domainplugin.Scope{})
+	ui := fixture.session.NativeUI()
+	if _, err := ui.Listen(0, domainnativeui.EventWebview); err != nil {
+		t.Fatalf("listen for webview events: %v", err)
+	}
+	if !ui.Enqueue(domainnativeui.Event{
+		Kind: domainnativeui.EventWebview, Text: strings.Repeat("x", domainnativeui.MaxPollResponseBytes),
+	}) {
+		t.Fatal("oversized webview event was not queued")
+	}
+	response, err := domainnativeui.DecodePollResponse(dispatchUI(t, fixture,
+		domainpluginabi.UiMethodPoll, domainnativeui.EncodePollRequest(0)))
+	if err != nil {
+		t.Fatalf("DecodePollResponse: %v", err)
+	}
+	if response.Status != domainnativeui.StatusLimit || len(response.Events) != 0 {
+		t.Fatalf("poll = %+v, want a typed limit with no events", response)
+	}
+	if ui.PendingEvents() != 1 {
+		t.Fatalf("%d events pending, want the oversized event preserved", ui.PendingEvents())
+	}
+}
+
 func TestNativeUIFocusKeyboardAndEnvironment(t *testing.T) {
 	fixture := newServiceFixture(t, defaultServiceLimits())
 	fixture.grant(domainplugin.PermissionUINative, domainplugin.Scope{})
@@ -474,7 +600,8 @@ func (h *fakeViewHost) OpenView(caller appplugin.PluginRef,
 		handle = "view-" + string(rune('0'+len(h.opens)))
 	}
 	return appplugin.ViewContext{
-		Handle: handle, ContextKey: "host-1", HostLabel: "Host One",
+		Handle: handle, Kind: domainplugin.ViewContextHost,
+		ContextKey: "host-1", HostID: "host-1", HostLabel: "Host One",
 	}, nil
 }
 
@@ -483,7 +610,8 @@ func (h *fakeViewHost) ViewDisplay(caller appplugin.PluginRef,
 	h.displayed = append(h.displayed, instanceID)
 	h.displayCalls = append(h.displayCalls, caller)
 	return appplugin.ViewContext{
-		Handle: instanceID, ContextKey: "host-1", HostLabel: "Host One",
+		Handle: instanceID, Kind: domainplugin.ViewContextHost,
+		ContextKey: "host-1", HostID: "host-1", HostLabel: "Host One",
 	}, nil
 }
 
@@ -634,6 +762,72 @@ func TestNativeUIViewSessionsArePerInstance(t *testing.T) {
 	}
 	if len(viewHost.opens) != 2 {
 		t.Fatalf("host opens = %d, want 2", len(viewHost.opens))
+	}
+}
+
+// TestNativeUIContextDescribesTheAttachedSession proves ui.context reports the
+// context the host recorded for the session the guest attached: local before
+// any View is attached, the Host id and label for a host-scoped View, and
+// local again after a close forgets the instance.
+func TestNativeUIContextDescribesTheAttachedSession(t *testing.T) {
+	fixture, _ := newViewSessionFixture(t)
+	readContext := func() domainnativeui.UIContextResponse {
+		t.Helper()
+		response, err := domainnativeui.DecodeUIContextResponse(
+			dispatchUI(t, fixture, domainpluginabi.UiMethodContext, nil))
+		if err != nil {
+			t.Fatalf("DecodeUIContextResponse: %v", err)
+		}
+		if response.Status != domainnativeui.StatusOK {
+			t.Fatalf("ui.context status = %+v", response.StatusResponse)
+		}
+		return response
+	}
+
+	local := readContext()
+	if local.Kind != domainnativeui.UIContextLocal || local.HostID != "" || local.HostLabel != "" {
+		t.Fatalf("context before attach = %+v", local)
+	}
+
+	first := openUIView(t, fixture, domainpluginabi.UiMethodOpenView,
+		domainnativeui.ViewOpenRequest{ViewID: "plugin.acme.view.counter", Placement: "pane"})
+	host := readContext()
+	if host.Kind != domainnativeui.UIContextHost || host.HostID != "host-1" ||
+		host.HostLabel != "Host One" {
+		t.Fatalf("host context = %+v", host)
+	}
+
+	second := openUIView(t, fixture, domainpluginabi.UiMethodOpenView,
+		domainnativeui.ViewOpenRequest{
+			ViewID: "plugin.acme.view.counter", Placement: "pane", Mode: "new-instance",
+		})
+	if second.Handle == first.Handle {
+		t.Fatal("the second View reused the first handle")
+	}
+	if got := readContext(); got.HostID != "host-1" {
+		t.Fatalf("second View context = %+v", got)
+	}
+
+	// Closing forgets the recorded context; the default session is local.
+	if got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodClose,
+		domainnativeui.EncodeViewControlRequest(second.Handle))); got.Status != domainnativeui.StatusOK {
+		t.Fatalf("close second = %+v", got)
+	}
+	afterClose := readContext()
+	if afterClose.Kind != domainnativeui.UIContextLocal || afterClose.HostID != "" {
+		t.Fatalf("context after close = %+v", afterClose)
+	}
+}
+
+// TestNativeUIContextRequiresTheUIGrant proves ui.context is gated like the
+// rest of the native UI pipeline instead of leaking Host metadata.
+func TestNativeUIContextRequiresTheUIGrant(t *testing.T) {
+	fixture := newServiceFixture(t, defaultServiceLimits(), func(deps *appplugin.ServiceDeps) {
+		deps.ViewHost = &fakeViewHost{}
+	})
+	got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodContext, nil))
+	if got.Status != domainnativeui.StatusDenied {
+		t.Fatalf("ui.context without a grant = %+v", got)
 	}
 }
 

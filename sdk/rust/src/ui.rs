@@ -11,6 +11,32 @@ use crate::event::{self, Event};
 /// creates more handles than this should use the buffer-taking variant.
 pub const DEFAULT_RESPONSE_BYTES: usize = 256 * 1024;
 
+/// Largest encoded ui.poll response the host returns.
+///
+/// The host normally packs events up to a 128 KiB encoded budget and leaves
+/// the rest queued in order for the next poll. A single event larger than
+/// that budget is returned alone when its response fits this cap. When even
+/// one event cannot fit, the host returns `UIStatus::Limit` without draining
+/// the queue, so a transport limit never silently loses events.
+pub const MAX_POLL_RESPONSE_BYTES: usize = 256 * 1024;
+
+/// Largest response buffer `poll` retries with when the host reports a
+/// transport limit. A host that implements the bounded poll protocol never
+/// needs a buffer above [`MAX_POLL_RESPONSE_BYTES`]; the retry keeps a plugin
+/// compatible with an older host that returned a larger valid response.
+pub const MAX_POLL_RETRY_BYTES: usize = 8 * 1024 * 1024;
+
+const _: () = assert!(DEFAULT_RESPONSE_BYTES >= MAX_POLL_RESPONSE_BYTES);
+
+/// Maximum encoded ui.context response.
+///
+/// The status envelope is 20 bytes, the kind is 4, and every string is a
+/// 4-byte length plus its UTF-8 bytes. A stable Host id is a 26-character
+/// ULID and the Vault caps a Host label at 255 bytes, so a valid host context
+/// needs 20 + 4 + (4 + 26) + (4 + 255) = 313 bytes. This leaves ample headroom
+/// for future response fields instead of rejecting a valid maximum label.
+const CONTEXT_RESPONSE_BYTES: usize = 1024;
+
 /// One property value. Bool values carry 0 or 1 in the integer slot, matching
 /// the host wire format.
 #[derive(Clone, Debug, PartialEq)]
@@ -288,19 +314,51 @@ pub fn unlisten(listener: u64) -> Result<(), UiError> {
 }
 
 /// Drains queued events. Zero asks for everything the queue holds.
+///
+/// The host bounds one response to [`MAX_POLL_RESPONSE_BYTES`] and leaves the
+/// rest queued, so call repeatedly until an empty vector is returned when a
+/// large backlog may be pending.
 pub fn poll(max: u32) -> Result<Vec<Event>, UiError> {
+    poll_with_buffer(max, MAX_POLL_RESPONSE_BYTES)
+}
+
+/// Drains queued events into a response buffer of `response_bytes` bytes.
+///
+/// A buffer smaller than [`MAX_POLL_RESPONSE_BYTES`] is rejected with a typed
+/// [`UIStatus::Limit`] before the host is called, so it cannot drain and lose
+/// events that do not fit. A transport limit from an older host is retried
+/// with a larger buffer up to [`MAX_POLL_RETRY_BYTES`], so a valid response
+/// larger than the default buffer still decodes.
+pub fn poll_with_buffer(max: u32, response_bytes: usize) -> Result<Vec<Event>, UiError> {
+    if response_bytes < MAX_POLL_RESPONSE_BYTES {
+        return Err(UiError::Status(
+            UIStatus::Limit,
+            format!(
+                "poll response buffer of {response_bytes} bytes is below the {} byte host cap",
+                MAX_POLL_RESPONSE_BYTES
+            ),
+        ));
+    }
     let request = event::encode_poll_request(max);
-    let mut response = vec![0u8; DEFAULT_RESPONSE_BYTES];
-    let reply = abi_v1::service::ui::poll(&request, &mut response);
-    let payload = check_status(reply.status, reply.payload)?;
-    match event::decode_poll_response(payload) {
-        Ok(parsed) => {
-            if parsed.status != UIStatus::Ok {
-                return Err(UiError::Status(parsed.status, parsed.message));
-            }
-            Ok(parsed.events)
+    let mut capacity = response_bytes;
+    loop {
+        let mut response = vec![0u8; capacity];
+        let reply = abi_v1::service::ui::poll(&request, &mut response);
+        if reply.status == abi_v1::ServiceStatus::Limit.code() &&
+            capacity < MAX_POLL_RETRY_BYTES {
+            capacity = capacity.saturating_mul(2).min(MAX_POLL_RETRY_BYTES);
+            continue;
         }
-        Err(_) => Err(UiError::Malformed),
+        let payload = check_status(reply.status, reply.payload)?;
+        return match event::decode_poll_response(payload) {
+            Ok(parsed) => {
+                if parsed.status != UIStatus::Ok {
+                    return Err(UiError::Status(parsed.status, parsed.message));
+                }
+                Ok(parsed.events)
+            }
+            Err(_) => Err(UiError::Malformed),
+        };
     }
 }
 
@@ -315,6 +373,68 @@ pub fn webview_respond(handle: u64, request_id: u64, status: u32, payload: &str)
     let reply = abi_v1::service::ui::webview_respond(&body, &mut response);
     let response_payload = check_status(reply.status, reply.payload)?;
     decode_status_only(response_payload)
+}
+
+/// The scope of the context recorded for one native UI session.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ContextKind {
+    /// The app-wide context: local profiles plus every Host.
+    Local,
+    /// One saved Host's context.
+    Host,
+}
+
+impl ContextKind {
+    /// Maps the IDL u32 kind onto the closed vocabulary.
+    fn from_code(code: u32) -> Option<Self> {
+        match code {
+            0 => Some(Self::Local),
+            1 => Some(Self::Host),
+            _ => None,
+        }
+    }
+}
+
+/// The context of the session the guest most recently attached. `host_id` and
+/// `host_label` are empty for a local context.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SessionContext {
+    /// The context scope.
+    pub kind: ContextKind,
+    /// The stable Host id for a host-scoped View.
+    pub host_id: String,
+    /// The Host display label at the time the host recorded the context.
+    pub host_label: String,
+}
+
+/// Reads the context of the attached View Instance's session.
+pub fn context() -> Result<SessionContext, UiError> {
+    let mut response = vec![0u8; CONTEXT_RESPONSE_BYTES];
+    let reply = abi_v1::service::ui::context(&[], &mut response);
+    let payload = check_status(reply.status, reply.payload)?;
+    decode_context_response(payload)
+}
+
+/// Decodes one ui.context response: the status envelope, the kind, the Host
+/// id, and the Host label.
+fn decode_context_response(payload: &[u8]) -> Result<SessionContext, UiError> {
+    let mut cursor = Reader::new(payload);
+    let status = decode_status(cursor.u32())?;
+    let _revision = cursor.u64();
+    let message = cursor.string();
+    let created = cursor.u32();
+    if status != UIStatus::Ok {
+        return Err(UiError::Status(status, message));
+    }
+    if created != 0 {
+        return Err(UiError::Malformed);
+    }
+    let kind = ContextKind::from_code(cursor.u32()).ok_or(UiError::Malformed)?;
+    Ok(SessionContext {
+        kind,
+        host_id: cursor.string(),
+        host_label: cursor.string(),
+    })
 }
 
 fn check_status(status: i32, payload: &[u8]) -> Result<&[u8], UiError> {
@@ -445,5 +565,58 @@ mod tests {
         let result = decode_status_response(&payload).unwrap();
         assert_eq!(result.revision, 7);
         assert_eq!(result.created, vec![(3, 0x0000_0002_0000_0003)]);
+    }
+
+    fn context_payload(kind: u32, host_id: &str, label: &str) -> Vec<u8> {
+        let mut payload = Vec::new();
+        push_u32(&mut payload, UIStatus::Ok.code() as u32);
+        push_u64(&mut payload, 0);
+        push_string(&mut payload, "");
+        push_u32(&mut payload, 0);
+        push_u32(&mut payload, kind);
+        push_string(&mut payload, host_id);
+        push_string(&mut payload, label);
+        payload
+    }
+
+    #[test]
+    fn context_response_decodes_kind_host_id_and_label() {
+        let host = decode_context_response(&context_payload(1, "host-1", "Web")).unwrap();
+        assert_eq!(host.kind, ContextKind::Host);
+        assert_eq!(host.host_id, "host-1");
+        assert_eq!(host.host_label, "Web");
+        let local = decode_context_response(&context_payload(0, "", "")).unwrap();
+        assert_eq!(local.kind, ContextKind::Local);
+        assert_eq!(local.host_id, "");
+        assert_eq!(decode_context_response(&context_payload(9, "", "")), Err(UiError::Malformed));
+    }
+
+    // A 26-character Host id and a 255-byte label are both valid; together
+    // they exceed the old 256-byte convenience buffer even though the encoded
+    // response is only 313 bytes. The mock host applies the same response-cap
+    // rule as the real runtime, so this test would fail with ServiceStatusLimit
+    // if the buffer regressed.
+    #[test]
+    fn context_accepts_the_maximum_host_id_and_label() {
+        let _serial = crate::mock::TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
+        let host_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV".to_string();
+        let label = "L".repeat(255);
+        let payload = context_payload(1, &host_id, &label);
+        assert_eq!(payload.len(), 313);
+        assert!(payload.len() <= CONTEXT_RESPONSE_BYTES);
+
+        let mock = crate::mock::MockHost::new();
+        let handle = mock.install();
+        handle.with(|state| {
+            state.responses.insert(
+                ("ui".to_string(), abi_v1::service::ui::METHOD_CONTEXT),
+                payload,
+            );
+        });
+        let session = context().expect("maximum host context must fit the response buffer");
+        assert_eq!(session.kind, ContextKind::Host);
+        assert_eq!(session.host_id, host_id);
+        assert_eq!(session.host_label, label);
+        handle.uninstall();
     }
 }

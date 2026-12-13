@@ -15,7 +15,7 @@ func TestParseCurrentIDL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if definition.Name != "natcatty" || definition.Version != "1.22.0" || definition.ABI != 1 {
+	if definition.Name != "natcatty" || definition.Version != "1.23.0" || definition.ABI != 1 {
 		t.Fatalf("identity = %q %q abi %d", definition.Name, definition.Version, definition.ABI)
 	}
 	host := definition.HostModule()
@@ -158,7 +158,7 @@ func TestParseCurrentIDL(t *testing.T) {
 		{"text_set", 14}, {"text_append", 15}, {"text_read", 16},
 		{"text_clear", 17}, {"text_spans", 18}, {"text_diagnostics", 19},
 		{"text_folds", 20}, {"text_completions", 21}, {"text_dirty", 22},
-		{"pick_file", 23}, {"pick_remote_file", 24},
+		{"pick_file", 23}, {"pick_remote_file", 24}, {"context", 25},
 	}
 	if len(ui.Methods) != len(wantUIMethods) {
 		t.Fatalf("ui methods = %#v", ui.Methods)

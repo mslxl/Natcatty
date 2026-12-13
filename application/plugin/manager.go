@@ -1917,13 +1917,47 @@ func (m *Manager) LoadDevelopment(ctx context.Context, directory string) (*Devel
 	if !info.IsDir() {
 		return nil, fmt.Errorf("plugin: development path %q is not a directory", directory)
 	}
+	// Activation performs the same authority checks as an installed package:
+	// language-provider registration and native-UI calls run through the
+	// shared Authority. A development directory is an explicit developer
+	// opt-in rather than a consent review, so its declared permissions must be
+	// in place before the guest starts. The grants are keyed by the development
+	// subject, so an installed copy of the same id never inherits them.
+	var candidate domainplugin.Manifest
+	var previousGrants []domainplugin.PermissionGrant
+	var wasRegistered bool
+	if m.manifests != nil {
+		if loaded, loadErr := m.manifests.Load(canonical); loadErr == nil {
+			candidate = loaded
+			subject := SubjectForDevelopment(loaded.ID)
+			wasRegistered = m.developmentRegistered(loaded.ID)
+			if m.authority != nil {
+				previousGrants = m.authority.Grants(subject)
+			}
+			m.grantDevelopmentPermissions(loaded)
+		}
+	}
 	fiber, err := m.container.LoadDevelopment(ctx, canonical)
 	if err != nil {
 		// The failed fiber stays visible with its reason, but the directory is
-		// not listed as a usable development plugin.
+		// not listed as a usable development plugin. A failed first load must
+		// not leave a consented development subject behind; a failed reload
+		// restores the grants of the copy that is already registered, which the
+		// candidate manifest may otherwise have widened.
+		if candidate.ID != "" {
+			subject := SubjectForDevelopment(candidate.ID)
+			if wasRegistered && len(previousGrants) > 0 {
+				m.authority.SetGrants(subject, previousGrants)
+			} else {
+				m.authority.Reset(subject)
+			}
+		}
 		return nil, err
 	}
 	manifest := fiber.Manifest()
+	if candidate.ID == "" {
+		m.grantDevelopmentPermissions(manifest)
+	}
 	scope := domainplugin.Scope{Kind: domainplugin.ScopeFiles, Path: filepath.ToSlash(canonical)}
 	pathGrant := domainplugin.PermissionGrant{
 		Permission:  domainplugin.PermissionFilesRead,
@@ -1947,6 +1981,65 @@ func (m *Manager) LoadDevelopment(ctx context.Context, directory string) (*Devel
 		Scope: scopePointer(scope), Reason: "path-scoped grant",
 	})
 	return dev, nil
+}
+
+// grantDevelopmentPermissions consents to every permission a development
+// manifest declares. Development loading is an explicit developer opt-in, but
+// the grants still live in the shared Authority so activation and every later
+// host-service call apply the same checks as for an installed package.
+func (m *Manager) grantDevelopmentPermissions(manifest domainplugin.Manifest) {
+	if m == nil || m.authority == nil {
+		return
+	}
+	required, optional, err := manifest.Permissions.Requests()
+	if err != nil {
+		return
+	}
+	subject := SubjectForDevelopment(manifest.ID)
+	now := m.now().UTC()
+	grants := make([]domainplugin.PermissionGrant, 0, len(required)+len(optional))
+	for _, request := range required {
+		grants = append(grants, domainplugin.PermissionGrant{
+			Permission:  request.Permission,
+			Scope:       request.Scope,
+			Persistence: domainplugin.GrantPersistenceSession,
+			Origin:      domainplugin.GrantOriginConsent,
+			Instance:    string(subject),
+			GrantedAt:   now,
+		})
+	}
+	for _, request := range optional {
+		grants = append(grants, domainplugin.PermissionGrant{
+			Permission:  request.Permission,
+			Scope:       request.Scope,
+			Optional:    true,
+			Persistence: domainplugin.GrantPersistenceSession,
+			Origin:      domainplugin.GrantOriginConsent,
+			Instance:    string(subject),
+			GrantedAt:   now,
+		})
+	}
+	m.authority.SetGrants(subject, grants)
+	for _, grant := range grants {
+		m.audit.Record(domainplugin.AuditEvent{
+			Time: now, Event: domainplugin.AuditGrant, PluginID: manifest.ID,
+			Source: domainplugin.SourceDevelopment, Version: manifest.Version,
+			Permission: grant.Permission, Scope: scopePointer(grant.Scope),
+			Reason: "development directory",
+		})
+	}
+}
+
+// developmentRegistered reports whether an id is already listed as a usable
+// development plugin under the manager lock.
+func (m *Manager) developmentRegistered(id string) bool {
+	if m == nil {
+		return false
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	_, ok := m.dev[id]
+	return ok
 }
 
 // UnloadDevelopment removes a development plugin from the list and unloads

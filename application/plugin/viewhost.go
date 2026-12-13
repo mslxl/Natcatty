@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	domainworkspace "github.com/mslxl/natcatty/domain/workspace"
 )
 
@@ -31,13 +32,18 @@ type ViewOpenRequest struct {
 	InstanceID string
 }
 
-// ViewContext is the host-derived context of one View Instance. ContextKey is
-// the Host id for a host-scoped View and "global" otherwise. HostLabel is the
-// Host's display label at the time of the call; it is empty for a global View
-// and follows a rename on the next open or attach.
+// ViewContext is the host-derived context of one View Instance. Kind is the
+// context scope the contribution declared. ContextKey is the Host id for a
+// host-scoped View and "global" otherwise. HostID repeats that stable id for a
+// host-scoped View and is empty for a local one, so a consumer never has to
+// reinterpret ContextKey. HostLabel is the Host's display label at the time of
+// the call; it is empty for a local View and follows a rename on the next open,
+// restore, or attach.
 type ViewContext struct {
 	Handle     string
+	Kind       domainplugin.ViewContextKind
 	ContextKey string
+	HostID     string
 	HostLabel  string
 }
 

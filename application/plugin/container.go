@@ -2124,6 +2124,25 @@ func (c *Container) AttachUI(ref PluginRef, instanceID string) bool {
 	return session.AttachUI(instanceID)
 }
 
+// SetUIViewContext records the host-derived context of one View Instance's
+// native UI session. The shell calls it when it opens, restores, or
+// reattaches a View, so ui.context answers for a View the guest did not open
+// itself. An unknown instance or a missing session reports false.
+func (c *Container) SetUIViewContext(ref PluginRef, instanceID string, context ViewContext) bool {
+	if c == nil || c.services == nil || instanceID == "" {
+		return false
+	}
+	fiber, ok := c.FiberByRef(ref)
+	if !ok || fiber == nil {
+		return false
+	}
+	session, ok := c.services.Session(fiber.id)
+	if !ok || session == nil {
+		return false
+	}
+	return session.SetUIViewContext(instanceID, context)
+}
+
 // CloseUIView forgets one View Instance's native UI session after the shell
 // closed its surface. The entry leaves the per-instance map, so the handle
 // becomes stale for ui.attach; a late guest close is a no-op.

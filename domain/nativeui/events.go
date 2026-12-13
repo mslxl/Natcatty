@@ -1,6 +1,9 @@
 package nativeui
 
-import "sort"
+import (
+	"errors"
+	"sort"
+)
 
 // MaxQueuedEvents bounds one plugin's native UI event queue. The oldest event
 // is dropped on overflow and counted, never growing memory without bound.
@@ -313,6 +316,51 @@ func (q *Queue) Drain(max int) []Event {
 	out := append([]Event(nil), q.events[:max]...)
 	q.events = q.events[max:]
 	return out
+}
+
+// ErrPollEventTooLarge reports that the oldest queued event cannot fit one
+// poll response even when returned alone. The queue is left unchanged, so a
+// typed limit response loses no events.
+var ErrPollEventTooLarge = errors.New("native ui: queued event exceeds the poll response limit")
+
+// DrainPoll removes and returns the oldest events whose encoded frames fit
+// budget, up to max. A non-positive max considers every queued event. The
+// response envelope counts toward the budget, and at least one event is
+// returned when the queue is not empty: when that first event alone exceeds
+// budget it is returned alone, as long as its response fits maxResponse.
+// Events that do not fit stay queued in their original order. If the first
+// event does not fit maxResponse, DrainPoll returns ErrPollEventTooLarge and
+// drains nothing.
+func (q *Queue) DrainPoll(max, budget, maxResponse int) ([]Event, error) {
+	if q == nil || len(q.events) == 0 {
+		return nil, nil
+	}
+	if max <= 0 || max > len(q.events) {
+		max = len(q.events)
+	}
+	used := PollResponseEnvelopeBytes
+	count := 0
+	for count < max {
+		size := EventWireSize(q.events[count])
+		if count == 0 {
+			if used+size > maxResponse {
+				return nil, ErrPollEventTooLarge
+			}
+			if used+size > budget {
+				// A single event larger than the ordinary budget still makes
+				// progress, and the next poll starts at the following event.
+				count = 1
+				break
+			}
+		} else if used+size > budget {
+			break
+		}
+		used += size
+		count++
+	}
+	out := append([]Event(nil), q.events[:count]...)
+	q.events = q.events[count:]
+	return out, nil
 }
 
 // Len returns the number of queued events.

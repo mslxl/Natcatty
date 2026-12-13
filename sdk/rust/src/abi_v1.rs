@@ -3,7 +3,7 @@
 //! Generated host bindings for the Natcatty plugin ABI.
 
 pub const IDL_NAME: &str = "natcatty";
-pub const IDL_VERSION: &str = "1.22.0";
+pub const IDL_VERSION: &str = "1.23.0";
 pub const ABI_VERSION: i32 = 1;
 
 #[repr(i32)]
@@ -2034,6 +2034,7 @@ pub mod service {
         pub const METHOD_TEXT_DIRTY: u32 = 22;
         pub const METHOD_PICK_FILE: u32 = 23;
         pub const METHOD_PICK_REMOTE_FILE: u32 = 24;
+        pub const METHOD_CONTEXT: u32 = 25;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/ui_v1")]
@@ -2216,6 +2217,12 @@ pub mod service {
         pub fn pick_remote_file<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_PICK_REMOTE_FILE, request, response)
+        }
+
+        /// Calls `ui.context`.
+        pub fn context<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_CONTEXT, request, response)
         }
     }
 

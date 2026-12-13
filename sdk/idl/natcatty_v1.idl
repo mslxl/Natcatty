@@ -129,9 +129,15 @@ idl "natcatty" {
   // generation counter; settings.changed carries the new generation. The
   // scheduler module registers, cancels, and lists host-initiated jobs that
   // dispatch one declared command with opaque payload data.
-  // Every earlier name, signature, and numeric value is unchanged, so the
-  // wire ABI major stays 1.
-  version "1.22.0"
+  // 1.23.0 adds ui.context. It takes no request and returns the context of the
+  // session the guest attached: a status envelope, then a u32 context kind
+  // (0 local, 1 Host), then the stable Host id and the Host display label.
+  // A local context has an empty Host id and label; a session without an
+  // attached View Instance reports a local context. The host records the
+  // context of every View it opens or restores, so a guest that never called
+  // open_view itself can render for the right scope. Every earlier name,
+  // signature, and numeric value is unchanged, so the wire ABI major stays 1.
+  version "1.23.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -860,6 +866,16 @@ idl "natcatty" {
     method apply = 8
     method listen = 9
     method unlisten = 10
+    // Drains queued events. The response is bounded by a 128 KiB encoded
+    // byte budget: the host returns only the oldest events that fit and
+    // leaves the rest queued in order for the next poll, so no event is lost
+    // when the queue holds a large backlog. A single event larger than the
+    // budget is returned alone. The host never returns more than 256 KiB; if
+    // even one queued event cannot fit, the response is a limit status with
+    // no events and the queue is unchanged. The Rust SDK's poll helper
+    // allocates that 256 KiB maximum (retrying with a larger buffer only when
+    // an older host reports a transport limit), and a caller-supplied smaller
+    // buffer is rejected before the host drains anything.
     method poll = 11
     // Ends one page bridge request. The request is a WebviewReply:
     // handle u64 (the event's related handle), request u64, status u32, and
@@ -895,6 +911,14 @@ idl "natcatty" {
     // paths and never prompt from a data-path call.
     method pick_file = 23
     method pick_remote_file = 24
+    // Returns the context of the attached View Instance's session (1.23.0).
+    // The request is empty. The response begins with the ordinary status
+    // envelope, then a u32 kind (0 local or global, 1 Host), the stable Host
+    // id, and the Host display label. A local context carries empty Host
+    // fields, and a session with no attached instance reports a local
+    // context. Every View the host opens or restores has its context recorded,
+    // so a guest rendering a host-opened View reads the correct scope.
+    method context = 25
   }
 
   // Local file access is confined to the preopens the host mounts from the

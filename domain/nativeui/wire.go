@@ -240,6 +240,39 @@ func DecodeBatch(data []byte) (Batch, error) {
 // EventFrameSize is the fixed part of one encoded event.
 const EventFrameSize = 76
 
+// Encoded event sizes used to bound one ui.poll response.
+const (
+	// PollResponseEnvelopeBytes is the encoded size of an ok poll response
+	// with an empty message and no events: status u32, message string, and
+	// event count u32.
+	PollResponseEnvelopeBytes = 12
+	// PollResponseBudgetBytes is the ordinary encoded byte budget for one
+	// ui.poll response. The host drains only the oldest events that fit and
+	// leaves the rest queued in order for a later poll, so a guest with the
+	// advertised 256 KiB response buffer never loses an event to the buffer
+	// limit. This leaves ample headroom below that buffer.
+	PollResponseBudgetBytes = 128 << 10
+	// MaxPollResponseBytes is the largest encoded ui.poll response the host
+	// returns. A single event larger than PollResponseBudgetBytes is returned
+	// alone when its response fits this cap. When it does not, poll returns
+	// StatusLimit without draining the queue, so the event is never lost and
+	// the guest sees a typed limit instead of a transport failure.
+	MaxPollResponseBytes = 256 << 10
+)
+
+// EventWireSize returns the number of bytes EncodeEvents writes for ev.
+func EventWireSize(ev Event) int { return EventFrameSize + 4 + len(ev.Text) }
+
+// PollResponseWireSize returns the encoded size of one ok poll response with
+// an empty message and the given events.
+func PollResponseWireSize(events []Event) int {
+	size := PollResponseEnvelopeBytes
+	for _, ev := range events {
+		size += EventWireSize(ev)
+	}
+	return size
+}
+
 // EncodeEvents encodes queued events for a poll response.
 func EncodeEvents(events []Event) []byte {
 	out := make([]byte, 0, len(events)*(EventFrameSize+16))
@@ -600,6 +633,70 @@ func DecodeViewAttachResponse(data []byte) (ViewAttachResponse, error) {
 	}
 	if reader.remaining() != 0 {
 		return response, errors.New("native ui: trailing bytes in view attach response")
+	}
+	return response, nil
+}
+
+// UIContextKind is the scope of the context recorded for one native UI
+// session. The numeric values are part of the wire contract.
+type UIContextKind uint32
+
+const (
+	// UIContextLocal is the app-wide context. Its Host id and label are empty.
+	UIContextLocal UIContextKind = 0
+	// UIContextHost is the context of one saved Host. HostID is the stable
+	// Host id and HostLabel its display label at the time of the call.
+	UIContextHost UIContextKind = 1
+)
+
+// String renders a context kind for diagnostics.
+func (k UIContextKind) String() string {
+	switch k {
+	case UIContextLocal:
+		return "local"
+	case UIContextHost:
+		return "host"
+	}
+	return fmt.Sprintf("kind(%d)", uint32(k))
+}
+
+// UIContextResponse is the response to ui.context. It begins with the exact
+// status envelope every native UI method shares, then appends the context kind
+// and the Host fields. A local context carries empty Host fields.
+type UIContextResponse struct {
+	StatusResponse
+	Kind      UIContextKind
+	HostID    string
+	HostLabel string
+}
+
+// EncodeUIContextResponse encodes one ui.context response.
+func EncodeUIContextResponse(response UIContextResponse) []byte {
+	out := appendStatus(nil, response.StatusResponse)
+	out = appendU32(out, uint32(response.Kind))
+	out = appendString(out, response.HostID)
+	return appendString(out, response.HostLabel)
+}
+
+// DecodeUIContextResponse decodes one ui.context response.
+func DecodeUIContextResponse(data []byte) (UIContextResponse, error) {
+	reader := &wireReader{data: data}
+	envelope, err := decodeStatusFrom(reader)
+	if err != nil {
+		return UIContextResponse{}, err
+	}
+	response := UIContextResponse{StatusResponse: envelope}
+	response.Kind = UIContextKind(reader.u32())
+	response.HostID = reader.str()
+	response.HostLabel = reader.str()
+	if reader.err != nil {
+		return response, reader.err
+	}
+	if response.Kind != UIContextLocal && response.Kind != UIContextHost {
+		return response, fmt.Errorf("native ui: unknown context kind %d", uint32(response.Kind))
+	}
+	if reader.remaining() != 0 {
+		return response, errors.New("native ui: trailing bytes in ui context response")
 	}
 	return response, nil
 }

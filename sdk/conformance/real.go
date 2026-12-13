@@ -403,7 +403,21 @@ func realDataCalls(ctx context.Context, host *appplugin.DataProviderHost,
 		Fields: map[string]string{}, Secrets: map[string]string{},
 	}
 	for _, field := range contribution.ProfileFields {
+		// The fixture must satisfy the provider's declared field kinds: the
+		// first declaration is not guaranteed to be all-text. A select uses
+		// its first option and the other typed fields use a valid primitive,
+		// so any conforming provider can accept the profile.
 		value := "conformance-value"
+		switch field.Kind {
+		case domainplugin.DataProfileFieldNumber:
+			value = "1"
+		case domainplugin.DataProfileFieldBoolean:
+			value = "true"
+		case domainplugin.DataProfileFieldSelect:
+			if len(field.Options) > 0 {
+				value = field.Options[0]
+			}
+		}
 		if field.Secret {
 			value = "conformance-secret"
 			draft.Secrets[field.Key] = value

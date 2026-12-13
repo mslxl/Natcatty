@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	adapterpluginmanifest "github.com/mslxl/natcatty/adapters/pluginmanifest"
+	adapterpluginpackage "github.com/mslxl/natcatty/adapters/pluginpackage"
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	"github.com/mslxl/natcatty/sdk/conformance"
 	"github.com/mslxl/natcatty/sdk/idl"
@@ -79,6 +81,12 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+# The plugin CLI reads this and passes it to cargo build --target explicitly.
+# Keeping it out of the .cargo/config.toml [build] table leaves cargo test on
+# the host target, where the tests can actually execute.
+[package.metadata.natcatty]
+target = "wasm32-wasip1"
+
 [profile.release]
 opt-level = "s"
 lto = true
@@ -87,10 +95,13 @@ strip = true
 
 // The linker flags give the module the host's default memory maximum, export
 // its memory, and keep it a reactor instead of a command. Structural
-// conformance rejects modules that omit any of these.
+// conformance rejects modules that omit any of these. The build target lives
+// in Cargo.toml under package.metadata.natcatty, not in [build]: a pinned
+// default target would make `cargo test` try to execute a wasm binary, while
+// the CLI passes the target to `cargo build` explicitly.
 func scaffoldCargoConfig() string {
 	return fmt.Sprintf(`[build]
-target = "wasm32-wasip1"
+target-dir = "target"
 
 [target.wasm32-wasip1]
 rustflags = [
@@ -276,6 +287,13 @@ func runBuild(ctx context.Context, args []string, opts Options) error {
 	if err := updateManifestSHA(dir, digest); err != nil {
 		return err
 	}
+	// Refresh the unpacked-tree digest last: it covers the module bytes and the
+	// manifest sha this build just wrote. The loader validates package.sha256
+	// against the same structural digest, so a stale file fails a later local
+	// build and points at the package the approval flow compares.
+	if err := refreshPackageDigest(dir); err != nil {
+		return err
+	}
 	reloaded, err := (adapterpluginmanifest.Source{}).Load(dir)
 	if err != nil {
 		return err
@@ -289,9 +307,10 @@ func runBuild(ctx context.Context, args []string, opts Options) error {
 }
 
 // runToolchain compiles the module using the toolchain the manifest declares.
-// Rust crates build with cargo using the target named in .cargo/config.toml
-// (the scaffold writes wasm32-wasip1); C, TinyGo, and Zig packages run their
-// checked-in build.sh.
+// Rust crates build with cargo against an explicit --target: the target comes
+// from Cargo.toml's package.metadata.natcatty (the scaffold writes
+// wasm32-wasip1) or, for older layouts, .cargo/config.toml. C, TinyGo, and Zig
+// packages run their checked-in build.sh.
 func runToolchain(ctx context.Context, dir string, manifest domainplugin.Manifest,
 	opts Options) error {
 	switch manifest.Wasm.Toolchain {
@@ -316,7 +335,7 @@ func defaultArtifact(dir string, manifest domainplugin.Manifest) (string, error)
 		if err != nil {
 			return "", err
 		}
-		return filepath.Join("target", cargoTarget(dir), "release",
+		return filepath.Join(cargoTargetDir(dir), cargoTarget(dir), "release",
 			strings.ReplaceAll(crate, "-", "_")+".wasm"), nil
 	case "c", "tinygo", "zig":
 		return manifest.Wasm.Path, nil
@@ -326,21 +345,67 @@ func defaultArtifact(dir string, manifest domainplugin.Manifest) (string, error)
 }
 
 // defaultCargoTarget is the official WASI target every scaffold uses. A
-// plugin may select another installed target in .cargo/config.toml; the
-// checked-in Rust sample uses wasm32-unknown-unknown for its freestanding
-// artifact.
+// plugin may select another installed target in .cargo/config.toml's [build]
+// table (older layouts) or, preferably, package.metadata.natcatty in its
+// Cargo.toml. The CLI always passes the resolved target to cargo explicitly,
+// so the default does not leak into `cargo test`.
 const defaultCargoTarget = "wasm32-wasip1"
 
 func cargoTarget(dir string) string {
+	if data, err := os.ReadFile(filepath.Join(dir, ".cargo", "config.toml")); err == nil {
+		if match := cargoTargetPattern.FindSubmatch(data); len(match) == 2 {
+			return string(match[1])
+		}
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "Cargo.toml")); err == nil {
+		if target := cargoMetadataTarget(string(data)); target != "" {
+			return target
+		}
+	}
+	return defaultCargoTarget
+}
+
+// cargoMetadataTarget reads target from [package.metadata.natcatty]. This is
+// the preferred declaration because Cargo ignores metadata tables, so it never
+// changes the default target for `cargo test`.
+func cargoMetadataTarget(data string) string {
+	section := ""
+	for _, line := range strings.Split(data, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "[") && strings.HasSuffix(line, "]") {
+			section = strings.TrimSpace(line[1 : len(line)-1])
+			continue
+		}
+		if section != "package.metadata.natcatty" {
+			continue
+		}
+		if match := cargoTargetValuePattern.FindStringSubmatch(line); len(match) == 2 {
+			return match[1]
+		}
+	}
+	return ""
+}
+
+// cargoTargetDir resolves the `[build] target-dir` setting to the directory
+// cargo writes, or "target" when the package keeps the default. Cargo resolves
+// a relative target-dir against its working directory, which the CLI sets to
+// the plugin directory, so the CLI does the same. An absolute or escaping path
+// is returned as-is: the artifact is an input to the copy step, not a package
+// file, and `build/` stays outside every package.
+func cargoTargetDir(dir string) string {
 	data, err := os.ReadFile(filepath.Join(dir, ".cargo", "config.toml"))
 	if err != nil {
-		return defaultCargoTarget
+		return "target"
 	}
-	match := cargoTargetPattern.FindSubmatch(data)
+	match := cargoTargetDirPattern.FindSubmatch(data)
 	if len(match) != 2 {
-		return defaultCargoTarget
+		return "target"
 	}
-	return string(match[1])
+	value := string(match[1])
+	if filepath.IsAbs(value) {
+		return value
+	}
+	return filepath.Join(dir, value)
 }
 
 func cargoCrateName(dir string) (string, error) {
@@ -356,9 +421,11 @@ func cargoCrateName(dir string) (string, error) {
 }
 
 var (
-	packageNamePattern = regexp.MustCompile(`(?m)^name\s*=\s*"([^"]+)"`)
-	sha256Pattern      = regexp.MustCompile(`(?m)^sha256\s*=\s*"[^"]*"`)
-	cargoTargetPattern = regexp.MustCompile(`(?m)^target\s*=\s*"([^"]+)"`)
+	packageNamePattern      = regexp.MustCompile(`(?m)^name\s*=\s*"([^"]+)"`)
+	sha256Pattern           = regexp.MustCompile(`(?m)^sha256\s*=\s*"[^"]*"`)
+	cargoTargetPattern      = regexp.MustCompile(`(?m)^target\s*=\s*"([^"]+)"`)
+	cargoTargetDirPattern   = regexp.MustCompile(`(?m)^target-dir\s*=\s*"([^"]+)"`)
+	cargoTargetValuePattern = regexp.MustCompile(`^target\s*=\s*"([^"]+)"`)
 )
 
 func updateManifestSHA(dir, digest string) error {
@@ -373,6 +440,29 @@ func updateManifestSHA(dir, digest string) error {
 	updated := sha256Pattern.ReplaceAll(data, []byte(`sha256 = "`+digest+`"`))
 	if err := os.WriteFile(path, updated, 0o644); err != nil {
 		return fmt.Errorf("build: update manifest: %w", err)
+	}
+	return nil
+}
+
+// refreshPackageDigest rewrites package.sha256 from the same structural tree
+// digest pluginpackage.ValidateDirectory checks. It runs after the module and
+// manifest sha are final, so the package the host validates matches the bytes
+// just built and a manual edit without a rebuild is refused.
+func refreshPackageDigest(dir string) error {
+	path := filepath.Join(dir, adapterpluginpackage.DigestFile)
+	digest, err := adapterpluginpackage.DirectoryDigest(dir)
+	if err != nil {
+		if _, statErr := os.Stat(path); errors.Is(statErr, os.ErrNotExist) {
+			// A sample or author working tree can carry executable build
+			// scaffolding such as build.sh. That tree is not a staged package,
+			// so there is no digest to keep current; staging normalizes modes
+			// and writes the digest through WriteDirectory.
+			return nil
+		}
+		return fmt.Errorf("build: compute package digest: %w", err)
+	}
+	if err := os.WriteFile(path, []byte(digest+"\n"), 0o644); err != nil {
+		return fmt.Errorf("build: write %s: %w", adapterpluginpackage.DigestFile, err)
 	}
 	return nil
 }

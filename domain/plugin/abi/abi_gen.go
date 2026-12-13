@@ -12,7 +12,7 @@ import (
 // IDL identity and wire version.
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.22.0"
+	IDLVersion = "1.23.0"
 	// Version is the wire ABI major the host and its bindings speak.
 	Version = 1
 )
@@ -1849,6 +1849,7 @@ const (
 	UiMethodTextDirty            uint32 = 22
 	UiMethodPickFile             uint32 = 23
 	UiMethodPickRemoteFile       uint32 = 24
+	UiMethodContext              uint32 = 25
 	ServiceFiles                        = "files"
 	ServiceFilesModule                  = "natcatty:svc/files_v1"
 	FilesMethodOpen              uint32 = 1
@@ -2028,6 +2029,7 @@ var Services = []Service{
 		{Name: "text_dirty", ID: 22},
 		{Name: "pick_file", ID: 23},
 		{Name: "pick_remote_file", ID: 24},
+		{Name: "context", ID: 25},
 	}},
 	{Name: "files", Module: "natcatty:svc/files_v1", Methods: []ServiceMethod{
 		{Name: "open", ID: 1},

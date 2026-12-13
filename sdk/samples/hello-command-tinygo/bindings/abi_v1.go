@@ -9,7 +9,7 @@ package natcatty
 
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.22.0"
+	IDLVersion = "1.23.0"
 	// ABIVersion is the wire ABI major these bindings speak.
 	ABIVersion int32 = 1
 	// HostModuleName is the imported v1 host module.
@@ -844,6 +844,7 @@ const (
 	ServiceUiMethodTextDirty            uint32 = 22
 	ServiceUiMethodPickFile             uint32 = 23
 	ServiceUiMethodPickRemoteFile       uint32 = 24
+	ServiceUiMethodContext              uint32 = 25
 	ServiceFiles                               = "files"
 	ServiceFilesModule                         = "natcatty:svc/files_v1"
 	ServiceFilesMethodOpen              uint32 = 1
@@ -1212,6 +1213,11 @@ func UiPickFile(request, response []byte) int32 {
 // UiPickRemoteFile calls ui.pick_remote_file with the generated method id.
 func UiPickRemoteFile(request, response []byte) int32 {
 	return UiCall(ServiceUiMethodPickRemoteFile, request, response)
+}
+
+// UiContext calls ui.context with the generated method id.
+func UiContext(request, response []byte) int32 {
+	return UiCall(ServiceUiMethodContext, request, response)
 }
 
 // FilesOpen calls files.open with the generated method id.

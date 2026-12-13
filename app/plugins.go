@@ -131,6 +131,10 @@ type pluginViewHost struct {
 	// Window returns the native window that hosts plugin webviews. Nil keeps
 	// webview surfaces unavailable, which is right for headless tests.
 	Window func() any
+	// HostLabel resolves a Host's current display label when the host opens or
+	// restores a View, so the recorded View context names the Host the user
+	// sees. Nil records an empty label.
+	HostLabel func(hostID string) string
 }
 
 // pluginViewEnvironment returns the live host environment for a plugin view.
@@ -177,8 +181,10 @@ func pluginViewPoll(manager func() *appplugin.Manager, viewID string) func(apppl
 // newPluginViewSurface builds the native UI renderer for one live View
 // Instance. It resolves the plugin's UISession through the container, so the
 // renderer never owns a second registry or a second permission path. Polling
-// runs at the start of the next frame, only while events are queued, and the
-// guest commits patches through the same UI session the renderer reads.
+// runs at the start of the next frame, and a new native session is polled once
+// during construction so the guest's first tree renders without waiting for
+// input; the guest commits patches through the same UI session the renderer
+// reads.
 func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.Manager,
 	host pluginViewHost, invalidate func()) (state.Surface, error) {
 	if instance == nil {
@@ -198,6 +204,20 @@ func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.
 	if !ok {
 		return nil, fmt.Errorf("plugin view %q: the plugin is not active", instance.ViewID())
 	}
+	// The shell opened or restored this instance, so the guest never saw an
+	// open response. Record the host-derived context on the session here;
+	// ui.context then names the right scope from the first poll.
+	kind := instance.Contribution().Context.Effective()
+	viewContext := appplugin.ViewContext{
+		Handle:     instance.ID(),
+		Kind:       kind,
+		ContextKey: instance.ContextKey(),
+		HostID:     viewContextHostID(kind, instance.ContextKey()),
+	}
+	if kind == domainplugin.ViewContextHost && host.HostLabel != nil {
+		viewContext.HostLabel = host.HostLabel(instance.ContextKey())
+	}
+	current.Container().SetUIViewContext(ref, instance.ID(), viewContext)
 	// The shell can close a View without the guest asking (a Tab, Page, aside,
 	// or window close). Keep the plugin session in step: its per-instance UI
 	// session is forgotten, so ui.attach goes stale, and a later guest
@@ -214,15 +234,17 @@ func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.
 	if host.RunCommand != nil {
 		options = append(options, pluginview.WithCommandRunner(host.RunCommand))
 	}
+	var attachAndPoll func()
 	if host.Poll != nil {
 		poll := host.Poll
-		options = append(options, pluginview.WithPoll(func() {
+		attachAndPoll = func() {
 			// The guest poll export drains whichever session it attached; select
 			// this instance before polling so a sibling View's events stay in
 			// their own queue.
 			current.Container().AttachUI(ref, instance.ID())
 			poll(ref)
-		}))
+		}
+		options = append(options, pluginview.WithPoll(attachAndPoll))
 	}
 	if host.ResetOnClose != nil {
 		options = append(options, pluginview.WithResetOnClose(host.ResetOnClose))
@@ -253,7 +275,17 @@ func newPluginViewSurface(instance *appview.Instance, manager func() *appplugin.
 			close()
 		}
 	}))
-	return pluginview.New(ui, options...), nil
+	surface := pluginview.New(ui, options...)
+	// A fresh native View session has no queued input, so a guest that builds
+	// its first tree only in the poll export would otherwise render an empty
+	// frame until the user interacts. One initial poll gives every new session
+	// its first tree; a guest that already rendered during init leaves it a
+	// no-op. A call already in flight keeps the usual path: the next queued
+	// event drives the poll.
+	if attachAndPoll != nil {
+		attachAndPoll()
+	}
+	return surface, nil
 }
 
 // anotherInstanceOfSamePluginLive reports whether one plugin still has a live View

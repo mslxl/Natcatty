@@ -697,6 +697,7 @@ func (h *HostServices) Open(ref PluginRef, fiber domainplugin.FiberID,
 		events:             make(map[Handle]*eventSubscription),
 		ui:                 ui,
 		views:              make(map[string]*UISession),
+		viewContexts:       make(map[string]ViewContext),
 		files:              make(map[Handle]*localFileHandle),
 		terminals:          make(map[Handle]*terminalTap),
 		network:            make(map[Handle]*networkConnection),
@@ -920,6 +921,11 @@ type ServiceSession struct {
 	// session serves plugins without Views and any call made before
 	// ui.attach selects one.
 	views map[string]*UISession
+	// viewContexts holds the host-derived context the shell recorded for each
+	// View Instance. The host records it when it opens or restores the View,
+	// whether the guest or the host initiated the open, so ui.context can
+	// answer for a View the guest never opened itself.
+	viewContexts map[string]ViewContext
 	// closedUI remembers handles whose View the shell closed. The entry is
 	// gone from views, so attach stays stale, but a late guest close is a
 	// no-op instead of an error: the user already closed the View.
@@ -1046,6 +1052,55 @@ func (s *ServiceSession) AttachedUI() string {
 	return s.attachedUI
 }
 
+// SetUIViewContext records the host-derived context of one live View
+// Instance's native UI session. The shell calls it when it opens, restores, or
+// reattaches the View, so ui.context answers for Views the guest did not open
+// itself. An unknown instance reports false; a later close forgets the entry.
+func (s *ServiceSession) SetUIViewContext(instanceID string, context ViewContext) bool {
+	if s == nil || instanceID == "" {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.views[instanceID] == nil {
+		return false
+	}
+	if s.viewContexts == nil {
+		s.viewContexts = make(map[string]ViewContext)
+	}
+	s.viewContexts[instanceID] = context
+	return true
+}
+
+// AttachedUIContext returns the context recorded for the currently attached
+// View Instance. A session with no attached instance, or one whose context the
+// host never recorded, reports a local context with empty Host fields.
+func (s *ServiceSession) AttachedUIContext() ViewContext {
+	if s == nil {
+		return ViewContext{Kind: domainplugin.ViewContextGlobal}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	context := s.viewContexts[s.attachedUI]
+	context.Handle = s.attachedUI
+	return normalizeUIContext(context)
+}
+
+// normalizeUIContext fills the stable Host id from the context key and treats
+// an undeclared or empty kind as the legacy app-wide context.
+func normalizeUIContext(context ViewContext) ViewContext {
+	context.Kind = context.Kind.Effective()
+	if context.Kind != domainplugin.ViewContextHost {
+		context.HostID = ""
+		context.HostLabel = ""
+		return context
+	}
+	if context.HostID == "" {
+		context.HostID = context.ContextKey
+	}
+	return context
+}
+
 // OpenUIView creates or reuses the session of one View Instance and attaches
 // it, so the guest can apply its tree immediately after open_view.
 func (s *ServiceSession) OpenUIView(instanceID string) (*UISession, bool) {
@@ -1067,6 +1122,7 @@ func (s *ServiceSession) CloseUIView(instanceID string) {
 	s.mu.Lock()
 	session := s.views[instanceID]
 	delete(s.views, instanceID)
+	delete(s.viewContexts, instanceID)
 	if s.closedUI == nil {
 		s.closedUI = make(map[string]struct{})
 	}
@@ -1100,6 +1156,7 @@ func (s *ServiceSession) closeUIViews() {
 	s.mu.Lock()
 	sessions := s.views
 	s.views = make(map[string]*UISession)
+	s.viewContexts = make(map[string]ViewContext)
 	s.attachedUI = ""
 	s.mu.Unlock()
 	for _, session := range sessions {

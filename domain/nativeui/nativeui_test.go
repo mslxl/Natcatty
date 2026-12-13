@@ -6,6 +6,7 @@ import (
 	"errors"
 	"math"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -574,6 +575,106 @@ func TestQueueBoundsOverflow(t *testing.T) {
 	}
 	if got := queue.Drain(0); got[0].Node != IDFromNode(8) {
 		t.Fatalf("oldest surviving node = %d, want 8", got[0].Node)
+	}
+}
+
+func TestDrainPollKeepsEventsBeyondTheEncodedBudget(t *testing.T) {
+	queue := NewQueue(16)
+	const count = 5
+	for i := 0; i < count; i++ {
+		queue.Enqueue(Event{
+			Kind: EventLocaleChanged, Node: 0, Time: int64(i + 1),
+			Text: strings.Repeat("w", 60<<10),
+		})
+	}
+
+	var delivered []Event
+	for polls := 0; queue.Len() > 0; polls++ {
+		if polls > count {
+			t.Fatalf("poll made no progress: %d events remain", queue.Len())
+		}
+		events, err := queue.DrainPoll(0, PollResponseBudgetBytes, MaxPollResponseBytes)
+		if err != nil {
+			t.Fatalf("DrainPoll: %v", err)
+		}
+		if len(events) == 0 {
+			t.Fatal("DrainPoll returned no events while the queue was non-empty")
+		}
+		if size := PollResponseWireSize(events); size > PollResponseBudgetBytes {
+			t.Fatalf("poll response is %d bytes, budget is %d", size, PollResponseBudgetBytes)
+		}
+		delivered = append(delivered, events...)
+	}
+	if len(delivered) != count {
+		t.Fatalf("delivered %d events, want %d", len(delivered), count)
+	}
+	for i, event := range delivered {
+		if event.Time != int64(i+1) {
+			t.Fatalf("event %d has time %d, want %d", i, event.Time, i+1)
+		}
+	}
+}
+
+func TestDrainPollDeliversOneEventLargerThanTheBudgetAlone(t *testing.T) {
+	queue := NewQueue(4)
+	queue.Enqueue(Event{
+		Kind: EventLocaleChanged, Node: 0, Time: 1,
+		Text: strings.Repeat("b", PollResponseBudgetBytes),
+	})
+	queue.Enqueue(Event{Kind: EventLocaleChanged, Node: 0, Time: 2})
+
+	events, err := queue.DrainPoll(0, PollResponseBudgetBytes, MaxPollResponseBytes)
+	if err != nil {
+		t.Fatalf("DrainPoll: %v", err)
+	}
+	if len(events) != 1 || events[0].Time != 1 {
+		t.Fatalf("oversized poll = %+v, want only the first event", events)
+	}
+	if size := PollResponseWireSize(events); size <= PollResponseBudgetBytes {
+		t.Fatalf("poll response is %d bytes, expected above the %d-byte budget",
+			size, PollResponseBudgetBytes)
+	}
+	if queue.Len() != 1 {
+		t.Fatalf("queue length = %d, want the second event", queue.Len())
+	}
+	rest, err := queue.DrainPoll(0, PollResponseBudgetBytes, MaxPollResponseBytes)
+	if err != nil || len(rest) != 1 || rest[0].Time != 2 {
+		t.Fatalf("remainder = %+v, %v", rest, err)
+	}
+}
+
+func TestDrainPollRefusesAnEventAboveTheResponseLimitWithoutDraining(t *testing.T) {
+	queue := NewQueue(4)
+	queue.Enqueue(Event{
+		Kind: EventLocaleChanged, Node: 0, Time: 1,
+		Text: strings.Repeat("x", MaxPollResponseBytes),
+	})
+	events, err := queue.DrainPoll(0, PollResponseBudgetBytes, MaxPollResponseBytes)
+	if !errors.Is(err, ErrPollEventTooLarge) {
+		t.Fatalf("DrainPoll error = %v, want ErrPollEventTooLarge", err)
+	}
+	if len(events) != 0 || queue.Len() != 1 {
+		t.Fatalf("DrainPoll drained %d events and left %d, want none drained", len(events), queue.Len())
+	}
+}
+
+func TestDrainPollReturnsAll1024TinyEventsWithinTheBudget(t *testing.T) {
+	queue := NewQueue(MaxQueuedEvents)
+	for i := 0; i < MaxQueuedEvents; i++ {
+		queue.Enqueue(Event{Kind: EventLocaleChanged, Node: 0, Time: int64(i + 1), Text: "e"})
+	}
+	events, err := queue.DrainPoll(0, PollResponseBudgetBytes, MaxPollResponseBytes)
+	if err != nil {
+		t.Fatalf("DrainPoll: %v", err)
+	}
+	if len(events) != MaxQueuedEvents {
+		t.Fatalf("poll returned %d events, want %d", len(events), MaxQueuedEvents)
+	}
+	if size := PollResponseWireSize(events); size > PollResponseBudgetBytes {
+		t.Fatalf("poll response is %d bytes, budget is %d", size, PollResponseBudgetBytes)
+	}
+	if queue.Len() != 0 {
+		t.Fatalf("queue still holds %d events", queue.Len())
 	}
 }
 
@@ -1180,5 +1281,65 @@ func TestViewAttachResponseConformsToTheStatusEnvelopeLayout(t *testing.T) {
 	}
 	if !bytes.Equal(encoded, expected) {
 		t.Fatalf("attach response bytes = %x, want %x", encoded, expected)
+	}
+}
+
+// TestUIContextResponseRoundTrips pins the ui.context response: the shared
+// status envelope, the context kind, then the Host id and label. A local
+// context keeps empty Host fields.
+func TestUIContextResponseRoundTrips(t *testing.T) {
+	host := UIContextResponse{
+		StatusResponse: StatusResponse{Status: StatusOK, Revision: 4, Message: "context"},
+		Kind:           UIContextHost,
+		HostID:         "host-1",
+		HostLabel:      "Web",
+	}
+	encoded := EncodeUIContextResponse(host)
+	decoded, err := DecodeUIContextResponse(encoded)
+	if err != nil || !reflect.DeepEqual(decoded, host) {
+		t.Fatalf("context response = %+v, %v", decoded, err)
+	}
+	local := UIContextResponse{
+		StatusResponse: StatusResponse{Status: StatusOK},
+		Kind:           UIContextLocal,
+	}
+	decodedLocal, err := DecodeUIContextResponse(EncodeUIContextResponse(local))
+	if err != nil || !reflect.DeepEqual(decodedLocal, local) {
+		t.Fatalf("local context response = %+v, %v", decodedLocal, err)
+	}
+	if _, err := DecodeUIContextResponse(append(encoded, 0)); err == nil {
+		t.Fatal("trailing context response bytes were accepted")
+	}
+	if _, err := DecodeUIContextResponse(encoded[:len(encoded)-1]); err == nil {
+		t.Fatal("a truncated context response was accepted")
+	}
+	unknown := EncodeUIContextResponse(UIContextResponse{Kind: UIContextKind(9)})
+	if _, err := DecodeUIContextResponse(unknown); err == nil {
+		t.Fatal("an unknown context kind was accepted")
+	}
+}
+
+// TestUIContextResponseConformsToTheStatusEnvelopeLayout pins the exact byte
+// order: the 1.19 status envelope, then kind, Host id, and label.
+func TestUIContextResponseConformsToTheStatusEnvelopeLayout(t *testing.T) {
+	const revision = uint64(0x0102030405060708)
+	encoded := EncodeUIContextResponse(UIContextResponse{
+		StatusResponse: StatusResponse{
+			Status: StatusOK, Revision: revision, Message: "context",
+		},
+		Kind: UIContextHost, HostID: "host-1", HostLabel: "Web",
+	})
+	expected := binary.LittleEndian.AppendUint32(nil, uint32(StatusOK))
+	expected = binary.LittleEndian.AppendUint64(expected, revision)
+	expected = binary.LittleEndian.AppendUint32(expected, uint32(len("context")))
+	expected = append(expected, "context"...)
+	expected = binary.LittleEndian.AppendUint32(expected, 0) // created count
+	expected = binary.LittleEndian.AppendUint32(expected, uint32(UIContextHost))
+	for _, field := range []string{"host-1", "Web"} {
+		expected = binary.LittleEndian.AppendUint32(expected, uint32(len(field)))
+		expected = append(expected, field...)
+	}
+	if !bytes.Equal(encoded, expected) {
+		t.Fatalf("context response bytes = %x, want %x", encoded, expected)
 	}
 }

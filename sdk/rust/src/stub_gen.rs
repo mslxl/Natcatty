@@ -143,6 +143,7 @@ const METHODS: &[(&str, u32, &str)] = &[
     ("ui", 22, "text_dirty"),
     ("ui", 23, "pick_file"),
     ("ui", 24, "pick_remote_file"),
+    ("ui", 25, "context"),
     ("files", 1, "open"),
     ("files", 2, "read"),
     ("files", 3, "write"),
