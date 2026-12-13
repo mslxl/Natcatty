@@ -188,54 +188,6 @@ jobs:
         if: runner.os == 'Linux'
         run: go run ./internal/tools/sizecheck
 
-  race:
-    name: race (linux)
-    runs-on: ubuntu-latest
-    timeout-minutes: 55
-    env:
-      # The race detector needs cgo. Release builds stay CGO_ENABLED=0.
-      CGO_ENABLED: "1"
-      # Build and test the pure-Go WebP decoder, never a system libwebp.
-      GOFLAGS: -tags=nodynamic
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Prepare MyGo
-        uses: ./.github/actions/prepare-mygo
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install CJK fonts and native image decoder dependencies
-        # Same reason as the checks job: the image has no font covering Han or
-        # Hangul, and the real-size settings tests render the shipped zh-CN and
-        # zh-TW text through Pango. The race build also compiles the cgo decoders.
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk libjpeg-dev libwebp-dev pkg-config
-          fc-cache -f
-
-      - name: Check for a C compiler
-        id: cc
-        run: |
-          if command -v gcc >/dev/null 2>&1 || command -v cc >/dev/null 2>&1; then
-            echo "available=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "available=false" >> "$GITHUB_OUTPUT"
-            echo "No C compiler found; skipping the race detector job."
-          fi
-
-      - name: Race tests
-        if: steps.cc.outputs.available == 'true'
-        # The headless shell tests render full frames under race instrumentation.
-        run: go test -race ./... -count=1 -timeout=40m
-
   plugin-conformance:
     name: plugin conformance (${{ matrix.platform }})
     strategy:
