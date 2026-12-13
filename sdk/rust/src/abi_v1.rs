@@ -3,7 +3,7 @@
 //! Generated host bindings for the Natcatty plugin ABI.
 
 pub const IDL_NAME: &str = "natcatty";
-pub const IDL_VERSION: &str = "1.25.0";
+pub const IDL_VERSION: &str = "1.26.0";
 pub const ABI_VERSION: i32 = 1;
 
 #[repr(i32)]
@@ -2321,6 +2321,7 @@ pub mod service {
         pub const METHOD_SYNC_DIR: u32 = 23;
         pub const METHOD_UNLOCK_RANGE: u32 = 24;
         pub const METHOD_REMOTE_AUTHORIZE: u32 = 25;
+        pub const METHOD_AUTHORIZE: u32 = 26;
 
         #[cfg(target_arch = "wasm32")]
         #[link(wasm_import_module = "natcatty:svc/files_v1")]
@@ -2509,6 +2510,12 @@ pub mod service {
         pub fn remote_authorize<'a>(request: &[u8], response: &'a mut [u8])
             -> super::super::ServiceReply<'a> {
             call(METHOD_REMOTE_AUTHORIZE, request, response)
+        }
+
+        /// Calls `files.authorize`.
+        pub fn authorize<'a>(request: &[u8], response: &'a mut [u8])
+            -> super::super::ServiceReply<'a> {
+            call(METHOD_AUTHORIZE, request, response)
         }
     }
 

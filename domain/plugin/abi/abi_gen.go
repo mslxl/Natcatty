@@ -12,7 +12,7 @@ import (
 // IDL identity and wire version.
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.25.0"
+	IDLVersion = "1.26.0"
 	// Version is the wire ABI major the host and its bindings speak.
 	Version = 1
 )
@@ -1882,6 +1882,7 @@ const (
 	FilesMethodSyncDir           uint32 = 23
 	FilesMethodUnlockRange       uint32 = 24
 	FilesMethodRemoteAuthorize   uint32 = 25
+	FilesMethodAuthorize         uint32 = 26
 	ServiceHosts                        = "hosts"
 	ServiceHostsModule                  = "natcatty:svc/hosts_v1"
 	HostsMethodList              uint32 = 1
@@ -2065,6 +2066,7 @@ var Services = []Service{
 		{Name: "sync_dir", ID: 23},
 		{Name: "unlock_range", ID: 24},
 		{Name: "remote_authorize", ID: 25},
+		{Name: "authorize", ID: 26},
 	}},
 	{Name: "hosts", Module: "natcatty:svc/hosts_v1", Methods: []ServiceMethod{
 		{Name: "list", ID: 1},

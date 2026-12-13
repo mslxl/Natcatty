@@ -809,4 +809,62 @@ func TestWritePickGrantsTheParentDirectoryAndReturnsTheChosenFile(t *testing.T) 
 	if err := fixture.session.FileClose(sibling); err != nil {
 		t.Fatalf("close the temporary sibling: %v", err)
 	}
+	// The same user action authorizes the read-back a native engine needs:
+	// SQLite opens, stats, and locks the file and its journal siblings.
+	read, err := fixture.session.FileOpen(target, "read")
+	if err != nil {
+		t.Fatalf("read back the picked destination: %v", err)
+	}
+	if err := fixture.session.FileClose(read); err != nil {
+		t.Fatalf("close the read-back handle: %v", err)
+	}
+	journalPath := filepath.Join(root, "out.csv-journal")
+	if err := os.WriteFile(journalPath, nil, 0o644); err != nil {
+		t.Fatalf("write journal sibling: %v", err)
+	}
+	journal, err := fixture.session.FileOpen(journalPath, "read")
+	if err != nil {
+		t.Fatalf("read a journal sibling after a save pick: %v", err)
+	}
+	if err := fixture.session.FileClose(journal); err != nil {
+		t.Fatalf("close the journal read handle: %v", err)
+	}
+}
+
+// TestFileAuthorizeWidensAWriteToItsDirectoryAndGrantsReadBack proves the
+// in-place save consent: the user names an existing file, the host widens the
+// write grant to its directory (a write handle may create siblings), and the
+// same action permits the read-back and journal sibling access.
+func TestFileAuthorizeWidensAWriteToItsDirectoryAndGrantsReadBack(t *testing.T) {
+	fixture := newMultiGrantFixture(t)
+	root := canonicalDir(t)
+	target := filepath.Join(root, "in-place.sql")
+	if err := os.WriteFile(target, []byte("select 1;\n"), 0o644); err != nil {
+		t.Fatalf("write target: %v", err)
+	}
+	grant, err := fixture.session.FilesAuthorize(context.Background(),
+		domainplugin.PermissionFilesWrite, target, domainplugin.FileAccessWrite)
+	if err != nil {
+		t.Fatalf("FilesAuthorize: %v", err)
+	}
+	if grant.Scope.Path != root || grant.Scope.Exact ||
+		grant.Scope.Access != domainplugin.FileAccessWrite {
+		t.Fatalf("authorize grant = %+v, want the parent directory", grant.Scope)
+	}
+	if err := os.WriteFile(filepath.Join(root, "in-place.sql-journal"), nil, 0o644); err != nil {
+		t.Fatalf("write journal sibling: %v", err)
+	}
+	for _, name := range []string{"in-place.sql", "in-place.sql-journal"} {
+		handle, err := fixture.session.FileOpen(filepath.Join(root, name), "read")
+		if err != nil {
+			t.Fatalf("read %q after authorize: %v", name, err)
+		}
+		if err := fixture.session.FileClose(handle); err != nil {
+			t.Fatalf("close %q: %v", name, err)
+		}
+	}
+	if _, err := fixture.session.FilesAuthorize(context.Background(),
+		domainplugin.PermissionFilesWrite, "relative.sql", ""); err == nil {
+		t.Fatal("a relative path was authorized")
+	}
 }

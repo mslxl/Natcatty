@@ -147,9 +147,14 @@ idl "natcatty" {
   // it, both capped at the 64 KiB per-instance View state bound.
   // 1.25.0 adds files.remote_authorize. It pre-authorizes one exact Host,
   // path, and access pair without prompting on the data path, mirroring
-  // hosts.pick and network.authorize. Every earlier name, signature, and
-  // numeric value is unchanged, so the wire ABI major stays 1.
-  version "1.25.0"
+  // hosts.pick and network.authorize.
+  // 1.26.0 adds files.authorize. It grants one already-known absolute local
+  // path without showing a picker: a read request is exact, and a write
+  // request widens to the parent directory and adds the matching read-back
+  // grant so a native engine can open, stat, and lock the file and its
+  // journal siblings. Every earlier name, signature, and numeric value is
+  // unchanged, so the wire ABI major stays 1.
+  version "1.26.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -989,6 +994,10 @@ idl "natcatty" {
     // returns an existing covering grant or asks consent; data-path methods
     // never prompt and report consent-required when no grant covers them.
     method remote_authorize = 25
+    // authorize grants one already-known absolute local path without a
+    // picker. A write request is widened to the parent directory and also
+    // grants read-back on that namespace.
+    method authorize = 26
   }
 
   // Hosts are resource-scoped by opaque Host ID. Read covers list/get and

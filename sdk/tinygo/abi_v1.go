@@ -9,7 +9,7 @@ package natcatty
 
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.25.0"
+	IDLVersion = "1.26.0"
 	// ABIVersion is the wire ABI major these bindings speak.
 	ABIVersion int32 = 1
 	// HostModuleName is the imported v1 host module.
@@ -875,6 +875,7 @@ const (
 	ServiceFilesMethodSyncDir           uint32 = 23
 	ServiceFilesMethodUnlockRange       uint32 = 24
 	ServiceFilesMethodRemoteAuthorize   uint32 = 25
+	ServiceFilesMethodAuthorize         uint32 = 26
 	ServiceHosts                               = "hosts"
 	ServiceHostsModule                         = "natcatty:svc/hosts_v1"
 	ServiceHostsMethodList              uint32 = 1
@@ -1357,6 +1358,11 @@ func FilesUnlockRange(request, response []byte) int32 {
 // FilesRemoteAuthorize calls files.remote_authorize with the generated method id.
 func FilesRemoteAuthorize(request, response []byte) int32 {
 	return FilesCall(ServiceFilesMethodRemoteAuthorize, request, response)
+}
+
+// FilesAuthorize calls files.authorize with the generated method id.
+func FilesAuthorize(request, response []byte) int32 {
+	return FilesCall(ServiceFilesMethodAuthorize, request, response)
 }
 
 // HostsList calls hosts.list with the generated method id.

@@ -172,6 +172,7 @@ const METHODS: &[(&str, u32, &str)] = &[
     ("files", 23, "sync_dir"),
     ("files", 24, "unlock_range"),
     ("files", 25, "remote_authorize"),
+    ("files", 26, "authorize"),
     ("hosts", 1, "list"),
     ("hosts", 2, "get"),
     ("hosts", 3, "create"),

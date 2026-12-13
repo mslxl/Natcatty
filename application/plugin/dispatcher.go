@@ -672,6 +672,21 @@ func (d serviceDispatcher) files(ctx context.Context, call ServiceCall) serviceE
 			return errorEnvelope(call, err)
 		}
 		return okEnvelope(map[string]any{})
+	case domainpluginabi.FilesMethodAuthorize:
+		var request struct {
+			Permission string `json:"permission"`
+			Path       string `json:"path"`
+			Access     string `json:"access"`
+		}
+		if err := decodeServiceRequest(call, &request); err != nil {
+			return invalidEnvelope(call, err.Error())
+		}
+		grant, err := d.session.FilesAuthorize(ctx,
+			domainplugin.Permission(request.Permission), request.Path, request.Access)
+		if err != nil {
+			return errorEnvelope(call, err)
+		}
+		return okEnvelope(grantResponse(grant))
 	case domainpluginabi.FilesMethodPick:
 		var request struct {
 			Permission string `json:"permission"`
