@@ -59,6 +59,12 @@ type ViewHost interface {
 	ViewDisplay(caller PluginRef, instanceID string) (ViewContext, error)
 	CloseView(caller PluginRef, instanceID string) error
 	FocusView(caller PluginRef, instanceID string) error
+	// ViewState returns the bounded opaque restore state of an existing
+	// instance of the caller.
+	ViewState(caller PluginRef, instanceID string) ([]byte, error)
+	// SetViewState replaces the bounded opaque restore state of an existing
+	// instance of the caller. The host enforces the per-instance cap.
+	SetViewState(caller PluginRef, instanceID string, state []byte) error
 }
 
 // View host errors surfaced to the guest as native UI statuses.
@@ -72,6 +78,8 @@ var (
 	// one error, so a guest cannot probe another plugin's Views or learn which
 	// handles exist.
 	ErrViewTargetUnknown = errors.New("plugin: unknown view target")
+	// ErrViewStateLimit reports restore state above the per-instance bound.
+	ErrViewStateLimit = errors.New("plugin: view state exceeds the per-instance limit")
 )
 
 // ValidViewPlacement reports whether a wire placement is declared.

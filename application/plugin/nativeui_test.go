@@ -586,6 +586,40 @@ type fakeViewHost struct {
 	openErr      error
 	closeErr     error
 	focusErr     error
+	// states is the per-instance restore state the fake shell keeps.
+	states      map[string][]byte
+	stateReads  []string
+	stateWrites []fakeViewStateWrite
+	stateErr    error
+}
+
+// fakeViewStateWrite is one recorded ui.state_write call.
+type fakeViewStateWrite struct {
+	handle string
+	state  []byte
+}
+
+func (h *fakeViewHost) ViewState(caller appplugin.PluginRef, instanceID string) ([]byte, error) {
+	h.stateReads = append(h.stateReads, instanceID)
+	if h.stateErr != nil {
+		return nil, h.stateErr
+	}
+	return append([]byte(nil), h.states[instanceID]...), nil
+}
+
+func (h *fakeViewHost) SetViewState(caller appplugin.PluginRef,
+	instanceID string, state []byte) error {
+	h.stateWrites = append(h.stateWrites, fakeViewStateWrite{
+		handle: instanceID, state: append([]byte(nil), state...),
+	})
+	if h.stateErr != nil {
+		return h.stateErr
+	}
+	if h.states == nil {
+		h.states = map[string][]byte{}
+	}
+	h.states[instanceID] = append([]byte(nil), state...)
+	return nil
 }
 
 func (h *fakeViewHost) OpenView(caller appplugin.PluginRef,
@@ -785,7 +819,8 @@ func TestNativeUIContextDescribesTheAttachedSession(t *testing.T) {
 	}
 
 	local := readContext()
-	if local.Kind != domainnativeui.UIContextLocal || local.HostID != "" || local.HostLabel != "" {
+	if local.Kind != domainnativeui.UIContextLocal || local.HostID != "" || local.HostLabel != "" ||
+		local.Handle != "" {
 		t.Fatalf("context before attach = %+v", local)
 	}
 
@@ -793,7 +828,7 @@ func TestNativeUIContextDescribesTheAttachedSession(t *testing.T) {
 		domainnativeui.ViewOpenRequest{ViewID: "plugin.acme.view.counter", Placement: "pane"})
 	host := readContext()
 	if host.Kind != domainnativeui.UIContextHost || host.HostID != "host-1" ||
-		host.HostLabel != "Host One" {
+		host.HostLabel != "Host One" || host.Handle != first.Handle {
 		t.Fatalf("host context = %+v", host)
 	}
 
@@ -828,6 +863,124 @@ func TestNativeUIContextRequiresTheUIGrant(t *testing.T) {
 	got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodContext, nil))
 	if got.Status != domainnativeui.StatusDenied {
 		t.Fatalf("ui.context without a grant = %+v", got)
+	}
+}
+
+// TestNativeUIViewStateReadsAndWritesTheAttachedInstance proves ui.state_read
+// and ui.state_write address only the attached instance of the caller: state
+// written for one View never leaks into another, an expired handle is stale,
+// and ui.state_read reflects what the shell stored.
+func TestNativeUIViewStateReadsAndWritesTheAttachedInstance(t *testing.T) {
+	fixture, viewHost := newViewSessionFixture(t)
+
+	first := openUIView(t, fixture, domainpluginabi.UiMethodOpenView,
+		domainnativeui.ViewOpenRequest{ViewID: "plugin.acme.view.counter", Placement: "pane"})
+	second := openUIView(t, fixture, domainpluginabi.UiMethodOpenView,
+		domainnativeui.ViewOpenRequest{
+			ViewID: "plugin.acme.view.counter", Placement: "pane", Mode: "new-instance",
+		})
+
+	write := func(handle, value string) domainnativeui.Status {
+		t.Helper()
+		if !fixture.session.AttachUI(handle) {
+			t.Fatalf("attach %q failed", handle)
+		}
+		return decodeUIStatus(t, dispatchUI(t, fixture,
+			domainpluginabi.UiMethodStateWrite,
+			domainnativeui.EncodeUIViewStateWriteRequest([]byte(value)))).Status
+	}
+	read := func(handle string) (string, domainnativeui.Status) {
+		t.Helper()
+		if !fixture.session.AttachUI(handle) {
+			t.Fatalf("attach %q failed", handle)
+		}
+		response, err := domainnativeui.DecodeUIViewStateResponse(
+			dispatchUI(t, fixture, domainpluginabi.UiMethodStateRead, nil))
+		if err != nil {
+			t.Fatalf("DecodeUIViewStateResponse: %v", err)
+		}
+		return string(response.State), response.Status
+	}
+
+	if got := write(first.Handle, "first-state"); got != domainnativeui.StatusOK {
+		t.Fatalf("state_write first = %v", got)
+	}
+	if got := write(second.Handle, "second-state"); got != domainnativeui.StatusOK {
+		t.Fatalf("state_write second = %v", got)
+	}
+
+	checks := []struct {
+		name   string
+		handle string
+		want   string
+	}{
+		{name: "first instance keeps its state", handle: first.Handle, want: "first-state"},
+		{name: "second instance keeps its own state", handle: second.Handle, want: "second-state"},
+	}
+	for _, check := range checks {
+		t.Run(check.name, func(t *testing.T) {
+			state, status := read(check.handle)
+			if status != domainnativeui.StatusOK || state != check.want {
+				t.Fatalf("state_read = %q, %v", state, status)
+			}
+		})
+	}
+
+	if got := viewHost.stateWrites; len(got) != 2 ||
+		got[0].handle != first.Handle || got[1].handle != second.Handle {
+		t.Fatalf("state writes = %+v", got)
+	}
+
+	// With no attached instance the read and write are stale-handle refusals
+	// rather than accidental writes to the default session.
+	fixture.session.AttachUI("")
+	if response, err := domainnativeui.DecodeUIViewStateResponse(
+		dispatchUI(t, fixture, domainpluginabi.UiMethodStateRead, nil)); err != nil ||
+		response.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("state_read without attach = %+v, %v", response, err)
+	}
+	if got := decodeUIStatus(t, dispatchUI(t, fixture,
+		domainpluginabi.UiMethodStateWrite,
+		domainnativeui.EncodeUIViewStateWriteRequest([]byte("orphan")))); got.Status != domainnativeui.StatusStaleHandle {
+		t.Fatalf("state_write without attach = %+v", got)
+	}
+}
+
+// TestNativeUIViewStateRequiresTheUIGrant proves the state methods are gated
+// like the rest of the native UI pipeline.
+func TestNativeUIViewStateRequiresTheUIGrant(t *testing.T) {
+	fixture := newServiceFixture(t, defaultServiceLimits(), func(deps *appplugin.ServiceDeps) {
+		deps.ViewHost = &fakeViewHost{}
+	})
+	for _, method := range []uint32{
+		domainpluginabi.UiMethodStateRead,
+		domainpluginabi.UiMethodStateWrite,
+	} {
+		var request []byte
+		if method == domainpluginabi.UiMethodStateWrite {
+			request = domainnativeui.EncodeUIViewStateWriteRequest([]byte("state"))
+		}
+		got := decodeUIStatus(t, dispatchUI(t, fixture, method, request))
+		if got.Status != domainnativeui.StatusDenied {
+			t.Fatalf("ui method %d without a grant = %+v", method, got)
+		}
+	}
+}
+
+// TestNativeUIViewStateLimitIsVisible proves an over-cap write is refused
+// before it reaches the shell, so a guest cannot rely on partial storage.
+func TestNativeUIViewStateLimitIsVisible(t *testing.T) {
+	fixture, viewHost := newViewSessionFixture(t)
+	openUIView(t, fixture, domainpluginabi.UiMethodOpenView,
+		domainnativeui.ViewOpenRequest{ViewID: "plugin.acme.view.counter", Placement: "pane"})
+	oversized := make([]byte, domainnativeui.MaxViewStateBytes+1)
+	got := decodeUIStatus(t, dispatchUI(t, fixture, domainpluginabi.UiMethodStateWrite,
+		domainnativeui.EncodeUIViewStateWriteRequest(oversized)))
+	if got.Status != domainnativeui.StatusInvalid {
+		t.Fatalf("oversized state_write = %+v", got)
+	}
+	if len(viewHost.stateWrites) != 0 {
+		t.Fatalf("oversized write reached the shell: %+v", viewHost.stateWrites)
 	}
 }
 

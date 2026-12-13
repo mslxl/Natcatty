@@ -189,6 +189,65 @@ func (h pluginViewHostPort) CloseView(caller appplugin.PluginRef, instanceID str
 	return err
 }
 
+// ViewState returns a copy of the opaque restore state of one live instance
+// the caller owns. A foreign or unknown handle looks the same.
+func (h pluginViewHostPort) ViewState(caller appplugin.PluginRef, instanceID string) ([]byte, error) {
+	if h.shell == nil {
+		return nil, appplugin.ErrViewHostUnavailable
+	}
+	var state []byte
+	var err error
+	h.onMain(func() {
+		shell := h.shell()
+		if shell == nil {
+			err = appplugin.ErrViewHostUnavailable
+			return
+		}
+		owner, ok := shell.ViewInstanceOwner(instanceID)
+		if !ok || !viewOwnerMatches(owner, caller) {
+			err = viewTargetUnknown()
+			return
+		}
+		value, ok := shell.ViewInstanceState(instanceID)
+		if !ok {
+			err = viewTargetUnknown()
+			return
+		}
+		state = value
+	})
+	return state, err
+}
+
+// SetViewState replaces the opaque restore state of one live instance the
+// caller owns. The host enforces the per-instance cap.
+func (h pluginViewHostPort) SetViewState(caller appplugin.PluginRef,
+	instanceID string, state []byte) error {
+	if h.shell == nil {
+		return appplugin.ErrViewHostUnavailable
+	}
+	var err error
+	h.onMain(func() {
+		shell := h.shell()
+		if shell == nil {
+			err = appplugin.ErrViewHostUnavailable
+			return
+		}
+		owner, ok := shell.ViewInstanceOwner(instanceID)
+		if !ok || !viewOwnerMatches(owner, caller) {
+			err = viewTargetUnknown()
+			return
+		}
+		err = shell.SetViewInstanceState(instanceID, state)
+		switch {
+		case errors.Is(err, appview.ErrUnknownInstance):
+			err = viewTargetUnknown()
+		case errors.Is(err, appview.ErrStateTooLarge):
+			err = appplugin.ErrViewStateLimit
+		}
+	})
+	return err
+}
+
 // FocusView brings an existing View Instance's container into view. The caller
 // may only focus an instance its own plugin owns.
 func (h pluginViewHostPort) FocusView(caller appplugin.PluginRef, instanceID string) error {

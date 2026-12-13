@@ -274,6 +274,40 @@ func TestPluginSurfaceLocalizesCommandsAndMenusAtDisplayTime(t *testing.T) {
 	}
 }
 
+// TestPluginCommandAttachesTheFocusedView proves the surface selects the
+// focused View Instance for the plugin before running its command, so the
+// handler observes the instance the command was invoked from.
+func TestPluginCommandAttachesTheFocusedView(t *testing.T) {
+	registry := command.NewRegistry()
+	surface := newPluginSurface(registry)
+	ref := appplugin.PluginRef{ID: "acme.workbench", Name: "Workbench", Version: "1.0.0"}
+	var attached []appplugin.PluginRef
+	surface.SetFocusedViewAttacher(func(caller appplugin.PluginRef) bool {
+		attached = append(attached, caller)
+		return caller.ID == ref.ID
+	})
+	var ran bool
+	dispose, err := surface.RegisterCommand(ref, domainplugin.Command{ID: "run", Title: "Run"},
+		func(context.Context) error {
+			ran = true
+			if len(attached) != 1 || attached[0].ID != ref.ID {
+				t.Fatalf("attach calls before the handler = %+v", attached)
+			}
+			return nil
+		})
+	if err != nil {
+		t.Fatalf("RegisterCommand: %v", err)
+	}
+	t.Cleanup(func() { _ = dispose(context.Background()) })
+	if err := registry.Dispatch(context.Background(),
+		command.ID(domainplugin.QualifiedCommandID(ref.ID, "run"))); err != nil {
+		t.Fatalf("Dispatch: %v", err)
+	}
+	if !ran {
+		t.Fatal("the command handler did not run")
+	}
+}
+
 func containsCommand(records []appsearch.Record, id command.ID) bool {
 	for _, record := range records {
 		if command.ID(record.ID) == id {

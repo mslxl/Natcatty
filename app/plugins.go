@@ -39,6 +39,10 @@ type pluginSurface struct {
 	views       *appview.Registry
 	openView    func(string) error
 	viewFocused func(string) bool
+	// attachFocused selects the focused View Instance's native UI session for
+	// the plugin that owns it, so a command invoked from a View can read
+	// ui.context and address that instance without guessing a handle.
+	attachFocused func(appplugin.PluginRef) bool
 	// reserved reports a terminal-owned chord. A conditional ("when") plugin
 	// binding must not claim one window-wide: the terminal keeps copy, paste,
 	// and signal chords even while another View holds focus.
@@ -515,6 +519,26 @@ func (s *pluginSurface) SetViewFocus(fn func(string) bool) {
 	s.mu.Unlock()
 }
 
+// SetFocusedViewAttacher gives the surface the host action that attaches the
+// focused View Instance of the calling plugin before its command runs. A
+// command invoked from a View then sees that instance's ui.context and events
+// instead of whichever session was attached last.
+func (s *pluginSurface) SetFocusedViewAttacher(fn func(appplugin.PluginRef) bool) {
+	s.mu.Lock()
+	s.attachFocused = fn
+	s.mu.Unlock()
+}
+
+// attachCommandView runs the focused-View attach hook for one command.
+func (s *pluginSurface) attachCommandView(ref appplugin.PluginRef) {
+	s.mu.Lock()
+	attach := s.attachFocused
+	s.mu.Unlock()
+	if attach != nil {
+		attach(ref)
+	}
+}
+
 // SetReservedShortcuts gives the surface the predicate that reports a chord
 // the terminal owns. A keybinding gated by "when" never claims such a chord in
 // the window table, because the window accelerator would shadow the terminal
@@ -594,6 +618,7 @@ func (s *pluginSurface) RegisterCommand(ref appplugin.PluginRef,
 	contribution domainplugin.Command, run appplugin.Handler) (appplugin.Disposer, error) {
 	qualified := command.ID(domainplugin.QualifiedCommandID(ref.ID, contribution.ID))
 	if err := s.registry.Register(qualified, func(ctx context.Context) error {
+		s.attachCommandView(ref)
 		return run(ctx)
 	}); err != nil {
 		return nil, fmt.Errorf("command %q: %w", qualified, err)

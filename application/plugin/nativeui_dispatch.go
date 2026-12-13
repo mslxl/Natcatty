@@ -250,7 +250,60 @@ func (d serviceDispatcher) uiCall(ctx context.Context, call ServiceCall) (respon
 			Kind:           kind,
 			HostID:         context.HostID,
 			HostLabel:      context.HostLabel,
+			Handle:         context.Handle,
 		})
+	case domainpluginabi.UiMethodStateRead:
+		if denied := d.uiDenied(method, d.uiEventPipelinePermission()); denied != nil {
+			return denied
+		}
+		handle := d.session.AttachedUI()
+		if handle == "" {
+			return domainnativeui.EncodeUIViewStateResponse(domainnativeui.UIViewStateResponse{
+				StatusResponse: domainnativeui.StatusResponse{
+					Status: domainnativeui.StatusStaleHandle, Message: "no view instance is attached",
+				},
+			})
+		}
+		host := d.session.viewHost()
+		if host == nil {
+			return domainnativeui.EncodeUIViewStateResponse(domainnativeui.UIViewStateResponse{
+				StatusResponse: domainnativeui.StatusResponse{
+					Status: domainnativeui.StatusUnavailable, Message: ErrViewHostUnavailable.Error(),
+				},
+			})
+		}
+		state, err := host.ViewState(d.session.Ref(), handle)
+		if err != nil {
+			return domainnativeui.EncodeUIViewStateResponse(domainnativeui.UIViewStateResponse{
+				StatusResponse: domainnativeui.StatusResponse{
+					Status: viewHostStatus(err), Message: err.Error(),
+				},
+			})
+		}
+		return domainnativeui.EncodeUIViewStateResponse(domainnativeui.UIViewStateResponse{
+			StatusResponse: domainnativeui.StatusResponse{Status: domainnativeui.StatusOK},
+			State:          state,
+		})
+	case domainpluginabi.UiMethodStateWrite:
+		if denied := d.uiDenied(method, d.uiEventPipelinePermission()); denied != nil {
+			return denied
+		}
+		state, err := domainnativeui.DecodeUIViewStateWriteRequest(call.Request)
+		if err != nil {
+			return uiStatus(domainnativeui.StatusInvalid, err.Error())
+		}
+		handle := d.session.AttachedUI()
+		if handle == "" {
+			return uiStatus(domainnativeui.StatusStaleHandle, "no view instance is attached")
+		}
+		host := d.session.viewHost()
+		if host == nil {
+			return uiStatus(domainnativeui.StatusUnavailable, ErrViewHostUnavailable.Error())
+		}
+		if err := host.SetViewState(d.session.Ref(), handle, state); err != nil {
+			return uiStatus(viewHostStatus(err), err.Error())
+		}
+		return uiStatus(domainnativeui.StatusOK, "")
 	case domainpluginabi.UiMethodTextSet, domainpluginabi.UiMethodTextAppend:
 		if denied := d.uiDenied(method, domainplugin.PermissionUINative); denied != nil {
 			return denied
@@ -474,6 +527,8 @@ func viewHostStatus(err error) domainnativeui.Status {
 		return domainnativeui.StatusUnavailable
 	case errors.Is(err, ErrViewTargetUnknown):
 		return domainnativeui.StatusStaleHandle
+	case errors.Is(err, ErrViewStateLimit):
+		return domainnativeui.StatusLimit
 	}
 	return domainnativeui.StatusInvalid
 }
@@ -554,6 +609,10 @@ func uiMethodName(method uint32) (string, bool) {
 		return "pick_remote_file", true
 	case domainpluginabi.UiMethodContext:
 		return "context", true
+	case domainpluginabi.UiMethodStateRead:
+		return "state_read", true
+	case domainpluginabi.UiMethodStateWrite:
+		return "state_write", true
 	}
 	return "", false
 }
@@ -573,7 +632,8 @@ func uiNativeMethod(method uint32) bool {
 		domainpluginabi.UiMethodTextFolds, domainpluginabi.UiMethodTextCompletions,
 		domainpluginabi.UiMethodTextDirty,
 		domainpluginabi.UiMethodPickFile, domainpluginabi.UiMethodPickRemoteFile,
-		domainpluginabi.UiMethodContext:
+		domainpluginabi.UiMethodContext,
+		domainpluginabi.UiMethodStateRead, domainpluginabi.UiMethodStateWrite:
 		return true
 	}
 	return false

@@ -37,6 +37,14 @@ const _: () = assert!(DEFAULT_RESPONSE_BYTES >= MAX_POLL_RESPONSE_BYTES);
 /// for future response fields instead of rejecting a valid maximum label.
 const CONTEXT_RESPONSE_BYTES: usize = 1024;
 
+/// Maximum per-instance restore state the host stores, matching the shell's
+/// 64 KiB View state bound.
+pub const MAX_VIEW_STATE_BYTES: usize = 64 * 1024;
+
+/// Encoded ui.state_read response: the status envelope plus a u32 length and
+/// the state.
+const VIEW_STATE_RESPONSE_BYTES: usize = 20 + 4 + MAX_VIEW_STATE_BYTES;
+
 /// One property value. Bool values carry 0 or 1 in the integer slot, matching
 /// the host wire format.
 #[derive(Clone, Debug, PartialEq)]
@@ -396,7 +404,8 @@ impl ContextKind {
 }
 
 /// The context of the session the guest most recently attached. `host_id` and
-/// `host_label` are empty for a local context.
+/// `host_label` are empty for a local context. `handle` is the stable instance
+/// handle of the attached View, empty before any View is attached.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionContext {
     /// The context scope.
@@ -405,6 +414,8 @@ pub struct SessionContext {
     pub host_id: String,
     /// The Host display label at the time the host recorded the context.
     pub host_label: String,
+    /// The stable instance handle of the attached View.
+    pub handle: String,
 }
 
 /// Reads the context of the attached View Instance's session.
@@ -416,7 +427,7 @@ pub fn context() -> Result<SessionContext, UiError> {
 }
 
 /// Decodes one ui.context response: the status envelope, the kind, the Host
-/// id, and the Host label.
+/// id, the Host label, and the attached instance handle.
 fn decode_context_response(payload: &[u8]) -> Result<SessionContext, UiError> {
     let mut cursor = Reader::new(payload);
     let status = decode_status(cursor.u32())?;
@@ -434,7 +445,171 @@ fn decode_context_response(payload: &[u8]) -> Result<SessionContext, UiError> {
         kind,
         host_id: cursor.string(),
         host_label: cursor.string(),
+        handle: cursor.string(),
     })
+}
+
+/// Opens one View Contribution and returns its stable instance handle. The
+/// host resolves the placement and Host context; the guest supplies neither an
+/// instance policy nor a Host id.
+pub fn open_view(view_id: &str, placement: &str) -> Result<String, UiError> {
+    let mut body = Vec::new();
+    push_string(&mut body, view_id);
+    push_string(&mut body, "");
+    push_string(&mut body, placement);
+    push_string(&mut body, "");
+    push_string(&mut body, "");
+    push_string(&mut body, "");
+    push_string(&mut body, "");
+    push_u32(&mut body, 0);
+    let mut response = vec![0u8; 1024];
+    let reply = abi_v1::service::ui::open_view(&body, &mut response);
+    let payload = check_status(reply.status, reply.payload)?;
+    decode_view_response(payload)
+}
+
+/// Decodes one open_view response.
+fn decode_view_response(payload: &[u8]) -> Result<String, UiError> {
+    let mut cursor = Reader::new(payload);
+    let status = decode_status(cursor.u32())?;
+    let handle = cursor.string();
+    let message = cursor.string();
+    let _context_key = cursor.string();
+    let _host_label = cursor.string();
+    if status != UIStatus::Ok {
+        return Err(UiError::Status(status, message));
+    }
+    Ok(handle)
+}
+
+/// Reads the bounded opaque restore state of the attached View Instance.
+pub fn read_state() -> Result<Vec<u8>, UiError> {
+    let mut response = vec![0u8; VIEW_STATE_RESPONSE_BYTES];
+    let reply = abi_v1::service::ui::state_read(&[], &mut response);
+    let payload = check_status(reply.status, reply.payload)?;
+    decode_view_state_response(payload)
+}
+
+/// Replaces the bounded opaque restore state of the attached View Instance.
+/// The host rejects state above [`MAX_VIEW_STATE_BYTES`].
+pub fn write_state(state: &[u8]) -> Result<(), UiError> {
+    if state.len() > MAX_VIEW_STATE_BYTES {
+        return Err(UiError::Malformed);
+    }
+    let mut body = Vec::with_capacity(4 + state.len());
+    push_u32(&mut body, state.len() as u32);
+    body.extend_from_slice(state);
+    let mut response = vec![0u8; 64];
+    let reply = abi_v1::service::ui::state_write(&body, &mut response);
+    let payload = check_status(reply.status, reply.payload)?;
+    decode_status_only(payload)
+}
+
+/// Decodes one ui.state_read response.
+fn decode_view_state_response(payload: &[u8]) -> Result<Vec<u8>, UiError> {
+    let mut cursor = Reader::new(payload);
+    let status = decode_status(cursor.u32())?;
+    let _revision = cursor.u64();
+    let message = cursor.string();
+    let _created = cursor.u32();
+    if status != UIStatus::Ok {
+        return Err(UiError::Status(status, message));
+    }
+    let size = cursor.u32() as usize;
+    if size > MAX_VIEW_STATE_BYTES {
+        return Err(UiError::Malformed);
+    }
+    cursor.bytes(size).map(|state| state.to_vec())
+}
+
+/// Maximum editor text the host stores for one code editor.
+pub const MAX_EDITOR_BYTES: usize = 1 << 20;
+
+/// Largest editor text chunk one ui.text_set, text_append, or text_read call
+/// carries.
+pub const EDITOR_CHUNK_BYTES: usize = 64 << 10;
+
+/// Encoded editor text response: status, offset, total, the text, and the
+/// message.
+const EDITOR_TEXT_RESPONSE_BYTES: usize =
+    12 + 4 + EDITOR_CHUNK_BYTES + 4 + 1024;
+
+/// Replaces the whole text of one code editor in bounded chunks. The host
+/// bounds one editor at [`MAX_EDITOR_BYTES`].
+pub fn set_editor_text(node: u64, text: &str) -> Result<(), UiError> {
+    if text.len() > MAX_EDITOR_BYTES {
+        return Err(UiError::Malformed);
+    }
+    let mut clear = Vec::with_capacity(8);
+    push_u64(&mut clear, node);
+    let mut response = vec![0u8; 64];
+    let reply = abi_v1::service::ui::text_clear(&clear, &mut response);
+    let payload = check_status(reply.status, reply.payload)?;
+    decode_status_only(payload)?;
+
+    let mut offset = 0usize;
+    let mut first = true;
+    while offset < text.len() {
+        let end = chunk_end(text, offset, EDITOR_CHUNK_BYTES);
+        let chunk = &text[offset..end];
+        let mut body = Vec::with_capacity(16 + chunk.len());
+        push_u64(&mut body, node);
+        push_u32(&mut body, 0);
+        push_u32(&mut body, 0);
+        push_string(&mut body, chunk);
+        let reply = if first {
+            abi_v1::service::ui::text_set(&body, &mut response)
+        } else {
+            abi_v1::service::ui::text_append(&body, &mut response)
+        };
+        let payload = check_status(reply.status, reply.payload)?;
+        decode_status_only(payload)?;
+        first = false;
+        offset = end;
+    }
+    Ok(())
+}
+
+/// Reads the whole text of one code editor in bounded chunks.
+pub fn editor_text(node: u64) -> Result<String, UiError> {
+    let mut out = String::new();
+    let mut offset = 0usize;
+    loop {
+        let mut body = Vec::with_capacity(16);
+        push_u64(&mut body, node);
+        push_u32(&mut body, offset as u32);
+        push_u32(&mut body, EDITOR_CHUNK_BYTES as u32);
+        let mut response = vec![0u8; EDITOR_TEXT_RESPONSE_BYTES];
+        let reply = abi_v1::service::ui::text_read(&body, &mut response);
+        let payload = check_status(reply.status, reply.payload)?;
+        let mut cursor = Reader::new(payload);
+        let status = decode_status(cursor.u32())?;
+        let _ = cursor.u32();
+        let total = cursor.u32() as usize;
+        let text = cursor.string();
+        let message = cursor.string();
+        if status != UIStatus::Ok {
+            return Err(UiError::Status(status, message));
+        }
+        if total > MAX_EDITOR_BYTES || offset > total {
+            return Err(UiError::Malformed);
+        }
+        if !text.is_empty() {
+            out.push_str(&text);
+            offset += text.len();
+        }
+        if offset >= total || text.is_empty() {
+            return Ok(out);
+        }
+    }
+}
+
+fn chunk_end(text: &str, offset: usize, limit: usize) -> usize {
+    let mut end = (offset + limit).min(text.len());
+    while end > offset && !text.is_char_boundary(end) {
+        end -= 1;
+    }
+    end
 }
 
 fn check_status(status: i32, payload: &[u8]) -> Result<&[u8], UiError> {
@@ -495,6 +670,15 @@ impl<'a> Reader<'a> {
         let slice = &self.data[self.position..self.position + count];
         self.position += count;
         slice
+    }
+
+    /// bytes reads exactly count bytes and reports truncation instead of
+    /// returning an empty slice.
+    fn bytes(&mut self, count: usize) -> Result<&'a [u8], UiError> {
+        if self.position + count > self.data.len() {
+            return Err(UiError::Malformed);
+        }
+        Ok(self.take(count))
     }
 
     fn u32(&mut self) -> u32 {
@@ -567,7 +751,7 @@ mod tests {
         assert_eq!(result.created, vec![(3, 0x0000_0002_0000_0003)]);
     }
 
-    fn context_payload(kind: u32, host_id: &str, label: &str) -> Vec<u8> {
+    fn context_payload(kind: u32, host_id: &str, label: &str, handle: &str) -> Vec<u8> {
         let mut payload = Vec::new();
         push_u32(&mut payload, UIStatus::Ok.code() as u32);
         push_u64(&mut payload, 0);
@@ -576,19 +760,21 @@ mod tests {
         push_u32(&mut payload, kind);
         push_string(&mut payload, host_id);
         push_string(&mut payload, label);
+        push_string(&mut payload, handle);
         payload
     }
 
     #[test]
     fn context_response_decodes_kind_host_id_and_label() {
-        let host = decode_context_response(&context_payload(1, "host-1", "Web")).unwrap();
+        let host = decode_context_response(&context_payload(1, "host-1", "Web", "vi-7")).unwrap();
         assert_eq!(host.kind, ContextKind::Host);
         assert_eq!(host.host_id, "host-1");
         assert_eq!(host.host_label, "Web");
-        let local = decode_context_response(&context_payload(0, "", "")).unwrap();
+        assert_eq!(host.handle, "vi-7");
+        let local = decode_context_response(&context_payload(0, "", "", "")).unwrap();
         assert_eq!(local.kind, ContextKind::Local);
         assert_eq!(local.host_id, "");
-        assert_eq!(decode_context_response(&context_payload(9, "", "")), Err(UiError::Malformed));
+        assert_eq!(decode_context_response(&context_payload(9, "", "", "")), Err(UiError::Malformed));
     }
 
     // A 26-character Host id and a 255-byte label are both valid; together
@@ -601,8 +787,9 @@ mod tests {
         let _serial = crate::mock::TEST_LOCK.lock().unwrap_or_else(|p| p.into_inner());
         let host_id = "01ARZ3NDEKTSV4RRFFQ69G5FAV".to_string();
         let label = "L".repeat(255);
-        let payload = context_payload(1, &host_id, &label);
-        assert_eq!(payload.len(), 313);
+        let handle_id = "vi-0123456789abcdef".to_string();
+        let payload = context_payload(1, &host_id, &label, &handle_id);
+        assert_eq!(payload.len(), 313 + 4 + handle_id.len());
         assert!(payload.len() <= CONTEXT_RESPONSE_BYTES);
 
         let mock = crate::mock::MockHost::new();
@@ -618,5 +805,37 @@ mod tests {
         assert_eq!(session.host_id, host_id);
         assert_eq!(session.host_label, label);
         handle.uninstall();
+    }
+
+    fn state_payload(status: UIStatus, state: &[u8]) -> Vec<u8> {
+        let mut payload = Vec::new();
+        push_u32(&mut payload, status.code() as u32);
+        push_u64(&mut payload, 0);
+        push_string(&mut payload, "");
+        push_u32(&mut payload, 0);
+        push_u32(&mut payload, state.len() as u32);
+        payload.extend_from_slice(state);
+        payload
+    }
+
+    #[test]
+    fn state_response_decodes_the_opaque_bytes() {
+        let state = decode_view_state_response(&state_payload(UIStatus::Ok, b"restore"))
+            .expect("valid state response");
+        assert_eq!(state, b"restore");
+        let empty = decode_view_state_response(&state_payload(UIStatus::Ok, b""))
+            .expect("empty state is valid");
+        assert!(empty.is_empty());
+        assert!(matches!(
+            decode_view_state_response(&state_payload(UIStatus::StaleHandle, b"")),
+            Err(UiError::Status(UIStatus::StaleHandle, _))
+        ));
+    }
+
+    #[test]
+    fn state_response_rejects_a_truncated_payload() {
+        let mut payload = state_payload(UIStatus::Ok, b"restore");
+        payload.truncate(payload.len() - 1);
+        assert_eq!(decode_view_state_response(&payload), Err(UiError::Malformed));
     }
 }

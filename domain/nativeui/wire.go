@@ -530,6 +530,75 @@ func DecodeViewOpenRequest(data []byte) (ViewOpenRequest, error) {
 	return request, nil
 }
 
+// UIViewStateResponse is the response to ui.state_read: the shared status
+// envelope followed by the instance's opaque restore state.
+type UIViewStateResponse struct {
+	StatusResponse
+	State []byte
+}
+
+// EncodeUIViewStateResponse encodes one ui.state_read response.
+func EncodeUIViewStateResponse(response UIViewStateResponse) []byte {
+	out := appendStatus(nil, response.StatusResponse)
+	out = appendU32(out, uint32(len(response.State)))
+	return append(out, response.State...)
+}
+
+// DecodeUIViewStateResponse decodes one ui.state_read response.
+func DecodeUIViewStateResponse(data []byte) (UIViewStateResponse, error) {
+	reader := &wireReader{data: data}
+	envelope, err := decodeStatusFrom(reader)
+	if err != nil {
+		return UIViewStateResponse{}, err
+	}
+	response := UIViewStateResponse{StatusResponse: envelope}
+	size := reader.u32()
+	if reader.err != nil {
+		return response, reader.err
+	}
+	if size > MaxViewStateBytes {
+		return response, fmt.Errorf("native ui: view state of %d bytes exceeds %d", size, MaxViewStateBytes)
+	}
+	if !reader.need(int(size)) {
+		return response, reader.err
+	}
+	response.State = append([]byte(nil), reader.data[reader.pos:reader.pos+int(size)]...)
+	reader.pos += int(size)
+	if reader.remaining() != 0 {
+		return response, errors.New("native ui: trailing bytes in view state response")
+	}
+	return response, nil
+}
+
+// EncodeUIViewStateWriteRequest encodes one ui.state_write request.
+func EncodeUIViewStateWriteRequest(state []byte) []byte {
+	out := appendU32(nil, uint32(len(state)))
+	return append(out, state...)
+}
+
+// DecodeUIViewStateWriteRequest decodes one ui.state_write request: a u32 byte
+// length followed by the opaque state. The state shares the same 64 KiB bound
+// as open_view and restore.
+func DecodeUIViewStateWriteRequest(data []byte) ([]byte, error) {
+	reader := &wireReader{data: data}
+	size := reader.u32()
+	if reader.err != nil {
+		return nil, reader.err
+	}
+	if size > MaxViewStateBytes {
+		return nil, fmt.Errorf("native ui: view state of %d bytes exceeds %d", size, MaxViewStateBytes)
+	}
+	if !reader.need(int(size)) {
+		return nil, reader.err
+	}
+	state := append([]byte(nil), reader.data[reader.pos:reader.pos+int(size)]...)
+	reader.pos += int(size)
+	if reader.remaining() != 0 {
+		return nil, errors.New("native ui: trailing bytes in view state write request")
+	}
+	return state, nil
+}
+
 // ViewControlRequest addresses one View Instance handle.
 type ViewControlRequest struct {
 	Handle string
@@ -662,12 +731,15 @@ func (k UIContextKind) String() string {
 
 // UIContextResponse is the response to ui.context. It begins with the exact
 // status envelope every native UI method shares, then appends the context kind
-// and the Host fields. A local context carries empty Host fields.
+// and the Host fields, then the stable instance handle. A local context
+// carries empty Host fields; a session with no attached View Instance carries
+// an empty handle.
 type UIContextResponse struct {
 	StatusResponse
 	Kind      UIContextKind
 	HostID    string
 	HostLabel string
+	Handle    string
 }
 
 // EncodeUIContextResponse encodes one ui.context response.
@@ -675,7 +747,8 @@ func EncodeUIContextResponse(response UIContextResponse) []byte {
 	out := appendStatus(nil, response.StatusResponse)
 	out = appendU32(out, uint32(response.Kind))
 	out = appendString(out, response.HostID)
-	return appendString(out, response.HostLabel)
+	out = appendString(out, response.HostLabel)
+	return appendString(out, response.Handle)
 }
 
 // DecodeUIContextResponse decodes one ui.context response.
@@ -689,6 +762,7 @@ func DecodeUIContextResponse(data []byte) (UIContextResponse, error) {
 	response.Kind = UIContextKind(reader.u32())
 	response.HostID = reader.str()
 	response.HostLabel = reader.str()
+	response.Handle = reader.str()
 	if reader.err != nil {
 		return response, reader.err
 	}

@@ -138,10 +138,16 @@ idl "natcatty" {
   // open_view itself can render for the right scope.
   // 1.24.0 adds data-provider value. It reads one byte range of a
   // provider-owned streamed value and answers with the chunks envelope, so a
-  // consumer can load the full value behind an oversized placeholder. Every
-  // earlier name, signature, and numeric value is unchanged, so the wire ABI
-  // major stays 1.
-  version "1.24.0"
+  // consumer can load the full value behind an oversized placeholder.
+  // 1.25.0 makes a multi-instance View self-identifying and lets it keep its
+  // bounded restore state without a second storage key. The ui.context
+  // response appends the stable instance handle after the Host label; a
+  // session with no attached View Instance carries an empty handle. ui.state_read
+  // returns that instance's opaque restore state and ui.state_write replaces
+  // it, both capped at the 64 KiB per-instance View state bound. Every earlier
+  // name, signature, and numeric value is unchanged, so the wire ABI major
+  // stays 1.
+  version "1.25.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -927,7 +933,20 @@ idl "natcatty" {
     // fields, and a session with no attached instance reports a local
     // context. Every View the host opens or restores has its context recorded,
     // so a guest rendering a host-opened View reads the correct scope.
+    // 1.25.0 appends the stable instance handle, so two global View instances
+    // that share one context can still keep separate guest state; the handle
+    // is empty when no View Instance is attached.
     method context = 25
+    // Reads or replaces one View Instance's opaque restore state. The request
+    // targets the session selected by attach. state_read takes no request and
+    // returns the status envelope, then the state as a little-endian u32 byte
+    // length followed by the opaque bytes. state_write sends the same u32
+    // length and bytes and returns the status envelope. The state is capped at
+    // 64 KiB; a larger write is a typed limit and the stored state is
+    // unchanged. The host keeps the state with the instance so the normal
+    // workspace restore reopens the same bytes.
+    method state_read = 26
+    method state_write = 27
   }
 
   // Local file access is confined to the preopens the host mounts from the

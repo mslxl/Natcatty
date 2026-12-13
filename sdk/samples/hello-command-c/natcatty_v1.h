@@ -18,7 +18,7 @@ typedef signed long long natcatty_i64;
 typedef unsigned long long natcatty_u64;
 
 #define NATCATTY_IDL_NAME "natcatty"
-#define NATCATTY_IDL_VERSION "1.24.0"
+#define NATCATTY_IDL_VERSION "1.25.0"
 #define NATCATTY_ABI_VERSION 1
 #define NATCATTY_HOST_MODULE "natcatty_host_v1"
 
@@ -639,6 +639,8 @@ natcatty_i32 natcatty_svc_i18n_invoke(natcatty_u32 method_id, const void *reques
 #define NATCATTY_SVC_UI_METHOD_PICK_FILE 23u
 #define NATCATTY_SVC_UI_METHOD_PICK_REMOTE_FILE 24u
 #define NATCATTY_SVC_UI_METHOD_CONTEXT 25u
+#define NATCATTY_SVC_UI_METHOD_STATE_READ 26u
+#define NATCATTY_SVC_UI_METHOD_STATE_WRITE 27u
 natcatty_i32 natcatty_svc_ui_call(natcatty_u32 method_id, natcatty_u32 req_ptr, natcatty_u32 req_len, natcatty_u32 resp_ptr, natcatty_u32 resp_cap);
 natcatty_i32 natcatty_svc_ui_invoke(natcatty_u32 method_id, const void *request, natcatty_u32 request_len, void *response, natcatty_u32 response_capacity);
 
