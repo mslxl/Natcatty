@@ -9,6 +9,36 @@ import (
 	domainpluginabi "github.com/mslxl/natcatty/domain/plugin/abi"
 )
 
+// InvokeData runs one raw data-provider request and returns the guest's raw
+// response envelope. DataCall normalizes the response for conformance; a test
+// that must inspect the exact result tree (oversized placeholders, streamed
+// chunks, limit flags) uses this form.
+func (r *Runner) InvokeData(
+	ctx context.Context,
+	method domainpluginabi.DataProviderMethod,
+	payload []byte,
+) ([]byte, error) {
+	if r == nil || r.instance == nil {
+		return nil, fmt.Errorf("fake host: no live instance")
+	}
+	if !method.Valid() {
+		return nil, fmt.Errorf("unknown data provider method %d", method)
+	}
+	invoker, ok := r.instance.(appplugin.DataProviderCapableInstance)
+	if !ok || !invoker.SupportsDataProvider() {
+		return nil, fmt.Errorf("module does not export %s", domainpluginabi.ExportDataProviderRequest)
+	}
+	r.beginCall()
+	defer r.endCall()
+	r.mu.Lock()
+	r.nextDataID++
+	requestID := r.nextDataID
+	r.mu.Unlock()
+	return invoker.InvokeDataProvider(ctx, appplugin.DataProviderRequest{
+		ID: requestID, Method: method, Payload: payload,
+	})
+}
+
 // DataCall runs one host-to-guest data-provider request.
 func (r *Runner) DataCall(ctx context.Context, call DataCall) (DataObservation, error) {
 	if r == nil || r.instance == nil {

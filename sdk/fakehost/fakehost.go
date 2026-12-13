@@ -550,6 +550,19 @@ func (r *Runner) NativeUI() *appplugin.UISession {
 	return r.session.NativeUI()
 }
 
+// MemoryBytes reports the live module's linear-memory size, or zero when the
+// runtime cannot report it. An end-to-end test uses it to assert the module
+// stays inside its declared memory maximum while materializing a large value.
+func (r *Runner) MemoryBytes() int64 {
+	if r == nil || r.instance == nil {
+		return 0
+	}
+	if reporter, ok := r.instance.(appplugin.InstanceStatsReporter); ok {
+		return reporter.MemoryBytes()
+	}
+	return 0
+}
+
 // Report returns the observations collected so far. The UI summary is captured
 // before Unload so callers still see the final tree and listener state.
 func (r *Runner) Report() Report {
