@@ -4,7 +4,7 @@
     {
       "id": "natcatty.datadeck",
       "version": "0.1.0",
-      "sha256": "6b30d9845e8271697cc93e6b618e76aba8b9b514c7122200823976090418ef86",
+      "sha256": "3cbe529507f5f5944e98c23cf9a39924f155a8ee65d0371eb74f09c0ccab58aa",
       "workers": [
         {
           "arch": "amd64",

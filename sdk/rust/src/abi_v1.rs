@@ -3,7 +3,7 @@
 //! Generated host bindings for the Natcatty plugin ABI.
 
 pub const IDL_NAME: &str = "natcatty";
-pub const IDL_VERSION: &str = "1.26.0";
+pub const IDL_VERSION: &str = "1.27.0";
 pub const ABI_VERSION: i32 = 1;
 
 #[repr(i32)]

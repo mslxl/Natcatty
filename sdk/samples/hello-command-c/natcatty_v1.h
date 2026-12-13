@@ -18,7 +18,7 @@ typedef signed long long natcatty_i64;
 typedef unsigned long long natcatty_u64;
 
 #define NATCATTY_IDL_NAME "natcatty"
-#define NATCATTY_IDL_VERSION "1.26.0"
+#define NATCATTY_IDL_VERSION "1.27.0"
 #define NATCATTY_ABI_VERSION 1
 #define NATCATTY_HOST_MODULE "natcatty_host_v1"
 

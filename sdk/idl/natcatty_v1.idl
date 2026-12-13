@@ -145,16 +145,17 @@ idl "natcatty" {
   // session with no attached View Instance carries an empty handle. ui.state_read
   // returns that instance's opaque restore state and ui.state_write replaces
   // it, both capped at the 64 KiB per-instance View state bound.
-  // 1.25.0 adds files.remote_authorize. It pre-authorizes one exact Host,
+  // 1.26.0 adds files.remote_authorize, which pre-authorizes one exact Host,
   // path, and access pair without prompting on the data path, mirroring
-  // hosts.pick and network.authorize.
-  // 1.26.0 adds files.authorize. It grants one already-known absolute local
-  // path without showing a picker: a read request is exact, and a write
-  // request widens to the parent directory and adds the matching read-back
-  // grant so a native engine can open, stat, and lock the file and its
-  // journal siblings. Every earlier name, signature, and numeric value is
-  // unchanged, so the wire ABI major stays 1.
-  version "1.26.0"
+  // hosts.pick and network.authorize. Every earlier name, signature, and
+  // numeric value is unchanged, so the wire ABI major stays 1.
+  // 1.27.0 appends files.authorize, which grants one already-known absolute
+  // local path without showing a picker. A read request is exact by default.
+  // A write request widens to the parent directory; its read-back grant is
+  // exact unless the guest asks for read_back "parent", which the consent
+  // prompt discloses when a tool must read companion files. Every earlier
+  // name, signature, and numeric value is unchanged.
+  version "1.27.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -995,8 +996,9 @@ idl "natcatty" {
     // never prompt and report consent-required when no grant covers them.
     method remote_authorize = 25
     // authorize grants one already-known absolute local path without a
-    // picker. A write request is widened to the parent directory and also
-    // grants read-back on that namespace.
+    // picker. A write request widens to the parent directory. The read-back
+    // grant is exact by default; read_back "parent" asks for the disclosed
+    // directory scope needed to read companion files.
     method authorize = 26
   }
 
