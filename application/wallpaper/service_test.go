@@ -11,6 +11,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sort"
 	"strings"
 	"testing"
@@ -408,6 +409,12 @@ func contentName(data []byte, ext string) string {
 
 func assertMode(t *testing.T, path string, want os.FileMode) {
 	t.Helper()
+	if runtime.GOOS == "windows" {
+		// Windows has no POSIX permission bits: os.Stat synthesizes them from
+		// the read-only attribute, and Chmod cannot express 0600 or 0700.
+		// The private-mode guarantee is a POSIX one.
+		return
+	}
 	info, err := os.Stat(path)
 	if err != nil {
 		t.Fatal(err)

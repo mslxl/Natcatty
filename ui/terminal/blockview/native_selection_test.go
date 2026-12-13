@@ -3,6 +3,7 @@ package blockview
 import (
 	"bytes"
 	"image"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -525,6 +526,11 @@ func TestNativeCodeBlockWrappedLineCopiesWithoutBreaks(t *testing.T) {
 // block does: the same chrome, padding, font, line height, wrapping and token
 // colours. Only the selection is new.
 func TestNativeCodeBlockMatchesMyGoFrame(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// sameFrame compares pixels exactly; Windows renders ClearType
+		// subpixel fringes that neither frame can be normalized to.
+		t.Skip("frame comparison is exact and Windows antialiasing differs")
+	}
 	for _, src := range []string{
 		"```\ncode line\n```",
 		"```go\nfunc main() {\n\tprintln(\"hi\")\n}\n```",
@@ -713,6 +719,9 @@ func TestNativeHeadingDragCopiesTheSourceSlice(t *testing.T) {
 // only the glyphs grow, and the line box grows with their ascent as MyGo's
 // does.
 func TestNativeHeadingMatchesMyGoFrame(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("frame comparison is exact and Windows antialiasing differs")
+	}
 	for level := 1; level <= 6; level++ {
 		src := strings.Repeat("#", level) + " alpha beta"
 		native, _ := nativeMarkdown(t, nil, src)

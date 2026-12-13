@@ -16,6 +16,7 @@ import (
 	"image"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sort"
 	"testing"
@@ -267,6 +268,12 @@ func splitAfterNewlineEcho(chunks []captureChunk, firstInput, delay, end time.Du
 // reported shell's behaviour, and the cursor's route to the new line's first
 // column is visible.
 func TestCursorMotionQuickEnterInShell(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		// The trace asserts calibrated pixel positions from unix-host text
+		// metrics under grayscale antialiasing; Windows measures with Segoe UI
+		// and renders ClearType subpixel fringes, so the columns move.
+		t.Skip("cursor trace is calibrated for unix text metrics")
+	}
 	chunks, size := loadCapture(t, "quick_enter_shell")
 	// "PROMPT> " is eight cells wide, so after every Enter the shell places
 	// the cursor on column eight and never left of it. Each frame is asserted
@@ -312,6 +319,9 @@ func TestCursorMotionQuickEnterInShell(t *testing.T) {
 // after its newline echo, so the cursor is seen at the line's first column
 // before the redraw lands.
 func TestCursorMotionQuickEnterAndBackspaceInVim(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("cursor trace is calibrated for unix text metrics")
+	}
 	for _, name := range []string{"quick_enter_vim_empty", "quick_enter_vim_text"} {
 		t.Run(name, func(t *testing.T) {
 			chunks, size := loadCapture(t, name)
