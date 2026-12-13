@@ -74,8 +74,9 @@ fi
 # STARSHIP_SESSION_KEY), and they draw the prompt, but neither reports the
 # command line on the start mark: a terminal reading only the mark never learns
 # what ran, which is why a picture showed as "Binary file" with no toolbar.
-# The hook installs beside them and adds that field.
-if (( ${+functions[atuin_preexec]} || ${+functions[iterm2_preexec]} || ${+functions[iterm2_prompt_mark]} )); then
+# The hook installs beside them and adds that field. An Atuin preexec function
+# is a sign that its integration is loaded, not a reason to stand down.
+if (( ${+functions[iterm2_preexec]} || ${+functions[iterm2_prompt_mark]} )); then
   printf "\033]1337;NetcattyHookSkip;zsh\007"
   return 0
 fi
@@ -240,7 +241,7 @@ if [ -n "${ITERM_SHELL_INTEGRATION_INSTALLED:-}" ]; then
   printf "\033]1337;NetcattyHookSkip;bash\007"
   return 0
 fi
-if declare -F atuin_preexec >/dev/null 2>&1 || declare -F iterm2_preexec >/dev/null 2>&1 || declare -F __iterm2_prompt_mark >/dev/null 2>&1; then
+if declare -F iterm2_preexec >/dev/null 2>&1 || declare -F __iterm2_prompt_mark >/dev/null 2>&1; then
   printf "\033]1337;NetcattyHookSkip;bash\007"
   return 0
 fi
@@ -594,7 +595,7 @@ if set -q ITERM_SHELL_INTEGRATION_INSTALLED
     return
 end
 
-if functions -q atuin_preexec; or functions -q iterm2_preexec
+if functions -q iterm2_preexec
     printf "\e]1337;NetcattyHookSkip;fish\a"
     return
 end
