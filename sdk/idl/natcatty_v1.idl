@@ -135,9 +135,13 @@ idl "natcatty" {
   // A local context has an empty Host id and label; a session without an
   // attached View Instance reports a local context. The host records the
   // context of every View it opens or restores, so a guest that never called
-  // open_view itself can render for the right scope. Every earlier name,
-  // signature, and numeric value is unchanged, so the wire ABI major stays 1.
-  version "1.23.0"
+  // open_view itself can render for the right scope.
+  // 1.24.0 adds data-provider value. It reads one byte range of a
+  // provider-owned streamed value and answers with the chunks envelope, so a
+  // workbench can load the full value behind an oversized placeholder. Every
+  // earlier name, signature, and numeric value is unchanged, so the wire ABI
+  // major stays 1.
+  version "1.24.0"
   abi 1
 
   // Host log severity. The numeric values are part of the wire contract.
@@ -199,7 +203,11 @@ idl "natcatty" {
   // connection or runs a profile test; query starts a typed result stream and
   // fetch continues it; cancel asks the guest to stop and report delivered
   // rows as partial. begin/commit/rollback, metadata, and plan are optional
-  // features the provider declares.
+  // features the provider declares. value (1.24.0) reads one byte range of a
+  // provider-owned streamed value: the request carries the connection, the
+  // opaque value reference, and a non-negative offset, and the response is the
+  // existing chunks envelope. It is always a read and is not part of an
+  // interactive query stream.
   enum DataProviderMethod : i32 {
     open = 1
     close = 2
@@ -214,6 +222,7 @@ idl "natcatty" {
     rollback = 11
     metadata = 12
     plan = 13
+    value = 14
   }
 
   // --- Native UI ABI (1.5.0) ---

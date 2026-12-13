@@ -15,7 +15,7 @@ func TestParseCurrentIDL(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Parse: %v", err)
 	}
-	if definition.Name != "natcatty" || definition.Version != "1.23.0" || definition.ABI != 1 {
+	if definition.Name != "natcatty" || definition.Version != "1.24.0" || definition.ABI != 1 {
 		t.Fatalf("identity = %q %q abi %d", definition.Name, definition.Version, definition.ABI)
 	}
 	host := definition.HostModule()
@@ -77,10 +77,12 @@ func TestParseCurrentIDL(t *testing.T) {
 		t.Fatalf("provider methods = %#v", providerMethods.Values)
 	}
 	dataProviderMethods := definition.Enums[4]
-	if len(dataProviderMethods.Values) != 13 ||
+	if len(dataProviderMethods.Values) != 14 ||
 		dataProviderMethods.Values[0].Name != "open" ||
 		dataProviderMethods.Values[12].Name != "plan" ||
-		dataProviderMethods.Values[12].Value != 13 {
+		dataProviderMethods.Values[12].Value != 13 ||
+		dataProviderMethods.Values[13].Name != "value" ||
+		dataProviderMethods.Values[13].Value != 14 {
 		t.Fatalf("data provider methods = %#v", dataProviderMethods.Values)
 	}
 	nodeKinds := definition.Enums[5]

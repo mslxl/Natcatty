@@ -3,7 +3,7 @@
 //! Generated host bindings for the Natcatty plugin ABI.
 
 pub const IDL_NAME: &str = "natcatty";
-pub const IDL_VERSION: &str = "1.23.0";
+pub const IDL_VERSION: &str = "1.24.0";
 pub const ABI_VERSION: i32 = 1;
 
 #[repr(i32)]
@@ -144,6 +144,7 @@ pub enum DataProviderMethod {
     Rollback = 11,
     Metadata = 12,
     Plan = 13,
+    Value = 14,
 }
 
 impl DataProviderMethod {
@@ -163,6 +164,7 @@ impl DataProviderMethod {
             11 => Some(Self::Rollback),
             12 => Some(Self::Metadata),
             13 => Some(Self::Plan),
+            14 => Some(Self::Value),
             _ => None,
         }
     }

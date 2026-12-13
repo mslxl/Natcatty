@@ -9,7 +9,7 @@ package natcatty
 
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.23.0"
+	IDLVersion = "1.24.0"
 	// ABIVersion is the wire ABI major these bindings speak.
 	ABIVersion int32 = 1
 	// HostModuleName is the imported v1 host module.
@@ -120,12 +120,13 @@ const (
 	DataProviderMethodRollback     DataProviderMethod = 11
 	DataProviderMethodMetadata     DataProviderMethod = 12
 	DataProviderMethodPlan         DataProviderMethod = 13
+	DataProviderMethodValue        DataProviderMethod = 14
 )
 
 // Valid reports whether v is a declared DataProviderMethod value.
 func (v DataProviderMethod) Valid() bool {
 	switch v {
-	case DataProviderMethodOpen, DataProviderMethodClose, DataProviderMethodPing, DataProviderMethodCapabilities, DataProviderMethodQuery, DataProviderMethodFetch, DataProviderMethodCancel, DataProviderMethodCommand, DataProviderMethodBegin, DataProviderMethodCommit, DataProviderMethodRollback, DataProviderMethodMetadata, DataProviderMethodPlan:
+	case DataProviderMethodOpen, DataProviderMethodClose, DataProviderMethodPing, DataProviderMethodCapabilities, DataProviderMethodQuery, DataProviderMethodFetch, DataProviderMethodCancel, DataProviderMethodCommand, DataProviderMethodBegin, DataProviderMethodCommit, DataProviderMethodRollback, DataProviderMethodMetadata, DataProviderMethodPlan, DataProviderMethodValue:
 		return true
 	}
 	return false

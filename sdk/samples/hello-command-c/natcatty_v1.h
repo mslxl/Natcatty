@@ -18,7 +18,7 @@ typedef signed long long natcatty_i64;
 typedef unsigned long long natcatty_u64;
 
 #define NATCATTY_IDL_NAME "natcatty"
-#define NATCATTY_IDL_VERSION "1.23.0"
+#define NATCATTY_IDL_VERSION "1.24.0"
 #define NATCATTY_ABI_VERSION 1
 #define NATCATTY_HOST_MODULE "natcatty_host_v1"
 
@@ -92,6 +92,7 @@ typedef enum natcatty_data_provider_method {
   NATCATTY_DATA_PROVIDER_METHOD_ROLLBACK = 11,
   NATCATTY_DATA_PROVIDER_METHOD_METADATA = 12,
   NATCATTY_DATA_PROVIDER_METHOD_PLAN = 13,
+  NATCATTY_DATA_PROVIDER_METHOD_VALUE = 14,
 } natcatty_data_provider_method;
 
 /* Values are part of the wire contract. */

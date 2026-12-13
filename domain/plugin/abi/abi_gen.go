@@ -12,7 +12,7 @@ import (
 // IDL identity and wire version.
 const (
 	IDLName    = "natcatty"
-	IDLVersion = "1.23.0"
+	IDLVersion = "1.24.0"
 	// Version is the wire ABI major the host and its bindings speak.
 	Version = 1
 )
@@ -203,12 +203,13 @@ const (
 	DataProviderMethodRollback     DataProviderMethod = 11
 	DataProviderMethodMetadata     DataProviderMethod = 12
 	DataProviderMethodPlan         DataProviderMethod = 13
+	DataProviderMethodValue        DataProviderMethod = 14
 )
 
 // Valid reports whether v is a declared DataProviderMethod value.
 func (v DataProviderMethod) Valid() bool {
 	switch v {
-	case DataProviderMethodOpen, DataProviderMethodClose, DataProviderMethodPing, DataProviderMethodCapabilities, DataProviderMethodQuery, DataProviderMethodFetch, DataProviderMethodCancel, DataProviderMethodCommand, DataProviderMethodBegin, DataProviderMethodCommit, DataProviderMethodRollback, DataProviderMethodMetadata, DataProviderMethodPlan:
+	case DataProviderMethodOpen, DataProviderMethodClose, DataProviderMethodPing, DataProviderMethodCapabilities, DataProviderMethodQuery, DataProviderMethodFetch, DataProviderMethodCancel, DataProviderMethodCommand, DataProviderMethodBegin, DataProviderMethodCommit, DataProviderMethodRollback, DataProviderMethodMetadata, DataProviderMethodPlan, DataProviderMethodValue:
 		return true
 	}
 	return false
@@ -243,6 +244,8 @@ func (v DataProviderMethod) String() string {
 		return "metadata"
 	case DataProviderMethodPlan:
 		return "plan"
+	case DataProviderMethodValue:
+		return "value"
 	}
 	return fmt.Sprintf("level(%d)", int64(v))
 }
