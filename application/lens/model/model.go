@@ -77,7 +77,15 @@ type Block struct {
 	// draw even when the view showed only a window of it. A running block is
 	// scanned as bytes arrive, and its last element is the line still being
 	// written; canonical text drops that element when it is blank.
-	rawLines         []string
+	rawLines []string
+	// rawOpen is the line still being written. Keeping it apart means a
+	// long line arriving in chunks is appended to a byte slice, not
+	// concatenated into a string on every chunk.
+	rawOpen []byte
+	// rawView is outputLines' scratch slice when rawOpen joins the completed
+	// lines. It is reused, so callers must treat the result as valid until
+	// the block changes.
+	rawView          []string
 	rawFirstLineDone bool
 	rawLinesLen      int
 	rawLinesOK       bool
@@ -236,16 +244,15 @@ type LineRetractor interface {
 
 // Store keeps the blocks of one terminal and feeds the hooks.
 type Store struct {
-	mu      sync.Mutex
-	uid     uint64
-	blocks  []Block
-	cur     *Block
-	curRaw  []byte
-	rev     uint64
-	epoch   uint64
-	nextID  int
-	hooks   Hooks
-	pending []Line // lines seen before a lens claimed the command
+	mu     sync.Mutex
+	uid    uint64
+	blocks []Block
+	cur    *Block
+	curRaw []byte
+	rev    uint64
+	epoch  uint64
+	nextID int
+	hooks  Hooks
 
 	// lensesOn is Terminal's `command_lenses` setting: when off, a block shows raw
 	// output unless it was switched by hand (Block.Mode).
@@ -424,8 +431,10 @@ func (s *Store) SetCaptureCols(id, cols int) {
 	}
 	s.blocks[id].CaptureCols = cols
 	// The binary view is formatted at this width, so its cached lines no longer
-	// describe it.
-	s.blocks[id].rawLinesOK = false
+	// describe it. A text block's lines come from the tap and do not reflow.
+	if s.blocks[id].Binary {
+		s.blocks[id].rawLinesOK = false
+	}
 	s.rev++
 }
 
@@ -491,62 +500,83 @@ func (s *Store) rawLinesLocked(id int) []string {
 // written the lines it takes back.
 func (b *Block) rebuildRawLines(raw []byte) {
 	b.rawLines = b.rawLines[:0]
+	b.rawOpen = b.rawOpen[:0]
+	b.rawView = b.rawView[:0]
 	b.rawFirstLineDone = false
 	b.rawLinesOK = true
 	b.scanRawLines(raw)
 }
 
-// scanRawLines folds newly arrived bytes into a running block's line cache. A
-// newline closes the line being written and opens the next one, so the last
-// element is always the line the stream may still extend.
+// scanRawLines folds newly arrived bytes into a running block's line cache.
+// Completed lines go to rawLines; the line still being written stays in
+// rawOpen, so a long line arriving in chunks is appended, never re-concatenated
+// into a string.
 func (b *Block) scanRawLines(chunk []byte) {
-	if len(chunk) == 0 {
-		return
-	}
-	if len(b.rawLines) == 0 {
-		b.rawLines = append(b.rawLines, "")
-	}
-	last := len(b.rawLines) - 1
-	// Keeping the open line in the cache lets a CR at the end of this chunk
-	// meet an LF at the start of the next: the pair is one break, and a lone CR
-	// stays in the line.
-	b.rawLines[last] += string(chunk)
-	for {
-		i := strings.IndexByte(b.rawLines[last], '\n')
+	for len(chunk) > 0 {
+		i := bytes.IndexByte(chunk, '\n')
 		if i < 0 {
+			b.rawOpen = append(b.rawOpen, chunk...)
 			return
 		}
-		line := strings.TrimSuffix(b.rawLines[last][:i], "\r")
-		rest := b.rawLines[last][i+1:]
+		line := chunk[:i]
+		chunk = chunk[i+1:]
+		full := line
+		if len(b.rawOpen) > 0 {
+			// The open line meets its break: append the final segment once,
+			// then use the whole line.
+			b.rawOpen = append(b.rawOpen, line...)
+			full = b.rawOpen
+			b.rawOpen = b.rawOpen[:0]
+		}
+		full = bytes.TrimSuffix(full, []byte("\r"))
 		if !b.rawFirstLineDone {
 			b.rawFirstLineDone = true
 			// The break that ended the prompt row is not a line. The first
 			// line is judged here, when its break arrives, so an LF and a CRLF
 			// (even one split across chunks) get the same treatment.
-			if line == "" {
-				b.rawLines[last] = rest
+			if len(full) == 0 {
 				continue
 			}
 		}
-		b.rawLines[last] = line
-		b.rawLines = append(b.rawLines, rest)
-		last++
+		b.rawLines = append(b.rawLines, string(full))
 	}
 }
 
 // outputLines is the running block's cache without the trailing blank lines
-// canonical text drops. The result shares the cache's backing array, so a
-// caller that appends must copy it first (a full slice expression makes append
-// do that).
+// canonical text drops. When a line is still open, blank completed lines
+// before it are inner blank lines and stay. The result shares the cache's
+// backing array (rawView when an open line is joined), so a caller that
+// appends must copy it first (a full slice expression makes append do that).
 func (b *Block) outputLines() []string {
+	n := len(b.rawLines)
+	if len(b.rawOpen) == 0 {
+		for n > 0 && b.rawLines[n-1] == "" {
+			n--
+		}
+		if n == 0 {
+			return nil
+		}
+		return b.rawLines[:n:n]
+	}
+	b.rawView = append(b.rawView[:0], b.rawLines[:n]...)
+	b.rawView = append(b.rawView, string(b.rawOpen))
+	return b.rawView[:len(b.rawView):len(b.rawView)]
+}
+
+// finalizeRawLines turns the running cache into a finished block's canonical
+// lines. The open line, if any, becomes the last line; trailing blank lines
+// are dropped. It is O(lines), not O(bytes).
+func (b *Block) finalizeRawLines() {
+	if len(b.rawOpen) > 0 {
+		b.rawLines = append(b.rawLines, string(b.rawOpen))
+		b.rawOpen = nil
+	}
 	n := len(b.rawLines)
 	for n > 0 && b.rawLines[n-1] == "" {
 		n--
 	}
-	if n == 0 {
-		return nil
-	}
-	return b.rawLines[:n:n]
+	b.rawLines = b.rawLines[:n:n]
+	b.rawView = nil
 }
 
 // rawTextLocked returns the block's captured text before canonical trimming.
@@ -752,7 +782,6 @@ func (s *Store) Begin(cmd Cmd) int {
 	})
 	s.cur = &s.blocks[len(s.blocks)-1]
 	s.curRaw = s.curRaw[:0]
-	s.pending = s.pending[:0]
 	// The empty stream is a valid, empty cache: the block is scanned as lines
 	// arrive instead of being re-split when it is drawn.
 	s.cur.rawLinesOK = true
@@ -784,7 +813,6 @@ func (s *Store) AddLine(l Line) {
 		s.mu.Unlock()
 		return
 	}
-	s.pending = append(s.pending, l)
 	s.rev++
 	h := s.hooks
 	s.mu.Unlock()
@@ -825,11 +853,6 @@ func (s *Store) RetractLines(n int) bool {
 	// ones.
 	fed := nonEmptyLines(s.curRaw[cut:])
 	s.curRaw = s.curRaw[:cut]
-	if len(s.pending) > fed {
-		s.pending = s.pending[:len(s.pending)-fed]
-	} else {
-		s.pending = s.pending[:0]
-	}
 	s.cur.retractRawLines(n, s.curRaw)
 	s.rev++
 	h := s.hooks
@@ -847,22 +870,25 @@ func (s *Store) RetractLines(n int) bool {
 // is a slice: rescanning the whole retained output on every repaint made a long
 // command cost its full length per frame.
 func (b *Block) retractRawLines(n int, raw []byte) {
-	if !b.rawLinesOK || len(b.rawLines) == 0 {
+	if !b.rawLinesOK {
 		b.rebuildRawLines(raw)
 		return
 	}
-	// The last element is the line still being written. It is the empty line
-	// when the retained output already ends with a break, and the open row
-	// otherwise; either way the cut leaves an open line at the end.
-	keep := len(b.rawLines) - n
-	if b.rawLines[len(b.rawLines)-1] == "" {
-		keep--
+	// The cache holds completed lines in rawLines and the line still being
+	// written in rawOpen. The cut is at a line boundary, so the retracted
+	// lines are the tail of that sequence.
+	total := len(b.rawLines)
+	if len(b.rawOpen) > 0 {
+		total++
 	}
-	if keep < 0 {
+	keep := total - n
+	if keep < 0 || keep > len(b.rawLines) {
 		b.rebuildRawLines(raw)
 		return
 	}
-	b.rawLines = append(b.rawLines[:keep], "")
+	b.rawLines = b.rawLines[:keep]
+	b.rawOpen = b.rawOpen[:0]
+	b.rawView = b.rawView[:0]
 }
 
 // nonEmptyLines counts the lines of b that carry text. The tap keeps a blank
@@ -938,12 +964,29 @@ func (s *Store) End(status int) {
 		// entire stream on demand if the user switches to Raw or copies it.
 		s.cur.rawBytes = s.curRaw
 		s.curRaw = nil
+		s.cur.rawLinesOK = false
+		s.cur.rawOpen = nil
+		s.cur.rawView = nil
+	} else if bytes.IndexByte(s.curRaw, 0x1b) < 0 {
+		// The tap hands over plain line text. There is no escape to strip, and
+		// the incremental line cache already describes this stream: finalize
+		// it instead of re-splitting the whole output on the next draw.
+		s.cur.Raw = string(s.curRaw)
+		if s.cur.rawLinesOK {
+			s.cur.finalizeRawLines()
+		} else {
+			s.cur.rawOpen = nil
+			s.cur.rawView = nil
+		}
+		s.curRaw = nil
 	} else {
 		s.cur.Raw = StripANSI(string(s.curRaw))
+		// The cache holds the styled stream's lines, not Raw's.
+		s.cur.rawLinesOK = false
+		s.cur.rawOpen = nil
+		s.cur.rawView = nil
+		s.curRaw = nil
 	}
-	// The finished text is not the stream the running cache scanned: the raw
-	// view is the stripped Raw, so the next draw splits that once.
-	s.cur.rawLinesOK = false
 	s.cur = nil
 	s.rev++
 	h := s.hooks
