@@ -363,8 +363,15 @@ type Surface struct {
 	observerFollow    appview.Follow
 	observerRipple    terminaleffects.Ripple
 	observerViewport  appview.Viewport
-	options           Options
-	closeOnce         sync.Once
+	// The live screen's last replay. The Pane is rebuilt every frame; these
+	// keep a steady frame from re-parsing the tail and a resize from
+	// replaying the scrollback.
+	frameCache         appview.FrameCache
+	plainFrameCache    appview.FrameCache
+	inertFrameCache    appview.FrameCache
+	observerFrameCache appview.FrameCache
+	options            Options
+	closeOnce          sync.Once
 
 	// liveSelection is the text selected by dragging over the live screen. It
 	// lives here because the Pane is rebuilt every frame; see
@@ -1011,7 +1018,11 @@ func (s *Surface) terminalViewInert(c *ui.Context) ui.Element {
 			appview.Bell{Col: -1, Row: -1}, tail,
 			appview.Cursor{Style: s.flowCursor, Color: cursorColor, Blink: false},
 			terminalTheme,
-			appview.Hooks{Key: inertTerminalKey{s}, PromptRows: s.flow.promptRowsFor}, nil)
+			appview.Hooks{
+				FrameCache: &s.inertFrameCache,
+				Key:        inertTerminalKey{s},
+				PromptRows: s.flow.promptRowsFor,
+			}, nil)
 	})
 }
 
@@ -1646,6 +1657,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 			},
 			terminalTheme,
 			appview.Hooks{
+				FrameCache: &s.frameCache,
 				Key:        s.terminalKey + "-" + strconv.FormatUint(s.focusEpoch, 10),
 				TextInput:  s.textInputClient(),
 				Selection:  &s.liveSelection,
@@ -1835,6 +1847,7 @@ func (s *Surface) withoutFlowView(c *ui.Context) ui.Element {
 		},
 		terminalTheme,
 		appview.Hooks{
+			FrameCache:     &s.plainFrameCache,
 			Key:            s.terminalKey + "-" + strconv.FormatUint(s.focusEpoch, 10),
 			TextInput:      s.textInputClient(),
 			Selection:      &s.liveSelection,
@@ -2002,8 +2015,9 @@ func (s *Surface) observerPane(c *ui.Context) ui.Element {
 		appview.Cursor{Style: s.flowCursor, Color: cursorColor, Blink: false},
 		terminalTheme,
 		appview.Hooks{
-			Key:       "session-observer",
-			Selection: &s.observerSelection,
+			FrameCache: &s.observerFrameCache,
+			Key:        "session-observer",
+			Selection:  &s.observerSelection,
 			// The Pane reports the room the observer was laid out in; a
 			// changed room asks for the frame that reflows the terminal.
 			Viewport: func(w, h float32) {

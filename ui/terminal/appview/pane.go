@@ -30,9 +30,14 @@ type Size struct{ Cols, Rows int }
 // owns the visible grid. They are deliberately small: the pane still handles
 // VT input, mouse reporting, scrolling and URL hit testing itself.
 type Hooks struct {
-	Input func(ui.InputEvent) bool
-	Drag  func(bool)
-	Drop  func([]string)
+	// FrameCache caches the live screen's replay across frames. The Pane is
+	// rebuilt every frame; without it, a steady frame re-parses the tail and
+	// a scrolled-back terminal's frame still costs the same as new output.
+	// Nil keeps the uncached path.
+	FrameCache *FrameCache
+	Input      func(ui.InputEvent) bool
+	Drag       func(bool)
+	Drop       func([]string)
 	// Focused reports whether the live input element held the keyboard after
 	// this Pane was built. The Session uses it to distinguish an async flow
 	// rebuild from an intentional focus change to Compose or a menu.
@@ -263,7 +268,7 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// a reversed ghost there), and the animation needs the cursor's cell and
 	// shape first. Live decides the inversion after it advances the animation.
 	showCursor := cursorBlinkLit(c, cursor)
-	frame := ScreenFrameWithCursorTheme(term, size, false, cursor, theme)
+	frame := hooks.FrameCache.Frame(term, size, false, cursor, theme)
 	pictures := frame.AltScreen() && frame.sc != nil && hooks.Images
 	// The position is read when the scroll element is built, so the follow decision
 	// has to be made before it (MyGo applies a written Y at that frame's layout).
@@ -2058,7 +2063,11 @@ func ScreenFrameWithCursorTheme(term *terminal.Terminal, size Size, showCursor b
 	if term == nil {
 		return Frame{}
 	}
-	sc := parseScreenWithTheme(term.Snapshot(), size.Cols, size.Rows, showCursor, cursor, theme)
+	data, dropped, _, _ := term.SnapshotTail(maxGridRows)
+	sc := parseScreenWithTheme(data, size.Cols, size.Rows, showCursor, cursor, theme)
+	// The replay holds only the tail; rows above it keep the names they had
+	// in the full replay.
+	sc.dropped += dropped
 	// A program's newline leaves the terminal's cursor on the next row's
 	// first column before that line is drawn: a shell prompt or a redrawn
 	// line supplies the real column a moment later. Until it does, place the
