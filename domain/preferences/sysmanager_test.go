@@ -69,6 +69,7 @@ func TestSysManagerTabOrderAndVisibilityNormalize(t *testing.T) {
 	want := []SysManagerTab{
 		SysManagerGPU, SysManagerProcesses, SysManagerOverview, SysManagerPorts,
 		SysManagerServices, SysManagerTmux, SysManagerDocker, SysManagerKubernetes,
+		SysManagerExtensions,
 	}
 	if !reflect.DeepEqual(got.Order(), want) {
 		t.Errorf("normalized order = %v, want %v", got.Order(), want)
@@ -89,6 +90,7 @@ func TestSysManagerTabLayoutReadsAndWritesOnlyTheRequestedTab(t *testing.T) {
 	want := []SysManagerTab{
 		SysManagerOverview, SysManagerProcesses, SysManagerPorts, SysManagerServices,
 		SysManagerDocker, SysManagerTmux, SysManagerKubernetes, SysManagerGPU,
+		SysManagerExtensions,
 	}
 	if !reflect.DeepEqual(moved.Order(), want) {
 		t.Fatalf("moved order = %v", moved.Order())

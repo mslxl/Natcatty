@@ -48,8 +48,8 @@ func descriptorPayload(host domainvault.Host, resumeKey string) domainworkspace.
 		Root:   domainworkspace.NewPaneNode(pane),
 	})
 	payload.Panes = append(payload.Panes, domainworkspace.RestoredPane{
-		ID:      pane,
-		Session: descriptorOf(host, host.Label, resumeKey),
+		ID:             pane,
+		PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(descriptorOf(host, host.Label, resumeKey)),
 	})
 	return payload
 }

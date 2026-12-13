@@ -62,14 +62,14 @@ func storedTabs(hosts ...domainvault.Host) domainworkspace.Payload {
 		})
 		payload.Panes = append(payload.Panes, domainworkspace.RestoredPane{
 			ID: pane,
-			Session: domainworkspace.SessionDescriptor{
+			PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 				Kind:     domainworkspace.SessionSSH,
 				Label:    hostName(host),
 				HostID:   host.ID,
 				Hostname: host.Hostname,
 				Port:     host.Port,
 				Username: host.Username,
-			},
+			}),
 		})
 	}
 	return payload
@@ -351,7 +351,7 @@ func splitRestorePayload(hosts []domainvault.Host) domainworkspace.Payload {
 	} {
 		payload.Panes = append(payload.Panes, domainworkspace.RestoredPane{
 			ID: entry.id,
-			Session: domainworkspace.SessionDescriptor{
+			PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 				Kind:     sessionKindOf(entry.host),
 				Label:    hostName(entry.host),
 				HostID:   entry.host.ID,
@@ -359,7 +359,7 @@ func splitRestorePayload(hosts []domainvault.Host) domainworkspace.Payload {
 				Port:     entry.host.Port,
 				Username: entry.host.Username,
 				Dir:      "/srv/" + string(entry.host.ID),
-			},
+			}),
 		})
 	}
 	return payload

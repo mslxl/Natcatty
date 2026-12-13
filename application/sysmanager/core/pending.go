@@ -5,6 +5,7 @@ import (
 	"errors"
 	"strings"
 
+	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 )
 
@@ -42,6 +43,12 @@ type PendingAction struct {
 	DockerAction  DockerAction
 	// Runtime is the container engine the confirmed command runs through.
 	Runtime ContainerRuntime
+	// Panel is the plugin action awaiting confirmation. PanelActionLabel and
+	// PanelTarget fill the confirmation that names the action, target, and
+	// plugin.
+	Panel            *domainplugin.PanelActionRequest
+	PanelActionLabel string
+	PanelTarget      string
 }
 
 // RunPending executes one already-confirmed action. It is the only path from

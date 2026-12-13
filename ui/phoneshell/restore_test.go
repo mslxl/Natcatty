@@ -37,26 +37,26 @@ func restorePayload() domainworkspace.Payload {
 			},
 		},
 		Panes: []domainworkspace.RestoredPane{
-			{ID: "pane-a", Session: domainworkspace.SessionDescriptor{
+			{ID: "pane-a", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 				Kind: domainworkspace.SessionSSH, CustomName: "prod-east",
 				HostID: "prod", Hostname: "prod.example.com", Port: 2222,
-			}},
+			})},
 			// A local shell runs on the machine that created the workspace, so
 			// it has no meaning on a phone.
-			{ID: "pane-b", Session: domainworkspace.SessionDescriptor{Kind: domainworkspace.SessionLocal}},
-			{ID: "pane-c", Session: domainworkspace.SessionDescriptor{
+			{ID: "pane-b", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{Kind: domainworkspace.SessionLocal})},
+			{ID: "pane-c", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 				Kind: domainworkspace.SessionSSH, Label: "web-01",
 				HostID: "web", Hostname: "web.example.com",
-			}},
-			{ID: "pane-d", Session: domainworkspace.SessionDescriptor{
+			})},
+			{ID: "pane-d", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 				Kind: domainworkspace.SessionTelnet, HostID: "db", Hostname: "db.example.com", Port: 23,
-			}},
-			{ID: "pane-e", Session: domainworkspace.SessionDescriptor{
+			})},
+			{ID: "pane-e", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 				Kind: domainworkspace.SessionMosh, HostID: "edge", Hostname: "edge.example.com",
-			}},
+			})},
 			// Invalid for its kind: the sanitizer drops the pane, and with it the
 			// Tab that held nothing else.
-			{ID: "pane-f", Session: domainworkspace.SessionDescriptor{Kind: domainworkspace.SessionSSH}},
+			{ID: "pane-f", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{Kind: domainworkspace.SessionSSH})},
 		},
 	}
 }
@@ -119,11 +119,11 @@ func TestRestoreTabsDropsUnsupportedPanesAndTabs(t *testing.T) {
 			{ID: "tab-null", Title: "empty tree", Root: nil},
 		},
 		Panes: []domainworkspace.RestoredPane{
-			{ID: "local", Session: domainworkspace.SessionDescriptor{Kind: domainworkspace.SessionLocal}},
-			{ID: "et", Session: domainworkspace.SessionDescriptor{
+			{ID: "local", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{Kind: domainworkspace.SessionLocal})},
+			{ID: "et", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 				Kind: domainworkspace.SessionET, HostID: "edge", Hostname: "edge.example.com",
 				ResumeKey: "vault:et/session",
-			}},
+			})},
 		},
 	}
 	tabs := RestoreTabs(payload)
@@ -235,28 +235,28 @@ func remoteTreePayload() domainworkspace.Payload {
 		},
 	}
 	payload.Panes = []domainworkspace.RestoredPane{
-		{ID: "pane-a", Session: domainworkspace.SessionDescriptor{
+		{ID: "pane-a", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 			Kind: domainworkspace.SessionSSH, CustomName: "prod-east", Label: "prod",
 			HostID: "prod", Hostname: "prod.example.com", Port: 2222, Username: "deploy",
 			Dir: "/srv/prod", X11Forwarding: true, AutoAttachTmux: true,
-		}},
-		{ID: "pane-b", Session: domainworkspace.SessionDescriptor{
+		})},
+		{ID: "pane-b", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 			Kind: domainworkspace.SessionTelnet, Label: "console",
 			HostID: "console", Hostname: "console.example.com", Port: 23, Dir: "/root",
-		}},
-		{ID: "pane-c", Session: domainworkspace.SessionDescriptor{
+		})},
+		{ID: "pane-c", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 			Kind: domainworkspace.SessionSSH, Label: "web-01",
 			HostID: "web", Hostname: "web.example.com", Dir: "/var/www",
-		}},
-		{ID: "pane-d", Session: domainworkspace.SessionDescriptor{
+		})},
+		{ID: "pane-d", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 			Kind: domainworkspace.SessionMosh, Label: "db-01",
 			HostID: "db", Hostname: "db.example.com", Dir: "/data",
-		}},
-		{ID: "pane-e", Session: domainworkspace.SessionDescriptor{
+		})},
+		{ID: "pane-e", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 			Kind: domainworkspace.SessionET, Label: "edge",
 			HostID: "edge", Hostname: "edge.example.com", ResumeKey: "vault:et/session",
 			Dir: "/home/ops",
-		}},
+		})},
 	}
 	return payload
 }

@@ -71,6 +71,12 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Check the wazero size budget
+        # The runtime adds both engines to every artifact. Growth over 10 MiB
+        # per target fails closed; a maintainer can record an accepted
+        # exception by running the same command with -justify.
+        run: go run ./internal/tools/sizecheck
+
       - name: Read the release version from mygo.json
         id: tag
         env:
@@ -172,10 +178,149 @@ jobs:
           fi
           echo "release commit ${RELEASE_SHA}"
 
+  quality-gates:
+    name: quality gates (architecture, IDL, full suite)
+    needs: validate
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Check formatting
+        run: |
+          unformatted="$(gofmt -l .)"
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed for:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Check architecture and the WebView allowlist
+        run: go test ./internal/archtest -count=1
+
+      - name: Verify plugin IDL bindings are committed
+        run: go run ./sdk/idl/gen -check
+
+      - name: Run the full test suite
+        run: go test ./... -count=1
+
+  plugin-conformance:
+    name: plugin conformance (${{ matrix.platform }})
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The full SDK/contract conformance suite runs on the two targets
+          # that CI also checks in depth; the runtime matrix above covers
+          # every supported slice.
+          - platform: linux/amd64
+            os: ubuntu-latest
+          - platform: darwin/arm64
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run the full plugin conformance suite
+        run: go test ./sdk/... -count=1 -v
+
+  language-sdks:
+    name: language SDKs (linux)
+    needs: validate
+    # The C, TinyGo, and Zig samples build with the flake-pinned toolchains.
+    # A missing pinned tool fails the job (NATCATTY_REQUIRE_LANGUAGE_SDKS=1);
+    # nothing here silently skips.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      NATCATTY_REQUIRE_LANGUAGE_SDKS: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Report the pinned toolchain versions
+        run: |
+          nix develop --command bash -lc '
+            go version
+            tinygo version
+            zig version
+            clang --version | head -n1
+            wasm-ld --version
+            wasm-opt --version
+          '
+
+      - name: Build the C sample
+        run: nix develop --command bash -lc 'go run ./cmd/natcatty-plugin build ./sdk/samples/hello-command-c'
+
+      - name: Build the TinyGo sample
+        run: nix develop --command bash -lc 'go run ./cmd/natcatty-plugin build ./sdk/samples/hello-command-tinygo'
+
+      - name: Build the Zig sample
+        run: nix develop --command bash -lc 'go run ./cmd/natcatty-plugin build ./sdk/samples/hello-command-zig'
+
+      - name: Check every language sample
+        run: |
+          for language in c tinygo zig; do
+            nix develop --command bash -lc \
+              "go run ./cmd/natcatty-plugin check ./sdk/samples/hello-command-$language"
+          done
+
+      - name: Build, check, run, and dev every language sample from source
+        run: nix develop --command bash -lc 'go test ./sdk/samples -run TestLanguage -count=1 -v'
+
+      - name: Verify generated language bindings are committed
+        run: nix develop --command bash -lc 'go run ./sdk/idl/gen -check'
+
   build:
     name: build (${{ matrix.artifact }})
     needs:
       - validate
+      - quality-gates
+      - plugin-conformance
+      - language-sdks
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -254,7 +399,32 @@ jobs:
           done
           bash scripts/build-mcp-helper.sh --version "${NATCATTY_VERSION}" "${arguments[@]}"
 
+      - name: Verify app-directory packages before signing
+        # MyGo copies the resources tree into the artifact before it applies
+        # the macOS ad hoc signature. Every staged package must therefore be
+        # structurally valid and match its package.sha256 here; signing first
+        # and copying later would ship unverified bytes inside a signed app.
+        # Platform-specific resource directories are merged into the app, so
+        # they are checked as part of the declared package set too. The check
+        # runs even when no plugins directory exists: the declaration decides
+        # whether the release is complete.
+        run: |
+          set -euo pipefail
+          roots=("resources/plugins")
+          for candidate in resources/*/plugins; do
+            if [ -d "${candidate}" ]; then
+              roots+=("${candidate}")
+            fi
+          done
+          for plugins in "${roots[@]}"; do
+            go run ./internal/tools/plugindigest -root "${plugins}" -check \
+              -expected resources/plugins.expected.json
+          done
+
       - name: Build with MyGo
+        # The plugins directory is already part of resources/, so MyGo stages
+        # it inside the bundle (Contents/Resources/plugins on macOS) before the
+        # signature is applied below.
         run: |
           set -euo pipefail
           sign=()
@@ -317,6 +487,20 @@ jobs:
             test -s "${root}/${entry}"
           done
           grep -q "\"version\": \"${NATCATTY_VERSION}\"" "${root}/mygo.json"
+          # Every packaged app-directory tree is re-validated after copying:
+          # the manifest, module structure, catalogs, and digest file must
+          # still match, and no package may gain executable bits in staging.
+          plugin_roots=("${root}/plugins")
+          if [ "${{ matrix.artifact }}" = "darwin" ]; then
+            plugin_roots=("dist/darwin-arm64/Natcatty.app/Contents/Resources/plugins"
+              "dist/darwin-amd64/Natcatty.app/Contents/Resources/plugins")
+          elif [ "${{ matrix.artifact }}" = "linux" ]; then
+            plugin_roots=("dist/linux-amd64/plugins" "dist/linux-arm64/plugins")
+          fi
+          for plugins in "${plugin_roots[@]}"; do
+            go run ./internal/tools/plugindigest -root "${plugins}" -check \
+              -expected resources/plugins.expected.json
+          done
           if [ "${{ matrix.artifact }}" = "darwin" ]; then
             for arch in arm64 amd64; do
               for entry in "${resources[@]}"; do

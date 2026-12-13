@@ -6,7 +6,9 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	appsession "github.com/mslxl/natcatty/application/session"
+	appview "github.com/mslxl/natcatty/application/view"
 	"github.com/mslxl/natcatty/domain/model"
+	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	uiconnection "github.com/mslxl/natcatty/ui/connection"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
@@ -155,6 +157,12 @@ func shellLayout(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme,
 	}
 	if dialogs := s.ScriptDialog(); dialogs != nil {
 		sessionui.ScriptDialogView(dialogs)(c)
+	}
+	if prompt := s.GrantPrompt(); prompt != nil {
+		sessionui.GrantConsentView(prompt)(c)
+	}
+	if picker := s.GrantPicker(); picker != nil {
+		sessionui.GrantPickerView(picker)(c)
 	}
 	if serial := s.SerialView(); serial != nil {
 		serial(c)
@@ -328,6 +336,50 @@ func homeSidebar(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme)
 				}
 			}
 			nav("nav-logs", icons.Activity, m.NavLogs(), s.LogsVisible(), s.ShowLogs)
+			// Plugin Pages are contribution-driven: the sidebar lists every
+			// registered View that declares the Page placement, including a
+			// restored page whose contribution has gone missing.
+			for _, page := range s.HomePages() {
+				viewID := page.ViewID
+				title := page.Title
+				if title == "" {
+					title = viewID
+				}
+				icon := icons.AppWindow
+				if page.Icon != "" {
+					icon = page.Icon
+				}
+				// A multi-instance Page is listed once by its contribution and
+				// choosing it opens a new instance instead of focusing an
+				// existing one; an open instance is listed and focused by its
+				// stored entry.
+				key := viewID
+				active := s.PageVisibleFor(viewID)
+				if page.InstanceID != "" {
+					key = page.InstanceID
+					active = s.PageVisible() && s.ShownPageViewID() == page.InstanceID
+				}
+				nav("nav-view-"+key, icon, title, active, func() {
+					// An already-open page, including a restored page whose
+					// contribution is missing, is focused by its stored entry.
+					// A contribution entry with no instance opens a fresh one,
+					// which multi Pages always do.
+					if page.InstanceID != "" && s.ShowPage(page.InstanceID) {
+						c.Invalidate()
+						return
+					}
+					request := appview.OpenRequest{
+						ViewID:    viewID,
+						Placement: domainplugin.PlacementPage,
+					}
+					if page.Multi {
+						request.Mode = appview.OpenNewInstance
+					}
+					if _, err := s.OpenView(request); err == nil {
+						c.Invalidate()
+					}
+				})
+			}
 		},
 		SettingsLabel: m.NavSettings(),
 		Settings:      s.RequestSettings,
@@ -363,6 +415,34 @@ func homeTabs(c *ui.Context, s *state.State, m locales.Messages) {
 
 // homeSurface draws the home Tab's chosen page.
 func homeSurface(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme) {
+	if s.PageVisible() {
+		info, _ := s.PageView(s.ShownPageViewID())
+		if info.Surface != nil {
+			// The shown Page owns the home area, so its View holds the
+			// keyboard. The warning above it reports restore state that was
+			// dropped without hiding the empty instance.
+			page := func() {
+				if info.StateDropped {
+					kit.Notice(c, icons.TriangleAlert, t.Warning, m.ViewStateDropped(), nil)
+				}
+				if target, ok := info.Surface.(state.FocusedSurface); ok {
+					target.ViewFocused(c, true)
+					return
+				}
+				info.Surface.View(c)
+			}
+			if info.StateDropped {
+				ui.Column(c).FillWidth().FillHeight().Gap(8).Children(page)
+				return
+			}
+			page()
+			return
+		}
+		// A missing or unknown View keeps the page reachable and explains what
+		// is unavailable instead of blanking the Workspace.
+		placeholder(c, icons.AppWindow, info.Title, m.ViewUnavailable())
+		return
+	}
 	switch {
 	case s.LogsVisible():
 		if view := s.LogsView(); view != nil {
@@ -551,7 +631,7 @@ func sidePanelView(c *ui.Context, s *state.State, m locales.Messages, t *ui.Them
 	panel.Children(func() {
 		chosen, tools := -1, make([]kit.Segment, len(spec.ids))
 		for i, id := range spec.ids {
-			icon, label := sideToolFace(m, id)
+			icon, label := sideToolFace(s, m, id)
 			// Each button keys its tool's identity, so a tool's state
 			// follows it however the strip changes.
 			tools[i] = kit.Segment{Key: "side-tool-" + string(id), Label: label, Icon: icon}
@@ -567,7 +647,15 @@ func sidePanelView(c *ui.Context, s *state.State, m locales.Messages, t *ui.Them
 				c.Invalidate()
 			}
 		}
-		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() { spec.tool(c) })
+		ui.Column(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
+			// A View aside whose contribution is gone still owns its slot; the
+			// placeholder explains it instead of leaving the panel blank.
+			if s.SideViewUnavailable(spec.chosen) {
+				placeholder(c, icons.AppWindow, s.SideViewLabel(spec.chosen), m.ViewUnavailable())
+				return
+			}
+			spec.tool(c)
+		})
 	})
 	return panel
 }
@@ -604,8 +692,12 @@ func dockIcon(dock state.PanelDock) string {
 	return icons.PanelLeft
 }
 
-// sideToolFace is a side panel tool's icon and name in the strip.
-func sideToolFace(m locales.Messages, id state.SideToolID) (string, string) {
+// sideToolFace is a side panel tool's icon and name in the strip. A View
+// contribution's title comes from its own declaration or instance.
+func sideToolFace(s *state.State, m locales.Messages, id state.SideToolID) (string, string) {
+	if label := s.SideViewLabel(id); label != "" {
+		return icons.AppWindow, label
+	}
 	switch id {
 	case state.SideScripts:
 		return icons.Zap, m.SidePanelScripts()

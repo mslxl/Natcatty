@@ -1,10 +1,14 @@
 package state
 
 import (
+	"sort"
+	"strings"
+
 	"github.com/egoist/mygo/ui"
 
 	appsession "github.com/mslxl/natcatty/application/session"
 	"github.com/mslxl/natcatty/domain/model"
+	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 )
 
 // FilesPanel is the SFTP panel a Session Tab shows beside its terminal. The
@@ -202,15 +206,21 @@ func WithSideTools(tools ...SideTool) Option {
 	}
 }
 
-// FilesAvailable reports whether Session Tabs can open the side panel.
-func (s *State) FilesAvailable() bool { return s.sftpToolAvailable() || len(s.sideTools) > 0 }
+// FilesAvailable reports whether Session Tabs can open the side panel. View
+// Contributions that declare the Aside placement make the panel available even
+// when no built-in tool exists.
+func (s *State) FilesAvailable() bool {
+	return s.sftpToolAvailable() || len(s.sideTools) > 0 ||
+		len(s.viewAsideContributions()) > 0 || len(s.asides) > 0
+}
 
 func (s *State) sftpToolAvailable() bool { return s.filesPanel != nil && s.filesPanel.View != nil }
 
 // SideTools lists the tools the Tab's open panel offers, in strip order. It
 // is empty when the panel is closed.
 func (s *State) SideTools(tab model.TabID) []SideToolID {
-	if _, open := s.filesOpen[tab]; !open {
+	target, open := s.filesOpen[tab]
+	if !open {
 		return nil
 	}
 	var ids []SideToolID
@@ -220,7 +230,52 @@ func (s *State) SideTools(tab model.TabID) []SideToolID {
 	for _, tool := range s.sideTools {
 		ids = append(ids, tool.ID)
 	}
+	// Contribution-driven View tools come after the built-ins. An already
+	// open instance for this target's context replaces its contribution entry
+	// so the strip shows one tool per view and context.
+	contextKey := asideContext(SideTarget{Host: target.HostID, Label: target.Label})
+	for _, contribution := range s.viewAsideContributions() {
+		// A Host-scoped View has no context on a local Tab, so its aside must
+		// not be offered there. A global (or undeclared-context) aside still is.
+		if target.HostID == "" && contribution.Context.Effective() == domainplugin.ViewContextHost {
+			continue
+		}
+		if s.asideForViewContext(contribution.ID, contextKey) != nil {
+			continue
+		}
+		ids = append(ids, viewToolID(contribution.ID))
+	}
+	keys := make([]string, 0, len(s.asides))
+	for instanceID := range s.asides {
+		keys = append(keys, instanceID)
+	}
+	sort.Strings(keys)
+	for _, instanceID := range keys {
+		entry := s.asides[instanceID]
+		if entry == nil || (entry.instance == nil && entry.unavailable == nil) {
+			continue
+		}
+		if entryContext(entry) != contextKey {
+			// An aside belongs to the explicit context it opened with; another
+			// Host's panel must not offer it.
+			continue
+		}
+		ids = append(ids, asideToolID(instanceID))
+	}
 	return ids
+}
+
+// asideForViewContext finds a live aside instance for one view and context.
+func (s *State) asideForViewContext(viewID, contextKey string) *asideEntry {
+	for _, entry := range s.asides {
+		if entry == nil || entry.instance == nil {
+			continue
+		}
+		if entry.instance.ViewID() == viewID && entry.instance.ContextKey() == contextKey {
+			return entry
+		}
+	}
+	return nil
 }
 
 // SideTool is the tool the Tab's panel shows: the one chosen last, or the
@@ -398,10 +453,11 @@ func (s *State) ToggleActiveFiles() bool {
 		return true
 	}
 	value, _ := tab.focusedPane()
-	if value == nil || value.session == nil {
+	session := value.session()
+	if session == nil {
 		return false
 	}
-	target, ok := FilesTargetFor(value.session, value.descriptor.Label)
+	target, ok := FilesTargetFor(session, value.sessionContent().descriptor.Label)
 	if !ok {
 		return false
 	}
@@ -480,6 +536,23 @@ func (s *State) FilesViewFor(owner RenderOwner, tab model.TabID, width float32) 
 	// time it leaves the screen it is told once more.
 	delete(s.sideHidden, id)
 	if id != SideSFTP {
+		if viewID, ok := strings.CutPrefix(string(id), "view:"); ok {
+			return s.viewAsideFace(viewID, SideTarget{Host: target.HostID, Label: target.Label})
+		}
+		if instanceID, ok := strings.CutPrefix(string(id), "aside:"); ok {
+			if entry := s.asides[instanceID]; entry != nil {
+				if entry.surface != nil {
+					surface := entry.surface
+					return func(c *ui.Context) { surface.View(c) }
+				}
+				viewID := entry.descriptor.ViewID
+				if viewID == "" && entry.unavailable != nil {
+					viewID = entry.unavailable.ViewID
+				}
+				return unavailableViewFace(viewID)
+			}
+			return nil
+		}
 		for _, tool := range s.sideTools {
 			if tool.ID == id {
 				return tool.View(SideTarget{Host: target.HostID, Label: target.Label}, width)

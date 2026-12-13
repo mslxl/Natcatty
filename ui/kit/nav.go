@@ -135,7 +135,7 @@ func navItem(c *ui.Context, role NavRole, key, icon, label, badge string, active
 		item.Background(subtle).TextColor(t.Text)
 	}
 	item.Children(func() {
-		IconSized(c, icon, r.glyph).Shrink(0)
+		NavIcon(c, icon, r.glyph).Shrink(0)
 		text := ui.Text(c, label).SingleLine().MinWidth(0)
 		if role == NavSettings {
 			text.FontSize(M(c).Font.Body).Shrink(1)
@@ -154,6 +154,18 @@ func navItem(c *ui.Context, role NavRole, key, icon, label, badge string, active
 		}
 	})
 	return item
+}
+
+// NavIcon draws a navigation entry's icon. A bundled Lucide name draws as the
+// icon; any other string, such as a View Contribution's short display glyph,
+// draws as text at the same size.
+func NavIcon(c *ui.Context, name string, size float32) ui.Element {
+	if icons.Has(name) {
+		return IconSized(c, name, size)
+	}
+	return ui.Box(c).Size(size, size).Center().Children(func() {
+		ui.Text(c, name).FontSize(size).SingleLine()
+	})
 }
 
 // SidePanelHeader is a side tool's search field with the tool's actions at

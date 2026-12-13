@@ -1,0 +1,4 @@
+{
+  "$comment": "The complete app-directory package set this release ships. Every package staged under resources/plugins or a platform resources directory must be declared here with its version and tree digest (the value in package.sha256); every declared package must be present.",
+  "packages": []
+}

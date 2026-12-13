@@ -12,6 +12,10 @@ const (
 	SysManagerDocker     SysManagerTab = "docker"
 	SysManagerKubernetes SysManagerTab = "kubernetes"
 	SysManagerGPU        SysManagerTab = "gpu"
+	// SysManagerExtensions is the host-owned Extensions tab. It is one fixed
+	// canonical tab, appended after the seven built-ins, so order and
+	// visibility persist exactly like a built-in tab.
+	SysManagerExtensions SysManagerTab = "extensions"
 )
 
 // SysManagerTabs lists every known tab in the original's default display
@@ -20,6 +24,7 @@ const (
 var SysManagerTabs = []SysManagerTab{
 	SysManagerOverview, SysManagerProcesses, SysManagerPorts, SysManagerServices,
 	SysManagerTmux, SysManagerDocker, SysManagerKubernetes, SysManagerGPU,
+	SysManagerExtensions,
 }
 
 // SysManagerLockedTabs lists tabs the user cannot hide. The overview stays

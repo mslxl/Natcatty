@@ -6,6 +6,7 @@ import (
 
 	appvault "github.com/mslxl/natcatty/application/vault"
 	"github.com/mslxl/natcatty/domain/model"
+	"github.com/mslxl/natcatty/domain/model/plugindata"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"gorm.io/gorm"
 )
@@ -85,16 +86,48 @@ var hostColumns = []string{
 // Save inserts or replaces one Host aggregate. The indexed columns are
 // projections of the JSON fields and are written through the ORM together.
 func (s *Store) Save(ctx context.Context, host domainvault.Host) error {
+	host, quarantined, err := sanitizeHostPluginData(host)
+	if err != nil {
+		return fmt.Errorf("store: save Host: %w", err)
+	}
 	model, err := hostModel(host)
 	if err != nil {
 		return err
 	}
-	if err := s.db.ORM(ctx, func(tx *gorm.DB) error {
-		return upsertModel(tx, &model, "id", hostColumns...)
+	hook := s.hostChangeHook()
+	var change *HostChange
+	if err := s.db.ORMTransaction(ctx, func(tx *gorm.DB) error {
+		var prior string
+		var found bool
+		if hook != nil {
+			var err error
+			prior, found, err = loadDataRow(tx, &hostSchema{}, &hostSchema{ID: string(host.ID)})
+			if err != nil {
+				return err
+			}
+		}
+		if err := upsertModel(tx, &model, "id",
+			hostColumns...); err != nil {
+			return err
+		}
+		if err := saveQuarantines(tx, plugindata.RecordHost, string(host.ID), host.PluginData, quarantined); err != nil {
+			return err
+		}
+		if hook != nil {
+			next := HostChange{ID: host.ID, Label: host.Label, Created: !found}
+			if found {
+				next.Changed = changedHostFields(prior, model.Data)
+			}
+			change = &next
+		}
+		return nil
 	}); err != nil {
 		return fmt.Errorf("store: save Host: %w", err)
 	}
 	s.vaultChanged()
+	if hook != nil && change != nil && (change.Created || len(change.Changed) > 0) {
+		hook(*change)
+	}
 	return nil
 }
 
@@ -129,10 +162,26 @@ func (s *Store) SaveHosts(ctx context.Context, hosts []domainvault.Host) error {
 // the original, so no related record is cascaded.
 func (s *Store) Delete(ctx context.Context, id model.HostID) error {
 	var changed int64
-	if err := s.db.ORM(ctx, func(tx *gorm.DB) error {
+	hook := s.hostChangeHook()
+	var removed *HostChange
+	if err := s.db.ORMTransaction(ctx, func(tx *gorm.DB) error {
+		if hook != nil {
+			prior, found, err := loadDataRow(tx, &hostSchema{}, &hostSchema{ID: string(id)})
+			if err != nil {
+				return err
+			}
+			if found {
+				removed = &HostChange{ID: id, Label: hostLabel(prior), Deleted: true}
+			}
+		}
 		var err error
 		changed, err = deleteModel(tx, &hostSchema{}, &hostSchema{ID: string(id)})
-		return err
+		if err != nil {
+			return err
+		}
+		return tx.Where("record_kind = ? AND record_id = ?",
+			string(plugindata.RecordHost), string(id)).
+			Delete(&pluginDataQuarantineSchema{}).Error
 	}); err != nil {
 		return fmt.Errorf("store: delete Host: %w", err)
 	}
@@ -140,5 +189,8 @@ func (s *Store) Delete(ctx context.Context, id model.HostID) error {
 		return appvault.ErrNotFound
 	}
 	s.vaultChanged()
+	if hook != nil && removed != nil {
+		hook(*removed)
+	}
 	return nil
 }

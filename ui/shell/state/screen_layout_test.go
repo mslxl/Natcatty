@@ -36,11 +36,9 @@ func (s *layoutSurface) LayoutScreens(screens []sessionui.ScreenRect) bool {
 func (s *layoutSurface) SetScreenGeometryListener(fn func()) { s.listener = fn }
 
 func layoutPane(id model.PaneID, screen int, surface Surface) *pane {
-	return &pane{
-		ID:         id,
-		descriptor: domainworkspace.SessionDescriptor{Kind: domainworkspace.SessionVNC, Screen: screen},
-		surface:    surface,
-	}
+	value := newSessionPane(id, domainworkspace.SessionDescriptor{Kind: domainworkspace.SessionVNC, Screen: screen})
+	value.surface = surface
+	return value
 }
 
 // TestTabDrivesTheDesktopFromEveryPane proves the Tab sends one layout built

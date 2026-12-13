@@ -33,6 +33,14 @@ import (
 	adapterslaunch "github.com/mslxl/natcatty/adapters/launch"
 	"github.com/mslxl/natcatty/adapters/localpty"
 	adapteronedrive "github.com/mslxl/natcatty/adapters/onedrive"
+	adapterpluginaudit "github.com/mslxl/natcatty/adapters/pluginaudit"
+	adapterplugindirectory "github.com/mslxl/natcatty/adapters/plugindirectory"
+	adapterplugini18n "github.com/mslxl/natcatty/adapters/plugini18n"
+	adapterplugininstall "github.com/mslxl/natcatty/adapters/plugininstall"
+	adapterpluginmanifest "github.com/mslxl/natcatty/adapters/pluginmanifest"
+	adapterpluginpackage "github.com/mslxl/natcatty/adapters/pluginpackage"
+	adapterpluginscheduler "github.com/mslxl/natcatty/adapters/pluginscheduler"
+	adapterpluginsettings "github.com/mslxl/natcatty/adapters/pluginsettings"
 	adapters3 "github.com/mslxl/natcatty/adapters/s3"
 	adapterserial "github.com/mslxl/natcatty/adapters/serial"
 	adaptersftp "github.com/mslxl/natcatty/adapters/sftp"
@@ -47,6 +55,7 @@ import (
 	"github.com/mslxl/natcatty/adapters/textcodec"
 	adapterbackup "github.com/mslxl/natcatty/adapters/vaultbackup"
 	adaptervnc "github.com/mslxl/natcatty/adapters/vnc"
+	adapterwasm "github.com/mslxl/natcatty/adapters/wasm"
 	adapterwebdav "github.com/mslxl/natcatty/adapters/webdav"
 	appapplock "github.com/mslxl/natcatty/application/applock"
 	"github.com/mslxl/natcatty/application/autocomplete"
@@ -61,6 +70,7 @@ import (
 	appkeybindings "github.com/mslxl/natcatty/application/keybindings"
 	appmcp "github.com/mslxl/natcatty/application/mcp"
 	appmonitor "github.com/mslxl/natcatty/application/monitor"
+	appplugin "github.com/mslxl/natcatty/application/plugin"
 	apppreferences "github.com/mslxl/natcatty/application/preferences"
 	appsession "github.com/mslxl/natcatty/application/session"
 	"github.com/mslxl/natcatty/application/session/autologin"
@@ -71,12 +81,15 @@ import (
 	apptransfer "github.com/mslxl/natcatty/application/transfer"
 	appvault "github.com/mslxl/natcatty/application/vault"
 	appbackup "github.com/mslxl/natcatty/application/vaultbackup"
+	appview "github.com/mslxl/natcatty/application/view"
 	appworkspace "github.com/mslxl/natcatty/application/workspace"
 	domainhistory "github.com/mslxl/natcatty/domain/history"
 	domainkeybindings "github.com/mslxl/natcatty/domain/keybindings"
 	"github.com/mslxl/natcatty/domain/model"
 	domainserial "github.com/mslxl/natcatty/domain/model/serial"
 	domaintheme "github.com/mslxl/natcatty/domain/model/theme"
+	domainnativeui "github.com/mslxl/natcatty/domain/nativeui"
+	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	domainterminal "github.com/mslxl/natcatty/domain/terminal"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
@@ -84,6 +97,7 @@ import (
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
 	nctruntime "github.com/mslxl/natcatty/internal/nct/runtime"
 	platformsecrets "github.com/mslxl/natcatty/platform/secrets"
+	pluginsample "github.com/mslxl/natcatty/plugins/sample"
 	uiapplock "github.com/mslxl/natcatty/ui/applock"
 	editorui "github.com/mslxl/natcatty/ui/editor"
 	uiforwarding "github.com/mslxl/natcatty/ui/forwarding"
@@ -129,6 +143,14 @@ type runOptions struct {
 	// harnesses pass an in-memory store so an unattended run never reaches
 	// the keychain or waits on its permission prompt.
 	secrets platformsecrets.Store
+	// userDataRoot, when set, isolates every store under one temporary
+	// profile. The launch smoke uses it so per-user app-directory approval
+	// state never touches the real profile.
+	userDataRoot string
+	// resourcesRoot, when set, replaces mygo.PathResources before discovery.
+	// The launch smoke uses a temporary resource tree so its app-directory
+	// package is discovered without modifying the working tree.
+	resourcesRoot string
 }
 
 // isolated reports whether the process must stay away from the user's real
@@ -185,6 +207,10 @@ func run(options runOptions) error {
 	var vaultState *vaultstate.State
 	var syncState *settings.SyncState
 	var registry *command.Registry
+	var pluginSurfaceState *pluginSurface
+	var pluginManager *appplugin.Manager
+	var pluginDevelopmentCancel context.CancelFunc
+	var pluginSettingsState *settings.PluginsState
 	var currentMenu *mygo.Menu
 	var historyService *apphistory.Service
 	var appLock *appapplock.Service
@@ -198,6 +224,19 @@ func run(options runOptions) error {
 	var desktopCtl *desktopController
 	var ready bool
 	var focusRequested bool
+
+	// The plugin sandbox scheme is process-wide and must exist before any
+	// window is created: MyGo snapshots custom schemes when a window starts.
+	// The handler resolves the manager lazily, so a window opened before
+	// plugin restore still serves nothing rather than another plugin's assets.
+	// Plugin pages are untrusted and reach the host only through the
+	// same-origin bridge endpoint, so no MyGo binding is registered.
+	webviewRouter := newPluginWebviewRouter()
+	webviewPort := newMygoWebviewPort(webviewRouter)
+	if err := installPluginWebviewScheme(func() *appplugin.Manager { return pluginManager },
+		webviewRouter); err != nil {
+		return err
+	}
 
 	// A later launch hands its command line to the running instance and exits.
 	// Focus the existing main window and open any Host target it carried; a
@@ -610,6 +649,10 @@ func run(options runOptions) error {
 			return err
 		}),
 		appvault.WithHistoryReader(historyService),
+		// A JSON export carries provider-owned profile records verbatim,
+		// including each record's pluginData map. The export never loads a
+		// provider or resolves a secret reference.
+		appvault.WithDataProfiles(store.NewDataProfiles(database)),
 	)
 
 	// Cloud sync: the Vault adapter reads the SQLite records and decrypts field
@@ -706,6 +749,12 @@ func run(options runOptions) error {
 	// The unencrypted-VNC confirmation is both the transport factory's
 	// post-negotiation gate and the shell modal that answers it.
 	plaintextPrompt := sessionui.NewVNCPlaintextPrompt(sessionui.WithVNCPlaintextRedrawRequest(invalidate))
+	// The grant consent and picker prompts bridge a blocking plugin host-service
+	// call and the UI thread. A timeout is a denial; the guest cannot answer.
+	grantPrompt := sessionui.NewGrantPrompt(
+		sessionui.WithGrantPromptRedrawRequest(invalidate))
+	grantPicker := sessionui.NewGrantPicker(
+		sessionui.WithGrantPickerRedrawRequest(invalidate))
 
 	// A persisted host-key trust decision marks the Vault's Known Host list
 	// stale through this pointer, which is declared with the app's other
@@ -875,6 +924,34 @@ func run(options runOptions) error {
 	// Manager and route source as a Session. Every exec and every confirmed
 	// kill or systemctl call opens a trusted channel lease, so a Host's key
 	// must be accepted before any system command runs.
+	//
+	// The System panel coordinator owns the host-owned Extensions tab of the
+	// side tool. Its snapshot service is a separate sampler over the same
+	// fixed collector templates, so opening a plugin section never disturbs a
+	// built-in tab's lease.
+	panelSnapshotService := appsysmanager.NewService(sysmanagerConnector{
+		routes:      routes,
+		connections: connections,
+	})
+	systemPanel := appplugin.NewSystemPanel(appplugin.PanelDeps{
+		Source: systemPanelSnapshotSource{
+			service: panelSnapshotService,
+			host: func(ctx context.Context, id string) (domainvault.Host, error) {
+				return vaultService.Get(ctx, model.HostID(id))
+			},
+		},
+		// Snapshot sections follow the same configured collector cadence as
+		// the built-in System tabs. Reading the preferences on every call
+		// makes an interval change take effect without restarting the panel.
+		Cadence: func(collector domainplugin.PanelCollector) time.Duration {
+			seconds := preferenceService.Settings().SysManager.Interval(
+				domainpreferences.SysManagerTab(collector))
+			return time.Duration(seconds) * time.Second
+		},
+	})
+	// The side panel's System tool samples the Session's own Host, so it has
+	// a sampler apart from the plugin panel snapshot service, which keeps its
+	// own leases.
 	sideSystemService := appsysmanager.NewService(sysmanagerConnector{
 		routes:      routes,
 		connections: connections,
@@ -884,6 +961,7 @@ func run(options runOptions) error {
 		withThisComputer{vaultService},
 		preferenceService,
 		uisysmanager.WithRedrawRequest(invalidate),
+		uisysmanager.WithExtensions(systemPanel),
 		// tmux attach opens a terminal Tab against the same Host and sends
 		// the attach command once the Session is connected.
 		uisysmanager.WithTerminalOpener(func(host domainvault.Host, command string) error {
@@ -977,6 +1055,9 @@ func run(options runOptions) error {
 	// service and the script runtime. The hooks below run only after the app
 	// is ready, so the late assignment is safe.
 	var outputTriggers *outputTriggerCoordinator
+	// One provider registry is shared by the Session factory and the plugin
+	// runtime: protocol resolution and claim ownership stay the same set.
+	providerRegistry := appsession.NewProviderRegistry()
 	sessions = appsession.NewService(newTransportFactory(
 		localpty.Factory{}, adapterserial.Factory{},
 		newTelnetFactory(adapterstnet.Factory{}, routes, networkProviders, connections), connections, routes,
@@ -991,6 +1072,7 @@ func run(options runOptions) error {
 			Sessions: adapteret.SecretSessionStore{Secrets: secretStore},
 		},
 	).withPreferences(preferenceService).withTerminalSettings(terminalService).
+		withProviders(providerRegistry).
 		withDistroSink(func(id model.HostID, distro string) {
 			if vaultState == nil {
 				return
@@ -1457,6 +1539,11 @@ func run(options runOptions) error {
 		}
 		return newSessionSurface(s)
 	}
+	// The View registry is shared by the plugin surface (which registers each
+	// View Contribution) and the shell (which opens a Pane for one). The
+	// surface factory resolves the plugin's live native UI session lazily,
+	// because the plugin manager is created after the shell.
+	pluginViewRegistry := appview.NewRegistry()
 	shellState = state.NewState(
 		state.WithLocaleRequest(func(tag string) {
 			mygo.App.SetLocale(tag)
@@ -1511,6 +1598,67 @@ func run(options runOptions) error {
 		state.WithLocalShell(func() ([]string, bool) {
 			return preferenceService.Settings().Appearance.LocalShell.Command(appsession.LocalShellExists)
 		}),
+		// The Host toolbar resolves contributions at draw time, so an action
+		// added, relabeled, or disabled by a plugin activation reaches the open
+		// Host Tab without rebuilding it. The surface is assigned after the
+		// shell, hence the lazy nil check.
+		state.WithHostActions(func(id model.HostID) []state.HostAction {
+			if vaultState == nil || pluginSurfaceState == nil {
+				return nil
+			}
+			host, ok := vaultState.EffectiveHost(id)
+			if !ok {
+				return nil
+			}
+			contributions := pluginSurfaceState.HostActions(host)
+			actions := make([]state.HostAction, 0, len(contributions))
+			for _, action := range contributions {
+				actions = append(actions, state.HostAction{
+					ID: action.ID, Label: action.Label, Icon: action.Icon,
+					Enabled: action.Enabled, Run: action.Run,
+				})
+			}
+			return actions
+		}),
+		state.WithViews(pluginViewRegistry, func(instance *appview.Instance) (state.Surface, error) {
+			return newPluginViewSurface(instance,
+				func() *appplugin.Manager { return pluginManager },
+				pluginViewHost{
+					// The environment follows the live accelerator tables, so a
+					// plugin view knows every chord the window would claim.
+					Environment: pluginViewEnvironment(func() []domainnativeui.Shortcut {
+						if windows == nil {
+							return nil
+						}
+						return windows.HostShortcuts()
+					}),
+					// A host shortcut routed to the view runs the same action
+					// the window accelerator would.
+					RunCommand: func(command string) {
+						if windows != nil {
+							windows.RunHostShortcut(command)
+						}
+					},
+					Poll: pluginViewPoll(func() *appplugin.Manager { return pluginManager }, instance.ViewID()),
+					// One UISession serves every View of a plugin (ticket 11).
+					// The session may only reset when this was the plugin's last
+					// live instance, so closing one multi-instance View cannot
+					// tear down another's tree.
+					ResetOnClose: func() bool {
+						return !anotherInstanceOfSamePluginLive(pluginViewRegistry, instance)
+					},
+					// Standalone webview Views and embedded nodes live in the
+					// main window's native surface. A nil window keeps them
+					// unavailable during headless startup.
+					Window: func() any {
+						if windows == nil {
+							return nil
+						}
+						return windows.Main()
+					},
+				},
+				invalidate)
+		}),
 		state.WithSessions(sessions, newSurface),
 		// A serial Session's saved profile and a Telnet Host's Vault login
 		// become the console's expect engine. The password is read from the
@@ -1549,6 +1697,21 @@ func run(options runOptions) error {
 				if shellState != nil {
 					_ = shellState.OpenHostBrowser(host)
 				}
+			}),
+			// Plugin Host actions and children are resolved per Host at draw
+			// time, so a label or enable-state change needs no page rebuild. The
+			// surface stays nil until it is created below.
+			vaultui.WithHostActions(func(host domainvault.Host) []vaultui.HostContribution {
+				if pluginSurfaceState == nil {
+					return nil
+				}
+				return pluginSurfaceState.HostActions(host)
+			}),
+			vaultui.WithHostItems(func(host domainvault.Host) []vaultui.HostContribution {
+				if pluginSurfaceState == nil {
+					return nil
+				}
+				return pluginSurfaceState.HostItems(host)
 			}),
 			vaultui.WithSection(func() vaultsection.Section {
 				if shellState == nil {
@@ -1666,6 +1829,8 @@ func run(options runOptions) error {
 		state.WithAuthPrompt(authPrompt),
 		state.WithVNCPlaintextPrompt(plaintextPrompt),
 		state.WithScriptDialog(scriptDialogHost),
+		state.WithGrantPrompt(grantPrompt),
+		state.WithGrantPicker(grantPicker),
 		// The shell clears a stale ET pair when no live Session owns it: a
 		// restored Pane a legacy server refuses to reattach, or one closed
 		// while its Open never produced a Session.
@@ -1725,6 +1890,285 @@ func run(options runOptions) error {
 			windows.FocusMain()
 		}
 	})
+	// Plugin contributions share the same command registry as built-ins, and
+	// their menu and shortcut effects are rebuilt by setMenu below. The manager
+	// owns local installation, enable/disable consent, revocation, the
+	// append-only audit writer, and development-directory loading. Installed
+	// plugins are restored and NATCATTY_PLUGIN_DIR is loaded once the app is
+	// ready.
+	pluginSurfaceState = newPluginSurface(registry)
+	pluginSurfaceState.SetViewRegistry(pluginViewRegistry)
+	pluginSurfaceState.SetViewFocus(func(pluginID string) bool {
+		if shellState == nil {
+			return false
+		}
+		return shellState.ViewFocused(pluginID)
+	})
+	// A command invoked while one of the plugin's Views has focus runs against
+	// that instance. The guest reads the handle from ui.context and never has to
+	// guess which of several workbenches is active.
+	pluginSurfaceState.SetFocusedViewAttacher(func(ref appplugin.PluginRef) error {
+		if shellState == nil || pluginManager == nil {
+			return nil
+		}
+		handle := shellState.FocusedViewInstance()
+		if handle == "" {
+			return nil
+		}
+		owner, ok := shellState.ViewInstanceOwner(handle)
+		if !ok || !viewOwnerMatches(owner, ref) {
+			return nil
+		}
+		if !pluginManager.Container().AttachUI(ref, handle) {
+			return fmt.Errorf("plugin %s: focused view %s is not attachable", ref.ID, handle)
+		}
+		return nil
+	})
+	// The terminal owns its copy, paste, and signal chords. A conditional View
+	// binding never claims one at window scope, so the terminal keeps them.
+	pluginSurfaceState.SetReservedShortcuts(func(mods ui.Modifiers, key ui.Key) bool {
+		reserved := terminalReservedChords(keybindingService.Scheme(),
+			keybindingService.State().Overrides)
+		return reserved[chordKey{mods: mods, key: key}]
+	})
+	// A Host action View target already has its Host context: the Host the
+	// action ran for. It opens the placement the manifest declared, never a
+	// Page slot, which a Host context cannot fill.
+	pluginSurfaceState.SetHostViewOpener(func(viewID, contextKey string,
+		placement domainplugin.Placement) error {
+		return openHostActionView(shellState, viewID, contextKey, placement)
+	})
+	// The guest command runs on the declaring fiber with the ordinary guest
+	// call deadline, so a trapped command cannot hold the click handler
+	// forever; DispatchPayload recycles a fiber the call left unusable.
+	pluginSurfaceState.SetHostActionDispatcher(
+		func(ref appplugin.PluginRef, payload string) error {
+			if pluginManager == nil {
+				return errors.New("plugin host action: the plugin manager is not available")
+			}
+			ctx, cancel := context.WithTimeout(context.Background(),
+				appplugin.DefaultCallTimeout)
+			defer cancel()
+			return pluginManager.Container().DispatchPayload(ctx, ref, payload)
+		})
+	pluginSurfaceState.SetViewOpener(func(viewID string) error {
+		if shellState == nil {
+			return state.ErrNoViews
+		}
+		// The menu opens the view where it declares it can live. Pane stays the
+		// default, but a Pane-less contribution uses its first usable placement,
+		// and a multi-instance view never picks the singleton Page slot.
+		placement := domainplugin.PlacementPane
+		if contribution, ok := pluginViewRegistry.Contribution(viewID); ok &&
+			!contribution.Allows(domainplugin.PlacementPane) {
+			placement = contribution.Placements[0]
+			if contribution.Instances.Multi() {
+				for _, candidate := range contribution.Placements {
+					if candidate != domainplugin.PlacementPage {
+						placement = candidate
+						break
+					}
+				}
+			}
+		}
+		_, err := shellState.OpenView(appview.OpenRequest{
+			ViewID: viewID, Placement: placement,
+		})
+		return err
+	})
+	pluginAudit, err := adapterpluginaudit.Open(adapterpluginaudit.Options{
+		Directory: filepath.Join(userData, "plugin-audit"),
+	})
+	if err != nil {
+		return err
+	}
+	// The connection-provider host owns protocol claims and the per-fiber
+	// stream instance; the registrar publishes each activated protocol into
+	// the same Session registry the transport factory resolves.
+	connectionProviders := appplugin.NewProviderHost(appplugin.ProviderHostOptions{
+		Audit: pluginAudit,
+	})
+	connectionProviderRegistrar := &connectionProviderRegistrar{registry: providerRegistry}
+	// Data profiles are user-visible records distinct from Hosts and
+	// Sessions. Provider-defined secret fields live in the Vault; the record
+	// carries only opaque references. The host owns operation-class
+	// enforcement, pooled connections, interactive budgets, and audit.
+	dataProviders := appplugin.NewDataProviderHost(appplugin.DataHostOptions{
+		Audit:    pluginAudit,
+		Profiles: store.NewDataProfiles(database),
+		Secrets:  store.NewDataProfileSecrets(secretStore),
+	})
+	// The shell consults the live claim set before opening a provider-owned
+	// Host or restoring a plugin Pane. A missing claim is an unavailable
+	// placeholder, never a different transport.
+	if shellState != nil {
+		shellState.SetProviderClaims(connectionProviders.Claimed)
+	}
+	// Provider-data namespaces live on Hosts and DataProfiles. The host resolves
+	// their read-only/dormant state from live fiber state, never by loading
+	// plugin code, and the manager includes its diagnostics in the plugin panel.
+	pluginDataHost := appplugin.NewPluginDataHost(
+		database,
+		appplugin.PluginDataStateSourceFunc(func(ctx context.Context) (map[string]appplugin.PluginDataProviderState, error) {
+			if pluginManager == nil {
+				return map[string]appplugin.PluginDataProviderState{}, nil
+			}
+			return pluginManager.PluginDataProviderStates(ctx)
+		}),
+		appplugin.WithPluginDataSecrets(store.NewDataProfileSecrets(secretStore)),
+	)
+	pluginStore := adapterplugininstall.Open(userData)
+	// App-directory packages ship inside the install-relative resource root.
+	// The source reads them in place and never seeds a copy into user data;
+	// only enable state and approved digests live in the separate state file.
+	pluginDirectoryRoot := ""
+	if resourceRoot, err := mygo.App.Path(mygo.PathResources); err == nil {
+		pluginDirectoryRoot = filepath.Join(resourceRoot, "plugins")
+	}
+	pluginDirectorySource := adapterplugindirectory.New(
+		pluginDirectoryRoot, adapterwasm.Validator{})
+	// The MCP tool registry is the one place plugin tools become visible. It
+	// is created before the manager because the manager's container publishes
+	// declarations into it, and it resolves the manager lazily for authority
+	// and fiber state.
+	pluginMCPToolsState := newMCPPluginTools(func() *appplugin.Manager { return pluginManager })
+	pluginManager = appplugin.NewManager(
+		adapterwasm.NewRuntime(),
+		adapterpluginmanifest.Source{},
+		pluginSurfaceState,
+		adapterpluginpackage.New(adapterwasm.Validator{}),
+		pluginStore,
+		// First-party plugins track the app version and persist their enabled
+		// flag beside the install layout; their code ships with the app.
+		appplugin.WithAppVersion(version),
+		appplugin.WithBuiltinStateStore(pluginStore),
+		appplugin.WithMCPToolRegistrar(pluginMCPToolsState),
+		appplugin.WithManagerConnectionProviders(connectionProviders, connectionProviderRegistrar),
+		appplugin.WithManagerDataProviders(dataProviders),
+		// An explicit uninstall-purge or Purge data action also clears the
+		// plugin's namespaces. Plain uninstall keeps them.
+		appplugin.WithPluginDataPurger(database),
+		appplugin.WithManagerPluginDataDiagnostics(pluginDataHost),
+		appplugin.WithMCPToolsChanged(func() {
+			externalMCPRuntime.NotifyAll(mcprpc.NotificationToolsListChanged, nil)
+		}),
+		appplugin.WithRegistry(openPluginRegistry()),
+		appplugin.WithAppDirectory(pluginDirectorySource,
+			adapterplugindirectory.OpenState(userData)),
+		appplugin.WithTrustStore(pluginStore),
+		appplugin.WithPreferencesStore(pluginStore),
+		appplugin.WithManagerFeedback(pluginSurfaceState.ShowFeedback),
+		// Guest log lines are diagnostic output, bounded by the container's
+		// per-fiber rate limit, so they go to stderr rather than a dialog.
+		appplugin.WithManagerLogf(func(ref appplugin.PluginRef, level appplugin.LogLevel,
+			message string) {
+			fmt.Fprintf(os.Stderr, "natcatty: plugin %s %s: %s\n", ref.ID, level, message)
+		}),
+		appplugin.WithAudit(pluginAudit),
+		// The append-only audit log is host-owned. Mark it reserved so a file
+		// grant that happens to cover the app data directory can never reach
+		// it through files.*.
+		appplugin.WithReservedPaths(filepath.Join(userData, "plugin-audit")),
+		appplugin.WithConfigStore(adapterpluginsettings.Open(pluginStore.DataDir)),
+		appplugin.WithServiceDataDir(pluginStore.DataDir),
+		appplugin.WithClipboard(pluginClipboard{}),
+		appplugin.WithNotificationSink(&pluginNotificationSink{
+			manager: func() *appplugin.Manager { return pluginManager },
+			locale:  mygo.App.Locale,
+		}),
+		appplugin.WithHostSettings(pluginHostSettings{
+			locale:  mygo.App.Locale,
+			version: version,
+		}),
+		// The same coordinator the two System surfaces draw; the manager binds
+		// it to the live plugin fibers and routes systempanel through it.
+		appplugin.WithSystemPanel(systemPanel),
+		// The shell owns View placement and the stable instance handle. The
+		// guest names the view and open mode; the host derives the context.
+		appplugin.WithViewHost(pluginViewHostPort{shell: func() *state.State {
+			return shellState
+		}}),
+		// Workspace services share the Vault, session manager, and transfer
+		// service with the first-party UI. Authorization stays in the plugin
+		// authority; these adapters only execute an already-authorized call.
+		appplugin.WithHostCatalog(newPluginHostCatalog(vaultService)),
+		appplugin.WithSessionCatalog(newPluginSessionCatalog(sessions,
+			func(ctx context.Context, hostID model.HostID) (model.SessionID, error) {
+				if shellState == nil {
+					return "", errors.New("plugin sessions: the shell is not available")
+				}
+				host, err := vaultService.Get(ctx, hostID)
+				if err != nil {
+					return "", err
+				}
+				return shellState.OpenHostForMCP(ctx, host)
+			})),
+		appplugin.WithTerminal(newPluginTerminalCatalog(sessions)),
+		appplugin.WithRemoteFiles(newPluginRemoteFiles(transferService)),
+		// Remote process execution is host-brokered and exact-Host. The
+		// application verifies the asset digest and every quota; this adapter
+		// uploads over the transfer service and launches over a dedicated
+		// connection channel. No local process is ever spawned.
+		appplugin.WithRemoteProcess(newPluginRemoteProcess(vaultService, routes,
+			transferService, connections)),
+		appplugin.WithSchedulerStore(adapterpluginscheduler.Open(pluginStore.DataDir)),
+		// Catalogs are package assets loaded by the shared install-time
+		// parser. The host locale and formatter drive display-time resolution;
+		// a locale change updates them in place without reloading a fiber.
+		appplugin.WithPluginCatalogSource(adapterplugini18n.Source{}),
+		appplugin.WithLocale(mygo.App.Locale()),
+		appplugin.WithLocaleFormatter(pluginLocaleFormatter{}),
+		// External access is host-brokered. The plugin package enforces exact
+		// endpoint scopes, field classes, leases, and audit; these adapters
+		// perform the host-owned dial, trust, authentication, and Vault reads.
+		appplugin.WithNetworkBroker(newPluginNetworkBroker(vaultService, routes, connections)),
+		appplugin.WithExternalTrust(
+			newPluginTrustPins(database, vaultService,
+				filepath.Join(userData, "plugin-trust-pins.json")),
+			newPluginTrustConfirmer(trustPrompt, vaultService),
+		),
+		appplugin.WithAuthBroker(newPluginAuthBroker(vaultService)),
+		appplugin.WithVaultFields(newPluginVaultFields(vaultService)),
+		// Runtime grants are host-rendered: the user names the exact resource
+		// through the consent prompt or the picker, never the guest.
+		appplugin.WithGrantConsent(grantPrompt),
+		appplugin.WithResourcePicker(grantPicker),
+		// The plugin webview sandbox. The port creates only the platform
+		// page; origin, CSP, bridge verification, and lifecycle stay in the
+		// application layer. DevTools follow the development build flag.
+		appplugin.WithWebviewPort(webviewPort),
+		appplugin.WithWebviewDevTools(mygo.IsDev()),
+	)
+	pluginSurfaceState.SetLocalizer(pluginManager.Localize)
+	// Host lifecycle events are published from the committed record write. The
+	// existing event bus delivers them only to fibers holding the exact event
+	// grant; a plugin that never subscribed cannot receive them.
+	database.SetHostChangeHook(func(change store.HostChange) {
+		publishHostChange(pluginManager, change)
+	})
+	pluginViewRegistry.SetLocalizer(func(owner appview.Owner, key, literal string) string {
+		if pluginManager == nil {
+			return literal
+		}
+		return pluginManager.Localize(pluginRefFromOwner(owner), key, literal)
+	})
+	// The editor consumes one provider-neutral language router; the plugin
+	// manager owns provider registration, routing, debounce, and isolation.
+	editorState.SetLanguage(pluginManager.Language())
+	pluginSettingsState = settings.NewPluginsState(
+		newAppPluginService(pluginManager, mygo.App.Locale))
+	// The MCP policy handler is built before the plugin manager (the listener
+	// starts early); attach the one registry now that it exists.
+	mcpHandler.attachPluginTools(pluginMCPToolsState)
+	paletteSource.plugins = pluginSurfaceState
+	// Record the selected engine once at startup. Interpreter compatibility
+	// mode is a supported degraded mode, and an unsupported platform leaves
+	// the rest of the app working; the same status feeds plugin diagnostics.
+	pluginStatus := pluginManager.Container().RuntimeStatus()
+	fmt.Fprintln(os.Stderr, pluginRuntimeStartupLine(pluginStatus))
+	if notice := pluginStatus.Notice(); notice != "" {
+		fmt.Fprintln(os.Stderr, "natcatty: "+notice)
+	}
 
 	// The About and Licenses area reads the GPL text, the modification notice,
 	// and the third-party notices that ship beside the executable. The source
@@ -1752,6 +2196,7 @@ func run(options runOptions) error {
 				Sync:         syncState,
 				MCP:          mcpSettingsState,
 				Atuin:        atuinState,
+				Plugins:      pluginSettingsState,
 				Licenses:     licensesState,
 				Wallpaper:    wallpaperRT,
 				// The Wallpaper thumbnail takes the main window's shape. The
@@ -2036,12 +2481,17 @@ func run(options runOptions) error {
 	// same menu the OS shows, so the labels stay truthful and follow the
 	// active keyboard scheme.
 	setMenu := func(tag string) {
-		currentMenu = BuildMenuWithBindings(registry, tag,
-			menuBindingSource{service: keybindingService})
+		currentMenu = BuildMenuWithContributions(registry, tag,
+			menuBindingSource{service: keybindingService}, pluginSurfaceState.MenuItems())
 		mygo.App.SetMenu(currentMenu)
 		windows.SetAccelerators(MenuAccelerators(currentMenu))
-		windows.SetShortcuts(dispatcher.Shortcuts())
+		windows.SetShortcuts(append(dispatcher.Shortcuts(), pluginSurfaceState.Shortcuts()...))
 	}
+	pluginSurfaceState.SetChangeHook(func() {
+		if mygo.App.IsReady() {
+			setMenu(mygo.App.Locale())
+		}
+	})
 	// A binding change rebuilds both tables and repaints every window. New
 	// terminals read the new terminal bindings; open terminals keep the table
 	// MyGo captured when their terminal was created.
@@ -2057,6 +2507,22 @@ func run(options runOptions) error {
 		// may still be open at quit. Tear it down and close the Quake Sessions
 		// before the shared shell and connection teardown below.
 		shutdownDropdownWorkspace(windows, quakeState)
+		// Stop the development-directory watcher before unloading plugins so a
+		// file edit cannot race app shutdown.
+		if pluginDevelopmentCancel != nil {
+			pluginDevelopmentCancel()
+			pluginDevelopmentCancel = nil
+		}
+		// Unload plugins first: every contribution disposer removes a menu
+		// item, shortcut, or command before the windows go away.
+		if pluginManager != nil {
+			_ = pluginManager.Close(context.Background())
+			// Audit drops are reported, never silently discarded. Close has
+			// flushed the writer, so this is the final count.
+			if dropped := pluginManager.AuditDropped(); dropped > 0 {
+				fmt.Fprintf(os.Stderr, "natcatty: plugin audit dropped %d events\n", dropped)
+			}
+		}
 		shellState.Persist()
 		// Stop accepting external MCP calls before the services they read are
 		// torn down, then remove the discovery pointer if it is still ours.
@@ -2070,6 +2536,7 @@ func run(options runOptions) error {
 		// System manager leases are channel leases too; release confirmed
 		// actions and samplers before the manager closes every transport.
 		closeSystemManager(sideSystemState, sideSystemService)
+		panelSnapshotService.Close()
 		desktopCtl.Shutdown()
 		// Stop the queue before the surface closes the Tab filesystems its
 		// rows are still reading and writing.
@@ -2101,6 +2568,44 @@ func run(options runOptions) error {
 
 	mygo.App.WhenReady(func() {
 		desktopService.RefreshAutoStart()
+		// Built-ins register before restore so their contributions and service
+		// provisions exist while installed and development plugins activate. A
+		// failure is confined to its own fiber and never aborts app startup.
+		if err := pluginManager.RegisterBuiltin(context.Background(), appplugin.Builtin{
+			Manifest: pluginsample.Manifest,
+			Setup:    pluginsample.Setup,
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "natcatty: built-in plugin %s: %v\n",
+				pluginsample.Manifest.ID, err)
+		}
+		if err := pluginManager.Restore(context.Background()); err != nil {
+			fmt.Fprintf(os.Stderr, "natcatty: restore plugins: %v\n", err)
+		}
+		if dir := strings.TrimSpace(os.Getenv("NATCATTY_PLUGIN_DIR")); dir != "" {
+			if _, err := pluginManager.LoadDevelopment(context.Background(), dir); err != nil {
+				fmt.Fprintf(os.Stderr, "natcatty: development plugin %s: %v\n", dir, err)
+			}
+		}
+		// App-directory restore runs last so development and built-in copies
+		// already occupy their ids and the duplicate precedence is known. A
+		// changed digest stays unloaded until the user re-approves it; an app
+		// upgrade therefore reconciles without silently accepting new bytes.
+		if err := pluginManager.RestoreAppDirectory(context.Background()); err != nil {
+			fmt.Fprintf(os.Stderr, "natcatty: restore app-directory plugins: %v\n", err)
+		}
+		// Timer jobs run only while the app runs. Persisted jobs start after
+		// restore so a registered schedule and its opaque payload survive a
+		// restart; the loop stops on quit with the manager.
+		watchCtx, cancelWatch := context.WithCancel(context.Background())
+		pluginDevelopmentCancel = cancelWatch
+		pluginManager.StartScheduler(watchCtx)
+		go pluginManager.WatchDevelopment(watchCtx, 0, func(err error) {
+			fmt.Fprintf(os.Stderr, "natcatty: development reload: %v\n", err)
+		})
+		// Automatic updates are off by default. When the persisted preference
+		// is on, run one pass off the UI thread after restore; updates that need
+		// consent or a source-change confirmation are skipped for review.
+		go runAutomaticPluginUpdates(pluginManager)
 		setMenu(mygo.App.Locale())
 		// Start is asynchronous, so launch never waits on a network handshake.
 		forwardingManager.AutoStart(context.Background())
@@ -2204,6 +2709,14 @@ func run(options runOptions) error {
 		applyStartupLanding(layout, shellState)
 
 		mygo.App.OnLocaleChanged(func(tag string) {
+			// Plugin surfaces re-resolve their *_key strings and native views
+			// receive locale_changed; no Plugin Instance reloads. Refresh the
+			// View tab labels before window titles read them, then invalidate
+			// every window so settings labels re-render too.
+			pluginManager.SetLocale(tag)
+			pluginSurfaceState.RefreshLocale()
+			shellState.RefreshViewTitles()
+			pluginSettingsState.RefreshLocalizedText()
 			windows.ApplyLocale()
 			setMenu(tag)
 			desktopCtl.SyncNow()

@@ -23,6 +23,8 @@ type ReconnectingClient struct {
 	connect Connector
 	client  *Client
 	closed  bool
+
+	notification func(Notification)
 }
 
 // NewReconnectingClient builds a client that dials through connect.
@@ -45,8 +47,29 @@ func (c *ReconnectingClient) Connect(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c.client = client
+	c.client = c.adopt(client)
 	return nil
+}
+
+// SetNotificationHandler installs the receiver for server-to-client
+// notifications. It is remembered and reinstalled on every connection the
+// client makes after a reconnect, so progress and tools/list_changed keep
+// arriving across an app restart. Like Client.SetNotificationHandler, the
+// handler runs on the reader goroutine and must not block.
+func (c *ReconnectingClient) SetNotificationHandler(fn func(Notification)) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.notification = fn
+	if c.client != nil {
+		c.client.SetNotificationHandler(fn)
+	}
+}
+
+// adopt installs the remembered notification handler on a freshly connected
+// client. The caller holds c.mu.
+func (c *ReconnectingClient) adopt(client *Client) *Client {
+	client.SetNotificationHandler(c.notification)
+	return client
 }
 
 // Call sends one request. When the current socket is gone it re-reads the
@@ -64,7 +87,7 @@ func (c *ReconnectingClient) Call(ctx context.Context, method string, params any
 		if err != nil {
 			return nil, err
 		}
-		c.client = client
+		c.client = c.adopt(client)
 	}
 
 	result, err := c.client.Call(ctx, method, params)
@@ -80,7 +103,7 @@ func (c *ReconnectingClient) Call(ctx context.Context, method string, params any
 	if connectErr != nil {
 		return nil, fmt.Errorf("external MCP: reconnect to the app: %w", connectErr)
 	}
-	c.client = client
+	c.client = c.adopt(client)
 	return client.Call(ctx, method, params)
 }
 

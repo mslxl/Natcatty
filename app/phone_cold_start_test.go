@@ -53,16 +53,16 @@ func TestPhoneColdStartReadsTheSharedWorkspaceStore(t *testing.T) {
 		FocusPath: []int{1},
 	}}
 	payload.Panes = []domainworkspace.RestoredPane{
-		{ID: "pane-prod", Session: domainworkspace.SessionDescriptor{
+		{ID: "pane-prod", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 			Kind: domainworkspace.SessionSSH, Label: prod.Label,
 			HostID: prod.ID, Hostname: prod.Hostname, Port: prod.Port,
 			Username: prod.Username, Dir: "/srv/prod",
-		}},
-		{ID: "pane-db", Session: domainworkspace.SessionDescriptor{
+		})},
+		{ID: "pane-db", PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 			Kind: domainworkspace.SessionSSH, Label: db1.Label,
 			HostID: db1.ID, Hostname: db1.Hostname, Port: db1.Port,
 			Username: db1.Username, Dir: "/srv/db",
-		}},
+		})},
 	}
 	if err := db.Workspace().Save(ctx, payload); err != nil {
 		t.Fatalf("save Workspace: %v", err)

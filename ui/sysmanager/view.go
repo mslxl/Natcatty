@@ -166,6 +166,8 @@ func tabLabel(m locales.Messages, tab appsysmanager.Tab) string {
 		return m.SysManagerTabKubernetes()
 	case appsysmanager.TabGPU:
 		return m.SysManagerTabGPU()
+	case appsysmanager.TabExtensions:
+		return m.SysManagerTabExtensions()
 	default:
 		return m.SysManagerTabOverview()
 	}
@@ -264,6 +266,8 @@ func tabContent(c *ui.Context, s *State, m locales.Messages, t *ui.Theme) {
 		kubernetesContent(c, s, state, m, t)
 	case appsysmanager.TabGPU:
 		gpuContent(c, s, state, m, t)
+	case appsysmanager.TabExtensions:
+		extensionsContent(c, s, m, t)
 	}
 }
 
@@ -1120,6 +1124,19 @@ func confirmation(c *ui.Context, s *State, m locales.Messages) {
 
 func confirmationText(pending PendingAction, m locales.Messages) (string, string, string) {
 	switch pending.Kind {
+	case appsysmanager.ActionPanel:
+		action := pending.PanelActionLabel
+		if action == "" && pending.Panel != nil {
+			action = pending.Panel.ActionID
+		}
+		plugin := ""
+		if pending.Panel != nil {
+			plugin = pending.Panel.Plugin.Name
+			if plugin == "" {
+				plugin = pending.Panel.Plugin.ID
+			}
+		}
+		return action, m.SysManagerConfirmPanelAction(action, plugin, pending.PanelTarget), action
 	case appsysmanager.ActionServiceAction:
 		action := serviceActionText(pending.Action, m)
 		return action, m.SysManagerConfirmService(action, pending.Unit, pending.Command), action
@@ -1265,12 +1282,20 @@ func problemText(m locales.Messages, problem Problem) string {
 }
 
 func actionNotice(s *State, m locales.Messages) string {
+	panelAction := s.actionResult.Kind == appsysmanager.ActionPanel
+	label := s.panelActionLabel
 	if s.ActionBusy() {
 		result, _ := s.ActionResult()
 		command := result.Command
+		if panelAction {
+			command = label
+		}
 		if command == "" {
 			if pending, ok := s.Pending(); ok {
 				command = pending.Command
+				if panelAction {
+					command = pending.PanelActionLabel
+				}
 			}
 		}
 		return m.SysManagerActionRunning(command)
@@ -1280,6 +1305,9 @@ func actionNotice(s *State, m locales.Messages) string {
 	}
 	if err := s.ActionError(); err != nil {
 		if errors.Is(err, context.Canceled) {
+			if panelAction {
+				return m.SysManagerPanelActionCancelled()
+			}
 			return m.SysManagerActionCancelled()
 		}
 		var typed *appsysmanager.Error
@@ -1287,6 +1315,9 @@ func actionNotice(s *State, m locales.Messages) string {
 			return m.SysManagerActionPermission()
 		}
 		return m.SysManagerActionFailed()
+	}
+	if panelAction {
+		return m.SysManagerPanelActionSucceeded()
 	}
 	return m.SysManagerActionSucceeded(s.ActionCommand())
 }

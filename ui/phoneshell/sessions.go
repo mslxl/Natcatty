@@ -2113,8 +2113,8 @@ func payloadOf(tabs []*phoneTab) domainworkspace.Payload {
 			descriptor := pane.descriptor
 			descriptor.Dir = pane.dir
 			payload.Panes = append(payload.Panes, domainworkspace.RestoredPane{
-				ID:      id,
-				Session: descriptor,
+				ID:             id,
+				PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(descriptor),
 			})
 		}
 	}

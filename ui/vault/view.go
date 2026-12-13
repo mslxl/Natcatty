@@ -68,6 +68,11 @@ type options struct {
 	// motion reads the live appearance motion setting, so the Vault's side
 	// editors follow the same switches and speed as Pane motion.
 	motion func() domainpreferences.Motion
+	// hostActions and hostItems supply the contribution-driven context
+	// actions and tree children for one Host. The Vault only renders them and
+	// calls Run; it never interprets their target.
+	hostActions func(domainvault.Host) []HostContribution
+	hostItems   func(domainvault.Host) []HostContribution
 }
 
 // WithHostListToggle installs the host-list toggle on the list. The shortcut
@@ -87,6 +92,41 @@ func WithHostListToggle(chord func() (ui.Modifiers, ui.Key, bool),
 // drawer follows the user's switches and speed.
 func WithMotion(get func() domainpreferences.Motion) Option {
 	return func(o *options) { o.motion = get }
+}
+
+// HostContribution is one resolved host action or Hosts-tree child. Label,
+// Icon, and Enabled are host-rendered; Run routes the declared command or
+// View target.
+type HostContribution struct {
+	ID      string
+	Label   string
+	Icon    string
+	Enabled bool
+	Run     func()
+}
+
+// WithHostActions adds the plugin host actions to every Host menu.
+func WithHostActions(actions func(domainvault.Host) []HostContribution) Option {
+	return func(o *options) { o.hostActions = actions }
+}
+
+// WithHostItems adds the plugin host items under every Host in the tree view.
+func WithHostItems(items func(domainvault.Host) []HostContribution) Option {
+	return func(o *options) { o.hostItems = items }
+}
+
+func (o options) actionsFor(host domainvault.Host) []HostContribution {
+	if o.hostActions == nil {
+		return nil
+	}
+	return o.hostActions(host)
+}
+
+func (o options) itemsFor(host domainvault.Host) []HostContribution {
+	if o.hostItems == nil {
+		return nil
+	}
+	return o.hostItems(host)
 }
 
 // WithClipboard overrides where the Host actions write copied text.

@@ -79,6 +79,24 @@ jobs:
             exit 1
           fi
 
+      - name: Verify app-directory packages
+        # The declared list is the fail-closed source of truth: every staged
+        # package must be declared with a matching version and tree digest, and
+        # every declared package must be present. This runs even when no
+        # plugins directory exists, so a missing package cannot pass silently.
+        run: |
+          set -euo pipefail
+          roots=("resources/plugins")
+          for candidate in resources/*/plugins; do
+            if [ -d "${candidate}" ]; then
+              roots+=("${candidate}")
+            fi
+          done
+          for plugins in "${roots[@]}"; do
+            go run ./internal/tools/plugindigest -root "${plugins}" -check \
+              -expected resources/plugins.expected.json
+          done
+
       - name: Build
         run: go build ./...
 
@@ -134,6 +152,9 @@ jobs:
           go tool mygo generate
           git diff --exit-code -- ui/locales
 
+      - name: Verify plugin IDL bindings are committed
+        run: go run ./sdk/idl/gen -check
+
       - name: Cross-compile supported targets
         run: |
           set -euo pipefail
@@ -141,6 +162,31 @@ jobs:
             GOOS="${target%/*}" GOARCH="${target#*/}" go build ./...
             echo "cross-compiled $target"
           done
+          # Unsupported plugin targets still build and report plugins
+          # unavailable at runtime.
+          for target in windows/arm64 linux/386; do
+            GOOS="${target%/*}" GOARCH="${target#*/}" go build ./...
+            echo "cross-compiled unsupported plugin target $target"
+          done
+
+      - name: Verify both wazero engines are linked
+        # The compiler and interpreter must both survive the build; a build
+        # tag or import change that strips one would make the macOS Intel
+        # fallback or the Windows policy fallback impossible.
+        run: |
+          set -euo pipefail
+          dependencies="$(go list -deps ./adapters/wasm)"
+          for engine in wazero/internal/engine/interpreter wazero/internal/engine/wazevo; do
+            if ! printf '%s\n' "$dependencies" | grep -Fq "$engine"; then
+              echo "the wazero engine $engine is not linked" >&2
+              exit 1
+            fi
+            echo "linked $engine"
+          done
+
+      - name: Check the wazero size budget
+        if: runner.os == 'Linux'
+        run: go run ./internal/tools/sizecheck
 
   race:
     name: race (linux)
@@ -190,3 +236,89 @@ jobs:
         # The headless shell tests render full frames under race instrumentation.
         run: go test -race ./... -count=1 -timeout=40m
 
+  plugin-conformance:
+    name: plugin conformance (${{ matrix.platform }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux/amd64
+            os: ubuntu-latest
+          - platform: darwin/arm64
+            os: macos-15
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Run the full plugin conformance suite
+        run: go test ./sdk/... -count=1 -v
+
+  language-sdks:
+    name: language SDKs (linux)
+    # C, TinyGo, and Zig are built with the toolchains the flake pins
+    # (TinyGo 0.43.0, Zig 0.16.0, clang/LLD 21.1.8, binaryen 133), so this job
+    # uses nix develop instead of the runner's host binaries.
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: bash
+    env:
+      # The sample build test must fail, not skip, when a pinned tool is
+      # missing from the dev shell.
+      NATCATTY_REQUIRE_LANGUAGE_SDKS: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Nix
+        uses: cachix/install-nix-action@v31
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+
+      - name: Report the pinned toolchain versions
+        run: |
+          nix develop --command bash -lc '
+            go version
+            tinygo version
+            zig version
+            clang --version | head -n1
+            wasm-ld --version
+            wasm-opt --version
+          '
+
+      - name: Build the C sample
+        run: nix develop --command bash -lc 'go run ./cmd/natcatty-plugin build ./sdk/samples/hello-command-c'
+
+      - name: Build the TinyGo sample
+        run: nix develop --command bash -lc 'go run ./cmd/natcatty-plugin build ./sdk/samples/hello-command-tinygo'
+
+      - name: Build the Zig sample
+        run: nix develop --command bash -lc 'go run ./cmd/natcatty-plugin build ./sdk/samples/hello-command-zig'
+
+      - name: Check every language sample
+        run: |
+          for language in c tinygo zig; do
+            nix develop --command bash -lc \
+              "go run ./cmd/natcatty-plugin check ./sdk/samples/hello-command-$language"
+          done
+
+      - name: Build, check, run, and dev every language sample from source
+        run: nix develop --command bash -lc 'go test ./sdk/samples -run TestLanguage -count=1 -v'
+
+      - name: Verify generated language bindings are committed
+        run: nix develop --command bash -lc 'go run ./sdk/idl/gen -check'

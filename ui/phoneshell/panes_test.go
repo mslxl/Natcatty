@@ -454,14 +454,14 @@ func gapRestorePayload(host domainvault.Host) domainworkspace.Payload {
 	})
 	payload.Panes = append(payload.Panes, domainworkspace.RestoredPane{
 		ID: pane,
-		Session: domainworkspace.SessionDescriptor{
+		PaneDescriptor: domainworkspace.NewSessionPaneDescriptor(domainworkspace.SessionDescriptor{
 			Kind:     domainworkspace.SessionSSH,
 			Label:    hostName(host),
 			HostID:   host.ID,
 			Hostname: host.Hostname,
 			Port:     host.Port,
 			Username: host.Username,
-		},
+		}),
 	})
 	return payload
 }

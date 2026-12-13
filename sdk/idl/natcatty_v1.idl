@@ -1,0 +1,1192 @@
+// Natcatty plugin ABI, major version 1.
+//
+// This file is the single source of truth for the guest exports and host
+// imports the runtime speaks. Regenerate the checked-in bindings with:
+//
+//     go run ./sdk/idl/gen
+//
+// The `abi` integer matches the manifest's `abi` field. A breaking wire change
+// is a new file with a new major; a minor change only adds declarations and
+// keeps every existing name and signature.
+
+idl "natcatty" {
+  // 1.1.0 added service modules only. 1.2.0 added the optional
+  // host-to-guest language-service exports, the matching host imports, and
+  // the System panel service. 1.3.0 is the union of those two independent
+  // 1.2.0 additions. 1.4.0 adds the two host imports a plugin uses to answer
+  // an external MCP tool call. A guest receives one dispatch command with
+  // {"kind":"mcp_tool_call","requestId":N,"tool":"plugin.<id>.<tool>",
+  // "arguments":{...}} and replies with mcp_tool_result; mcp_tool_progress is
+  // optional and forwards notifications/progress to the MCP client. 1.5.0
+  // adds the native UI service and its closed enum vocabulary. 1.6.0 adds the
+  // workspace host-service modules (files, hosts, sessions, terminal). 1.7.0
+  // adds the cross-plugin service broker: the services host module, the
+  // service_respond host import, and the optional service_request guest
+  // export. 1.8.0 adds the data-oriented native widgets:
+  // data_grid/data_column/data_row, graph/graph_node/graph_edge,
+  // plan_graph/plan_node, canvas/canvas_shape, their property ids, and the
+  // CanvasShape and PlanStatus enums. A grid may declare a row count far
+  // above the rows in one patch; the host renders a virtual window and asks
+  // for the missing rows with an item_request event whose Index is the first
+  // missing row and Width is how many are missing. 1.9.0 adds the
+  // permission-free i18n service: locale and direction, translation with the
+  // plugin fallback chain, a generation-tagged effective catalog, host number,
+  // date, and relative-time formatting, and CLDR plural categories. 1.10.0 is
+  // the union of that 1.9.0 i18n surface with the external-access host-service
+  // modules (network, auth, trust, vault): host-brokered dialing with pinned
+  // DNS, in-band TLS upgrade, SSH via_host tunneling, host-owned
+  // authentication and trust verification, and short-lived secret leases.
+  // Both branches independently used 1.9.0; the merged line must not reuse
+  // that number, so the union takes 1.10.0. 1.11.0 adds rich content:
+  // rich_text/text_span nodes for formatted spans and links, virtual_list/
+  // virtual_item nodes with a pull item provider, packaged font and image
+  // asset ids, host-driven property transitions with the Ease enum, and their
+  // property ids. Asset properties accept only packaged asset ids; a remote
+  // URL or a path escaping the package rejects the batch. 1.12.0 is the union
+  // of that rich-content surface with the optional connection-provider
+  // surface: the provider_request guest export, the ProviderMethod enum, and
+  // the provider_respond, provider_cancelled, provider_input_read,
+  // provider_input_credit, provider_output_write, and provider_output_credit
+  // host imports. A provider supplies a raw byte stream and never terminal
+  // state; the host pumps it through bounded queues and 64 KiB chunks. Both
+  // branches independently used 1.11.0, so the union takes 1.12.0. 1.13.0
+  // adds the sandboxed webview surface: the webview node kind for an embedded
+  // page, the webview event kind carrying a WebviewHandle and a JSON bridge
+  // envelope in Text/Related, and ui.webview_respond for the backend's reply
+  // to one page bridge request (handle u64, request u64, status u32, payload
+  // string). A page has no permission principal of its own: every request is
+  // checked against the page that sent it and the View's fixed method
+  // allowlist, then delivered to the plugin backend that owns the surface.
+  // A webview-only plugin subscribes to the session-wide webview event with
+  // ui.webview and polls the event queue with that grant when it does not
+  // also hold ui.native. 1.14.0 is the union of that webview surface with the
+  // optional data-provider surface: the data_provider_request guest export,
+  // the DataProviderMethod enum, and the data_provider_respond and
+  // data_provider_cancelled host imports. A data provider answers typed query,
+  // fetch, command, transaction, metadata, and plan calls with one closed JSON
+  // result envelope; the host enforces access modes, batch limits, budgets,
+  // and cancellation. 1.15.0 adds the native UI status and operation enums
+  // every generated binding needs, and service_response_len: the host's
+  // service call returns only a transport status, so the guest reads the
+  // number of bytes copied into its response buffer through this import.
+  // 1.16.0 adds the data_profiles host-service module: list, get, create,
+  // update, delete, and resolve for one plugin's own provider-owned profiles.
+  // It has no query, planning, schema, or execution surface. Secrets are
+  // written through create or update and returned only as references; resolve
+  // returns non-secret fields and one short-lived, fiber-bound Vault lease per
+  // secret reference.
+  // 1.17.0 adds multi-grant pre-authorization and process scopes: files.pick
+  // and files.remote_pick, hosts.pick, network.authorize, and the
+  // hosts_process module with process.authorize. A grant is one exact resource
+  // descriptor; data-path calls never prompt and report consent-required when
+  // no grant covers the resource.
+  // 1.18.0 serves per-View UI sessions and multi-instance pages:
+  // open_view and restore return a stable instance handle, close and focus
+  // take one, and attach selects the session that apply, listen, unlisten,
+  // and poll use. open_view carries an open mode and, for pane and tab
+  // placement, a target Host Tab with a split side; it never carries an
+  // instance policy.
+  // 1.19.0 adds the native UI surface for editing and layout and the generic
+  // long-running guest operation. Native UI gains a chunked code editor with
+  // host-owned 1 MiB buffers, real tab items, a split layout, a status line,
+  // anchored or modal popups, grid editing/selection/filter/paging props,
+  // semantic syntax tokens, and typed events for close, commit, cancel,
+  // reorder, find, fold, completion, copy, paste, and cut. The ui service
+  // gains chunked text methods and local/remote file pickers. A guest starts
+  // a long operation during an ordinary call: the host grants a bounded
+  // deadline, a heartbeat both reports progress and extends the watchdog,
+  // and the operation ends in a typed completed, failed, or cancelled
+  // outcome. Ordinary calls keep their two-second deadline.
+  // 1.20.0 appends the Host context key and Host display label to the
+  // successful open_view and restore response and to the successful attach
+  // response, so a guest View knows which Host it was opened for without
+  // re-deriving it. A local View gets an empty Host label. Every earlier
+  // response field keeps its position: open_view and restore stay status,
+  // handle, message, then context, then label, and attach stays its status
+  // envelope, then handle, context, and label. The events service also gains
+  // the hosts.changed and hosts.deleted lifecycle types, delivered only to a
+  // fiber that holds the exact event grant; their payloads name the stable
+  // Host id, display label, and changed field names, never a record value
+  // beyond the label.
+  // 1.21.0 hardens the network and file host services. Network dial and
+  // upgrade requests carry a TLS policy, an exact server name, and an optional
+  // ALPN list; dial responses report the negotiated TLS facts. Plaintext,
+  // TLS, and in-band upgrade are exact grant protocols: an upgrade is accepted
+  // only on a starttls connection under a matching starttls grant, so a
+  // plaintext tcp connection can no longer be upgraded. File open accepts an
+  // exclusive-create flag; lock accepts a byte range and reports typed
+  // conflicts; files gains sync_dir for directory durability and unlock_range
+  // for range release; rename and unlink accept a durable flag that flushes
+  // the affected parent directories. File stat and list entries append a
+  // metadata-change timestamp.
+  // 1.22.0 adds the remote process execution surface, the caller-scoped
+  // settings.plugin read, and the scheduler service. hosts_process upload
+  // streams one digest-verified package asset to an exact Host and caches it;
+  // launch starts a declared program or a cached artifact with declared
+  // arguments, an allowlisted environment, a working directory, and stdio;
+  // read, write, close_stdin, status, cancel, and close drive the live process.
+  // settings.plugin returns the caller's own effective settings and a
+  // generation counter; settings.changed carries the new generation. The
+  // scheduler module registers, cancels, and lists host-initiated jobs that
+  // dispatch one declared command with opaque payload data.
+  // 1.23.0 adds ui.context. It takes no request and returns the context of the
+  // session the guest attached: a status envelope, then a u32 context kind
+  // (0 local, 1 Host), then the stable Host id and the Host display label.
+  // A local context has an empty Host id and label; a session without an
+  // attached View Instance reports a local context. The host records the
+  // context of every View it opens or restores, so a guest that never called
+  // open_view itself can render for the right scope.
+  // 1.24.0 adds data-provider value. It reads one byte range of a
+  // provider-owned streamed value and answers with the chunks envelope, so a
+  // consumer can load the full value behind an oversized placeholder.
+  // 1.25.0 makes a multi-instance View self-identifying and lets it keep its
+  // bounded restore state without a second storage key. The ui.context
+  // response appends the stable instance handle after the Host label; a
+  // session with no attached View Instance carries an empty handle. ui.state_read
+  // returns that instance's opaque restore state and ui.state_write replaces
+  // it, both capped at the 64 KiB per-instance View state bound.
+  // 1.26.0 adds files.remote_authorize, which pre-authorizes one exact Host,
+  // path, and access pair without prompting on the data path, mirroring
+  // hosts.pick and network.authorize. Every earlier name, signature, and
+  // numeric value is unchanged, so the wire ABI major stays 1.
+  // 1.27.0 appends files.authorize, which grants one already-known absolute
+  // local path without showing a picker. A read request is exact by default.
+  // A write request widens to the parent directory; its read-back grant is
+  // exact unless the guest asks for read_back "parent", which the consent
+  // prompt discloses when a tool must read companion files. Every earlier
+  // name, signature, and numeric value is unchanged.
+  version "1.27.0"
+  abi 1
+
+  // Host log severity. The numeric values are part of the wire contract.
+  enum LogLevel : i32 {
+    debug = 0
+    info = 1
+    warn = 2
+    error = 3
+  }
+
+  // Editor language-service capability passed to a provider. The numeric
+  // values are part of the wire contract and match the closed capability set
+  // in domain/plugin.
+  enum LanguageKind : i32 {
+    highlight = 1
+    completion = 2
+    diagnostics = 3
+    formatting = 4
+    hover = 5
+    signature_help = 6
+    navigation = 7
+    code_actions = 8
+  }
+
+  // Transport-level result of one service call. Service-level failures such
+  // as denied, not-found, conflict, invalid, and limit travel in the response
+  // envelope; these values describe the call itself.
+  enum ServiceStatus : i32 {
+    ok = 0
+    invalid = -1
+    limit = -2
+    cancelled = -3
+    deadline = -4
+    trap = -5
+    unavailable = -6
+  }
+
+  // Connection-provider methods carried by the optional provider_request
+  // export. The host sends one method id with an opaque JSON payload and the
+  // guest answers through provider_respond while the call is in flight. The
+  // numeric values are part of the wire contract.
+  enum ProviderMethod : i32 {
+    describe = 1
+    validate = 2
+    probe = 3
+    open = 4
+    resize = 5
+    signal = 6
+    close = 7
+    // pump tells the guest that input bytes or output credit for one stream
+    // are available. It is host-initiated and carries no terminal state.
+    pump = 8
+  }
+
+  // Data-provider methods carried by the optional data_provider_request
+  // export. The host sends one method id with an opaque JSON payload and the
+  // guest answers through data_provider_respond while the call is in flight.
+  // The numeric values are part of the wire contract. open establishes a
+  // connection or runs a profile test; query starts a typed result stream and
+  // fetch continues it; cancel asks the guest to stop and report delivered
+  // rows as partial. begin/commit/rollback, metadata, and plan are optional
+  // features the provider declares. value (1.24.0) reads one byte range of a
+  // provider-owned streamed value: the request carries the connection, the
+  // opaque value reference, and a non-negative offset, and the response is the
+  // existing chunks envelope. It is always a read and is not part of an
+  // interactive query stream.
+  enum DataProviderMethod : i32 {
+    open = 1
+    close = 2
+    ping = 3
+    capabilities = 4
+    query = 5
+    fetch = 6
+    cancel = 7
+    command = 8
+    begin = 9
+    commit = 10
+    rollback = 11
+    metadata = 12
+    plan = 13
+    value = 14
+  }
+
+  // --- Native UI ABI (1.5.0) ---
+  //
+  // The native UI wire payloads are binary and length-prefixed. These enums
+  // are the closed vocabulary shared by the guest and the host tree model:
+  // numeric values are part of the wire contract and must match
+  // domain/nativeui. Nodes are identified by a u32 guest id inside a batch
+  // until the host has issued a generation-tagged NodeHandle.
+
+  // Core v1 widget kinds.
+  enum NodeKind : i32 {
+    container = 0
+    text = 1
+    button = 2
+    input = 3
+    checkbox = 4
+    radio = 5
+    select = 6
+    slider = 7
+    progress = 8
+    badge = 9
+    divider = 10
+    image = 11
+    list = 12
+    table = 13
+    tree = 14
+    tabs = 15
+    tooltip = 16
+    dialog = 17
+    menu = 18
+    toast = 19
+    // Data surfaces (1.8.0). A data column and row are children of a
+    // data_grid; a row names its absolute display index, so the grid can
+    // render a sparse window of a large set. Graph edges reference graph
+    // nodes with the from/to properties. Plan nodes form a tree and carry
+    // their own annotations. Canvas shapes are local drawing primitives.
+    data_grid = 20
+    data_column = 21
+    data_row = 22
+    graph = 23
+    graph_node = 24
+    graph_edge = 25
+    plan_graph = 26
+    plan_node = 27
+    canvas = 28
+    canvas_shape = 29
+    // Rich content (1.11.0). A rich_text paragraph contains text_span
+    // children; a span may name a link and a packaged font asset. A
+    // virtual_list declares an item count far above the item nodes in one
+    // patch and pulls the visible window through item_request, whose Index is
+    // the first missing item and Width is how many are missing. Each
+    // virtual_item names its absolute display index with item_index.
+    rich_text = 30
+    text_span = 31
+    virtual_list = 32
+    virtual_item = 33
+    // Embedded webview (1.13.0). A webview node has no children and names a
+    // packaged HTML entry under ui/ with src. The host owns its size, focus,
+    // visibility, and IME; its page shares the plugin sandbox origin and the
+    // View's fixed bridge allowlist.
+    webview = 34
+    // Native UI additions (1.19.0). A code_editor owns a chunked text buffer
+    // beside the tree and has no children. A tab_item is rendered by its tabs
+    // parent with a label, dirty marker, close affordance, and reorder. A
+    // split lays at most two children out horizontally or vertically and
+    // shares space by ratio. A status node is a one-line status/progress row.
+    // A popup overlays an anchor or, in modal mode, the view; its popup_item
+    // children carry labels, separators, and disabled state.
+    code_editor = 35
+    tab_item = 36
+    split = 37
+    status = 38
+    popup = 39
+    popup_item = 40
+  }
+
+  // Closed property ids. Each kind accepts a fixed subset; unknown or
+  // out-of-kind properties reject the whole batch.
+  enum PropID : i32 {
+    layout = 1
+    gap = 2
+    padding_start = 3
+    padding_end = 4
+    padding_top = 5
+    padding_bottom = 6
+    margin_start = 7
+    margin_end = 8
+    margin_top = 9
+    margin_bottom = 10
+    width = 11
+    height = 12
+    grow = 13
+    hidden = 14
+    disabled = 15
+    focusable = 16
+    tab_index = 17
+    label = 18
+    role = 19
+    labelled_by = 20
+    key_capture = 21
+    value = 22
+    placeholder = 23
+    read_only = 24
+    multiline = 25
+    checked = 26
+    selected = 27
+    min = 28
+    max = 29
+    tooltip = 30
+    background_token = 31
+    text_token = 32
+    border_token = 33
+    radius = 34
+    font_size = 35
+    font_weight = 36
+    opacity = 37
+    src = 38
+    alt = 39
+    columns = 40
+    expanded = 41
+    // Data-surface properties (1.8.0).
+    sort_column = 42
+    sort_descending = 43
+    row_count = 44
+    row_index = 45
+    sortable = 46
+    from = 47
+    to = 48
+    directed = 49
+    x = 50
+    y = 51
+    stroke_token = 52
+    fill_token = 53
+    line_width = 54
+    shape = 55
+    annotation = 56
+    cost = 57
+    plan_status = 58
+    // Rich-content properties (1.11.0). src and font_asset accept only a
+    // packaged asset id: a relative path without a scheme, query, fragment,
+    // backslash, absolute prefix, or parent traversal. item_count/item_index
+    // drive the virtual list. transition_ms and transition_ease enable a
+    // host-driven property transition; the host respects reduced motion.
+    link = 59
+    italic = 60
+    underline = 61
+    strikethrough = 62
+    font_asset = 63
+    item_count = 64
+    item_index = 65
+    transition_ms = 66
+    transition_ease = 67
+    // Native UI properties (1.19.0). language is an opaque plugin-supplied
+    // id the host never interprets. The caret and selection offsets address
+    // the full editor buffer, not a node's text. anchor is a node reference;
+    // a popup without anchor must set modal. freeze_columns and frozen pin
+    // leading grid columns. selection_mode uses SelectionMode. invalid marks
+    // a grid cell, column, or row whose validation failed.
+    language = 68
+    line_numbers = 69
+    tab_size = 70
+    caret = 71
+    selection_from = 72
+    selection_to = 73
+    scroll_line = 74
+    dirty = 75
+    closable = 76
+    anchor = 77
+    modal = 78
+    orientation = 79
+    ratio = 80
+    freeze_columns = 81
+    filter = 82
+    page_size = 83
+    page_index = 84
+    editable = 85
+    selection_mode = 86
+    invalid = 87
+    find_query = 88
+    replace_text = 89
+    frozen = 90
+  }
+
+  // The type tag of one property value. A set_prop op carries every scalar
+  // field and the tag selects the meaningful one.
+  enum PropValueKind : i32 {
+    bool = 0
+    int = 1
+    float = 2
+    string = 3
+    ref = 4
+  }
+
+  // Result of one native UI binary call. Permission denials and validation
+  // failures travel in the payload because the UI methods carry no JSON
+  // envelope. The numeric values match domain/nativeui and are part of the
+  // wire contract.
+  enum UIStatus : i32 {
+    ok = 0
+    invalid = 1
+    limit = 2
+    denied = 3
+    stale_handle = 4
+    unavailable = 5
+    closed = 6
+  }
+
+  // Patch operation tag in one native UI batch. The payload layout follows
+  // this tag, so the numeric values are part of the wire contract.
+  enum UIOpKind : i32 {
+    create = 0
+    destroy = 1
+    insert = 2
+    move = 3
+    set_prop = 4
+    set_text = 5
+    set_children = 6
+  }
+
+  // Closed event set. Events are queued by the host and delivered only
+  // through poll; the host never calls the guest synchronously.
+  enum EventKind : i32 {
+    click = 0
+    double_click = 1
+    context_menu = 2
+    change = 3
+    input = 4
+    submit = 5
+    focus = 6
+    blur = 7
+    key_down = 8
+    key_up = 9
+    scroll = 10
+    selection = 11
+    resize = 12
+    drag = 13
+    drop = 14
+    hover = 15
+    item_request = 16
+    animation_end = 17
+    webview = 18
+    locale_changed = 19
+    theme_changed = 20
+    // Native UI events (1.19.0). The fixed payload fields carry the details:
+    // Index and Text identify a closed or reordered tab or a committed popup
+    // item; X and Y name a grid cell column and row; Width and Height span a
+    // selected cell range; Key and Mods describe find, fold, copy, paste, and
+    // cut shortcuts. Copy, paste, and cut ask the guest to perform the
+    // clipboard operation for its own editor buffer.
+    close = 21
+    commit = 22
+    cancel = 23
+    reorder = 24
+    copy = 25
+    paste = 26
+    cut = 27
+    find = 28
+    fold = 29
+    completion = 30
+  }
+
+  // Key vocabulary the host routes to native views.
+  enum Key : i32 {
+    unknown = 0
+    tab = 1
+    enter = 2
+    escape = 3
+    space = 4
+    backspace = 5
+    delete = 6
+    left = 7
+    right = 8
+    up = 9
+    down = 10
+    home = 11
+    end = 12
+    page_up = 13
+    page_down = 14
+    insert = 15
+    f1 = 16
+    f2 = 17
+    f3 = 18
+    f4 = 19
+    f5 = 20
+    f6 = 21
+    f7 = 22
+    f8 = 23
+    f9 = 24
+    f10 = 25
+    f11 = 26
+    f12 = 27
+    a = 28
+    b = 29
+    c = 30
+    d = 31
+    e = 32
+    f = 33
+    g = 34
+    h = 35
+    i = 36
+    j = 37
+    k = 38
+    l = 39
+    m = 40
+    n = 41
+    o = 42
+    p = 43
+    q = 44
+    r = 45
+    s = 46
+    t = 47
+    u = 48
+    v = 49
+    w = 50
+    x = 51
+    y = 52
+    z = 53
+    digit0 = 54
+    digit1 = 55
+    digit2 = 56
+    digit3 = 57
+    digit4 = 58
+    digit5 = 59
+    digit6 = 60
+    digit7 = 61
+    digit8 = 62
+    digit9 = 63
+    minus = 64
+    equal = 65
+    comma = 66
+    period = 67
+    slash = 68
+    semicolon = 69
+    quote = 70
+    bracket_left = 71
+    bracket_right = 72
+    backslash = 73
+    grave = 74
+  }
+
+  // Accessibility roles a node declares.
+  enum Role : i32 {
+    none = 0
+    button = 1
+    text = 2
+    heading = 3
+    text_field = 4
+    checkbox = 5
+    radio = 6
+    slider = 7
+    progress = 8
+    list = 9
+    list_item = 10
+    table = 11
+    tree = 12
+    tab = 13
+    tab_list = 14
+    dialog = 15
+    menu = 16
+    menu_item = 17
+    image = 18
+    tooltip = 19
+    status = 20
+  }
+
+  // Semantic theme tokens. The host resolves the actual colors and re-reads
+  // them on theme change.
+  enum Token : i32 {
+    background = 0
+    surface = 1
+    surface_hover = 2
+    surface_pressed = 3
+    border = 4
+    text = 5
+    text_muted = 6
+    accent = 7
+    accent_text = 8
+    danger = 9
+    warning = 10
+    success = 11
+    selection = 12
+    focus = 13
+    inverse = 14
+    inverse_text = 15
+    // Semantic syntax tokens (1.19.0). A plugin classifies editor spans with
+    // these values; the host resolves every color from the active theme.
+    syntax_keyword = 16
+    syntax_string = 17
+    syntax_number = 18
+    syntax_comment = 19
+    syntax_function = 20
+    syntax_type = 21
+    syntax_operator = 22
+    syntax_variable = 23
+    syntax_error = 24
+  }
+
+  // Orientation of a split container.
+  enum Orientation : i32 {
+    horizontal = 0
+    vertical = 1
+  }
+
+  // Selection behaviour of a data grid.
+  enum SelectionMode : i32 {
+    none = 0
+    single = 1
+    multiple = 2
+    range = 3
+  }
+
+  // Severity of one editor diagnostic.
+  enum DiagnosticSeverity : i32 {
+    info = 0
+    warning = 1
+    error = 2
+  }
+
+  // Terminal outcome of one long-running guest operation. A guest reports
+  // completed, failed, or cancelled; timed_out is host-observed and is
+  // delivered through the same typed callback.
+  enum LongOperationOutcome : i32 {
+    completed = 0
+    failed = 1
+    cancelled = 2
+    timed_out = 3
+  }
+
+  // Layout direction of a container's children.
+  enum Layout : i32 {
+    row = 0
+    column = 1
+    box = 2
+    grid = 3
+  }
+
+  // Drawing primitive of one canvas_shape child. Rect, line, ellipse, and
+  // text use the shape's x, y, width, and height; image also uses src and alt.
+  enum CanvasShape : i32 {
+    rect = 0
+    line = 1
+    ellipse = 2
+    text = 3
+    image = 4
+  }
+
+  // Status of one plan_node in a plan_graph.
+  enum PlanStatus : i32 {
+    none = 0
+    running = 1
+    done = 2
+    failed = 3
+    skipped = 4
+  }
+
+  // Easing of one host-driven property transition.
+  enum Ease : i32 {
+    linear = 0
+    ease_in = 1
+    ease_out = 2
+    ease_in_out = 3
+  }
+
+  // A copy-in/copy-out guest memory range. The host never retains a guest
+  // memory view past the call boundary.
+  record GuestRange {
+    ptr: u32
+    len: u32
+  }
+
+  // A generation-tagged host-owned resource. The low 32 bits are the table
+  // slot and the high 32 bits are the generation.
+  handle Handle : u64
+
+  // Native UI resources. Each is generation tagged and invalidated when its
+  // tree, listener, or asset no longer exists.
+  handle NodeHandle : u64
+  handle ListenerHandle : u64
+  handle ImageHandle : u64
+  handle FontHandle : u64
+  handle WebviewHandle : u64
+
+  // Host module imports. Only these functions may appear in an imported
+  // function table in v1.
+  host "natcatty_host_v1" {
+    abi_version() -> i32
+    log(level: LogLevel, ptr: u32, len: u32)
+    now_ns() -> i64
+    random_get(ptr: u32, len: u32) -> i32
+    output_write(ptr: u32, len: u32) -> i32
+    // A provider returns the result of one language request. The host accepts
+    // exactly one response per request id and copies the payload immediately.
+    language_respond(request_id: u64, ptr: u32, len: u32) -> i32
+    // A provider may poll for cooperative cancellation during a request.
+    language_cancelled(request_id: u64) -> i32
+
+    // Result of one mcp_tool_call command. The payload is the UTF-8 JSON or
+    // opaque-bytes result the host maps to MCP content. Returns 0 on
+    // acceptance; a negative value reports an unknown, stale, oversized, or
+    // malformed reply. The host never retains the guest range.
+    mcp_tool_result(request_id: u32, ptr: u32, len: u32) -> i32
+
+    // Optional progress for one in-flight mcp_tool_call. The host forwards
+    // it as notifications/progress and never records the message in audit.
+    mcp_tool_progress(request_id: u32, progress: u32, message_ptr: u32, message_len: u32) -> i32
+
+    // A provider returns the result of one cross-plugin service request. The
+    // host accepts exactly one response per request id and copies the payload
+    // immediately; the payload is the broker's closed result envelope.
+    service_respond(request_id: u64, ptr: u32, len: u32) -> i32
+
+    // The number of response bytes the host copied in the last successful
+    // service call (one natcatty:svc/<name>_v1 call) on this instance. A
+    // service call returns only a transport status, so a typed binding reads
+    // this immediately after a zero status; any later call resets it.
+    service_response_len() -> u32
+
+    // A connection provider returns the result of one provider_request. The
+    // host accepts exactly one response per request id and copies the payload
+    // immediately. The payload is the provider's JSON result envelope.
+    provider_respond(request_id: u64, ptr: u32, len: u32) -> i32
+    // A provider polls for cooperative cancellation of its in-flight request.
+    // Cancelling open releases a half-open connection; the host never uses
+    // the guest range here.
+    provider_cancelled(request_id: u64) -> i32
+    // Stream data movement. The guest reads input and writes output in bounded
+    // chunks; the host owns both queues, the terminal, and the screen. A
+    // negative return reports unknown stream, closed stream, malformed range,
+    // or no output credit; input_read returns the byte count it copied.
+    provider_input_read(stream: u32, ptr: u32, capacity: u32) -> i32
+    provider_input_credit(stream: u32) -> i32
+    provider_output_write(stream: u32, ptr: u32, len: u32) -> i32
+    provider_output_credit(stream: u32) -> i32
+
+    // A data provider returns the result of one data_provider_request. The
+    // host accepts exactly one response per request id and copies the payload
+    // immediately. The payload is the provider's closed JSON result envelope;
+    // it never carries credential content or host-owned tunnel material.
+    data_provider_respond(request_id: u64, ptr: u32, len: u32) -> i32
+    // A data provider polls for cooperative cancellation of its in-flight
+    // query, fetch, command, or profile test. The host never uses the guest
+    // range here.
+    data_provider_cancelled(request_id: u64) -> i32
+
+    // Long-running guest operation (1.19.0). A guest may begin one operation
+    // during an in-flight dispatch. The host grants a deadline no longer than
+    // its configured long-operation cap and returns the granted milliseconds,
+    // or zero when no dispatch is in flight or an operation is already
+    // active. While the operation runs, a heartbeat reports progress and
+    // re-arms the watchdog; without a heartbeat the watchdog expires at the
+    // ordinary short grace. The host's absolute long deadline still bounds a
+    // heartbeating operation. heartbeat returns 0 to continue, 1 when
+    // cancellation was requested, 2 when the absolute deadline expired, and a
+    // negative value for an invalid call. end records the typed outcome and
+    // releases the operation; end accepts completed, failed, or cancelled and
+    // copies the optional detail immediately. long_operation_cancelled polls
+    // the cancellation request without sending a heartbeat.
+    long_operation_begin(desired_ms: u32) -> u32
+    long_operation_heartbeat(progress: u32, message_ptr: u32, message_len: u32) -> i32
+    long_operation_end(outcome: i32, detail_ptr: u32, detail_len: u32) -> i32
+    long_operation_cancelled() -> i32
+  }
+
+  // Host services. Every service is a separate import module exporting one
+  // call(method_id, req_ptr, req_len, resp_ptr, resp_cap) -> i32 entry.
+  // Method ids are stable within the _v1 module; adding a method never
+  // changes an existing import.
+  service "storage" {
+    method get = 1
+    method set = 2
+    method delete = 3
+    method list = 4
+  }
+
+  service "clipboard" {
+    method read = 1
+    method write = 2
+  }
+
+  service "notifications" {
+    method post = 1
+    method dismiss = 2
+  }
+
+  service "events" {
+    method subscribe = 1
+    method poll = 2
+    method unsubscribe = 3
+  }
+
+  service "settings" {
+    method read = 1
+    // plugin returns the calling plugin's own effective, schema-validated
+    // settings and the host settings generation. It needs no permission: a
+    // plugin can always read its own configuration and can never name another
+    // plugin. There is no guest write path; the host settings page saves.
+    method plugin = 2
+  }
+
+  // The purpose-built System panel surface. snapshot returns the normalized
+  // output of the host's fixed collectors for one Host; update publishes one
+  // descriptor payload for a statically declared section.
+  service "systempanel" {
+    method snapshot = 1
+    method update = 2
+  }
+
+  // The permission-free i18n service. Request bodies and responses are JSON
+  // envelopes like the other baseline services. translate keys off the host
+  // locale and the package catalogs; catalog returns the whole effective
+  // translation table with a generation that advances on every locale change,
+  // so the SDK can cache translations instead of calling per string. number,
+  // date, and relative_time always use the host locale; v1 has no per-plugin
+  // locale override. plural returns the CLDR cardinal category of a count.
+  service "i18n" {
+    method locale = 1
+    method direction = 2
+    method translate = 3
+    method catalog = 4
+    method number = 5
+    method date = 6
+    method relative_time = 7
+    method plural = 8
+  }
+
+  // Native UI. Requests and responses are the binary length-prefixed payloads
+  // described above; each method returns a status envelope. apply, listen,
+  // unlisten, and poll are the ticket 11 core and never carry JSON. apply
+  // requires ui.native. listen for a native tree event requires ui.native;
+  // listen for the session-wide webview event requires ui.webview. unlisten
+  // and poll use ui.native when the plugin holds it, otherwise ui.webview, so
+  // a webview-only plugin can drain the webview event pipeline. open_view,
+  // close, focus, restore, and attach are the per-instance view-management
+  // surface; a plugin without Views keeps one default session, and attach
+  // selects a View Instance's session for the following tree calls. A
+  // successful open_view or restore response carries the instance handle, its
+  // message, the derived Host context key, and the Host display label. A
+  // successful attach response carries its status envelope, then the instance
+  // handle, the derived Host context key, and the Host display label. A local
+  // View carries an empty Host label.
+  service "ui" {
+    method open_view = 1
+    method close = 2
+    method focus = 3
+    method restore = 4
+    method dialog = 5
+    method theme = 6
+    method locale = 7
+    method apply = 8
+    method listen = 9
+    method unlisten = 10
+    // Drains queued events. The response is bounded by a 128 KiB encoded
+    // byte budget: the host returns only the oldest events that fit and
+    // leaves the rest queued in order for the next poll, so no event is lost
+    // when the queue holds a large backlog. A single event larger than the
+    // budget is returned alone. The host never returns more than 256 KiB; if
+    // even one queued event cannot fit, the response is a limit status with
+    // no events and the queue is unchanged. The Rust SDK's poll helper
+    // allocates that 256 KiB maximum (retrying with a larger buffer only when
+    // an older host reports a transport limit), and a caller-supplied smaller
+    // buffer is rejected before the host drains anything.
+    method poll = 11
+    // Ends one page bridge request. The request is a WebviewReply:
+    // handle u64 (the event's related handle), request u64, status u32, and
+    // payload string. The page never calls this method directly.
+    method webview_respond = 12
+    // Selects the session of one View Instance, identified by the handle an
+    // earlier open_view or restore returned, for the following apply,
+    // listen, unlisten, and poll calls.
+    method attach = 13
+    // Native UI methods (1.19.0). text_set replaces or inserts one bounded
+    // chunk in a code_editor buffer; text_append appends one chunk. Both take
+    // node, offset, remove count, and chunk text, and reject a chunk above
+    // 64 KiB or a buffer above 1 MiB. text_read takes node, offset, and a
+    // length up to one chunk and returns the text plus the full buffer size;
+    // length zero asks for one chunk. text_clear empties the buffer. The
+    // decoration methods replace plugin-supplied highlighting spans,
+    // diagnostics, folds, and completions. text_dirty returns the coalesced
+    // changed ranges and their full buffer size. The editor never stores its
+    // text in node text, so the ordinary 64 KiB node cap is unchanged.
+    method text_set = 14
+    method text_append = 15
+    method text_read = 16
+    method text_clear = 17
+    method text_spans = 18
+    method text_diagnostics = 19
+    method text_folds = 20
+    method text_completions = 21
+    method text_dirty = 22
+    // Local and remote file pickers. The request names read or write access,
+    // a remote flag, and, for remote, the exact Host. The response carries
+    // the canonical path, the Host, and the access mode the host granted.
+    // These open the host picker; they do not grant access to arbitrary
+    // paths and never prompt from a data-path call.
+    method pick_file = 23
+    method pick_remote_file = 24
+    // Returns the context of the attached View Instance's session (1.23.0).
+    // The request is empty. The response begins with the ordinary status
+    // envelope, then a u32 kind (0 local or global, 1 Host), the stable Host
+    // id, and the Host display label. A local context carries empty Host
+    // fields, and a session with no attached instance reports a local
+    // context. Every View the host opens or restores has its context recorded,
+    // so a guest rendering a host-opened View reads the correct scope.
+    // 1.25.0 appends the stable instance handle, so two global View instances
+    // that share one context can still keep separate guest state; the handle
+    // is empty when no View Instance is attached.
+    method context = 25
+    // Reads or replaces one View Instance's opaque restore state. The request
+    // targets the session selected by attach. state_read takes no request and
+    // returns the status envelope, then the state as a little-endian u32 byte
+    // length followed by the opaque bytes. state_write sends the same u32
+    // length and bytes and returns the status envelope. The state is capped at
+    // 64 KiB; a larger write is a typed limit and the stored state is
+    // unchanged. The host keeps the state with the instance so the normal
+    // workspace restore reopens the same bytes.
+    method state_read = 26
+    method state_write = 27
+  }
+
+  // Local file access is confined to the preopens the host mounts from the
+  // plugin's granted directory scopes. The service adds random-access range
+  // reads and writes plus advisory locking on top of those roots.
+  service "files" {
+    method open = 1
+    method read = 2
+    method write = 3
+    method truncate = 4
+    method sync = 5
+    method stat = 6
+    method rename = 7
+    method unlink = 8
+    method close = 9
+    method lock = 10
+    method unlock = 11
+    method preopens = 12
+    method list = 13
+    // Remote operations require the Host-scoped files.remote.read and
+    // files.remote.write permissions and never leave the granted Host.
+    method remote_list = 14
+    method remote_stat = 15
+    method remote_read = 16
+    method remote_write = 17
+    method remote_rename = 18
+    method remote_delete = 19
+    method remote_mkdir = 20
+    // Pre-authorization picks one exact local or remote resource and adds a
+    // grant. Data-path methods never prompt.
+    method pick = 21
+    method remote_pick = 22
+    // Hardening methods. sync_dir flushes one granted directory after a
+    // namespace mutation; unlock_range releases part of a byte-range lock.
+    method sync_dir = 23
+    method unlock_range = 24
+    // remote_authorize pre-authorizes one exact remote Host and path. It
+    // returns an existing covering grant or asks consent; data-path methods
+    // never prompt and report consent-required when no grant covers them.
+    method remote_authorize = 25
+    // authorize grants one already-known absolute local path without a
+    // picker. A write request widens to the parent directory. The read-back
+    // grant is exact by default; read_back "parent" asks for the disclosed
+    // directory scope needed to read companion files.
+    method authorize = 26
+  }
+
+  // Hosts are resource-scoped by opaque Host ID. Read covers list/get and
+  // test; write covers create/update/import.
+  service "hosts" {
+    method list = 1
+    method get = 2
+    method create = 3
+    method update = 4
+    method import = 5
+    method test = 6
+    // pick asks the host picker for one exact existing Host and adds a
+    // hosts.read grant for it without replacing another grant.
+    method pick = 7
+  }
+
+  // Remote process authorization binds one exact Host, program artifact
+  // digest, and argument policy. Execution is a separate capability. upload
+  // reads one package asset by id, verifies its declared digest, and streams
+  // it to the exact Host; a missing asset or digest mismatch is a typed
+  // failure. launch starts a declared program or a cached artifact with
+  // arguments, an allowlisted environment, a working directory, and stdio.
+  // read, write, close_stdin, status, cancel, and close drive one live
+  // process. The host never spawns a local process and never accepts a shell
+  // command line.
+  service "hosts_process" {
+    method authorize = 1
+    method upload = 2
+    method launch = 3
+    method read = 4
+    method write = 5
+    method close_stdin = 6
+    method status = 7
+    method cancel = 8
+    method close = 9
+  }
+
+  // Sessions are resource-scoped by opaque Session ID. Provider-created and
+  // fiber-created Sessions carry no per-session grant; the Host scope bounds
+  // them.
+  service "sessions" {
+    method list = 1
+    method get = 2
+    method connect = 3
+    method reconnect = 4
+    method disconnect = 5
+  }
+
+  // Terminal observe is a lossy, read-only tap. Write and info are separately
+  // scoped and never grant filesystem or network access.
+  service "terminal" {
+    method observe = 1
+    method read = 2
+    method close = 3
+    method write = 4
+    method info = 5
+  }
+
+  // The cross-plugin service broker. Consumers call a provider through
+  // invoke, stream_open, subscribe, register, unregister, providers, status,
+  // or emit. Request and response payloads are the broker's JSON envelopes;
+  // method ids are stable within this module.
+  service "services" {
+    method invoke = 1
+    method stream_open = 2
+    method stream_read = 3
+    method stream_write = 4
+    method stream_close = 5
+    method subscribe = 6
+    method poll = 7
+    method unsubscribe = 8
+    method register = 9
+    method unregister = 10
+    method providers = 11
+    method status = 12
+    method emit = 13
+  }
+
+  // External network access is host-brokered. dial validates the exact
+  // endpoint scope, resolves the name once, pins the resolved IP, and returns
+  // a connection handle. read and write carry payloads as bounded chunks with
+  // a credit window; shutdown half-closes one direction; close releases the
+  // connection. tls_upgrade performs at most one in-band upgrade on the same
+  // connection with host-owned SNI, ALPN, CA policy, and hostname
+  // verification. UDP is not offered.
+  service "network" {
+    method dial = 1
+    method read = 2
+    method write = 3
+    method shutdown = 4
+    method close = 5
+    method tls_upgrade = 6
+    // authorize is the pre-authorization method for one exact endpoint. It
+    // adds a grant; dial never prompts.
+    method authorize = 7
+  }
+
+  // Authentication is host-owned. A plugin may begin, respond to, or cancel a
+  // flow, but never supplies or receives credential plaintext.
+  service "auth" {
+    method begin = 1
+    method respond = 2
+    method cancel = 3
+  }
+
+  // Trust verification is host-owned. verify classifies SSH host keys, TLS
+  // certificates, and custom fingerprints as trusted, unknown, changed, or
+  // revoked. Unknown material prompts the host; changed material blocks and
+  // the plugin cannot override the verdict.
+  service "trust" {
+    method verify = 1
+  }
+
+  // Vault metadata and host-executed descriptors are scoped reads. A
+  // guest-deliverable secret is issued as a short-lived lease bound to the
+  // Host, the fiber, and the permission; issue, read, and release are audited
+  // without content.
+  service "vault" {
+    method metadata = 1
+    method fields = 2
+    method lease_issue = 3
+    method lease_read = 4
+    method lease_release = 5
+  }
+
+  // Data profiles are records owned by the calling plugin's declared data
+  // providers. list, get, create, update, delete, and resolve are the only
+  // operations; there is no query, planning, schema, or execution surface.
+  // create and update accept provider fields and secret values, write secrets
+  // to the Vault, and return references only. resolve returns non-secret
+  // fields plus one short-lived Vault lease per secret reference; the guest
+  // reads the bytes through vault.lease_read. A profile owned by another
+  // plugin is reported as not found.
+  service "data_profiles" {
+    method list = 1
+    method get = 2
+    method create = 3
+    method update = 4
+    method delete = 5
+    method resolve = 6
+  }
+
+  // Host-initiated scheduler jobs. A job is one declared plugin command or
+  // View plus opaque payload data; the host assigns no product meaning.
+  // authorize is the pre-authorization method: it shows consent and adds a
+  // scheduler.jobs grant without registering anything. register is a data
+  // path that never prompts and reports consent-required until a covering
+  // grant exists. register, cancel, and list operate only on the calling
+  // plugin's own jobs. Jobs run only while the host app runs; the host audits
+  // creation, runs, failures, and cancellation without recording payload data.
+  // Appending this service keeps every pre-existing service index and method
+  // id unchanged; authorize is appended after the existing method ids.
+  service "scheduler" {
+    method register = 1
+    method cancel = 2
+    method list = 3
+    method authorize = 4
+  }
+
+  // Guest exports. The reactor has no _start and no thread entry points.
+  guest "natcatty" {
+    export abi_version "natcatty_abi_version" () -> i32
+    export init "natcatty_init" () -> i32
+    export dispatch "natcatty_dispatch" (command_ptr: u32, command_len: u32) -> i32
+    export poll "natcatty_poll" () -> i32
+    export shutdown "natcatty_shutdown" () -> i32
+    optional export alloc "natcatty_alloc" (size: u32) -> u32
+    optional export scratch "natcatty_scratch" () -> u32
+    // Language providers implement these two optional exports. A module that
+    // declares a language.provider contribution must implement request; cancel
+    // is best-effort and may be omitted.
+    optional export language_request "natcatty_language_request" (request_id: u64, kind: LanguageKind, ptr: u32, len: u32) -> i32
+    optional export language_cancel "natcatty_language_cancel" (request_id: u64) -> i32
+    // A cross-plugin service provider implements this optional export. The
+    // payload is the broker request envelope; the provider answers through the
+    // service_respond host import while the call is in flight. A module that
+    // declares provides must implement it.
+    optional export service_request "natcatty_service_request" (request_id: u64, ptr: u32, len: u32) -> i32
+    // A connection provider implements this optional export. The host sends
+    // one provider method and an opaque JSON payload; the provider answers
+    // through provider_respond while the call is in flight. A module that
+    // declares a connection contribution must implement it.
+    optional export provider_request "natcatty_provider_request" (request_id: u64, method: ProviderMethod, ptr: u32, len: u32) -> i32
+    // A data provider implements this optional export. The host sends one data
+    // method and an opaque JSON payload; the provider answers through
+    // data_provider_respond while the call is in flight. A module that
+    // declares a data provider contribution must implement it.
+    optional export data_provider_request "natcatty_data_provider_request" (request_id: u64, method: DataProviderMethod, ptr: u32, len: u32) -> i32
+  }
+}

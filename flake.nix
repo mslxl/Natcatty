@@ -111,6 +111,22 @@
         let
           pkgs = import nixpkgs { inherit system; };
           go = goFor pkgs;
+          # Plugin language toolchains. The flake.lock pins nixpkgs and these
+          # attributes pin the exact majors the SDK supports:
+          #   TinyGo 0.43.0, Zig 0.16.0, clang 21.1.8, wasm-ld/LLD 21.1.8,
+          #   binaryen 133 (wasm-opt). Do not replace these with host binaries.
+          languageToolchains = [
+            pkgs.tinygo
+            pkgs.zig_0_16
+            pkgs.clang
+            pkgs.lld
+            pkgs.binaryen
+          ];
+          # The cc-wrapper injects macOS hardening flags such as
+          # -fzero-call-used-regs, which wasm32 rejects. The samples use the
+          # same pinned LLVM without the wrapper; the wrapper still serves
+          # native builds.
+          clangUnwrapped = pkgs.llvmPackages.clang-unwrapped;
 
           # The SDK licenses are accepted globally for this shell only; the
           # default shell keeps unconfigured nixpkgs.
@@ -163,9 +179,14 @@
               pkgs.libjpeg.dev
               pkgs.libwebp
               pkgs.pkg-config
-            ];
+            ] ++ languageToolchains;
             env = {
               CGO_ENABLED = "1";
+              NATCATTY_CLANG = "${clangUnwrapped}/bin/clang";
+              NATCATTY_WASM_LD = "${pkgs.lld}/bin/wasm-ld";
+              # A plain `nix develop` is the documented place to run the
+              # language-SDK build test, so a missing pinned tool fails it.
+              NATCATTY_REQUIRE_LANGUAGE_SDKS = "1";
               # libjpeg-turbo's pkg-config name is libjpeg; both are found
               # through the default search path the dev outputs install into.
               PKG_CONFIG_PATH = pkgs.lib.makeSearchPath "lib/pkgconfig" [
@@ -178,6 +199,9 @@
               # without this tag the library dlopens a system libwebp at run
               # time instead of using its transpiled decoder.
               export GOFLAGS="''${GOFLAGS:+$GOFLAGS }-tags=nodynamic"
+              # The language samples build with the pinned tools above. These
+              # versions are part of the SDK contract documented in sdk/README.md.
+              echo "natcatty plugin toolchains: $(tinygo version | cut -d' ' -f3), zig $(zig version), $(clang --version | head -n1)"
             '';
           };
 
