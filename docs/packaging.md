@@ -469,3 +469,13 @@ archives, so two builds differ in those container files even when every payload
 is identical. Treat the aggregate checksum manifest as identifying the
 artifacts of one workflow run, not as a promise that rebuilding later gives the
 same container bytes.
+
+The bundled wasm plugins are reproducible from a neutral `git archive` export.
+Cargo derives its metadata hash and rustc records source paths from the package
+location, so a plain build in two different checkouts is not byte-identical.
+The first-party plugin packages ship a `reproducible-build.sh` wrapper that
+stages the package and its path dependencies at a fixed canonical path under
+`/tmp`, builds there under a lock, and copies the module out. For the DataDeck
+package, `sh plugins/natcatty.datadeck/reproducible-build.sh` in any export
+produces the committed `plugin.wasm`; `natcatty-plugin build --artifact` then
+refreshes the manifest sha256 and the package tree digest.
