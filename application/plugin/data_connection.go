@@ -155,17 +155,23 @@ func (h *DataProviderHost) Acquire(ctx context.Context, profileID string,
 	// waited out and retried instead of returning at once. Only an expired
 	// wait returns the typed limit.
 	var waitDeadline time.Time
-	waitForSlot := func() error {
+	// waitForSlot blocks until a connection change wakes it or the shared
+	// deadline expires. change is the broadcast captured under the same lock
+	// hold that observed the limit, so a release either happened before that
+	// observation or closes the channel and wakes the select. A nil change
+	// means the caller has no such observation (a provider-enforced bound) and
+	// captures the current channel itself.
+	waitForSlot := func(change <-chan struct{}) error {
 		if waitDeadline.IsZero() {
 			waitDeadline = time.Now().Add(h.limits.ConnectionLimitWait)
 		}
 		if remaining := time.Until(waitDeadline); remaining > 0 {
-			// Capture the broadcast channel under the same lock that owns the
-			// slot accounting, so a release either happened before the check
-			// above or closes this channel and wakes the select below.
-			h.mu.Lock()
-			changed := h.connectionChangeLocked()
-			h.mu.Unlock()
+			changed := change
+			if changed == nil {
+				h.mu.Lock()
+				changed = h.connectionChangeLocked()
+				h.mu.Unlock()
+			}
 			timer := time.NewTimer(remaining)
 			defer timer.Stop()
 			select {
@@ -220,9 +226,10 @@ func (h *DataProviderHost) Acquire(ctx context.Context, profileID string,
 			return nil, ErrClosed
 		}
 		count := h.connectionCountLocked(profileID)
+		changed := h.connectionChangeLocked()
 		h.mu.Unlock()
 		if count >= provider.contribution.Capabilities.EffectiveMaxConnections() {
-			if err := waitForSlot(); err != nil {
+			if err := waitForSlot(changed); err != nil {
 				return nil, err
 			}
 			continue
@@ -241,7 +248,7 @@ func (h *DataProviderHost) Acquire(ctx context.Context, profileID string,
 				// or a returned lease may free it, so wait and then retry the
 				// idle pool and the provider within the same window.
 				h.recordDataEvent(provider, "open", string(DataErrorLimit), mode, "", elapsed, 0)
-				if waitErr := waitForSlot(); waitErr != nil {
+				if waitErr := waitForSlot(nil); waitErr != nil {
 					return nil, waitErr
 				}
 				continue
@@ -290,12 +297,13 @@ func (h *DataProviderHost) Acquire(ctx context.Context, profileID string,
 			h.recordDataEvent(provider, "open", "duplicate-token", mode, "", elapsed, 0)
 			return nil, provider.protocolError("provider reused an open connection token")
 		}
-		if h.connectionCountLocked(profileID) >=
-			provider.contribution.Capabilities.EffectiveMaxConnections() {
+		count = h.connectionCountLocked(profileID)
+		changed = h.connectionChangeLocked()
+		if count >= provider.contribution.Capabilities.EffectiveMaxConnections() {
 			h.mu.Unlock()
 			provider.closeConnection(connection.token)
 			h.recordDataEvent(provider, "open", "limit", mode, "", elapsed, 0)
-			if waitErr := waitForSlot(); waitErr != nil {
+			if waitErr := waitForSlot(changed); waitErr != nil {
 				return nil, waitErr
 			}
 			continue
