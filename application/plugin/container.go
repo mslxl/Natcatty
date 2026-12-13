@@ -33,6 +33,13 @@ func confinedPluginDir(dir string) fs.FS {
 	return confinedDirFS{dir: dir}
 }
 
+// PackageFS exposes one plugin's own package directory to its host services.
+// A runner that opens a service session outside the container (the fake host)
+// uses it so declared package assets resolve exactly as they do in production.
+func PackageFS(dir string) fs.FS {
+	return confinedPluginDir(dir)
+}
+
 type confinedDirFS struct {
 	dir string
 }

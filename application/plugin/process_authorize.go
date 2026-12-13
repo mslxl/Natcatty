@@ -23,12 +23,22 @@ type ProcessAuthorizeSpec struct {
 // separate capability and is not part of this call.
 func (s *ServiceSession) HostsProcessAuthorize(ctx context.Context,
 	spec ProcessAuthorizeSpec) (domainplugin.PermissionGrant, error) {
+	digest := strings.TrimSpace(spec.Digest)
+	program := strings.TrimSpace(spec.Program)
+	argPolicy := strings.TrimSpace(spec.ArgPolicy)
+	if digest == "" && strings.HasPrefix(program, "/") && argPolicy == "" {
+		// A declared program the Host already owns has no package digest. The
+		// exact absolute path is the consented resource; the fixed label keeps
+		// the scope well-formed and matches the launch descriptor.
+		digest = DeclaredProgramDigest
+		argPolicy = domainplugin.ArgPolicyAny
+	}
 	scope := domainplugin.Scope{
 		Kind:      domainplugin.ScopeProcess,
 		Host:      strings.TrimSpace(spec.Host),
-		Program:   strings.TrimSpace(spec.Program),
-		Digest:    strings.TrimSpace(spec.Digest),
-		ArgPolicy: strings.TrimSpace(spec.ArgPolicy),
+		Program:   program,
+		Digest:    digest,
+		ArgPolicy: argPolicy,
 		Arguments: append([]string(nil), spec.Arguments...),
 	}
 	// Canonicalize a well-formed SHA-256 digest so a later launch, whose digest

@@ -27,6 +27,10 @@ type Options struct {
 	// DataRoot is the directory under which the plugin's private storage
 	// lives. The caller owns cleanup.
 	DataRoot string
+	// RemoteFiles is the optional Host-mediated remote filesystem port.
+	RemoteFiles appplugin.RemoteFiles
+	// RemoteProcess is the optional exact-Host execution port.
+	RemoteProcess appplugin.RemoteProcess
 }
 
 // Environment is one fully wired host-service environment.
@@ -76,6 +80,8 @@ func New(opts Options) (*Environment, error) {
 		Auth:           stubAuthBroker{},
 		TrustConfirmer: stubTrustConfirmer{},
 		Locale:         "en",
+		RemoteFiles:    opts.RemoteFiles,
+		RemoteProcess:  opts.RemoteProcess,
 	})
 	return &Environment{
 		Services:      services,

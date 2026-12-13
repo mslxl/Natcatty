@@ -880,6 +880,7 @@ func (d serviceDispatcher) hostsProcess(ctx context.Context, call ServiceCall) s
 			Asset            string            `json:"asset"`
 			Digest           string            `json:"digest"`
 			Artifact         string            `json:"artifact"`
+			Program          string            `json:"program"`
 			Arguments        []string          `json:"arguments"`
 			Environment      map[string]string `json:"environment"`
 			WorkingDirectory string            `json:"working_directory"`
@@ -895,6 +896,7 @@ func (d serviceDispatcher) hostsProcess(ctx context.Context, call ServiceCall) s
 		handle, err := d.session.HostsProcessLaunch(ctx, ProcessLaunchSpec{
 			Host: request.Host, Asset: request.Asset, Digest: request.Digest,
 			Artifact:         request.Artifact,
+			Program:          request.Program,
 			Arguments:        append([]string(nil), request.Arguments...),
 			Environment:      request.Environment,
 			WorkingDirectory: request.WorkingDirectory,

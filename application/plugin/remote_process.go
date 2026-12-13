@@ -29,6 +29,11 @@ import (
 // retained output, concurrency, hard timeout, and idle timeout.
 
 const (
+	// DeclaredProgramDigest is the integrity label used when a launch names an
+	// existing executable on the Host by absolute path instead of an uploaded
+	// plugin-package asset. The exact Host and absolute program path bind the
+	// grant; there is no package digest for an executable the Host owns.
+	DeclaredProgramDigest = "host-program"
 	// maxProcessArguments bounds one launch argument vector.
 	maxProcessArguments = 128
 	// maxProcessArgumentBytes bounds one launch argument.
@@ -569,13 +574,15 @@ func processUploadResponse(artifact *cachedArtifact) map[string]any {
 }
 
 // ProcessLaunchSpec is one validated launch request. Either Artifact names a
-// token returned by upload, or Asset and Digest name a package asset that is
-// uploaded on demand.
+// token returned by upload, Asset and Digest name a package asset that is
+// uploaded on demand, or Program names an existing absolute executable path on
+// the Host that the user consented to.
 type ProcessLaunchSpec struct {
 	Host             string
 	Asset            string
 	Digest           string
 	Artifact         string
+	Program          string
 	Arguments        []string
 	Environment      map[string]string
 	WorkingDirectory string
@@ -621,6 +628,30 @@ func (s *ServiceSession) validateProcessEnvironment(environment map[string]strin
 	return nil
 }
 
+// validDeclaredProgram rejects a declared executable path that is not a clean
+// absolute path. The path is the exact consented resource and is never
+// reinterpreted by a shell.
+func validDeclaredProgram(program string) error {
+	if program == "" {
+		return workspaceInvalid("declared program must not be empty")
+	}
+	if strings.ContainsRune(program, 0) {
+		return workspaceInvalid("declared program contains a NUL byte")
+	}
+	if fileGlobPattern.MatchString(program) {
+		return workspaceInvalid("declared program contains a glob")
+	}
+	if !strings.HasPrefix(program, "/") {
+		return workspaceInvalid("declared program must be an absolute path")
+	}
+	for _, segment := range strings.Split(program, "/") {
+		if segment == ".." {
+			return workspaceInvalid("declared program may not contain %q", "..")
+		}
+	}
+	return nil
+}
+
 func validProcessWorkingDirectory(dir string) error {
 	if dir == "" {
 		return nil
@@ -649,7 +680,25 @@ func (s *ServiceSession) HostsProcessLaunch(ctx context.Context,
 	host := strings.TrimSpace(spec.Host)
 	scope := processScope(host, strings.TrimSpace(spec.Asset), "", spec.Arguments)
 	artifact := (*cachedArtifact)(nil)
-	if spec.Artifact != "" {
+	declaredProgram := ""
+	if spec.Program != "" {
+		// A declared program runs an executable the Host already owns. The
+		// exact absolute path plus the exact Host bind the consent; no package
+		// bytes move and no artifact can be uploaded or cached for it.
+		if spec.Artifact != "" || spec.Asset != "" || spec.Digest != "" {
+			return 0, s.processFailure("launch", scope,
+				workspaceInvalid("a declared program cannot also name an artifact or asset"))
+		}
+		if host == "" {
+			return 0, s.processFailure("launch", scope,
+				workspaceInvalid("host must not be empty"))
+		}
+		declaredProgram = strings.TrimSpace(spec.Program)
+		if err := validDeclaredProgram(declaredProgram); err != nil {
+			return 0, s.processFailure("launch", scope, err)
+		}
+		scope = processScope(host, declaredProgram, DeclaredProgramDigest, spec.Arguments)
+	} else if spec.Artifact != "" {
 		cached, ok := s.host.artifactByToken(s.ref.ID, spec.Artifact)
 		if !ok {
 			return 0, s.processFailure("launch", scope,
@@ -685,7 +734,7 @@ func (s *ServiceSession) HostsProcessLaunch(ctx context.Context,
 	if artifact != nil {
 		host = artifact.Host
 		scope = processScope(host, artifact.Program, artifact.Digest, spec.Arguments)
-	} else {
+	} else if declaredProgram == "" {
 		scope = processScope(host, scope.Program, scope.Digest, spec.Arguments)
 	}
 	if err := s.validateProcessArguments(spec.Arguments); err != nil {
@@ -704,7 +753,7 @@ func (s *ServiceSession) HostsProcessLaunch(ctx context.Context,
 	if s.host.remoteProcess == nil {
 		return 0, s.processFailure("launch", scope, unavailableRemoteProcess())
 	}
-	if artifact == nil {
+	if artifact == nil && declaredProgram == "" {
 		uploaded, uploadErr := s.HostsProcessUpload(ctx, host, spec.Asset, scope.Digest)
 		if uploadErr != nil {
 			return 0, uploadErr
@@ -716,6 +765,12 @@ func (s *ServiceSession) HostsProcessLaunch(ctx context.Context,
 				workspaceNotFound("uploaded artifact is no longer available"))
 		}
 		artifact = cached
+	}
+	executablePath := declaredProgram
+	programIdentity := declaredProgram
+	if artifact != nil {
+		executablePath = artifact.Path
+		programIdentity = artifact.Program
 	}
 	timeout := spec.Timeout
 	if timeout <= 0 || timeout > s.host.limits.ProcessTimeout {
@@ -735,8 +790,8 @@ func (s *ServiceSession) HostsProcessLaunch(ctx context.Context,
 	go func() {
 		stream, err := s.host.remoteProcess.Open(reservation.ctx, RemoteProcessSpec{
 			Host:             host,
-			Path:             artifact.Path,
-			Program:          artifact.Program,
+			Path:             executablePath,
+			Program:          programIdentity,
 			Arguments:        append([]string(nil), spec.Arguments...),
 			Environment:      cloneStringMap(spec.Environment),
 			WorkingDirectory: spec.WorkingDirectory,

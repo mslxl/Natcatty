@@ -60,6 +60,14 @@ type Options struct {
 	// DataRoot is the root of the plugin's private storage. Empty creates a
 	// temporary directory owned by the run.
 	DataRoot string
+	// RemoteFiles is the optional Host-mediated remote filesystem port.
+	RemoteFiles appplugin.RemoteFiles
+	// RemoteProcess is the optional exact-Host execution port.
+	RemoteProcess appplugin.RemoteProcess
+	// Grants are exact additional grants applied after the manifest's own
+	// permissions. They let a test or conformance scenario pre-authorize a
+	// resource a plugin would otherwise request through consent.
+	Grants []domainplugin.PermissionGrant
 }
 
 // Scenario is one deterministic sequence layered on top of init and command
@@ -355,8 +363,10 @@ func Start(ctx context.Context, opts Options) (*Runner, error) {
 	}
 	runner.dataRoot = dataRoot
 	env, err := hostenv.New(hostenv.Options{
-		Now:      func() time.Time { return time.Unix(0, clock.CurrentNS()) },
-		DataRoot: dataRoot,
+		Now:           func() time.Time { return time.Unix(0, clock.CurrentNS()) },
+		DataRoot:      dataRoot,
+		RemoteFiles:   opts.RemoteFiles,
+		RemoteProcess: opts.RemoteProcess,
 	})
 	if err != nil {
 		runner.runtime.Close(context.Background())
@@ -371,6 +381,12 @@ func Start(ctx context.Context, opts Options) (*Runner, error) {
 		runner.cleanupDataRoot()
 		return nil, fmt.Errorf("fake host: grant permissions: %w", err)
 	}
+	if len(opts.Grants) > 0 && env.Authority != nil {
+		subject := appplugin.SubjectForRef(ref)
+		for _, grant := range opts.Grants {
+			env.Authority.AddGrant(subject, grant)
+		}
+	}
 	runner.fiber = domainplugin.NewFiberID("fakehost", manifest.ID, 1)
 	runner.session = env.Services.Open(ref, runner.fiber, map[string]any{})
 	if runner.session == nil {
@@ -379,6 +395,10 @@ func Start(ctx context.Context, opts Options) (*Runner, error) {
 		runner.cleanupDataRoot()
 		return nil, errors.New("fake host: host services are closed")
 	}
+	// The container binds the plugin's own package so remote process uploads
+	// can resolve declared assets; the fake host must do the same or a
+	// plugin that ships a worker sees only the unavailable path.
+	runner.session.AttachPackage(appplugin.PackageFS(dir))
 
 	limiter := appplugin.NewLogLimiter(appplugin.MaxLogsPerSecond)
 	var dispatcher appplugin.ServiceDispatcher
