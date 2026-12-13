@@ -34,7 +34,10 @@ type DirectoryPackage struct {
 
 // ValidateDirectory validates an unpacked package in place without writing to
 // it or executing guest code. It checks the tree limits, symlinks, manifest,
-// module hash, module structure, catalogs, and the digest file.
+// module hash, module structure, catalogs, optional worker assets, and the
+// digest file. Worker assets are part of the same package contract the release
+// checks: an altered or unrecorded worker fails discovery as well, so a package
+// cannot be enabled on bytes its own digest record does not name.
 func ValidateDirectory(ctx context.Context, directory string,
 	module appplugin.ModuleValidator) (DirectoryPackage, error) {
 	info, err := os.Stat(directory)
@@ -96,6 +99,12 @@ func ValidateDirectory(ctx context.Context, directory string,
 		}
 	}
 	if err := validateCatalogs(files, manifest); err != nil {
+		return result, err
+	}
+	// Validate the optional remote-worker assets against their digest record.
+	// The files are already in memory, so this adds no I/O and keeps runtime
+	// discovery and the release checks on one contract.
+	if _, err := ValidateWorkerFiles(files); err != nil {
 		return result, err
 	}
 	return result, nil

@@ -245,6 +245,42 @@ func TestValidateDirectoryRejectsAFilePath(t *testing.T) {
 	}
 }
 
+func TestValidateDirectoryRejectsAnAlteredWorkerAsset(t *testing.T) {
+	worker := []byte("worker-bytes")
+	sum := sha256.Sum256(worker)
+	files := baseFiles(t)
+	files["remote-worker/worker-linux-amd64"] = worker
+	files["remote-worker/digests.txt"] = []byte("amd64=" + hex.EncodeToString(sum[:]) + "\n")
+	dir := writePackageTree(t, files)
+	writeDigest(t, dir)
+	if _, err := pluginpackage.ValidateDirectory(context.Background(), dir, nil); err != nil {
+		t.Fatalf("a well-formed worker asset was rejected: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "remote-worker", "worker-linux-amd64"),
+		[]byte("tampered"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	// Refresh the tree digest so only the worker record disagrees. Runtime
+	// discovery validates worker assets too, so an altered worker fails here,
+	// not only in the release check.
+	writeDigest(t, dir)
+	_, err := pluginpackage.ValidateDirectory(context.Background(), dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "sha256 is") {
+		t.Fatalf("altered worker asset = %v", err)
+	}
+}
+
+func TestValidateDirectoryRejectsAWorkerWithoutARecord(t *testing.T) {
+	files := baseFiles(t)
+	files["remote-worker/worker-linux-amd64"] = []byte("worker-bytes")
+	dir := writePackageTree(t, files)
+	writeDigest(t, dir)
+	_, err := pluginpackage.ValidateDirectory(context.Background(), dir, nil)
+	if err == nil || !strings.Contains(err.Error(), "digest record is missing") {
+		t.Fatalf("unrecorded worker asset = %v", err)
+	}
+}
+
 // TestValidateDirectoryAcceptsTheCounterViewFixture proves the discovery path
 // works with the shipped non-database sample package. The staging copies only
 // the files the manifest licenses: the build script and C source are not part
