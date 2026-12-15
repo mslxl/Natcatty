@@ -805,21 +805,29 @@ func rawFoldSet(key string, on bool) {
 	delete(rawExpanded, key)
 }
 
-// outputBody draws a raw or cell body's rows. A short output is drawn as it is;
-// a long one draws its head, a notice naming the hidden lines, and its tail,
-// unless the user asked to see all of it. The fold hides drawing work only:
-// the canonical lines stay complete for Copy, and expanding draws the output
-// with visible-row virtualization (see outputVirtualBody).
+// outputBody draws a raw or cell body's rows. A finished body with a cell
+// size and width builds only the rows in view (see outputVirtualBody); else a
+// short output is drawn as it is, and a folded long one draws its head, a
+// notice naming the hidden lines, and its tail. The fold hides drawing work
+// only: the canonical lines stay complete for Copy.
 func outputBody(c *ui.Context, store *model.Store, b *model.Block, lines []string, viewport, box ui.Rect, selection *Selection) {
 	total := len(lines)
 	key := rawKey(store, b)
 	expanded := rawFoldGet(key)
+	// A finished raw/cell body builds only the rows in view whenever the grid
+	// gives it a cell size and width; a visible block holding a thousand lines
+	// would otherwise build all of them every frame.
+	virtual := b.Exited && CellRowHeight > 0 && CellWidth > 0
 	if total <= rawFoldAbove {
-		outputRows(c, b, lines, 0, selection)
+		if virtual {
+			outputVirtualBody(c, store, b, lines, viewport, box, selection)
+		} else {
+			outputRows(c, b, lines, 0, selection)
+		}
 		return
 	}
 	if expanded {
-		if b.Exited && CellRowHeight > 0 && CellWidth > 0 {
+		if virtual {
 			outputVirtualBody(c, store, b, lines, viewport, box, selection)
 		} else {
 			outputRows(c, b, lines, 0, selection)

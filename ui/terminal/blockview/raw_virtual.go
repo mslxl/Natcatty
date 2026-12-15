@@ -69,7 +69,7 @@ func rawLayoutFor(cacheKey string, lines []string, cols int, rowH float32, fontS
 		}
 		return l
 	}
-	if len(rawLayouts) > 64 {
+	if len(rawLayouts) > 512 {
 		rawLayouts = map[string]*rawLayout{}
 	}
 	l := &rawLayout{cols: cols, rowH: rowH, lines: make([]uint16, len(lines))}
@@ -266,6 +266,78 @@ func rawRuneCells(r rune) int {
 	return w
 }
 
+// LineRange is a half-open range of a block's canonical output lines, as the
+// raw/cell body registers them with the transcript selection.
+type LineRange struct {
+	First int
+	Count int
+}
+
+// OutputRanges returns the canonical line ranges a raw or cell body draws:
+// one range for the whole output, or two for the head and tail it draws while
+// a long output is folded. Toggle rows are not transcript rows and are left
+// out. lines yields the block's canonical lines.
+func OutputRanges(store *model.Store, b *model.Block) []LineRange {
+	lines := rawLines(store, b)
+	total := len(lines)
+	if total == 0 {
+		return nil
+	}
+	if total > rawFoldAbove && !rawFoldGet(rawKey(store, b)) {
+		return []LineRange{{First: 0, Count: rawFoldHead}, {First: total - rawFoldTail, Count: rawFoldTail}}
+	}
+	return []LineRange{{First: 0, Count: total}}
+}
+
+// EstimateBodyHeight estimates the height of a raw/cell body column at the
+// given body width and viewport height, without building rows. It matches the
+// layout the body draws (fold, visible-row virtualization, inner scroll), so a
+// block out of view keeps its place in the flow. viewportH narrows the inner
+// scroll fallback as the drawn block does.
+func EstimateBodyHeight(c *ui.Context, store *model.Store, b *model.Block, width, viewportH float32) float32 {
+	lines := rawLines(store, b)
+	total := len(lines)
+	if total == 0 {
+		return 0
+	}
+	rf := rawFontFor(c)
+	cols := 0
+	if CellWidth > 0 && width > 0 {
+		cols = int(width / CellWidth)
+	}
+	if cols < 1 {
+		cols = 80
+	}
+	lay := rawLayoutFor(rawKey(store, b), lines, cols, CellRowHeight, rf.sig)
+	expanded := rawFoldGet(rawKey(store, b))
+	if total > rawFoldAbove && !expanded {
+		return lay.prefix[rawFoldHead] + rawToggleEstimate + (lay.prefix[total] - lay.prefix[total-rawFoldTail])
+	}
+	if expanded && total > rawInnerScrollAbove {
+		return rawInnerHeight(viewportH)
+	}
+	return lay.prefix[total]
+}
+
+// rawToggleEstimate approximates the fold toggle row's height for unbuilt
+// blocks; a built folded block is measured exactly.
+const rawToggleEstimate = float32(18)
+
+// rawInnerHeight is the maximum height of the bounded inner scroll fallback
+// for a viewport of height viewportH.
+func rawInnerHeight(viewportH float32) float32 {
+	maxH := rawInnerMaxHeight
+	if viewportH > 0 {
+		if h := viewportH * 0.6; h < maxH {
+			if h < 160 {
+				h = 160
+			}
+			maxH = h
+		}
+	}
+	return maxH
+}
+
 // rawInnerScrolls keeps the scroll position of each block that uses the
 // bounded inner scroll fallback.
 var (
@@ -309,7 +381,7 @@ func rawFontFor(c *ui.Context) rawRowFont {
 	}
 }
 
-// outputVirtualBody draws an expanded long output, building only the rows
+// outputVirtualBody draws a finished raw/cell output, building only the rows
 // that intersect the viewport (plus a margin). Rows that are not built are
 // represented by spacers of their estimated height, so the block still reports
 // its full height to the page's scroll.
@@ -408,15 +480,7 @@ func renderVirtualIntervals(c *ui.Context, store *model.Store, b *model.Block, l
 func outputVirtualInner(c *ui.Context, store *model.Store, b *model.Block, lines []string, viewport, box ui.Rect, lay *rawLayout, rf rawRowFont, selection *Selection, tr *transcript.Selection) {
 	total := len(lines)
 	st := rawInnerScrollFor(rawKey(store, b))
-	maxH := rawInnerMaxHeight
-	if viewport.H > 0 {
-		if h := viewport.H * 0.6; h < maxH {
-			if h < 160 {
-				h = 160
-			}
-			maxH = h
-		}
-	}
+	maxH := rawInnerHeight(viewport.H)
 	scroll := ui.Scroll(c).Height(maxH).FillWidth().TrackScroll(st)
 	sbox := scroll.LayoutBounds()
 	sx, sy := scroll.LocalToWindow(0, 0)

@@ -71,16 +71,20 @@ type ownerKey struct {
 	owner int
 }
 
-// rowSource describes an owner whose rows are virtualized: only the rows
-// currently drawn are registered, and every row of the owner resolves its
-// text through text. text returns the row's canonical text, indexed by runes
-// like a native row's model. seq orders the source among the rows and other
-// sources of the frame in document order.
+// rowSource describes a range of an owner's rows that is virtualized: only the
+// rows currently drawn are registered, and every row in the range resolves its
+// text through text. first is the range's first row index and count its length.
+// cells says columns count terminal cells (with text indexed by cells, as cell
+// rows are); otherwise they count runes, as a native row's model does. seq
+// orders the source among the rows and other sources of the frame in document
+// order.
 type rowSource struct {
 	kind  Kind
 	owner int
+	first int
 	seq   int
 	count int
+	cells bool
 	text  func(index int) string
 }
 
@@ -168,7 +172,7 @@ type Selection struct {
 	// sources, nextSources are the virtualized owners of the committed and the
 	// being-built frame; nextSeq orders the rows and sources registered since
 	// Reset.
-	sources, nextSources map[ownerKey]*rowSource
+	sources, nextSources map[ownerKey][]*rowSource
 	nextSeq              int
 	// snap is the selection's text the last time both of its endpoints named
 	// rows, and snapOK says it holds one. A row can leave the frame under a
@@ -197,7 +201,7 @@ func (s *Selection) Reset(cellWidth float32) {
 	}
 	clear(s.nextIndex)
 	if s.nextSources == nil {
-		s.nextSources = make(map[ownerKey]*rowSource)
+		s.nextSources = make(map[ownerKey][]*rowSource)
 	}
 	clear(s.nextSources)
 	s.nextSeq = 0
@@ -259,16 +263,28 @@ func (s *Selection) AddNativeRect(key Key, text NativeText, rect ui.Rect) {
 // text. Call it at the owner's place in document order, while the frame is
 // being built. Rows of the owner registered with Add* this frame are looked
 // up for geometry and painting; ordering and Copy use the source, so a
-// selection can span rows that were never built.
+// selection can span rows that were never built. text is indexed by runes,
+// like a native row's model.
 func (s *Selection) AddVirtual(kind Kind, owner, count int, text func(index int) string) {
+	s.AddVirtualRange(kind, owner, 0, count, false, text)
+}
+
+// AddVirtualRange registers the rows [first, first+count) of an owner as a
+// virtual range. A block that draws a head and a tail of its lines registers
+// two ranges in reading order. cells selects cell-indexed columns (as cell
+// rows have) instead of rune-indexed ones; text receives the row's absolute
+// index.
+func (s *Selection) AddVirtualRange(kind Kind, owner, first, count int, cells bool, text func(index int) string) {
 	if s == nil || count <= 0 || text == nil {
 		return
 	}
 	if s.nextSources == nil {
-		s.nextSources = make(map[ownerKey]*rowSource)
+		s.nextSources = make(map[ownerKey][]*rowSource)
 	}
 	ok := ownerKey{kind: kind, owner: owner}
-	s.nextSources[ok] = &rowSource{kind: kind, owner: owner, seq: s.nextSeq, count: count, text: text}
+	s.nextSources[ok] = append(s.nextSources[ok], &rowSource{
+		kind: kind, owner: owner, first: first, seq: s.nextSeq, count: count, cells: cells, text: text,
+	})
 	s.nextSeq++
 }
 
@@ -356,17 +372,22 @@ func (s *Selection) nextOrderOf(k Key) (seq, idx int, ok bool) {
 	return orderOfSet(s.nextIndex, s.nextRows, s.nextSources, k)
 }
 
-func orderOfSet(index map[Key]int, rows []row, sources map[ownerKey]*rowSource, k Key) (seq, idx int, ok bool) {
-	if src, ok := sources[ownerKey{kind: k.Kind, owner: k.Owner}]; ok {
-		if k.Index < 0 || k.Index >= src.count {
-			return 0, 0, false
+func orderOfSet(index map[Key]int, rows []row, sources map[ownerKey][]*rowSource, k Key) (seq, idx int, ok bool) {
+	for _, src := range sources[ownerKey{kind: k.Kind, owner: k.Owner}] {
+		if k.Index >= src.first && k.Index < src.first+src.count {
+			return src.seq, k.Index - src.first, true
 		}
-		return src.seq, k.Index, true
 	}
 	if i, ok := index[k]; ok {
 		return rows[i].seq, 0, true
 	}
 	return 0, 0, false
+}
+
+// hasSource reports whether kind and owner have any virtual range in the
+// given set of sources.
+func hasSource(sources map[ownerKey][]*rowSource, kind Kind, owner int) bool {
+	return len(sources[ownerKey{kind: kind, owner: owner}]) > 0
 }
 
 // cmpOrder orders two document positions.
@@ -448,7 +469,7 @@ func (s *Selection) Commit() {
 	s.index, s.nextIndex = s.nextIndex, s.index
 	s.sources, s.nextSources = s.nextSources, s.sources
 	if s.nextSources == nil {
-		s.nextSources = make(map[ownerKey]*rowSource)
+		s.nextSources = make(map[ownerKey][]*rowSource)
 	} else {
 		clear(s.nextSources)
 	}
@@ -459,7 +480,7 @@ func (s *Selection) Commit() {
 // ownerPresent reports whether the frame being built still has any row of k's
 // owner: the block, the replay band, or the screen.
 func (s *Selection) ownerPresent(k Key) bool {
-	if _, ok := s.nextSources[ownerKey{kind: k.Kind, owner: k.Owner}]; ok {
+	if hasSource(s.nextSources, k.Kind, k.Owner) {
 		return true
 	}
 	for i := range s.nextRows {
@@ -604,19 +625,21 @@ func (s *Selection) SelectAll() {
 	)
 	for i := range s.rows {
 		r := &s.rows[i]
-		if _, ok := s.sources[ownerKey{kind: r.key.Kind, owner: r.key.Owner}]; ok {
+		if hasSource(s.sources, r.key.Kind, r.key.Owner) {
 			continue
 		}
 		if !have || cmpOrder(r.seq, 0, fs, fi) < 0 {
 			fs, fi, firstKey, have = r.seq, 0, r.key, true
 		}
 	}
-	for _, src := range s.sources {
-		if src.count <= 0 {
-			continue
-		}
-		if !have || cmpOrder(src.seq, 0, fs, fi) < 0 {
-			fs, fi, firstKey, have = src.seq, 0, Key{Kind: src.kind, Owner: src.owner}, true
+	for _, list := range s.sources {
+		for _, src := range list {
+			if src.count <= 0 {
+				continue
+			}
+			if !have || cmpOrder(src.seq, 0, fs, fi) < 0 {
+				fs, fi, firstKey, have = src.seq, 0, Key{Kind: src.kind, Owner: src.owner, Index: src.first}, true
+			}
 		}
 	}
 	if !have {
@@ -630,23 +653,29 @@ func (s *Selection) SelectAll() {
 	)
 	for i := range s.rows {
 		r := &s.rows[i]
-		if _, ok := s.sources[ownerKey{kind: r.key.Kind, owner: r.key.Owner}]; ok {
+		if hasSource(s.sources, r.key.Kind, r.key.Owner) {
 			continue
 		}
 		if !haveLast || cmpOrder(r.seq, 0, ls, li) >= 0 {
 			ls, li, lastKey, lastCell, haveLast = r.seq, 0, r.key, r.cells, true
 		}
 	}
-	for _, src := range s.sources {
-		if src.count <= 0 {
-			continue
-		}
-		idx := src.count - 1
-		if !haveLast || cmpOrder(src.seq, idx, ls, li) >= 0 {
-			text := src.text(idx)
-			ls, li, haveLast = src.seq, idx, true
-			lastKey = Key{Kind: src.kind, Owner: src.owner, Index: idx}
-			lastCell = utf8.RuneCountInString(text)
+	for _, list := range s.sources {
+		for _, src := range list {
+			if src.count <= 0 {
+				continue
+			}
+			idx := src.count - 1
+			if !haveLast || cmpOrder(src.seq, idx, ls, li) >= 0 {
+				text := src.text(src.first + idx)
+				ls, li, haveLast = src.seq, idx, true
+				lastKey = Key{Kind: src.kind, Owner: src.owner, Index: src.first + idx}
+				if src.cells {
+					lastCell = cellWidthOf(text)
+				} else {
+					lastCell = utf8.RuneCountInString(text)
+				}
+			}
 		}
 	}
 	s.anchor = Point{Key: firstKey}
@@ -1012,13 +1041,13 @@ func (s *Selection) textNow() string {
 		seq   int
 		row   int // index into s.rows, -1 for a source
 		src   *rowSource
-		loIdx int
+		loIdx int // absolute row index within the source's owner
 		hiIdx int
 	}
 	var segs []segment
 	for i := range s.rows {
 		r := &s.rows[i]
-		if _, ok := s.sources[ownerKey{kind: r.key.Kind, owner: r.key.Owner}]; ok {
+		if hasSource(s.sources, r.key.Kind, r.key.Owner) {
 			continue // resolved through its source
 		}
 		if cmpOrder(r.seq, 0, ss, si) < 0 || cmpOrder(r.seq, 0, es, ei) > 0 {
@@ -1026,21 +1055,27 @@ func (s *Selection) textNow() string {
 		}
 		segs = append(segs, segment{seq: r.seq, row: i})
 	}
-	for _, src := range s.sources {
-		if src.count <= 0 {
-			continue
+	for _, list := range s.sources {
+		for _, src := range list {
+			if src.count <= 0 {
+				continue
+			}
+			loAbs, hiAbs := src.first, src.first+src.count-1
+			if src.kind == start.Key.Kind && src.owner == start.Key.Owner &&
+				start.Key.Index >= loAbs && start.Key.Index <= hiAbs && start.Key.Index > loAbs {
+				loAbs = start.Key.Index
+			}
+			if src.kind == end.Key.Kind && src.owner == end.Key.Owner &&
+				end.Key.Index >= loAbs && end.Key.Index <= hiAbs && end.Key.Index < hiAbs {
+				hiAbs = end.Key.Index
+			}
+			if loAbs > hiAbs ||
+				cmpOrder(src.seq, hiAbs-src.first, ss, si) < 0 ||
+				cmpOrder(src.seq, loAbs-src.first, es, ei) > 0 {
+				continue
+			}
+			segs = append(segs, segment{seq: src.seq, row: -1, src: src, loIdx: loAbs, hiIdx: hiAbs})
 		}
-		loIdx, hiIdx := 0, src.count-1
-		if src.kind == start.Key.Kind && src.owner == start.Key.Owner && start.Key.Index > loIdx {
-			loIdx = start.Key.Index
-		}
-		if src.kind == end.Key.Kind && src.owner == end.Key.Owner && end.Key.Index < hiIdx {
-			hiIdx = end.Key.Index
-		}
-		if loIdx > hiIdx || cmpOrder(src.seq, hiIdx, ss, si) < 0 || cmpOrder(src.seq, loIdx, es, ei) > 0 {
-			continue
-		}
-		segs = append(segs, segment{seq: src.seq, row: -1, src: src, loIdx: loIdx, hiIdx: hiIdx})
 	}
 	sort.Slice(segs, func(i, j int) bool { return segs[i].seq < segs[j].seq })
 
@@ -1063,15 +1098,29 @@ func (s *Selection) textNow() string {
 		for idx := g.loIdx; idx <= g.hiIdx; idx++ {
 			newline()
 			text := src.text(idx)
+			isStart := src.kind == start.Key.Kind && src.owner == start.Key.Owner && idx == start.Key.Index
+			isEnd := src.kind == end.Key.Kind && src.owner == end.Key.Owner && idx == end.Key.Index
+			if src.cells {
+				cells := cellWidthOf(text)
+				from, to := 0, max(cells-1, 0)
+				if isStart {
+					from = start.Col
+				}
+				if isEnd {
+					to = end.Col
+				}
+				out.WriteString(strings.TrimRight(sliceCells(text, from, to), " "))
+				continue
+			}
 			n := utf8.RuneCountInString(text)
 			if n == 0 {
 				continue
 			}
 			from, to := 0, n
-			if src.kind == start.Key.Kind && src.owner == start.Key.Owner && idx == start.Key.Index {
+			if isStart {
 				from = start.Col
 			}
-			if src.kind == end.Key.Kind && src.owner == end.Key.Owner && idx == end.Key.Index {
+			if isEnd {
 				to = end.Col + 1
 			}
 			from = max(0, min(from, n))

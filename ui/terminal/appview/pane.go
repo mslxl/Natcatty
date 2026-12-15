@@ -287,7 +287,7 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			*hooks.Hover = Hover{}
 		}
 	}
-	followState.Update(scroll)
+	pinned := followState.Update(scroll)
 	// A command no lens claims draws cells where the live grid's rows were. They take
 	// the grid's measured row height, the same cell every live row has.
 	blockview.CellRowHeight = cellHeight
@@ -393,7 +393,7 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 		// finite height on this flow column, the self-drawn input box shrinks to
 		// the prompt's rows; clicking the empty terminal area then lands outside
 		// the focusable element and the next key appears to be lost.
-		col := ui.Column(c).Gap(6).FillHeight()
+		col := ui.Column(c).Gap(flowBlockGap).FillHeight()
 		if !pictures {
 			col = col.PaddingX(flowPadY)
 		}
@@ -465,25 +465,46 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 				// keyboard back.
 				Press: hooks.Click,
 			}
-			if startupEnd > 0 {
-				renderStartup(c, frame, startupEnd, theme, hooks)
-			}
-			for i := range blocks {
-				// A command that is still running lives in the terminal: its output is
-				// the live screen below, so a cell for it would show the same bytes
-				// twice. Terminal swaps the cell in when the command ends, which is what
-				// ClearOnExit does here (the screen is emptied as the flow gains the
-				// cell).
-				//
-				// The exception is a running command whose lens already built a view:
-				// Terminal draws that block while the command runs (its bar carries
-				// the running colour, `data-state='running'`), and the view is the one
-				// place its output shows. Tail.RunningHasView crops the same command's
-				// rows out of the live area, so the block here is not a second copy.
-				runningWithView := !blocks[i].Exited && blocks[i].Native != nil
-				if (!blocks[i].Exited && !runningWithView) || !renderHistory {
-					continue
+			// A command that is still running lives in the terminal: its output is
+			// the live screen below, so a cell for it would show the same bytes
+			// twice. Terminal swaps the cell in when the command ends, which is what
+			// ClearOnExit does here (the screen is emptied as the flow gains the
+			// cell).
+			//
+			// The exception is a running command whose lens already built a view:
+			// Terminal draws that block while the command runs (its bar carries
+			// the running colour, `data-state='running'`), and the view is the one
+			// place its output shows. Tail.RunningHasView crops the same command's
+			// rows out of the live area, so the block here is not a second copy.
+			var rendered []int
+			if renderHistory {
+				for i := range blocks {
+					runningWithView := !blocks[i].Exited && blocks[i].Native != nil
+					if !blocks[i].Exited && !runningWithView {
+						continue
+					}
+					rendered = append(rendered, i)
 				}
+			}
+			prompts := make([][][]ui.Span, len(rendered))
+			for pos, i := range rendered {
+				prompts[pos] = commandPromptRows(&blocks[i], hooks, termFG)
+			}
+			st := flowStateFor(store, epoch)
+			built, heights := planFlow(c, store, st, blocks, rendered, prompts, viewport, scroll, pinned, startupEnd > 0, startupEnd, cellHeight)
+			skipH := float32(0)
+			skipN := 0
+			flushSpacer := func() {
+				if skipN > 0 {
+					ui.Box(c).Height(skipH + flowBlockGap*float32(skipN-1)).FillWidth()
+					skipH, skipN = 0, 0
+				}
+			}
+			if startupEnd > 0 {
+				el := renderStartup(c, frame, startupEnd, theme, hooks)
+				el.DrawOver(func(_ *ui.Painter, r ui.Rect) { st.record(flowStartupKey, r.H, viewport.W, cellHeight) })
+			}
+			for pos, i := range rendered {
 				// The command's rows were live rows until this block appeared:
 				// carry a selection made there onto the block's own prompt band
 				// and output lines before the block registers them. The live
@@ -500,12 +521,21 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 						}
 					}
 				}
+				if !built[pos] {
+					registerSkippedBlockRows(store, &blocks[i], prompts[pos], blockSel.Transcript)
+					skipH += heights[pos]
+					skipN++
+					continue
+				}
+				flushSpacer()
+				key := flowBlockKey(store, &blocks[i])
 				// The live grid sits `livePad` inside its rounded background; a
 				// finished command's rows replace that grid, so they need the same
 				// inset or the prompt jumps left and up the moment the command ends
 				// (Terminal draws its grid and its blocks on one left edge). The block's
 				// own 10 px body padding then sits inside it, as `.sf-block`'s does.
 				cell := ui.Column(c).FillWidth()
+				cell.DrawOver(func(_ *ui.Painter, r ui.Rect) { st.record(key, r.H, viewport.W, cellHeight) })
 				cell.Children(func() {
 					// The band replaces the live grid's own rows: it carries the
 					// grid's top inset, and the body starts one cell row below the
@@ -522,6 +552,7 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 					})
 				})
 			}
+			flushSpacer()
 			wave = Live(c, frame, showCursor, term, size, images, followState, ripple, bell, tail, cursor, theme, viewport.H, renderHistory && len(blocks) > 0, hooks)
 		})
 	})
@@ -735,7 +766,7 @@ func liveStart(frame Frame, tail Tail) int {
 // it, so the ripple's coordinates include it too.
 const livePad = 6
 
-func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, hooks Hooks) {
+func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, hooks Hooks) ui.Element {
 	_, bg := TermColors(c, theme)
 	rows := frame.gridLines(c, 0, end, hooks.Selection, theme)
 	startupBG, startupDraw := wallpaper.Surface(c, bg)
@@ -800,6 +831,7 @@ func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, h
 			}
 		})
 	})
+	return startup
 }
 
 // renderCommandPrompt draws the rows a finished command's prompt and echoed
@@ -813,23 +845,35 @@ func renderStartup(c *ui.Context, frame Frame, end int, theme *terminal.Theme, h
 // could not match the shell's own (starship, powerlevel10k, any PS1). It
 // reports whether it drew any rows: without a band the block body carries the
 // top inset instead.
-func renderCommandPrompt(c *ui.Context, b *model.Block, hooks Hooks, termFG, termBG, selColor ui.Color) bool {
+// commandPromptRows returns the rows a finished command's prompt and echoed
+// input occupy: the captured grid rows (Hooks.PromptRows), else the typed line
+// split over newlines. It returns nil when the command reported neither.
+func commandPromptRows(b *model.Block, hooks Hooks, fg ui.Color) [][]ui.Span {
 	var rows [][]ui.Span
 	if hooks.PromptRows != nil {
 		rows = hooks.PromptRows(b.ID)
 	}
+	if len(rows) > 0 {
+		return rows
+	}
+	typed := b.Cmd.Typed
+	if typed == "" {
+		typed = b.Cmd.Line
+	}
+	if typed == "" {
+		return nil
+	}
+	// A multi-line paste is several rows even without a capture.
+	for _, line := range strings.Split(typed, "\n") {
+		rows = append(rows, []ui.Span{{Text: strings.TrimSuffix(line, "\r"), Color: fg}})
+	}
+	return rows
+}
+
+func renderCommandPrompt(c *ui.Context, b *model.Block, hooks Hooks, termFG, termBG, selColor ui.Color) bool {
+	rows := commandPromptRows(b, hooks, termFG)
 	if len(rows) == 0 {
-		typed := b.Cmd.Typed
-		if typed == "" {
-			typed = b.Cmd.Line
-		}
-		if typed == "" {
-			return false
-		}
-		// A multi-line paste is several rows even without a capture.
-		for _, line := range strings.Split(typed, "\n") {
-			rows = append(rows, []ui.Span{{Text: strings.TrimSuffix(line, "\r"), Color: termFG}})
-		}
+		return false
 	}
 	// The live grid's rows start livePad inside the pane, above the first one
 	// too: the band stands in for those rows, so it takes the same top inset.
