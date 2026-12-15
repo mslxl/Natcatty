@@ -413,9 +413,9 @@ jobs:
           set -euo pipefail
           if [ "${RUNNER_OS}" = "Linux" ]; then
             xvfb-run -a dbus-run-session -- \
-              go test ./internal/noteswebviewsmoke -count=1 -v
+              go test ./ui/pluginwebview/noteswebviewsmoke -count=1 -v
           else
-            go test ./internal/noteswebviewsmoke -count=1 -v
+            go test ./ui/pluginwebview/noteswebviewsmoke -count=1 -v
           fi
 
       - name: Upload native WebView evidence
