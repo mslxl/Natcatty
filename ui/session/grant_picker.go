@@ -9,8 +9,19 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
+	"github.com/mslxl/natcatty/ui/kit"
 	"github.com/mslxl/natcatty/ui/locales"
 )
+
+// GrantPickerHost describes one saved Host the host-rendered picker displays
+// so the user can choose by label and address instead of typing an opaque id.
+type GrantPickerHost struct {
+	ID       string
+	Label    string
+	Detail   string
+	Protocol string
+	Group    string
+}
 
 // defaultPickerTimeout matches the plugin service consent timeout. An
 // unanswered picker is a cancellation and therefore a denial.
@@ -23,18 +34,21 @@ type GrantPicker struct {
 	mu      sync.Mutex
 	queue   []*pickerRequest
 	redraw  func()
+	hosts   func() []GrantPickerHost
 	timeout time.Duration
 }
 
 type pickerRequest struct {
-	request domainplugin.PickRequest
-	host    string
-	path    string
-	program string
-	digest  string
-	policy  string
-	args    string
-	answer  chan pickerAnswer
+	request    domainplugin.PickRequest
+	host       string
+	hostFilter string
+	hostList   []GrantPickerHost
+	path       string
+	program    string
+	digest     string
+	policy     string
+	args       string
+	answer     chan pickerAnswer
 }
 
 type pickerAnswer struct {
@@ -60,6 +74,12 @@ func WithGrantPickerTimeout(timeout time.Duration) GrantPickerOption {
 	}
 }
 
+// WithGrantPickerHosts supplies the saved Host catalog so Host pickers render
+// a searchable list instead of a raw Host id field.
+func WithGrantPickerHosts(fn func() []GrantPickerHost) GrantPickerOption {
+	return func(p *GrantPicker) { p.hosts = fn }
+}
+
 // NewGrantPicker returns an empty picker queue.
 func NewGrantPicker(opts ...GrantPickerOption) *GrantPicker {
 	picker := &GrantPicker{timeout: defaultPickerTimeout}
@@ -77,10 +97,17 @@ func (p *GrantPicker) PickResource(ctx context.Context,
 	if err := ctx.Err(); err != nil {
 		return domainplugin.PickedResource{}, err
 	}
+	var hostList []GrantPickerHost
+	if p.hosts != nil && (request.Kind == domainplugin.ScopeHost ||
+		request.Kind == domainplugin.ScopeRemoteFiles ||
+		request.Kind == domainplugin.ScopeProcess) {
+		hostList = p.hosts()
+	}
 	queued := &pickerRequest{
-		request: request,
-		host:    request.Host,
-		answer:  make(chan pickerAnswer, 1),
+		request:  request,
+		host:     request.Host,
+		hostList: hostList,
+		answer:   make(chan pickerAnswer, 1),
 	}
 	p.mu.Lock()
 	p.queue = append(p.queue, queued)
@@ -124,6 +151,21 @@ func (p *GrantPicker) Pending() int {
 // HostInput returns the draft Host for the current picker request.
 func (p *GrantPicker) HostInput() *string {
 	return p.input(func(q *pickerRequest) *string { return &q.host })
+}
+
+// hostFilterInput returns the search query for the current Host list.
+func (p *GrantPicker) hostFilterInput() *string {
+	return p.input(func(q *pickerRequest) *string { return &q.hostFilter })
+}
+
+// hostOptions returns the snapshot of selectable Hosts for the current request.
+func (p *GrantPicker) hostOptions() []GrantPickerHost {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if len(p.queue) == 0 {
+		return nil
+	}
+	return p.queue[0].hostList
 }
 
 // PathInput returns the draft path for the current picker request.
@@ -243,7 +285,67 @@ func GrantPickerView(p *GrantPicker) func(*ui.Context) {
 						request.Kind == domainplugin.ScopeRemoteFiles ||
 						request.Kind == domainplugin.ScopeProcess) {
 					ui.Text(c, m.GrantPickHost()).FontSize(12)
-					ui.TextInput(c, input).Width(420)
+					options := p.hostOptions()
+					if len(options) > 0 {
+						filter := p.hostFilterInput()
+						if filter != nil {
+							ui.TextInput(c, filter).FillWidth()
+						}
+						needle := ""
+						if filter != nil {
+							needle = strings.ToLower(strings.TrimSpace(*filter))
+						}
+						ui.Scroll(c).FillWidth().Height(220).Children(func() {
+							ui.Column(c).FillWidth().Gap(2).Children(func() {
+								matched := 0
+								for _, host := range options {
+									if needle != "" &&
+										!strings.Contains(strings.ToLower(host.Label), needle) &&
+										!strings.Contains(strings.ToLower(host.Detail), needle) &&
+										!strings.Contains(strings.ToLower(host.Group), needle) &&
+										!strings.Contains(strings.ToLower(host.Protocol), needle) {
+										continue
+									}
+									matched++
+									selected := *input == host.ID
+									hostID := host.ID
+									row := ui.Row(c).FillWidth().Padding(6, 8).Gap(8).AlignItems(ui.Center)
+									colors := kit.PopoverRow(c, row, selected)
+									row.Children(func() {
+										title := host.Label
+										if title == "" {
+											title = host.Detail
+										}
+										if title == "" {
+											title = host.ID
+										}
+										label := ui.Text(c, title).FontSize(13).SingleLine().
+											MinWidth(0).Grow(1).TextColor(colors.Text)
+										if selected {
+											label.Bold()
+										}
+										if host.Detail != "" && host.Detail != title {
+											ui.Text(c, host.Detail).FontSize(11).SingleLine().
+												MaxWidth(200).TextColor(colors.Muted)
+										}
+										if host.Protocol != "" {
+											ui.Text(c, strings.ToUpper(host.Protocol)).FontSize(10).
+												SingleLine().TextColor(colors.Muted)
+										}
+									})
+									row.OnClick(func() {
+										*input = hostID
+										c.Invalidate()
+									})
+								}
+								if matched == 0 {
+									ui.Text(c, "No matching hosts").FontSize(12).TextColor(t.TextMuted).Padding(8, 4)
+								}
+							})
+						})
+					} else {
+						ui.TextInput(c, input).Width(420)
+					}
 				}
 				if input := p.PathInput(); input != nil &&
 					(request.Kind == domainplugin.ScopeFiles ||

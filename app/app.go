@@ -761,7 +761,32 @@ func run(options runOptions) error {
 	grantPrompt := sessionui.NewGrantPrompt(
 		sessionui.WithGrantPromptRedrawRequest(invalidate))
 	grantPicker := sessionui.NewGrantPicker(
-		sessionui.WithGrantPickerRedrawRequest(invalidate))
+		sessionui.WithGrantPickerRedrawRequest(invalidate),
+		sessionui.WithGrantPickerHosts(func() []sessionui.GrantPickerHost {
+			hosts, err := vaultService.List(context.Background())
+			if err != nil {
+				return nil
+			}
+			out := make([]sessionui.GrantPickerHost, 0, len(hosts))
+			for _, host := range hosts {
+				detail := host.Hostname
+				if host.Username != "" && host.Hostname != "" {
+					detail = host.Username + "@" + host.Hostname
+				}
+				if host.Port > 0 && host.Hostname != "" {
+					detail = fmt.Sprintf("%s:%d", detail, host.Port)
+				}
+				out = append(out, sessionui.GrantPickerHost{
+					ID:       string(host.ID),
+					Label:    host.Label,
+					Detail:   detail,
+					Protocol: string(host.Protocol),
+					Group:    host.Group,
+				})
+			}
+			return out
+		}),
+	)
 
 	// A persisted host-key trust decision marks the Vault's Known Host list
 	// stale through this pointer, which is declared with the app's other
