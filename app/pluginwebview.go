@@ -308,6 +308,7 @@ func (p *mygoWebviewPort) Open(_ context.Context, request appplugin.WebviewOpenR
 		},
 		locale: request.Locale,
 		dir:    request.Direction,
+		theme:  request.Theme,
 	}
 	if request.Bridge != nil {
 		p.router.add(page, adapter.route)
@@ -339,7 +340,7 @@ func (p *mygoWebviewPort) Open(_ context.Context, request appplugin.WebviewOpenR
 			event.PreventDefault()
 		}
 	})
-	page.OnDidFinishLoad(func() { adapter.applyLocale() })
+	page.OnDidFinishLoad(func() { adapter.applyAppearance() })
 	page.OnRenderProcessGone(func(reason string) {
 		p.router.remove(page)
 		if request.Crashed != nil {
@@ -371,6 +372,8 @@ type mygoWebviewPage struct {
 	route    pluginWebviewRoute
 	locale   string
 	dir      appplugin.UIDirection
+	theme    appplugin.WebviewTheme
+	appearMu sync.Mutex
 
 	destroyOnce sync.Once
 }
@@ -403,21 +406,68 @@ func (p *mygoWebviewPage) Destroy() {
 // SetLocale makes the document's language and direction follow the host. The
 // page reads documentElement lang/dir, not MyGo's injected runtime.
 func (p *mygoWebviewPage) SetLocale(locale string, direction appplugin.UIDirection) {
+	p.appearMu.Lock()
 	p.locale, p.dir = locale, direction
+	p.appearMu.Unlock()
 	if p.view.IsDestroyed() {
 		return
 	}
-	go p.applyLocale()
+	go p.applyAppearance()
 }
 
-func (p *mygoWebviewPage) applyLocale() {
+func (p *mygoWebviewPage) SetTheme(theme appplugin.WebviewTheme) {
+	p.appearMu.Lock()
+	p.theme = theme
+	p.appearMu.Unlock()
 	if p.view.IsDestroyed() {
 		return
 	}
-	script := fmt.Sprintf("document.documentElement.lang=%s;document.documentElement.dir=%s;",
-		strconv.Quote(p.locale), strconv.Quote(string(p.dir)))
+	go p.applyAppearance()
+}
+
+// BeforeClose runs the page's optional generic lifecycle hook and waits for
+// its promise. A false result or rejection cancels the close.
+func (p *mygoWebviewPage) BeforeClose(ctx context.Context) error {
+	if p.view.IsDestroyed() {
+		return nil
+	}
+	_, err := p.page.EvalContext(ctx, `
+const lifecycle = window.natcattyLifecycle;
+if (lifecycle && typeof lifecycle.beforeClose === "function") {
+  const result = await lifecycle.beforeClose();
+  if (result === false) {
+    throw new Error("page declined to close");
+  }
+}`)
+	return err
+}
+
+func (p *mygoWebviewPage) applyAppearance() {
+	if p.view.IsDestroyed() {
+		return
+	}
+	p.appearMu.Lock()
+	locale, direction, theme := p.locale, p.dir, p.theme
+	p.appearMu.Unlock()
+	style := fmt.Sprintf(
+		"const s=document.documentElement.style;"+
+			"s.setProperty('--natcatty-background',%s);"+
+			"s.setProperty('--natcatty-foreground',%s);"+
+			"s.setProperty('--natcatty-muted',%s);"+
+			"s.setProperty('--natcatty-accent',%s);"+
+			"s.setProperty('--natcatty-border',%s);"+
+			"s.setProperty('--natcatty-font-family',%s);"+
+			"document.documentElement.dataset.theme=%s;"+
+			"document.documentElement.dataset.reduceMotion=%s;",
+		strconv.Quote(theme.Background), strconv.Quote(theme.Foreground),
+		strconv.Quote(theme.Muted), strconv.Quote(theme.Accent),
+		strconv.Quote(theme.Border), strconv.Quote(theme.FontFamily),
+		strconv.Quote(map[bool]string{true: "dark", false: "light"}[theme.Dark]),
+		strconv.Quote(strconv.FormatBool(theme.ReduceMotion)))
+	script := fmt.Sprintf("document.documentElement.lang=%s;document.documentElement.dir=%s;%s",
+		strconv.Quote(locale), strconv.Quote(string(direction)), style)
 	if _, err := p.page.Eval(script); err != nil {
-		log.Printf("natcatty: plugin webview locale: %v", err)
+		log.Printf("natcatty: plugin webview appearance: %v", err)
 	}
 }
 
@@ -451,7 +501,8 @@ func (h *pluginWebviewScheme) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		http.NotFound(w, r)
 		return
 	}
-	asset, err := manager.Container().ServeWebview(pluginID, r.Header.Get("Origin"), r.URL.Path)
+	asset, err := manager.Container().ServeWebview(pluginID,
+		r.Header.Get("Origin"), r.URL.Path)
 	if err != nil {
 		switch {
 		case errors.Is(err, appplugin.ErrWebviewCrossOrigin):

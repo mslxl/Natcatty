@@ -470,7 +470,7 @@ func newMCPWriteFixture(t *testing.T, options ...func(*mcpWriteFixtureConfig)) *
 	t.Cleanup(secrets.Close)
 	vault := appvault.NewService(database, appvault.WithSecrets(secrets),
 		appvault.WithKeys(database), appvault.WithGroups(database),
-		appvault.WithNotes(database), appvault.WithSnippets(database),
+		appvault.WithSnippets(database),
 		appvault.WithIdentities(database), appvault.WithProxyProfiles(database),
 		appvault.WithKnownHosts(database), appvault.WithImportStore(database))
 
@@ -606,14 +606,14 @@ var ticket58MappedScriptWrites = map[string]bool{
 
 func TestMCPWriteCatalogEveryWriteMapsOrIsExplicitlyUnavailable(t *testing.T) {
 	fixture := newMCPWriteFixture(t)
-	writeTools := make([]string, 0, 43)
+	writeTools := make([]string, 0, 39)
 	for _, tool := range catalog.All() {
 		if tool.Policy.Write {
 			writeTools = append(writeTools, tool.Name)
 		}
 	}
-	if len(writeTools) != 43 {
-		t.Fatalf("catalog write tools = %d, want 43", len(writeTools))
+	if len(writeTools) != 39 {
+		t.Fatalf("catalog write tools = %d, want 39", len(writeTools))
 	}
 	// Every unavailable tool answers with the typed localized code, never the
 	// ticket-57 generic fallback.
@@ -849,8 +849,7 @@ func TestMCPVaultWritesMarkTheVaultSurfaceStale(t *testing.T) {
 func TestVaultRecordToolClassifiesVaultWrites(t *testing.T) {
 	for _, tool := range []string{
 		"vault_hosts_create", "vault_hosts_update", "vault_hosts_delete",
-		"vault_hosts_import", "host_notes_set", "vault_notes_create",
-		"vault_notes_update", "vault_notes_delete", "vault_notes_import",
+		"vault_hosts_import", "host_notes_set",
 		"vault_groups_create", "vault_groups_update", "vault_groups_delete",
 		"snippets_create", "snippets_update", "snippets_delete",
 	} {

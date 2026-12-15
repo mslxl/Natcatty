@@ -16,15 +16,13 @@ import (
 func exportFormatOptions(m locales.Messages) (codes, labels []string) {
 	codes = []string{
 		string(appvault.ExportJSON), string(appvault.ExportCSV),
-		string(appvault.ExportSnippets), string(appvault.ExportNotesMarkdown),
-		string(appvault.ExportNotesHTML), string(appvault.ExportNotesZIP),
+		string(appvault.ExportSnippets),
 		string(appvault.ExportKeys), string(appvault.ExportThemes),
 		string(appvault.ExportLogsJSON), string(appvault.ExportLogsCSV),
 	}
 	labels = []string{
 		m.VaultExportFormatJSON(), m.VaultExportFormatCSV(),
-		m.VaultExportFormatSnippets(), m.VaultExportFormatNotesMarkdown(),
-		m.VaultExportFormatNotesHTML(), m.VaultExportFormatNotesZIP(),
+		m.VaultExportFormatSnippets(),
 		m.VaultExportFormatKeys(), m.VaultExportFormatThemes(),
 		m.VaultExportFormatLogsJSON(), m.VaultExportFormatLogsCSV(),
 	}
@@ -150,7 +148,7 @@ func exportPanel(c *ui.Context, s *vaultstate.State, m locales.Messages, t *ui.T
 	}
 	ui.Row(c).Gap(8).Children(func() {
 		if ui.PrimaryButton(c, m.VaultExportExport()).Clicked() {
-			_ = s.Export(m.VaultExportNotesPageTitle())
+			_ = s.Export()
 			c.Invalidate()
 		}
 		if ui.Button(c, m.VaultHostCancel()).Clicked() {

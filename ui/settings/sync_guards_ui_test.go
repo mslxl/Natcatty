@@ -172,8 +172,6 @@ func TestSyncSurfaceLocalizesEntityFamilies(t *testing.T) {
 		"snippets":            en.SearchSectionSnippet(),
 		"groups":              en.SearchSectionHostGroup(),
 		"snippetPackages":     en.SearchSectionSnippetPackage(),
-		"notes":               en.SearchSectionNote(),
-		"noteGroups":          en.SearchSectionNoteGroup(),
 		"portForwardingRules": en.TrayForwarding(),
 		"settings":            en.NavSettings(),
 	}

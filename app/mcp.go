@@ -58,8 +58,6 @@ const (
 type mcpVaultReader interface {
 	List(context.Context) ([]domainvault.Host, error)
 	Get(context.Context, model.HostID) (domainvault.Host, error)
-	ListNotes(context.Context) ([]domainvault.Note, error)
-	GetNote(context.Context, string) (domainvault.Note, error)
 	ListIdentities(context.Context) ([]domainvault.Identity, error)
 	ListProxyProfiles(context.Context) ([]domainvault.ProxyProfile, error)
 	ListGroups(context.Context) ([]domainvault.Group, error)
@@ -201,10 +199,6 @@ func (b *mcpReadBridge) Call(ctx context.Context, method string, params map[stri
 		return b.host(ctx, params), nil
 	case "public/vault/hostNotes/get":
 		return b.hostNotes(ctx, params), nil
-	case "public/vault/notes/list":
-		return b.notes(ctx), nil
-	case "public/vault/notes/get":
-		return b.note(ctx, params), nil
 	case "public/vault/identities/list":
 		return b.identities(ctx), nil
 	case "public/vault/proxyProfiles/list":
@@ -597,83 +591,6 @@ func (b *mcpReadBridge) hostNotes(ctx context.Context, params map[string]any) ma
 	return map[string]any{"ok": true, "hostId": hostID, "notes": host.Notes}
 }
 
-func (b *mcpReadBridge) notes(ctx context.Context) map[string]any {
-	notes, err := b.vault.ListNotes(ctx)
-	if err != nil {
-		return mcpFailure(err.Error())
-	}
-	summaries := make([]any, 0, len(notes))
-	for _, note := range notes {
-		summaries = append(summaries, map[string]any{
-			"id":            note.ID,
-			"title":         note.Title,
-			"group":         note.Group,
-			"tags":          []any{},
-			"linkedHostIds": []any{},
-			"updatedAt":     appvault.FormatVaultTime(note.UpdatedAt),
-			"contentLength": appvault.UTF16Length(note.Content),
-		})
-	}
-	return map[string]any{"ok": true, "notes": summaries}
-}
-
-func (b *mcpReadBridge) note(ctx context.Context, params map[string]any) map[string]any {
-	noteID := stringParam(params, "noteId")
-	note, err := b.vault.GetNote(ctx, noteID)
-	if errors.Is(err, appvault.ErrNotFound) {
-		return mcpFailure(fmt.Sprintf("Vault note %q was not found.", noteID))
-	}
-	if err != nil {
-		return mcpFailure(err.Error())
-	}
-	excerpt, err := appvault.ReadNoteExcerpt(note, params)
-	if err != nil {
-		return mcpFailure(noteReadFailure(err))
-	}
-	result := map[string]any{
-		"ok": true,
-		"note": map[string]any{
-			"id":        excerpt.Note.ID,
-			"title":     excerpt.Note.Title,
-			"content":   excerpt.Note.Content,
-			"createdAt": appvault.FormatVaultTime(excerpt.Note.CreatedAt),
-			"updatedAt": appvault.FormatVaultTime(excerpt.Note.UpdatedAt),
-		},
-		"offset":     excerpt.Offset,
-		"endOffset":  excerpt.EndOffset,
-		"totalChars": excerpt.TotalChars,
-		"nextOffset": optionalInt(excerpt.NextOffset),
-		"hasMore":    excerpt.HasMore,
-	}
-	if excerpt.QuerySent {
-		if excerpt.MatchOffset != nil && *excerpt.MatchOffset < 0 {
-			result["matchOffset"] = nil
-		} else {
-			result["matchOffset"] = optionalInt(excerpt.MatchOffset)
-		}
-	}
-	return result
-}
-
-// noteReadFailure renders the original protocol messages for the typed
-// application validation errors. The prose lives here, in the composition
-// root, so application errors stay free of user-visible strings.
-func noteReadFailure(err error) string {
-	switch {
-	case errors.Is(err, appvault.ErrNoteOffset):
-		return "offset must be an integer within the note content."
-	case errors.Is(err, appvault.ErrNoteMaxChars):
-		return "maxChars must be an integer of at least 2 (capped at 6000)."
-	case errors.Is(err, appvault.ErrNoteQuery):
-		return "query must be a nonempty literal string of at most 200 characters."
-	case errors.Is(err, appvault.ErrNoteChanged):
-		return "The note changed. Restart reading from offset 0 without expectedUpdatedAt."
-	case errors.Is(err, appvault.ErrNoteSplit):
-		return "offset splits a Unicode character. Use the returned nextOffset."
-	}
-	return err.Error()
-}
-
 func (b *mcpReadBridge) identities(ctx context.Context) map[string]any {
 	identities, err := b.vault.ListIdentities(ctx)
 	if err != nil {
@@ -952,12 +869,6 @@ func mcpFailure(message string) map[string]any {
 	return map[string]any{"ok": false, "error": message}
 }
 
-func optionalInt(value *int) any {
-	if value == nil {
-		return nil
-	}
-	return *value
-}
 
 func stringSlice(values []string) []any {
 	result := make([]any, 0, len(values))

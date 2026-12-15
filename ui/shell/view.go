@@ -1,6 +1,7 @@
 package shell
 
 import (
+	"sort"
 	"strconv"
 
 	"github.com/egoist/mygo/ui"
@@ -322,18 +323,76 @@ func homeSidebar(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme)
 					s.VaultVisible() && s.VaultSection() == page,
 					func() { s.ShowVaultSection(page) })
 			}
-			vaultPage(section.Hosts)
-			badge := ""
-			if count := s.MonitorRunningCount(); count > 0 {
-				badge = strconv.Itoa(count)
+			type pageItem struct {
+				order int
+				page  section.Section
+				entry domainplugin.VaultSectionEntry
 			}
-			if kit.NavItemBadge(c, kit.NavHome, "nav-monitor", icons.Gauge, m.NavMonitor(), badge, s.MonitorVisible()).Clicked() {
-				s.ShowMonitor()
+			pages := []pageItem{{order: 100, page: section.Hosts}}
+			builtinOrder := map[section.Section]int{
+				section.Keychain: 200, section.Proxies: 300, section.Networks: 400,
+				section.Forwarding: 500, section.Snippets: 600, section.KnownHosts: 700,
 			}
 			for _, page := range section.Pages() {
-				if page != section.Hosts {
-					vaultPage(page)
+				if page == section.Hosts {
+					continue
 				}
+				pages = append(pages, pageItem{order: builtinOrder[page], page: page})
+			}
+			for _, entry := range s.VaultSections() {
+				pages = append(pages, pageItem{order: entry.Order, entry: entry})
+			}
+			sort.SliceStable(pages, func(i, j int) bool {
+				if pages[i].order != pages[j].order {
+					return pages[i].order < pages[j].order
+				}
+				if pages[i].page != "" {
+					return true
+				}
+				return pages[i].entry.ID < pages[j].entry.ID
+			})
+			for _, item := range pages {
+				if item.page != "" {
+					vaultPage(item.page)
+					if item.page == section.Hosts {
+						badge := ""
+						if count := s.MonitorRunningCount(); count > 0 {
+							badge = strconv.Itoa(count)
+						}
+						if kit.NavItemBadge(c, kit.NavHome, "nav-monitor", icons.Gauge, m.NavMonitor(), badge, s.MonitorVisible()).Clicked() {
+							s.ShowMonitor()
+						}
+					}
+					continue
+				}
+				entry := item.entry
+				icon := icons.AppWindow
+				if entry.Icon != "" && icons.Has(entry.Icon) {
+					icon = entry.Icon
+				}
+				title := entry.Title
+				if title == "" {
+					title = entry.TitleKey
+				}
+				active := s.PageVisibleFor(entry.ViewID)
+				if selected, _, ok := s.VaultPluginSection(); ok && selected.ID == entry.ID && !s.PageVisible() {
+					active = true
+				}
+				nav("nav-vault-section-"+entry.ID, icon, title, active, func() {
+					s.ShowVaultSection(section.All)
+					if entry.Status != domainplugin.VaultSectionActive {
+						s.ShowVaultPluginSection(entry, "")
+						return
+					}
+					request := appview.OpenRequest{
+						ViewID: entry.ViewID, Placement: domainplugin.PlacementPage,
+					}
+					if _, err := s.OpenView(request); err != nil {
+						s.ShowVaultPluginSection(entry, err.Error())
+						return
+					}
+					c.Invalidate()
+				})
 			}
 			nav("nav-logs", icons.Activity, m.NavLogs(), s.LogsVisible(), s.ShowLogs)
 			// Plugin Pages are contribution-driven: the sidebar lists every
@@ -415,6 +474,21 @@ func homeTabs(c *ui.Context, s *state.State, m locales.Messages) {
 
 // homeSurface draws the home Tab's chosen page.
 func homeSurface(c *ui.Context, s *state.State, m locales.Messages, t *ui.Theme) {
+	if entry, reason, ok := s.VaultPluginSection(); ok {
+		status := m.SettingsPluginsStatusDisabled()
+		if entry.Status == domainplugin.VaultSectionUnavailable {
+			status = m.PluginWebviewUnavailable()
+		}
+		if reason == "" {
+			reason = status
+		}
+		icon := icons.AppWindow
+		if entry.Icon != "" && icons.Has(entry.Icon) {
+			icon = entry.Icon
+		}
+		placeholder(c, icon, entry.Title, reason)
+		return
+	}
 	if s.PageVisible() {
 		info, _ := s.PageView(s.ShownPageViewID())
 		if info.Surface != nil {
@@ -479,8 +553,6 @@ func vaultPageIcon(page section.Section) string {
 		return icons.Plug
 	case section.Snippets:
 		return icons.FileCode
-	case section.Notes:
-		return icons.NotebookPen
 	case section.KnownHosts:
 		return icons.BookMarked
 	default:
@@ -500,8 +572,6 @@ func vaultPageLabel(m locales.Messages, page section.Section) string {
 		return m.NavForwarding()
 	case section.Snippets:
 		return m.NavSnippets()
-	case section.Notes:
-		return m.NavNotes()
 	case section.KnownHosts:
 		return m.NavKnownHosts()
 	default:
@@ -707,8 +777,6 @@ func sideToolFace(s *state.State, m locales.Messages, id state.SideToolID) (stri
 		return icons.Palette, m.SidePanelTheme()
 	case state.SideSystem:
 		return icons.Activity, m.SidePanelSystem()
-	case state.SideNotes:
-		return icons.NotebookPen, m.SidePanelNotes()
 	}
 	return icons.FolderTree, "SFTP"
 }

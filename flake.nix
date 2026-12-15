@@ -83,7 +83,23 @@
           postInstall = ''
             # MyGo resolves its manifest and transport clients beside the executable.
             cp mygo.json CHANGELOG.md "$out/bin/"
+
+            # Stage each declared app-directory package's runtime closure, the
+            # same way the release tooling does. Staging writes its declaration
+            # to a scratch file: the committed declaration must match it
+            # exactly, and the staged tree must match that declaration.
+            staged="$(mktemp -d)"
+            go run ./internal/tools/pluginstage -src plugins/notes \
+              -root "$staged/root" -expected "$staged/plugins.expected.json"
+            cmp resources/plugins.expected.json "$staged/plugins.expected.json"
+            go run ./internal/tools/pluginstage -src plugins/notes \
+              -root "$staged/root" -expected resources/plugins.expected.json \
+              -check-stale
+
             cp -R resources "$out/bin/"
+            mkdir -p "$out/bin/plugins"
+            cp -R "$staged/root/plugins/." "$out/bin/plugins/"
+            cp resources/plugins.expected.json "$out/bin/plugins.expected.json"
           '';
 
           meta = {
@@ -103,6 +119,31 @@
         {
           default = package;
           natcatty = package;
+        }
+      );
+
+      # Fail closed if the derivation stopped shipping a staged package or the
+      # declaration that describes it.
+      checks = forAllSystems (
+        system:
+        let
+          pkgs = import nixpkgs { inherit system; };
+          package = self.packages.${system}.default;
+        in
+        {
+          plugins = pkgs.runCommand "natcatty-plugin-package-check" { } ''
+            set -eu
+            test -s ${package}/bin/plugins.expected.json
+            found=0
+            for dir in ${package}/bin/plugins/*/; do
+              found=1
+              test -s "$dir/plugin.toml"
+              test -s "$dir/plugin.wasm"
+              test -s "$dir/package.sha256"
+            done
+            test "$found" = 1
+            touch $out
+          '';
         }
       );
 
@@ -171,6 +212,9 @@
               go
               pkgs.gopls
               pkgs.just
+              # The Note WebView is reproducible at Node 24.22.2; Node is a
+              # build input only and never enters the app or plugin package.
+              pkgs.nodejs_24
               # The picture decoders in ui/terminal/lensview call libjpeg and
               # libwebp through cgo, so a drawing block can show the rows of an
               # image that is still arriving (and the usable part of a
@@ -294,7 +338,7 @@
         };
     in
     {
-      inherit packages devShells;
+      inherit packages devShells checks;
 
       nixosModules = {
         default = programModule;

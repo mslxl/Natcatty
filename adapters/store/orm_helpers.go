@@ -311,34 +311,6 @@ func snippetPackageModel(pkg domainvault.SnippetPackage) (snippetPackageSchema, 
 	}, nil
 }
 
-func noteModel(note domainvault.Note) (noteSchema, error) {
-	if note.ID == "" {
-		return noteSchema{}, fmt.Errorf("store: Vault Note has no id")
-	}
-	data, err := marshalData(note, "Vault Note")
-	if err != nil {
-		return noteSchema{}, err
-	}
-	return noteSchema{
-		ID: note.ID, Title: note.Title, GroupPath: note.Group, OrderKey: note.OrderKey,
-		CreatedAt: note.CreatedAt.UnixMilli(), UpdatedAt: note.UpdatedAt.UnixMilli(), Data: data,
-	}, nil
-}
-
-func noteGroupModel(group domainvault.NoteGroup) (noteGroupSchema, error) {
-	if group.Path == "" {
-		return noteGroupSchema{}, fmt.Errorf("store: Note Group has no path")
-	}
-	data, err := marshalData(group, "Note Group")
-	if err != nil {
-		return noteGroupSchema{}, err
-	}
-	return noteGroupSchema{
-		Path: group.Path, OrderKey: group.OrderKey, CreatedAt: group.CreatedAt.UnixMilli(),
-		UpdatedAt: group.UpdatedAt.UnixMilli(), Data: data,
-	}, nil
-}
-
 func knownHostModel(record domainconn.KnownHost) (knownHostSchema, error) {
 	data, err := marshalData(record, "Known Host")
 	if err != nil {

@@ -140,3 +140,80 @@ func TestFilePathCoversUsesPlatformSeparatorSemantics(t *testing.T) {
 		t.Fatal("an exact file grant covered a child path")
 	}
 }
+
+func TestServiceScopeMatchesConcreteAndRangeVersions(t *testing.T) {
+	service := "plugin.acme.db.query"
+	grant := Scope{
+		Kind: ScopeServices, Service: service, Access: ServiceAccessRead, Version: "^1.0",
+	}
+	cases := []struct {
+		name     string
+		required Scope
+		want     bool
+	}{
+		{
+			name: "concrete version in range",
+			required: Scope{
+				Kind: ScopeServices, Service: service, Access: ServiceAccessRead, Version: "1.2.0",
+			},
+			want: true,
+		},
+		{
+			name: "concrete version outside range",
+			required: Scope{
+				Kind: ScopeServices, Service: service, Access: ServiceAccessRead, Version: "2.0.0",
+			},
+			want: false,
+		},
+		{
+			name: "identical manifest range",
+			required: Scope{
+				Kind: ScopeServices, Service: service, Access: ServiceAccessRead, Version: "^1.0",
+			},
+			want: true,
+		},
+		{
+			name: "manifest range is a subset",
+			required: Scope{
+				Kind: ScopeServices, Service: service, Access: ServiceAccessRead, Version: "~1.2",
+			},
+			want: true,
+		},
+		{
+			name: "manifest range is wider",
+			required: Scope{
+				Kind: ScopeServices, Service: service, Access: ServiceAccessRead, Version: ">=1.0.0",
+			},
+			want: false,
+		},
+		{
+			name: "read grant rejects write requirement",
+			required: Scope{
+				Kind: ScopeServices, Service: service, Access: ServiceAccessWrite, Version: "1.2.0",
+			},
+			want: false,
+		},
+	}
+	for _, test := range cases {
+		t.Run(test.name, func(t *testing.T) {
+			if got := grant.Covers(test.required); got != test.want {
+				t.Fatalf("Covers = %v, want %v", got, test.want)
+			}
+		})
+	}
+
+	writing := grant
+	writing.Access = ServiceAccessWrite
+	if !writing.Covers(Scope{
+		Kind: ScopeServices, Service: service, Access: ServiceAccessRead, Version: "1.2.0",
+	}) {
+		t.Fatal("a write grant did not cover a read requirement")
+	}
+	if !(Scope{
+		Kind: ScopeServices, Service: "plugin.acme.db.", Access: ServiceAccessRead, Version: "^1.0",
+	}.Covers(Scope{
+		Kind: ScopeServices, Service: service, Access: ServiceAccessRead, Version: "1.2.0",
+	})) {
+		t.Fatal("a namespace-prefix grant did not cover a service in its prefix")
+	}
+}

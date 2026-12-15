@@ -101,7 +101,7 @@ func TestHostEditorResizePersistsAcrossAddAndEdit(t *testing.T) {
 		if _, ok := tester.Find(m.VaultHostEditorNotesAndStartup()); !ok {
 			t.Fatal("the Notes & Startup Command section is missing")
 		}
-		for _, title := range []string{m.VaultKeyListTitle(0), m.VaultProxyListTitle(0), m.VaultNoteListTitle(0)} {
+		for _, title := range []string{m.VaultKeyListTitle(0), m.VaultProxyListTitle(0)} {
 			if _, ok := tester.Find(title); ok {
 				t.Fatalf("the editor shows a different Vault page: %q", title)
 			}

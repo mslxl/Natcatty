@@ -431,6 +431,9 @@ type ServiceDeps struct {
 	WebviewDevTools bool
 	// Locale is the host locale at startup. The empty value means "en".
 	Locale string
+	// Theme is the host-owned appearance passed to sandboxed pages and their
+	// native environment. SetTheme updates it without reloading a plugin.
+	Theme WebviewTheme
 	// LocaleFormatter writes numbers, dates, and relative times, selects CLDR
 	// plural categories, and reports writing direction for plugin text. Nil
 	// keeps the language-neutral defaults.
@@ -482,6 +485,8 @@ type HostServices struct {
 	locale            string
 	formatter         LocaleFormatter
 	catalogGeneration uint64
+	themeMu           sync.RWMutex
+	theme             WebviewTheme
 
 	missingMu sync.Mutex
 	missing   map[domainplugin.FiberID]map[string]uint64
@@ -553,6 +558,7 @@ func NewHostServices(deps ServiceDeps) *HostServices {
 		viewHost:          deps.ViewHost,
 		limits:            limits,
 		locale:            normalizeLocale(deps.Locale),
+		theme:             deps.Theme,
 		formatter:         deps.LocaleFormatter,
 		catalogGeneration: 1,
 		missing:           make(map[domainplugin.FiberID]map[string]uint64),
@@ -684,7 +690,11 @@ func (h *HostServices) Open(ref PluginRef, fiber domainplugin.FiberID,
 	locale := h.Locale()
 	direction := h.directionFor(locale)
 	ui := newUISession(h.now)
-	ui.initEnvironment(UIEnvironment{Locale: locale, Direction: direction})
+	theme := h.Theme()
+	ui.initEnvironment(UIEnvironment{
+		Locale: locale, Direction: direction,
+		Dark: theme.Dark, ReduceMotion: theme.ReduceMotion,
+	})
 	workCtx, cancelWork := context.WithCancel(context.Background())
 	session := &ServiceSession{
 		host:               h,
@@ -709,6 +719,7 @@ func (h *HostServices) Open(ref PluginRef, fiber domainplugin.FiberID,
 		pendingLaunches:    make(map[*processReservation]struct{}),
 		createdSessions:    make(map[string]struct{}),
 		locale:             locale,
+		theme:              theme,
 		catalogs:           declared,
 		catalogGeneration:  h.CatalogGeneration(),
 		createdAt:          h.now().UTC(),
@@ -962,6 +973,7 @@ type ServiceSession struct {
 	createdSessions   map[string]struct{}
 	broker            *ServiceBroker
 	locale            string
+	theme             WebviewTheme
 	catalogs          domainplugin.Catalogs
 	catalogGeneration uint64
 	// workCtx is canceled on revocation and on close. Host work that outlives
@@ -1213,6 +1225,7 @@ func (s *ServiceSession) AttachWebview(files fs.FS) {
 		return
 	}
 	locale := s.locale
+	theme := s.theme
 	ui := s.ui
 	s.mu.Unlock()
 	direction := UIDirectionLTR
@@ -1225,7 +1238,8 @@ func (s *ServiceSession) AttachWebview(files fs.FS) {
 		s.mu.Unlock()
 		return
 	}
-	s.webview = newWebviewSession(s, s.host.webview, files, s.host.webviewDevTools, locale, direction)
+	s.webview = newWebviewSession(s, s.host.webview, files, s.host.webviewDevTools,
+		locale, direction, theme)
 	s.mu.Unlock()
 }
 

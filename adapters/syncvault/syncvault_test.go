@@ -59,10 +59,6 @@ func (r *fakeRecords) ListSnippets(context.Context) ([]domainvault.Snippet, erro
 func (r *fakeRecords) ListSnippetPackages(context.Context) ([]domainvault.SnippetPackage, error) {
 	return nil, nil
 }
-func (r *fakeRecords) ListNotes(context.Context) ([]domainvault.Note, error) { return nil, nil }
-func (r *fakeRecords) ListNoteGroups(context.Context) ([]domainvault.NoteGroup, error) {
-	return nil, nil
-}
 func (r *fakeRecords) ApplySync(_ context.Context, payload appsync.Payload) error {
 	if r.applyErr != nil {
 		return r.applyErr

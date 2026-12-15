@@ -153,27 +153,11 @@ func (s *Store) ApplySync(ctx context.Context, payload appsync.Payload) error {
 		}
 		packages = append(packages, model)
 	}
-	notes := make([]noteSchema, 0, len(payload.Notes))
-	for _, value := range payload.Notes {
-		model, err := noteModel(value)
-		if err != nil {
-			return err
-		}
-		notes = append(notes, model)
-	}
-	noteGroups := make([]noteGroupSchema, 0, len(payload.NoteGroups))
-	for _, value := range payload.NoteGroups {
-		model, err := noteGroupModel(value)
-		if err != nil {
-			return err
-		}
-		noteGroups = append(noteGroups, model)
-	}
 	if err := s.db.ORMTransaction(ctx, func(tx *gorm.DB) error {
 		for _, model := range []any{
 			&hostSchema{}, &hostGroupSchema{}, &sshKeySchema{}, &identitySchema{}, &proxyProfileSchema{},
 			&networkProfileSchema{}, &dataProfileSchema{}, &forwardingRuleSchema{}, &snippetSchema{},
-			&snippetPackageSchema{}, &noteSchema{}, &noteGroupSchema{},
+			&snippetPackageSchema{},
 		} {
 			if err := deleteAll(tx, model); err != nil {
 				return err
@@ -226,16 +210,6 @@ func (s *Store) ApplySync(ctx context.Context, payload appsync.Payload) error {
 		}
 		for index := range packages {
 			if err := upsertModel(tx, &packages[index], "path", "order_key", "updated_at", "data"); err != nil {
-				return err
-			}
-		}
-		for index := range notes {
-			if err := upsertModel(tx, &notes[index], "id", "title", "group_path", "order_key", "updated_at", "data"); err != nil {
-				return err
-			}
-		}
-		for index := range noteGroups {
-			if err := upsertModel(tx, &noteGroups[index], "path", "order_key", "updated_at", "data"); err != nil {
 				return err
 			}
 		}

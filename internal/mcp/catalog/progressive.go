@@ -11,7 +11,7 @@ const LoaderName = "load_netcatty_tools"
 
 // loaderDescription is copied verbatim from the original
 // electron/mcp/progressiveMcpTools.cjs.
-const loaderDescription = "Load more Netcatty tools by category. Choose sftp_advanced, vault_hosts, vault_notes, snippets, scripts, portforward, or all. Newly loaded tools appear immediately without restarting the MCP server."
+const loaderDescription = "Load more Netcatty tools by category. Choose sftp_advanced, vault_hosts, snippets, scripts, portforward, or all. Newly loaded tools appear immediately without restarting the MCP server."
 
 // CoreNames is the original initial MCP surface, in registration order. The
 // loader is the fifteenth initially visible tool.
@@ -58,14 +58,6 @@ var Toolsets = map[string][]string{
 		"vault_groups_update",
 		"vault_groups_delete",
 	},
-	"vault_notes": {
-		"vault_notes_list",
-		"vault_notes_get",
-		"vault_notes_create",
-		"vault_notes_update",
-		"vault_notes_delete",
-		"vault_notes_import",
-	},
 	"snippets": {
 		"snippets_list",
 		"snippets_get",
@@ -106,7 +98,6 @@ var Toolsets = map[string][]string{
 var ToolsetNames = []string{
 	"sftp_advanced",
 	"vault_hosts",
-	"vault_notes",
 	"snippets",
 	"scripts",
 	"portforward",

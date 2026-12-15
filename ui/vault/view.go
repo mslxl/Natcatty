@@ -216,9 +216,6 @@ const (
 	surfaceSnippetRun
 	surfaceSnippet
 	surfaceSnippetPackage
-	surfaceNote
-	surfaceNoteView
-	surfaceNoteGroup
 	surfaceImport
 	surfaceExport
 	surfaceBackups
@@ -232,13 +229,7 @@ const (
 type scrolls struct {
 	list   ui.ScrollState
 	editor ui.ScrollState
-	viewer ui.ScrollState
 	last   surface
-	// justOpened is set for the frame an editor opens. A text area starts with
-	// its caret at the end of its value, which would scroll a long Note's
-	// source there, so the Note editor puts the caret and the view back at the
-	// start once per open.
-	justOpened            bool
 	sideEditorWidth       float32
 	sideEditorResizing    bool
 	sideEditorWindowWidth float32
@@ -249,10 +240,8 @@ type scrolls struct {
 // every editor starts at its top even after the list or a previous editor was
 // scrolled.
 func (p *scrolls) trackEditor(now surface) {
-	p.justOpened = now != p.last && now != surfaceList
-	if p.justOpened {
+	if now != p.last && now != surfaceList {
 		p.editor.X, p.editor.Y = 0, 0
-		p.viewer.X, p.viewer.Y = 0, 0
 		p.hostSections = hostEditorSections{}
 	}
 	p.last = now
@@ -271,8 +260,6 @@ func editorSurface(s *vaultstate.State, forwarding *uiforwarding.State) surface 
 		return surfaceBackups
 	case s.SnippetRunOpen():
 		return surfaceSnippetRun
-	case s.ViewingNote():
-		return surfaceNoteView
 	case s.Editing():
 		return surfaceHost
 	case s.EditingKey():
@@ -289,10 +276,6 @@ func editorSurface(s *vaultstate.State, forwarding *uiforwarding.State) surface 
 		return surfaceSnippetPackage
 	case s.EditingSnippet():
 		return surfaceSnippet
-	case s.EditingNoteGroup():
-		return surfaceNoteGroup
-	case s.EditingNote():
-		return surfaceNote
 	default:
 		return surfaceList
 	}
@@ -373,12 +356,6 @@ func View(s *vaultstate.State, opts ...Option) func(*ui.Context) {
 				snippetEditor(c, s, m, t, &positions.editor)
 			case surfaceSnippetPackage:
 				snippetPackageEditor(c, s, m, t, &positions.editor)
-			case surfaceNote:
-				noteEditor(c, s, m, t, &positions.editor, positions.justOpened)
-			case surfaceNoteView:
-				noteViewer(c, s, m, t, &positions.viewer)
-			case surfaceNoteGroup:
-				noteGroupEditor(c, s, m, t, &positions.editor)
 			case surfaceImport:
 				importPanel(c, s, m, t, &positions.editor)
 			case surfaceExport:
@@ -581,9 +558,6 @@ func list(c *ui.Context, s *vaultstate.State, opts options,
 		knownHostDeleteBanner(c, s, m, t)
 		snippetDeleteBanner(c, s, m, t)
 		snippetPackageDeleteBanner(c, s, m, t)
-		noteDeleteBanner(c, s, m, t)
-		noteGroupDeleteBanner(c, s, m, t)
-		noteExportBanner(c, s, m, t)
 		importOutcomeBanner(c, s, m, t)
 		exportOutcomeBanner(c, s, m, t)
 	})
@@ -628,9 +602,6 @@ func list(c *ui.Context, s *vaultstate.State, opts options,
 		}
 		if page.Shows(section.Snippets) {
 			snippetSection(c, s, m, t)
-		}
-		if page.Shows(section.Notes) {
-			notesSection(c, s, m, t)
 		}
 		if forwarding != nil && page.Shows(section.Forwarding) {
 			uiforwarding.Section(c, forwarding)
@@ -2421,12 +2392,6 @@ func problemText(m locales.Messages, problem vaultstate.Problem) string {
 		return m.VaultProblemNoPassword()
 	case vaultstate.ProblemSnippetRunFailed:
 		return m.VaultSnippetProblemRun()
-	case vaultstate.ProblemNote:
-		return m.VaultNoteProblem()
-	case vaultstate.ProblemNoteContent:
-		return m.VaultNoteProblemContent()
-	case vaultstate.ProblemNoteGroup:
-		return m.VaultNoteProblemGroup()
 	case vaultstate.ProblemImportFile:
 		return m.VaultProblemImportFile()
 	case vaultstate.ProblemImportParse:

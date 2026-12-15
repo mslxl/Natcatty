@@ -52,6 +52,29 @@ func TestRuntimeContract(t *testing.T) {
 		})
 }
 
+func TestReactorInitializeRunsOnceBeforeInit(t *testing.T) {
+	data, err := os.ReadFile(filepath.Join("testdata", "initialize.wasm"))
+	if err != nil {
+		t.Fatalf("read initialize fixture: %v", err)
+	}
+	rt := wasm.NewRuntime(wasm.WithLimits(contractLimits))
+	t.Cleanup(func() { _ = rt.Close(context.Background()) })
+	instance, err := rt.Instantiate(context.Background(), appplugin.ModuleSpec{
+		Name: "initialize", WASM: data, MemoryMaxBytes: 64 << 20,
+	}, appplugin.HostSink{})
+	if err != nil {
+		t.Fatalf("Instantiate: %v", err)
+	}
+	if err := instance.Init(context.Background()); err != nil {
+		t.Fatalf("Init: %v", err)
+	}
+	// The fixture's natcatty_init rejects a second call. Init being idempotent
+	// proves the host neither repeated _initialize nor natcatty_init.
+	if err := instance.Init(context.Background()); err != nil {
+		t.Fatalf("second Init: %v", err)
+	}
+}
+
 // TestInstantiateRejectsWrongSignature proves the IDL signature metadata is
 // enforced before any guest code runs.
 func TestInstantiateRejectsWrongSignature(t *testing.T) {

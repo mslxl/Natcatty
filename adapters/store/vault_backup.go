@@ -49,12 +49,6 @@ var vaultColumns = map[string][]string{
 	domainbackup.TableSnippetPackages: {
 		"path", "order_key", "created_at", "updated_at", "data",
 	},
-	domainbackup.TableNotes: {
-		"id", "title", "group_path", "order_key", "created_at", "updated_at", "data",
-	},
-	domainbackup.TableNoteGroups: {
-		"path", "order_key", "created_at", "updated_at", "data",
-	},
 	domainbackup.TableDataProfiles: {
 		"id", "provider", "label", "mode", "updated_at", "data",
 	},
@@ -135,20 +129,65 @@ func snapshotValue(value any) (domainbackup.Value, error) {
 // Vault table whose absence would otherwise survive a restore; an optional
 // family may be missing because snapshots written before it existed omit it.
 func (s *Store) Validate(ctx context.Context, snapshot domainbackup.Snapshot) error {
+	_, err := s.prepareSnapshot(ctx, snapshot)
+	return err
+}
+
+// prepareSnapshot validates a backup and returns the schema-version-3 image
+// this build will restore. Legacy Note rows are refused before any destination
+// row is touched; empty Note tables are stripped when upgrading v1/v2.
+func (s *Store) prepareSnapshot(ctx context.Context, snapshot domainbackup.Snapshot) (domainbackup.Snapshot, error) {
 	version, err := s.SchemaVersion(ctx)
 	if err != nil {
-		return err
-	}
-	if snapshot.SchemaVersion != version {
-		return fmt.Errorf("store: snapshot schema %d, database schema %d", snapshot.SchemaVersion, version)
+		return domainbackup.Snapshot{}, err
 	}
 	if err := domainbackup.Validate(snapshot); err != nil {
-		return err
+		return domainbackup.Snapshot{}, err
 	}
+	switch snapshot.SchemaVersion {
+	case version:
+		for _, table := range snapshot.Tables {
+			if domainbackup.IsLegacyNoteTable(table.Name) {
+				return domainbackup.Snapshot{}, fmt.Errorf("store: snapshot schema %d must not contain legacy Note table %s", snapshot.SchemaVersion, table.Name)
+			}
+		}
+		if err := validateSnapshotTables(snapshot); err != nil {
+			return domainbackup.Snapshot{}, err
+		}
+		return snapshot, nil
+	case 1, 2:
+		if snapshot.LegacyNoteRows() > 0 {
+			return domainbackup.Snapshot{}, fmt.Errorf("store: snapshot contains legacy Notes; restore or export them with the pre-plugin build first")
+		}
+		upgraded := domainbackup.StripLegacyNoteTables(snapshot)
+		if snapshot.SchemaVersion == 1 {
+			upgraded, err = upgradeSnapshotV1(upgraded)
+			if err != nil {
+				return domainbackup.Snapshot{}, fmt.Errorf("store: upgrade snapshot schema 1: %w", err)
+			}
+		} else {
+			upgraded.SchemaVersion = version
+		}
+		if err := validateSnapshotTables(upgraded); err != nil {
+			return domainbackup.Snapshot{}, err
+		}
+		return upgraded, nil
+	default:
+		return domainbackup.Snapshot{}, fmt.Errorf("store: snapshot schema %d, database schema %d", snapshot.SchemaVersion, version)
+	}
+}
+
+func validateSnapshotTables(snapshot domainbackup.Snapshot) error {
 	seen := make(map[string]bool, len(snapshot.Tables))
 	for _, table := range snapshot.Tables {
+		if domainbackup.IsLegacyNoteTable(table.Name) {
+			return fmt.Errorf("store: snapshot contains legacy Note table %s", table.Name)
+		}
 		seen[table.Name] = true
 		columns := vaultColumns[table.Name]
+		if len(columns) == 0 {
+			return fmt.Errorf("store: snapshot has unknown table %s", table.Name)
+		}
 		allowed := make(map[string]bool, len(columns))
 		for _, column := range columns {
 			allowed[column] = true
@@ -175,18 +214,11 @@ func (s *Store) Validate(ctx context.Context, snapshot domainbackup.Snapshot) er
 // Restore replaces every Vault table in one ORM transaction. A constraint or
 // encoding failure rolls the whole transaction back.
 func (s *Store) Restore(ctx context.Context, snapshot domainbackup.Snapshot) error {
-	if snapshot.SchemaVersion == 1 {
-		// A snapshot written before Host Groups were ID-keyed stores paths.
-		// Upgrade it into this build's shape instead of refusing it.
-		upgraded, err := upgradeSnapshotV1(snapshot)
-		if err != nil {
-			return fmt.Errorf("%w: %v", appbackup.ErrIncompatibleSnapshot, err)
-		}
-		snapshot = upgraded
-	}
-	if err := s.Validate(ctx, snapshot); err != nil {
+	prepared, err := s.prepareSnapshot(ctx, snapshot)
+	if err != nil {
 		return fmt.Errorf("%w: %v", appbackup.ErrIncompatibleSnapshot, err)
 	}
+	snapshot = prepared
 	// Validate pluginData structurally before any Vault row is touched. An
 	// invalid namespace is quarantined individually, and a valid remainder above
 	// the record limit is quarantined deterministically largest-first rather
@@ -246,10 +278,6 @@ func backupTableModel(table string) any {
 		return &snippetSchema{}
 	case domainbackup.TableSnippetPackages:
 		return &snippetPackageSchema{}
-	case domainbackup.TableNotes:
-		return &noteSchema{}
-	case domainbackup.TableNoteGroups:
-		return &noteGroupSchema{}
 	case domainbackup.TableDataProfiles:
 		return &dataProfileSchema{}
 	case domainbackup.TableSecrets:

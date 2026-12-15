@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -417,6 +418,69 @@ func TestAppDirectoryDiscoveryUsesTheReadModelWithoutSeeding(t *testing.T) {
 	}
 	if _, err := os.Stat(entry.Directory); err != nil {
 		t.Fatalf("discovery moved the package: %v", err)
+	}
+}
+
+func TestAppDirectoryActivationGuardLeavesPackageUnavailable(t *testing.T) {
+	ctx := context.Background()
+	manifest := appDirectoryManifest("acme.guarded")
+	entry := appDirectoryEntry(t, manifest, "digest-one", "")
+	source := &fakeAppDirectory{writable: true, entries: []appplugin.AppDirectoryEntry{entry}}
+	state := appplugin.NewMemoryAppDirectoryStateStore()
+	runtime := newTrackingRuntime()
+	guardErr := errors.New("legacy Notes migration failed")
+	manager, _, _, _ := newAppDirectoryManager(t, manifest, source, state, runtime, nil,
+		appplugin.WithAppDirectoryActivationGuard(func(id string) error {
+			if id == manifest.ID {
+				return guardErr
+			}
+			return nil
+		}))
+	if err := reviewedEnable(t, manager, "app-directory/"+manifest.ID, manifest); !errors.Is(err, guardErr) {
+		t.Fatalf("Enable with activation guard = %v", err)
+	}
+	if got := runtime.activeInstances(); got != 0 {
+		t.Fatalf("guarded package instances = %d", got)
+	}
+	if err := manager.RestoreAppDirectory(ctx); err != nil {
+		t.Fatalf("RestoreAppDirectory should keep startup usable: %v", err)
+	}
+	record, ok, err := state.AppDirectoryRecord(ctx, manifest.ID)
+	if err != nil || !ok || !strings.Contains(record.Reason, guardErr.Error()) {
+		t.Fatalf("guarded package record = %+v, %v, %v", record, ok, err)
+	}
+	if got := runtime.activeInstances(); got != 0 {
+		t.Fatalf("Restore loaded guarded package instances = %d", got)
+	}
+}
+
+func TestVaultSectionCatalogUsesApprovedDescriptorAndDerivedStatus(t *testing.T) {
+	manifest := managerManifest("acme.sections", []string{"views"}, nil, nil)
+	manifest.Contributions.Views = []domainplugin.ViewContribution{{
+		ID: "workspace", Title: "Workspace",
+		Placements: []domainplugin.Placement{domainplugin.PlacementPage},
+		Instances:  domainplugin.InstanceSingleton,
+	}}
+	manifest.Contributions.VaultSections = []domainplugin.VaultSection{{
+		ID: "workspace", View: "workspace", Title: "Workspace", Order: 650,
+	}}
+	entry := appDirectoryEntry(t, manifest, "approved-digest", "")
+	source := &fakeAppDirectory{writable: true, entries: []appplugin.AppDirectoryEntry{entry}}
+	manager, _, _, _ := newAppDirectoryManager(t, manifest, source,
+		appplugin.NewMemoryAppDirectoryStateStore(), nil, nil)
+
+	catalog := manager.VaultSections(context.Background())
+	if len(catalog) != 1 || catalog[0].Status != domainplugin.VaultSectionDisabled ||
+		catalog[0].Reason != "needs approval" {
+		t.Fatalf("unapproved catalog = %+v", catalog)
+	}
+	key := string(domainplugin.SourceAppDirectory) + "/" + manifest.ID
+	if err := reviewedEnable(t, manager, key, manifest); err != nil {
+		t.Fatalf("enable: %v", err)
+	}
+	catalog = manager.VaultSections(context.Background())
+	if len(catalog) != 1 || catalog[0].Status != domainplugin.VaultSectionActive {
+		t.Fatalf("active catalog = %+v", catalog)
 	}
 }
 

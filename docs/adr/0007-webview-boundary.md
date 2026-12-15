@@ -29,6 +29,15 @@ keeps the default session.
   architecture test enforces this allowlist.
 - The browser panel must enforce no Node integration, strict CSP, origin allowlists, and
   a narrow typed bridge.
+- A plugin WebView that renders user-authored Markdown or HTML treats the page as
+  untrusted even when the plugin is first-party. The host serves a reviewed CSP
+  profile; scripts stay same-origin; remote fetches, frames, workers, and objects stay
+  denied; a vendored DOM sanitizer is the sanitization boundary, and Vditor/Lute's
+  built-in XSS filter is only a prefilter. External links never navigate the sandbox;
+  a system-browser handoff would be a separate host capability. The profile is host
+  code keyed by the qualified View identity and bound to the HTML entry the host
+  opened; a manifest cannot name, request, or inherit a profile, and every other entry
+  keeps the strict policy.
 - Origin gateways prefer the loopback address `127.0.0.2`, which MyGo development builds
   do not auto-trust, and fall back to `127.0.0.1` only where the OS does not assign the
   preferred address (macOS `lo0`). That fallback is inside MyGo's development trust set;

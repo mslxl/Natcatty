@@ -1643,10 +1643,6 @@ func syncEntityLabel(entityType string, m locales.Messages) string {
 		return m.SearchSectionHostGroup()
 	case "snippetPackages":
 		return m.SearchSectionSnippetPackage()
-	case "notes":
-		return m.SearchSectionNote()
-	case "noteGroups":
-		return m.SearchSectionNoteGroup()
 	case "portForwardingRules":
 		return m.TrayForwarding()
 	case "settings":

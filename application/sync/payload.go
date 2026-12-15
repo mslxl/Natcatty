@@ -41,9 +41,8 @@ type Payload struct {
 	Snippets        []domainvault.Snippet        `json:"snippets"`
 	Groups          []domainvault.Group          `json:"groups"`
 	SnippetPackages []domainvault.SnippetPackage `json:"snippetPackages"`
-	Notes           []domainvault.Note           `json:"notes"`
-	NoteGroups      []domainvault.NoteGroup      `json:"noteGroups"`
-	// PortForwardingRules follows notes in the original's field order.
+	// PortForwardingRules follows the removed Note families in the original's
+	// field order.
 	PortForwardingRules []domainforward.Rule `json:"portForwardingRules"`
 	// Settings is the original payload's flat settings object. This build
 	// publishes only portable settings under namespaced keys and keeps
@@ -111,7 +110,5 @@ func (p Payload) HasData() bool {
 		len(p.Groups) > 0 ||
 		len(p.PortForwardingRules) > 0 ||
 		len(p.Snippets) > 0 ||
-		len(p.SnippetPackages) > 0 ||
-		len(p.Notes) > 0 ||
-		len(p.NoteGroups) > 0
+		len(p.SnippetPackages) > 0
 }

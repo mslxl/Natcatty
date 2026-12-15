@@ -67,7 +67,7 @@ func convergentContentForState(t *testing.T, state domainsync.ConvergentState, u
 	if err != nil {
 		t.Fatal(err)
 	}
-	return encryptedContentForTest(t, payload, 2, updatedAt)
+	return encryptedContentForTest(t, payload, domainsync.ConvergentSchemaVersion, updatedAt)
 }
 
 func mutateStateValue(t *testing.T, state domainsync.ConvergentState) domainsync.ConvergentState {
@@ -182,7 +182,7 @@ func TestConvergentEnableMigratesV1AndRepeatedSyncWritesNothing(t *testing.T) {
 	if remotePayload.ConvergentSync == nil {
 		t.Fatal("remote payload has no convergent envelope")
 	}
-	for _, mark := range []struct{ schema int }{{2}} {
+	for _, mark := range []struct{ schema int }{{domainsync.ConvergentSchemaVersion}} {
 		envelope, err := domainsync.UnmarshalFile(remote.file.Content)
 		if err != nil {
 			t.Fatal(err)
@@ -238,8 +238,8 @@ func TestConvergentEnableAdoptsMatchingV1Payload(t *testing.T) {
 	if preview.ProviderSchemaVersion != 1 {
 		t.Fatalf("provider schema = %d", preview.ProviderSchemaVersion)
 	}
-	if configs.config.Convergent.SchemaVersion != 2 {
-		t.Fatal("v2 marker was not written")
+	if configs.config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion {
+		t.Fatal("convergent marker was not written")
 	}
 	upgraded := remote.payload(t, convergentTestPassword)
 	if upgraded.ConvergentSync == nil {
@@ -328,8 +328,8 @@ func TestConvergentMigrationMergesTrustedV1Baseline(t *testing.T) {
 			t.Fatalf("merged local is missing %s: %v", id, hostIDs(local))
 		}
 	}
-	if configs.config.Convergent.SchemaVersion != 2 {
-		t.Fatal("v2 marker was not written")
+	if configs.config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion {
+		t.Fatal("convergent marker was not written")
 	}
 }
 
@@ -421,7 +421,7 @@ func TestConvergentMigrationFailClosedMatrix(t *testing.T) {
 	}{
 		{
 			name:    "unknown future schema",
-			content: encryptedContentForTest(t, payloadWithHost("local", 1000), 3, 9000),
+			content: encryptedContentForTest(t, payloadWithHost("local", 1000), domainsync.ConvergentSchemaVersion+1, 9000),
 			code:    "unsupported-newer-schema",
 		},
 		{
@@ -444,7 +444,7 @@ func TestConvergentMigrationFailClosedMatrix(t *testing.T) {
 			content: func() []byte {
 				payload := payloadWithHost("local", 1000)
 				payload.ConvergentSync = json.RawMessage(`{}`)
-				return encryptedContentForTest(t, payload, 2, 9000)
+				return encryptedContentForTest(t, payload, domainsync.ConvergentSchemaVersion, 9000)
 			}(),
 			code: "damaged-envelope",
 		},
@@ -453,7 +453,7 @@ func TestConvergentMigrationFailClosedMatrix(t *testing.T) {
 			content: func() []byte {
 				payload := validPayload
 				payload.Hosts = payloadWithHost("different", 1000).Hosts
-				return encryptedContentForTest(t, payload, 2, 9000)
+				return encryptedContentForTest(t, payload, domainsync.ConvergentSchemaVersion, 9000)
 			}(),
 			code: "envelope-materialized-mismatch",
 		},
@@ -584,7 +584,7 @@ func TestConvergentSyncRefusesUnreadableRemoteWithoutOverwrite(t *testing.T) {
 	writesBefore := len(remote.writeLog)
 	remote.mu.Unlock()
 
-	future := encryptedContentForTest(t, payloadWithHost("local", 1000), 3, 12000)
+	future := encryptedContentForTest(t, payloadWithHost("local", 1000), domainsync.ConvergentSchemaVersion+1, 12000)
 	installRemoteContent(t, remote, future, 12000)
 	before := append([]byte(nil), future...)
 	_, err := service.Sync(context.Background(), TriggerManual)
@@ -840,7 +840,7 @@ func TestConvergentPauseNeverFallsBackToLegacy(t *testing.T) {
 	if _, err := service.SetConvergentEnabled(context.Background(), false); err != nil {
 		t.Fatalf("pause: %v", err)
 	}
-	if configs.config.Convergent.SchemaVersion != 2 || configs.config.Convergent.Enabled {
+	if configs.config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion || configs.config.Convergent.Enabled {
 		t.Fatalf("paused config = %+v", configs.config.Convergent)
 	}
 	if service.Snapshot().Convergent.Phase != "paused" {

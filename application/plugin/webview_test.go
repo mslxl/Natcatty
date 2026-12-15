@@ -25,9 +25,11 @@ type fakeWebviewPage struct {
 	loaded    []string
 	locale    string
 	dir       appplugin.UIDirection
+	theme     appplugin.WebviewTheme
 	crashed   []string
 	reloads   int
 	destroyed bool
+	closeErr  error
 }
 
 func (p *fakeWebviewPage) Identity() any { return p.identity }
@@ -41,6 +43,8 @@ func (p *fakeWebviewPage) Destroy() { p.destroyed = true }
 func (p *fakeWebviewPage) SetLocale(locale string, dir appplugin.UIDirection) {
 	p.locale, p.dir = locale, dir
 }
+func (p *fakeWebviewPage) SetTheme(theme appplugin.WebviewTheme) { p.theme = theme }
+func (p *fakeWebviewPage) BeforeClose(context.Context) error     { return p.closeErr }
 
 type fakeWebviewPort struct {
 	mu       sync.Mutex
@@ -267,12 +271,7 @@ func TestWebviewSurfaceUsesItsOriginAndServesOnlyPackagedUI(t *testing.T) {
 	if got := asset.Headers["Content-Security-Policy"]; got != appplugin.WebviewCSP {
 		t.Fatalf("CSP = %q", got)
 	}
-	for _, want := range []string{"connect-src 'self'", "script-src 'self'", "object-src 'none'",
-		"frame-src 'none'", "base-uri 'none'", "form-action 'none'", "worker-src 'none'"} {
-		if !strings.Contains(appplugin.WebviewCSP, want) {
-			t.Fatalf("CSP %q misses %q", appplugin.WebviewCSP, want)
-		}
-	}
+	assertCSP(t, asset.Headers["Content-Security-Policy"], strictCSPDirectives())
 	if asset.Headers["X-Content-Type-Options"] != "nosniff" {
 		t.Fatalf("nosniff = %q", asset.Headers["X-Content-Type-Options"])
 	}
@@ -518,6 +517,13 @@ func TestWebviewLocaleFollowsTheHostAndUnloadClosesEverySurface(t *testing.T) {
 	if page.locale != "ar" || page.dir != appplugin.UIDirectionRTL {
 		t.Fatalf("locale after host change = %q %q", page.locale, page.dir)
 	}
+	theme := appplugin.WebviewTheme{Dark: true, Background: "#101010", ReduceMotion: true}
+	if !fixture.host.SetTheme(theme) || page.theme != theme {
+		t.Fatalf("theme after host change = %+v", page.theme)
+	}
+	if fixture.host.SetTheme(theme) {
+		t.Fatal("SetTheme repeated an unchanged appearance")
+	}
 	fixture.listenWebview(t)
 
 	fixture.host.CloseAll()
@@ -535,6 +541,195 @@ func TestWebviewLocaleFollowsTheHostAndUnloadClosesEverySurface(t *testing.T) {
 	}
 	if _, err := fixture.webviews.Serve(surface.Origin(), "/ui/index.html"); !errors.Is(err, appplugin.ErrWebviewClosed) {
 		t.Fatalf("serve after unload = %v", err)
+	}
+}
+
+func TestRichWebviewCSPIsBoundToTheOpenedEntry(t *testing.T) {
+	fixture := newWebviewFixture(t, false)
+	origin := fixture.webviews.Origin()
+	before, err := fixture.host.ServeWebview(fixture.ref.ID, origin, "/ui/index.html")
+	if err != nil {
+		t.Fatalf("Serve before open: %v", err)
+	}
+	if got := before.Headers["Content-Security-Policy"]; got != appplugin.WebviewCSP {
+		t.Fatalf("unopened CSP = %q", got)
+	}
+	assertCSP(t, appplugin.WebviewRichMarkdownCSP, richMarkdownCSPDirectives())
+
+	surface, err := fixture.webviews.OpenWebview(appplugin.WebviewSurfaceRequest{
+		Profile: domainplugin.WebviewCSPProfileRichMarkdown,
+		Entry:   "ui/index.html",
+		Target:  struct{}{},
+	})
+	if err != nil {
+		t.Fatalf("OpenWebview: %v", err)
+	}
+	opened := fixture.port.opened(t)
+	if len(opened) != 1 || opened[0].Profile != domainplugin.WebviewCSPProfileRichMarkdown {
+		t.Fatalf("open request profiles = %+v", opened)
+	}
+	page, err := fixture.host.ServeWebview(fixture.ref.ID, origin, "/ui/index.html")
+	if err != nil {
+		t.Fatalf("Serve rich entry: %v", err)
+	}
+	if got := page.Headers["Content-Security-Policy"]; got != appplugin.WebviewRichMarkdownCSP {
+		t.Fatalf("rich CSP = %q", got)
+	}
+	assertCSP(t, page.Headers["Content-Security-Policy"], richMarkdownCSPDirectives())
+
+	embed, err := fixture.webviews.Serve(origin, "/ui/embed.html")
+	if err != nil {
+		t.Fatalf("Serve unopened HTML: %v", err)
+	}
+	if got := embed.Headers["Content-Security-Policy"]; got != appplugin.WebviewCSP {
+		t.Fatalf("unopened HTML CSP = %q", got)
+	}
+	script, err := fixture.webviews.Serve(origin, "/ui/app.js")
+	if err != nil {
+		t.Fatalf("Serve script: %v", err)
+	}
+	if got := script.Headers["Content-Security-Policy"]; got != appplugin.WebviewCSP {
+		t.Fatalf("subresource CSP = %q", got)
+	}
+
+	if _, err := fixture.webviews.OpenWebview(appplugin.WebviewSurfaceRequest{
+		Profile: domainplugin.WebviewCSPProfileStrict,
+		Entry:   "ui/index.html",
+		Target:  struct{}{},
+	}); !errors.Is(err, appplugin.ErrWebviewProfile) {
+		t.Fatalf("conflicting profile open = %v, want ErrWebviewProfile", err)
+	}
+	if _, err := fixture.webviews.OpenWebview(appplugin.WebviewSurfaceRequest{
+		Profile: domainplugin.WebviewCSPProfile("unknown"),
+		Entry:   "ui/embed.html",
+		Target:  struct{}{},
+	}); !errors.Is(err, appplugin.ErrWebviewProfile) {
+		t.Fatalf("unknown profile open = %v, want ErrWebviewProfile", err)
+	}
+
+	second, err := fixture.webviews.OpenWebview(appplugin.WebviewSurfaceRequest{
+		Profile: domainplugin.WebviewCSPProfileRichMarkdown,
+		Entry:   "ui/index.html",
+		Target:  struct{}{},
+	})
+	if err != nil {
+		t.Fatalf("OpenWebview second rich surface: %v", err)
+	}
+	if err := surface.Close(); err != nil {
+		t.Fatalf("Close first: %v", err)
+	}
+	stillRich, err := fixture.webviews.Serve(origin, "/ui/index.html")
+	if err != nil {
+		t.Fatalf("Serve with a live surface: %v", err)
+	}
+	if got := stillRich.Headers["Content-Security-Policy"]; got != appplugin.WebviewRichMarkdownCSP {
+		t.Fatalf("refcounted CSP = %q, want rich while a surface is live", got)
+	}
+	if err := second.Close(); err != nil {
+		t.Fatalf("Close second: %v", err)
+	}
+	after, err := fixture.webviews.Serve(origin, "/ui/index.html")
+	if err != nil {
+		t.Fatalf("Serve after close: %v", err)
+	}
+	if got := after.Headers["Content-Security-Policy"]; got != appplugin.WebviewCSP {
+		t.Fatalf("closed entry CSP = %q", got)
+	}
+	if _, err := fixture.webviews.Serve("https://example.com", "/ui/index.html"); !errors.Is(err, appplugin.ErrWebviewCrossOrigin) {
+		t.Fatalf("cross-origin = %v, want ErrWebviewCrossOrigin", err)
+	}
+	fixture.host.CloseAll()
+	if _, err := fixture.webviews.Serve(origin, "/ui/index.html"); !errors.Is(err, appplugin.ErrWebviewClosed) {
+		t.Fatalf("closed session = %v, want ErrWebviewClosed", err)
+	}
+}
+
+func assertCSP(t *testing.T, header string, want map[string]string) {
+	t.Helper()
+	got := make(map[string]string)
+	for _, part := range strings.Split(header, ";") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			t.Fatalf("CSP %q contains an empty directive", header)
+		}
+		fields := strings.Fields(part)
+		name := fields[0]
+		if _, duplicate := got[name]; duplicate {
+			t.Fatalf("CSP %q repeats directive %q", header, name)
+		}
+		got[name] = strings.Join(fields[1:], " ")
+	}
+	if len(got) != len(want) {
+		t.Fatalf("CSP directives = %v, want %v", got, want)
+	}
+	for name, values := range want {
+		if got[name] != values {
+			t.Fatalf("CSP %s = %q, want %q", name, got[name], values)
+		}
+	}
+	if script, ok := got["script-src"]; ok {
+		if script != "'self'" {
+			t.Fatalf("script-src = %q, want exactly 'self'", script)
+		}
+		for _, forbidden := range []string{"unsafe-eval", "unsafe-inline", "http:", "https:", "*", "data:"} {
+			if strings.Contains(script, forbidden) {
+				t.Fatalf("script-src %q contains forbidden %q", script, forbidden)
+			}
+		}
+	}
+}
+
+func strictCSPDirectives() map[string]string {
+	return map[string]string{
+		"default-src":     "'self'",
+		"script-src":      "'self'",
+		"object-src":      "'none'",
+		"frame-src":       "'none'",
+		"frame-ancestors": "'none'",
+		"base-uri":        "'none'",
+		"form-action":     "'none'",
+		"connect-src":     "'self'",
+		"worker-src":      "'none'",
+	}
+}
+
+func richMarkdownCSPDirectives() map[string]string {
+	return map[string]string{
+		"default-src":     "'none'",
+		"script-src":      "'self'",
+		"style-src":       "'self' 'unsafe-inline'",
+		"img-src":         "'self' data: blob:",
+		"font-src":        "'self'",
+		"connect-src":     "'self'",
+		"media-src":       "'none'",
+		"object-src":      "'none'",
+		"frame-src":       "'none'",
+		"worker-src":      "'none'",
+		"child-src":       "'none'",
+		"manifest-src":    "'none'",
+		"base-uri":        "'none'",
+		"form-action":     "'none'",
+		"frame-ancestors": "'none'",
+	}
+}
+
+func TestWebviewCloseGuardCanKeepTheSurfaceAlive(t *testing.T) {
+	fixture := newWebviewFixture(t, false)
+	surface := fixture.open(t)
+	page := fixture.port.lastPage(t)
+	page.closeErr = errors.New("save failed")
+	if err := surface.CloseGracefully(context.Background()); err == nil {
+		t.Fatal("CloseGracefully ignored the page refusal")
+	}
+	if page.destroyed {
+		t.Fatal("a refused close destroyed the page")
+	}
+	page.closeErr = nil
+	if err := surface.CloseGracefully(context.Background()); err != nil {
+		t.Fatalf("CloseGracefully: %v", err)
+	}
+	if !page.destroyed {
+		t.Fatal("an accepted close did not destroy the page")
 	}
 }
 

@@ -73,12 +73,6 @@ func TestSnapshotRestoreRoundTrip(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.SaveNote(ctx, domainvault.Note{
-		ID: "n1", Title: "runbook", Group: "prod", Content: "# steps",
-		CreatedAt: time.UnixMilli(3), UpdatedAt: time.UnixMilli(4),
-	}); err != nil {
-		t.Fatal(err)
-	}
 	// BLOB and NULL storage classes must survive the logical snapshot.
 	if _, err := store.db.Execute(ctx, `INSERT INTO crypto_keys (
 			version, purpose, created_at, retired_at, wrapped_key, wrap_nonce,

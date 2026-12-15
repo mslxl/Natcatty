@@ -65,7 +65,6 @@
   "navNetworks": "Redes",
   "navForwarding": "Reenvío de puertos",
   "navSnippets": "Fragmentos",
-  "navNotes": "Notas",
   "navKnownHosts": "Hosts conocidos",
   "vaultLocalTerminal": "Terminal",
   "vaultSerial": "Serie",
@@ -428,7 +427,6 @@
   "vaultImportFormatNetcattyJSON": "JSON de Netcatty",
   "vaultImportFormatSnippets": "Fragmentos de Netcatty",
   "vaultImportFormatKeys": "Claves de Netcatty",
-  "vaultImportFormatNotesZIP": "Notas de Netcatty (ZIP)",
   "vaultImportFamily": "{count, plural, one {También se restaurará # registro fuera de la lista de Hosts.} many {También se restaurarán # registros fuera de la lista de Hosts.} other {También se restaurarán # registros fuera de la lista de Hosts.}}",
   "vaultImportFamilyRows": "Otros registros",
   "vaultImportFamilySelected": "{count, plural, one {También se restaurará # registro adicional.} many {También se restaurarán # registros adicionales.} other {También se restaurarán # registros adicionales.}}",
@@ -444,16 +442,12 @@
   "vaultImportFamilyGroup": "Grupo",
   "vaultImportFamilySnippetPackage": "Paquete de fragmentos",
   "vaultImportFamilySnippet": "Fragmento",
-  "vaultImportFamilyNoteGroup": "Grupo de notas",
-  "vaultImportFamilyNote": "Nota",
   "vaultImportFamilyKey": "Clave",
   "vaultImportFamilyIdentity": "Identidad",
   "vaultImportFamilyProxyProfile": "Perfil de proxy",
   "vaultImportFamilyNetworkProfile": "Perfil de red",
   "vaultImportFamilyKnownHost": "Host conocido",
-  "vaultImportIssueInvalidArchive": "El archivo ZIP está dañado o no es válido.",
-  "vaultImportIssueInvalidManifest": "El manifiesto de notas no es válido; se usan los nombres de archivo.",
-  "vaultImportIssueMissingNoteEntry": "Una nota del manifiesto no tiene su archivo Markdown.",
+  "vaultImportIssueLegacyNotes": "Este archivo contiene notas del baúl de una versión anterior. Ya no se importan aquí.",
   "vaultImportIssueKeyWithoutMaterial": "La clave «{label}» se restauró sin material privado; añádelo antes de usarla para autenticarte.",
   "@vaultImportIssueKeyWithoutMaterial": {
     "description": "A Key record was restored without private material.",
@@ -1474,196 +1468,6 @@
   "vaultSnippetProblemMissingVariables": "Completa todas las variables obligatorias antes de ejecutar.",
   "vaultSnippetProblem": "El fragmento no es válido.",
   "vaultSnippetProblemPackage": "La ruta del paquete de fragmentos no es válida.",
-  "vaultNoteListTitle": "Notas ({count})",
-  "@vaultNoteListTitle": {
-    "description": "The Vault's Note list heading and its Note count.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "3"
-      }
-    }
-  },
-  "vaultNoteEmpty": "Aún no hay notas. Escribe una nota en Markdown.",
-  "@vaultNoteEmpty": {
-    "description": "Shown when the Vault has no Notes."
-  },
-  "vaultNoteNew": "Nueva nota",
-  "@vaultNoteNew": {
-    "description": "The button that opens the Note editor for a new Note."
-  },
-  "vaultNoteGroupNew": "Nuevo grupo",
-  "@vaultNoteGroupNew": {
-    "description": "The button that opens the Note Group editor."
-  },
-  "vaultNoteSearchPlaceholder": "Buscar notas",
-  "@vaultNoteSearchPlaceholder": {
-    "description": "The Note search field's placeholder."
-  },
-  "vaultNoteSearchLabel": "Buscar notas",
-  "@vaultNoteSearchLabel": {
-    "description": "The accessible name of the Note search field."
-  },
-  "vaultNoteSearchEmpty": "Ninguna nota coincide con «{query}».",
-  "@vaultNoteSearchEmpty": {
-    "description": "Shown when a Note search matches nothing.",
-    "placeholders": {
-      "query": {
-        "type": "String",
-        "example": "restart"
-      }
-    }
-  },
-  "vaultNoteOpen": "Abrir",
-  "@vaultNoteOpen": {
-    "description": "The button that opens a Note in the native Markdown viewer."
-  },
-  "vaultNoteExportMarkdown": "Exportar Markdown",
-  "@vaultNoteExportMarkdown": {
-    "description": "The button that saves a Note's Markdown source."
-  },
-  "vaultNoteExportHTML": "Exportar HTML",
-  "@vaultNoteExportHTML": {
-    "description": "The button that saves a Note as self-contained HTML."
-  },
-  "vaultNoteExportZIP": "Exportar ZIP",
-  "@vaultNoteExportZIP": {
-    "description": "The button that saves a Note in a ZIP archive."
-  },
-  "vaultNoteExportAll": "Exportar todo como ZIP",
-  "@vaultNoteExportAll": {
-    "description": "The button that saves every Note as a ZIP archive."
-  },
-  "vaultNoteExportSaved": "Guardado en {path}.",
-  "@vaultNoteExportSaved": {
-    "description": "Confirms where a Note export was written.",
-    "placeholders": {
-      "path": {
-        "type": "String",
-        "example": "C:/Users/me/note.md"
-      }
-    }
-  },
-  "vaultNoteExportEmpty": "No hay notas para exportar.",
-  "@vaultNoteExportEmpty": {
-    "description": "Shown when a ZIP export finds an empty Vault."
-  },
-  "vaultNoteExportUnavailable": "La exportación no está disponible en esta compilación.",
-  "@vaultNoteExportUnavailable": {
-    "description": "Shown when no export writer is configured."
-  },
-  "vaultNoteExportFailed": "No se pudo escribir la exportación.",
-  "@vaultNoteExportFailed": {
-    "description": "Shown when saving an export fails."
-  },
-  "vaultNoteFormCreateTitle": "Nueva nota",
-  "@vaultNoteFormCreateTitle": {
-    "description": "The Note editor's heading when creating."
-  },
-  "vaultNoteFormEditTitle": "Editar nota",
-  "@vaultNoteFormEditTitle": {
-    "description": "The Note editor's heading when editing."
-  },
-  "vaultNoteTitle": "Título",
-  "@vaultNoteTitle": {
-    "description": "The Note title field."
-  },
-  "vaultNoteGroup": "Grupo",
-  "@vaultNoteGroup": {
-    "description": "The Note group field."
-  },
-  "vaultNoteGroupHint": "Opcional. Usa barras para anidar, por ejemplo ops/runbooks.",
-  "@vaultNoteGroupHint": {
-    "description": "The Note group field's hint."
-  },
-  "vaultNoteContent": "Markdown",
-  "@vaultNoteContent": {
-    "description": "The Note Markdown source field."
-  },
-  "vaultNoteContentHint": "Markdown se muestra en el visor nativo de notas.",
-  "@vaultNoteContentHint": {
-    "description": "The Note Markdown field's hint."
-  },
-  "vaultNoteGroupFormCreateTitle": "Nuevo grupo de notas",
-  "@vaultNoteGroupFormCreateTitle": {
-    "description": "The Note Group editor's heading when creating."
-  },
-  "vaultNoteGroupFormEditTitle": "Cambiar nombre del grupo de notas",
-  "@vaultNoteGroupFormEditTitle": {
-    "description": "The Note Group editor's heading when renaming."
-  },
-  "vaultNoteGroupPath": "Ruta del grupo",
-  "@vaultNoteGroupPath": {
-    "description": "The Note Group path field."
-  },
-  "vaultNoteGroupPathHint": "Usa barras para anidar, por ejemplo ops/runbooks.",
-  "@vaultNoteGroupPathHint": {
-    "description": "The Note Group path field's hint."
-  },
-  "vaultNoteGroupNoteCount": "{count, plural, one {# nota} many {# notas} other {# notas}}",
-  "@vaultNoteGroupNoteCount": {
-    "description": "How many Notes one Note Group directly contains.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "2"
-      }
-    }
-  },
-  "vaultNoteDeleteConfirm": "¿Eliminar la nota «{title}»?",
-  "@vaultNoteDeleteConfirm": {
-    "description": "The confirmation naming the Note to delete.",
-    "placeholders": {
-      "title": {
-        "type": "String",
-        "example": "RESTART"
-      }
-    }
-  },
-  "vaultNoteGroupDeleteConfirm": "¿Eliminar el grupo «{path}»? Sus notas pasan a la raíz del Vault.",
-  "@vaultNoteGroupDeleteConfirm": {
-    "description": "The confirmation naming the Note Group to delete.",
-    "placeholders": {
-      "path": {
-        "type": "String",
-        "example": "ops/runbooks"
-      }
-    }
-  },
-  "vaultNoteViewerRoot": "Raíz del Vault",
-  "@vaultNoteViewerRoot": {
-    "description": "The viewer's metadata when a Note is at the Vault root."
-  },
-  "vaultNoteViewerGroup": "Grupo: {path}",
-  "@vaultNoteViewerGroup": {
-    "description": "The viewer's metadata naming a Note's group.",
-    "placeholders": {
-      "path": {
-        "type": "String",
-        "example": "ops/runbooks"
-      }
-    }
-  },
-  "vaultNoteBack": "Volver",
-  "@vaultNoteBack": {
-    "description": "The button that closes the Note viewer."
-  },
-  "vaultNoteProblem": "Introduce un título para la nota.",
-  "@vaultNoteProblem": {
-    "description": "Shown when a Note title is missing or invalid."
-  },
-  "vaultNoteProblemContent": "El Markdown de la nota es demasiado grande.",
-  "@vaultNoteProblemContent": {
-    "description": "Shown when a Note's Markdown exceeds the limit."
-  },
-  "vaultNoteProblemGroup": "Introduce una ruta de grupo válida.",
-  "@vaultNoteProblemGroup": {
-    "description": "Shown when a Note or Note Group path is invalid."
-  },
-  "vaultNoteRoot": "Sin grupo",
-  "@vaultNoteRoot": {
-    "description": "El encabezado de las notas en la raíz del Vault."
-  },
   "navLogs": "Registros",
   "logsTitle": "Registros de conexión e historial",
   "logsTabConnections": "Registros de conexión ({count})",
@@ -1810,9 +1614,6 @@
   "vaultExportFormatJSON": "Netcatty JSON",
   "vaultExportFormatCSV": "Netcatty CSV",
   "vaultExportFormatSnippets": "Fragmentos (JSON)",
-  "vaultExportFormatNotesMarkdown": "Notas (Markdown)",
-  "vaultExportFormatNotesHTML": "Notas (HTML)",
-  "vaultExportFormatNotesZIP": "Notas (archivo ZIP)",
   "vaultExportFormatKeys": "Claves SSH (JSON)",
   "vaultExportFormatThemes": "Temas (JSON)",
   "vaultExportFormatLogsJSON": "Registros (JSON)",
@@ -1950,7 +1751,6 @@
   "vaultBackupProblemCorrupt": "Esta copia está dañada o la escribió una versión incompatible.",
   "vaultBackupProblemKeyMismatch": "No se puede descifrar esta copia con la clave de este equipo. Probablemente se creó en otro equipo o con otra clave. También puede que el archivo esté dañado.",
   "vaultBackupProblemClear": "No se pudieron borrar las copias.",
-  "vaultExportNotesPageTitle": "Exportación de notas de la bóveda",
   "vaultBackupRestoreConfirmAction": "Restaurar ahora",
   "settingsAreaAppearance": "Apariencia",
   "settingsAreaTerminal": "Terminal",
@@ -1992,8 +1792,6 @@
   "searchSectionIdentity": "Identidades",
   "searchSectionSnippet": "Fragmentos",
   "searchSectionSnippetPackage": "Paquetes de fragmentos",
-  "searchSectionNote": "Notas del Vault",
-  "searchSectionNoteGroup": "Grupos de notas",
   "searchSectionProxyProfile": "Perfiles de proxy",
   "searchSectionKnowledge": "Conocimiento",
   "searchSectionSession": "Sesiones",
@@ -3737,7 +3535,6 @@
   "sidePanelHistory": "Historial",
   "sidePanelTheme": "Tema",
   "sidePanelSystem": "Sistema",
-  "sidePanelNotes": "Notas",
   "sidePanelSearchScripts": "Buscar fragmentos",
   "sidePanelDismiss": "Descartar",
   "sidePanelNoMatches": "Sin coincidencias",

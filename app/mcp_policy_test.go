@@ -322,14 +322,14 @@ func TestMCPPolicyReadContextUsesTheEffectiveScope(t *testing.T) {
 
 func writeTools(t *testing.T) []catalog.Tool {
 	t.Helper()
-	writes := make([]catalog.Tool, 0, 43)
+	writes := make([]catalog.Tool, 0, 39)
 	for _, tool := range catalog.All() {
 		if tool.Policy.Write {
 			writes = append(writes, tool)
 		}
 	}
-	if len(writes) != 43 {
-		t.Fatalf("catalog writes = %d, want 43", len(writes))
+	if len(writes) != 39 {
+		t.Fatalf("catalog writes = %d, want 39", len(writes))
 	}
 	return writes
 }
@@ -407,8 +407,8 @@ func TestMCPPolicyConfirmRequiresApprovalForEveryNonBypassWrite(t *testing.T) {
 			t.Fatalf("%s denial names %v", tool.Name, result["tool"])
 		}
 	}
-	if required != 41 {
-		t.Fatalf("approval-required writes = %d, want 41", required)
+	if required != 37 {
+		t.Fatalf("approval-required writes = %d, want 37", required)
 	}
 }
 

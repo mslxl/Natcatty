@@ -46,7 +46,7 @@ const (
 )
 
 // ConflictItem identifies one entity both sides changed. EntityType is the
-// payload family name ("hosts", "notes", "settings", ...) and EntityID is the
+// payload family name ("hosts", "groups", "settings", ...) and EntityID is the
 // entity's ID or path; settings has no ID.
 type ConflictItem struct {
 	EntityType string       `json:"entityType"`
@@ -184,18 +184,6 @@ func MergePayloads(base *Payload, local, remote Payload, opts MergeOptions) (Mer
 	if err != nil {
 		return MergeResult{}, err
 	}
-	notes, err := mergeFamily("notes", b.Notes, local.Notes, remote.Notes,
-		func(v domainvault.Note) string { return v.ID },
-		local.SyncMeta, remote.SyncMeta, opts)
-	if err != nil {
-		return MergeResult{}, err
-	}
-	noteGroups, err := mergeFamily("noteGroups", b.NoteGroups, local.NoteGroups, remote.NoteGroups,
-		func(v domainvault.NoteGroup) string { return v.Path },
-		local.SyncMeta, remote.SyncMeta, opts)
-	if err != nil {
-		return MergeResult{}, err
-	}
 	rules, err := mergeFamily("portForwardingRules", b.PortForwardingRules, local.PortForwardingRules, remote.PortForwardingRules,
 		func(v domainforward.Rule) string { return string(v.ID) },
 		local.SyncMeta, remote.SyncMeta, opts)
@@ -216,8 +204,6 @@ func MergePayloads(base *Payload, local, remote Payload, opts MergeOptions) (Mer
 		{"snippets", snippets.counts},
 		{"groups", groups.counts},
 		{"snippetPackages", packages.counts},
-		{"notes", notes.counts},
-		{"noteGroups", noteGroups.counts},
 		{"portForwardingRules", rules.counts},
 	}
 	for _, family := range families {
@@ -235,8 +221,6 @@ func MergePayloads(base *Payload, local, remote Payload, opts MergeOptions) (Mer
 		Snippets:            snippets.values,
 		Groups:              groups.values,
 		SnippetPackages:     packages.values,
-		Notes:               notes.values,
-		NoteGroups:          noteGroups.values,
 		PortForwardingRules: rules.values,
 		Secrets:             mergeSecrets(b.Secrets, local.Secrets, remote.Secrets),
 	}
@@ -702,16 +686,6 @@ func payloadEntityIDs(payload Payload) map[string]bool {
 		packages[i] = v.Path
 	}
 	add("snippetPackages", packages...)
-	notes := make([]string, len(payload.Notes))
-	for i, v := range payload.Notes {
-		notes[i] = v.ID
-	}
-	add("notes", notes...)
-	noteGroups := make([]string, len(payload.NoteGroups))
-	for i, v := range payload.NoteGroups {
-		noteGroups[i] = v.Path
-	}
-	add("noteGroups", noteGroups...)
 	rules := make([]string, len(payload.PortForwardingRules))
 	for i, v := range payload.PortForwardingRules {
 		rules[i] = string(v.ID)

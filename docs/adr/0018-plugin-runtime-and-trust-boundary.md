@@ -25,6 +25,12 @@ and external products are treated as capability probes, never parity targets.
   call per instance, scalar host imports, no sockets, threads, or ambient authority.
   First-party plugins are compiled-in Go packages using the same contribution and
   lifecycle model.
+- A reactor module may additionally export the toolchain-owned `_initialize`. The host
+  validates it as `() -> ()`, calls it exactly once per instance after ABI negotiation
+  and before `natcatty_init`, shares the single init deadline between the two calls,
+  and never exposes it to dispatch, cross-plugin services, MCP tools, or other plugins.
+  This is not a WASI import or an ambient-authority grant; it only runs the package
+  initialization a `_start`-based toolchain would run.
 - A host-owned remote process service may run a declared program or a digest-verified
   plugin-package asset on an exact saved Host, with an exact permission, user consent,
   stdio streaming, timeout, cleanup, and audit. It runs on the remote Host, not on the

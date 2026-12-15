@@ -43,8 +43,8 @@ func TestParseCurrentIDL(t *testing.T) {
 		}
 	}
 	guest := definition.GuestModule()
-	if len(guest.Exports) != 12 {
-		t.Fatalf("guest exports = %d, want 12", len(guest.Exports))
+	if len(guest.Exports) != 13 {
+		t.Fatalf("guest exports = %d, want 13", len(guest.Exports))
 	}
 	if got := len(guest.RequiredExports()); got != 5 {
 		t.Fatalf("required exports = %d, want 5", got)

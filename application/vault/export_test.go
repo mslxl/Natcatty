@@ -28,9 +28,6 @@ func exportService(t *testing.T) *Service {
 	service.snippets = &fakeSnippets{snippets: []domainvault.Snippet{{
 		ID: "s1", Label: "Uptime", Command: "uptime", Package: "Ops", OrderKey: 1000,
 	}}}
-	service.notes = &fakeNotes{notes: []domainvault.Note{{
-		ID: "n1", Title: "Runbook", Content: "body\r\n", Group: "Ops", OrderKey: 1000,
-	}}}
 	service.history = &fakeHistory{
 		logs: []domainhistory.ConnectionLog{{
 			ID: "l1", Kind: "ssh", Status: domainhistory.ConnectionConnected,
@@ -227,7 +224,7 @@ func TestJSONExportRoundTripsThroughImport(t *testing.T) {
 	}
 }
 
-func TestSnippetAndNoteExportRoundTrip(t *testing.T) {
+func TestSnippetExportRoundTrip(t *testing.T) {
 	service := exportService(t)
 	snippets, err := service.ExportVault(context.Background(), ExportOptions{
 		Format: ExportSnippets, ExportedAt: fixedExportTime,
@@ -239,18 +236,6 @@ func TestSnippetAndNoteExportRoundTrip(t *testing.T) {
 	result, err := importer.ImportSnippetsJSON(context.Background(), string(snippets.Content))
 	if err != nil || result.Created != 1 {
 		t.Fatalf("snippets = %+v, %v", result, err)
-	}
-
-	notes, err := service.ExportVault(context.Background(), ExportOptions{
-		Format: ExportNotesZIP, ExportedAt: fixedExportTime,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	noteImporter := NewService(&fakeHosts{}, WithNotes(&fakeNotes{}))
-	restored, err := noteImporter.ImportNotesZIP(context.Background(), notes.Content)
-	if err != nil || restored.Created != 1 {
-		t.Fatalf("notes = %+v, %v", restored, err)
 	}
 }
 

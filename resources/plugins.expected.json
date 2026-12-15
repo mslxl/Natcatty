@@ -1,4 +1,10 @@
 {
   "$comment": "The complete app-directory package set this release ships. Every package staged under resources/plugins or a platform resources directory must be declared here with its version and tree digest (the value in package.sha256); every declared package must be present.",
-  "packages": []
+  "packages": [
+    {
+      "id": "natcatty.notes",
+      "version": "1.0.0",
+      "sha256": "99f5ac0b0892dda1bec43ec744454775c0283dd2713dc87e90f7c47a57239944"
+    }
+  ]
 }

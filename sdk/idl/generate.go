@@ -78,7 +78,7 @@ func (d *Definition) GenerateGo() []byte {
 
 	fmt.Fprintf(&out, "// Param is one generated function parameter.\ntype Param struct {\n\tName string\n\tType string\n}\n\n")
 	fmt.Fprintf(&out, "// Function is one generated host import signature.\ntype Function struct {\n\tName   string\n\tParams []Param\n\tResult string\n}\n\n")
-	fmt.Fprintf(&out, "// GuestExport is one generated guest export signature.\ntype GuestExport struct {\n\tName     string\n\tWire     string\n\tParams   []Param\n\tResult   string\n\tOptional bool\n}\n\n")
+	fmt.Fprintf(&out, "// GuestExport is one generated guest export signature.\ntype GuestExport struct {\n\tName      string\n\tWire      string\n\tParams    []Param\n\tResult    string\n\tOptional  bool\n\tToolchain bool\n}\n\n")
 
 	host := d.HostModule()
 	fmt.Fprintf(&out, "// HostModuleName is the imported module for the v1 ABI.\nconst HostModuleName = %q\n\n", host.Name)
@@ -117,8 +117,8 @@ func (d *Definition) GenerateGo() []byte {
 	fmt.Fprintf(&out, ")\n\n")
 	fmt.Fprintf(&out, "// GuestExports lists the reactor exports the host understands.\nvar GuestExports = []GuestExport{\n")
 	for _, export := range guest.Exports {
-		fmt.Fprintf(&out, "\t{Name: %q, Wire: %q, Params: %s, Result: %q, Optional: %t},\n",
-			export.Name, export.Wire, goParams(export.Params), export.Result, export.Optional)
+		fmt.Fprintf(&out, "\t{Name: %q, Wire: %q, Params: %s, Result: %q, Optional: %t, Toolchain: %t},\n",
+			export.Name, export.Wire, goParams(export.Params), export.Result, export.Optional, export.Toolchain)
 	}
 	fmt.Fprintf(&out, "}\n\n")
 	fmt.Fprintf(&out, "// GuestExportByName returns the generated signature for a permitted export.\n")

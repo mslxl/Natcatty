@@ -171,14 +171,8 @@ func SectionTitle(m locales.Messages, key string) string {
 		return m.SearchSectionSnippet()
 	case string(appsearch.KindSnippetPackage):
 		return m.SearchSectionSnippetPackage()
-	case string(appsearch.KindNote):
-		return m.SearchSectionNote()
-	case string(appsearch.KindNoteGroup):
-		return m.SearchSectionNoteGroup()
 	case string(appsearch.KindProxyProfile):
 		return m.SearchSectionProxyProfile()
-	case string(appsearch.KindKnowledge):
-		return m.SearchSectionKnowledge()
 	case string(appsearch.KindSession):
 		return m.SearchSectionSession()
 	case string(appsearch.KindCommand):

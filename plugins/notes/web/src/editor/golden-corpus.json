@@ -1,0 +1,218 @@
+[
+  {
+    "id": "headings-setext",
+    "category": "commonmark",
+    "input": "# ATX heading\n\n## Level two\n\nSetext one\n==========\n\nSetext two\n----------\n",
+    "output": "# ATX heading\n\n## Level two\n\nSetext one\n==========\n\nSetext two\n----------\n"
+  },
+  {
+    "id": "emphasis-strong",
+    "category": "commonmark",
+    "input": "*em asterisk* and _em underscore_ and **strong** and __strong underscore__ and ***both***.\n",
+    "output": "*em asterisk* and _em underscore_ and **strong** and __strong underscore__ and ***both***.\n"
+  },
+  {
+    "id": "lists-nested",
+    "category": "commonmark",
+    "input": "- one\n- two\n  - two-a\n  - two-b\n    1. deep\n    2. deeper\n- three\n",
+    "output": "- one\n- two\n  - two-a\n  - two-b\n    1. deep\n    2. deeper\n- three\n"
+  },
+  {
+    "id": "ordered-start",
+    "category": "commonmark",
+    "input": "3. three\n4. four\n5. five\n",
+    "output": "3. three\n4. four\n5. five\n"
+  },
+  {
+    "id": "blockquote-nested",
+    "category": "commonmark",
+    "input": "> outer\n>\n> > inner\n> >\n> > - item\n\nAfter.\n",
+    "output": "> outer\n>\n>> inner\n>>\n>> - item\n>>\n\nAfter.\n"
+  },
+  {
+    "id": "code-fences",
+    "category": "commonmark",
+    "input": "```go\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n```\n\n~~~python\nprint(\"hi\")\n~~~\n\n    indented code\n    second line\n",
+    "output": "```go\nfunc main() {\n\tfmt.Println(\"hi\")\n}\n```\n\n~~~python\nprint(\"hi\")\n~~~\n\n```\nindented code\nsecond line\n```\n"
+  },
+  {
+    "id": "links-images",
+    "category": "commonmark",
+    "input": "[inline](https://example.com/a?b=1 \"title\") and [angle](<https://example.com/a b>) and ![alt](pic.png \"pic\").\n",
+    "output": "[inline](https://example.com/a?b=1 \"title\") and [angle](<https://example.com/a b>) and ![alt](pic.png \"pic\").\n"
+  },
+  {
+    "id": "reference-links",
+    "category": "commonmark",
+    "input": "[ref link][one] and [shortcut].\n\n[one]: https://example.com/one \"One\"\n[shortcut]: https://example.com/two\n",
+    "output": "[ref link][one] and [shortcut].\n\n[one]: https://example.com/one\n[shortcut]: https://example.com/two\n"
+  },
+  {
+    "id": "thematic-break",
+    "category": "commonmark",
+    "input": "before\n\n---\n\nafter\n\n***\n\n___\n",
+    "output": "before\n\n---\n\nafter\n\n---\n\n---\n"
+  },
+  {
+    "id": "hard-soft-breaks",
+    "category": "commonmark",
+    "input": "line one  \nline two\nline three\n\nline four\\\nline five\n",
+    "output": "line one  \nline two\nline three\n\nline four  \nline five\n"
+  },
+  {
+    "id": "escapes-entities",
+    "category": "commonmark",
+    "input": "\\*not em\\* &amp; &lt; &copy; &#35; &#x41; \\`code\\`\n",
+    "output": "\\*not em\\* &amp; &lt; &copy; &#35; &#x41; \\`code\\`\n"
+  },
+  {
+    "id": "inline-html",
+    "category": "raw-html",
+    "input": "Text with <kbd>Ctrl</kbd> and <mark>mark</mark> and <sub>sub</sub> and <sup>sup</sup>.\n",
+    "output": "Text with <kbd>Ctrl</kbd> and <mark>mark</mark> and <sub>sub</sub> and <sup>sup</sup>.\n"
+  },
+  {
+    "id": "html-block",
+    "category": "raw-html",
+    "input": "<details>\n<summary>More</summary>\n\nHidden **markdown**.\n\n</details>\n\n<div align=\"center\">centered</div>\n",
+    "output": "<details>\n<summary>More</summary>\n\nHidden **markdown**.\n\n</details>\n\n<div align=\"center\">centered</div>\n"
+  },
+  {
+    "id": "html-table",
+    "category": "raw-html",
+    "input": "<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td>1</td><td>2</td></tr>\n</table>\n",
+    "output": "<table>\n<tr><th>A</th><th>B</th></tr>\n<tr><td>1</td><td>2</td></tr>\n</table>\n"
+  },
+  {
+    "id": "gfm-table",
+    "category": "gfm",
+    "input": "| Left | Center | Right |\n| :--- | :----: | ----: |\n| a | b | c |\n| **x** | *y* | `z` |\n",
+    "output": "| Left  | Center | Right |\n| :---- | :----: | ----: |\n| a     |   b   |     c |\n| **x** |  *y*  |   `z` |\n"
+  },
+  {
+    "id": "gfm-task",
+    "category": "gfm",
+    "input": "- [ ] open\n- [x] done\n- [X] upper\n  - [ ] nested\n",
+    "output": "- [ ]  open\n- [X]  done\n- [X]  upper\n  - [ ]  nested\n"
+  },
+  {
+    "id": "gfm-strike-autolink",
+    "category": "gfm",
+    "input": "~~struck~~ and https://example.com/path and www.example.com and user@example.com\n",
+    "output": "~~struck~~ and https://example.com/path and www.example.com and user@example.com\n"
+  },
+  {
+    "id": "footnotes",
+    "category": "gfm",
+    "input": "A note[^1] and another[^long].\n\n[^1]: first footnote\n[^long]: second footnote\n    with a continuation\n",
+    "output": "A note[^1] and another[^long].\n\n[^1]: first footnote\n    \n[^long]: second footnote\n    with a continuation\n"
+  },
+  {
+    "id": "frontmatter",
+    "category": "frontmatter",
+    "input": "---\ntitle: Test\ntags:\n  - one\n  - two\ndraft: false\n---\n\n# Body\n",
+    "output": "---\ntitle: Test\ntags:\n  - one\n  - two\ndraft: false\n---\n# Body\n"
+  },
+  {
+    "id": "math",
+    "category": "math",
+    "input": "Inline $a^2 + b^2 = c^2$ and $\\frac{1}{2}$.\n\n$$\n\\int_0^1 x^2 dx = \\frac{1}{3}\n$$\n\n$$\n\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}\n$$\n",
+    "output": "Inline $a^2 + b^2 = c^2$ and $\\frac{1}{2}$.\n\n$$\n\\int_0^1 x^2 dx = \\frac{1}{3}\n$$\n\n$$\n\\begin{aligned}\na &= b \\\\\nc &= d\n\\end{aligned}\n$$\n"
+  },
+  {
+    "id": "mermaid",
+    "category": "mermaid",
+    "input": "```mermaid\ngraph TD\n  A[Start] --> B{Choice}\n  B -->|Yes| C[End]\n  B -->|No| A\n```\n",
+    "output": "```mermaid\ngraph TD\n  A[Start] --> B{Choice}\n  B -->|Yes| C[End]\n  B -->|No| A\n```\n"
+  },
+  {
+    "id": "typora-marks",
+    "category": "typora",
+    "input": "Highlight ==marked==, superscript ^up^, subscript ~down~, and emoji :smile:.\n",
+    "output": "Highlight ==marked==, superscript ^up^, subscript ~down~, and emoji :smile:.\n"
+  },
+  {
+    "id": "toc",
+    "category": "typora",
+    "input": "[TOC]\n\n# One\n\n## Two\n\n### Three\n",
+    "output": "[toc]\n\n# One\n\n## Two\n\n### Three\n"
+  },
+  {
+    "id": "image-data",
+    "category": "images",
+    "input": "![tiny](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==)\n",
+    "output": "![tiny](data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAFgwJ/lK3Q6wAAAABJRU5ErkJggg==)\n"
+  },
+  {
+    "id": "cjk",
+    "category": "unicode",
+    "input": "# 中文标题\n\n这是一段**中文**和 English 混排，包含全角标点：，。！？\n\n- 列表一\n- 列表二\n",
+    "output": "# 中文标题\n\n这是一段**中文**和 English 混排，包含全角标点：，。！？\n\n- 列表一\n- 列表二\n"
+  },
+  {
+    "id": "blank-lines",
+    "category": "whitespace",
+    "input": "first\n\n\n\nsecond\n\n\nthird\n",
+    "output": "first\n\nsecond\n\nthird\n"
+  },
+  {
+    "id": "crlf",
+    "category": "whitespace",
+    "input": "# CRLF\r\n\r\nline one\r\nline two\r\n",
+    "output": "# CRLF\n\nline one\nline two\n"
+  },
+  {
+    "id": "trailing-spaces",
+    "category": "whitespace",
+    "input": "line with two spaces  \nnext line\n\nline with one space \nnext\n",
+    "output": "line with two spaces  \nnext line\n\nline with one space\nnext\n"
+  },
+  {
+    "id": "mixed-note",
+    "category": "mixed",
+    "input": "---\ntitle: Mixed\n---\n\n# Mixed note\n\nA [link](https://example.com) and an image ![alt](pic.png).\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n- [x] task\n- [ ] task\n\n```ts\nconst x = 1;\n```\n\nInline $x^2$ and a footnote[^n].\n\n[^n]: note\n",
+    "output": "---\ntitle: Mixed\n---\n# Mixed note\n\nA [link](https://example.com) and an image ![alt](pic.png).\n\n\n| A | B |\n| - | - |\n| 1 | 2 |\n\n- [X]  task\n- [ ]  task\n\n```ts\nconst x = 1;\n```\n\nInline $x^2$ and a footnote[^n].\n\n[^n]: note\n"
+  },
+  {
+    "id": "raw-html-malicious",
+    "category": "raw-html",
+    "input": "<script>alert('x')</script>\n\n<img src=\"https://evil.example/track.png\" onerror=\"alert(1)\">\n\n<p onclick=\"alert(2)\">safe text</p>\n",
+    "output": "<script>alert('x')</script>\n\n<img src=\"https://evil.example/track.png\" onerror=\"alert(1)\">\n\n<p onclick=\"alert(2)\">safe text</p>\n"
+  },
+  {
+    "id": "mermaid-malicious",
+    "category": "mermaid",
+    "input": "```mermaid\ngraph TD\n  A[\"<img src=x onerror=alert(1)>\"] --> B\n  click A \"javascript:alert(2)\"\n```\n",
+    "output": "```mermaid\ngraph TD\n  A[\"<img src=x onerror=alert(1)>\"] --> B\n  click A \"javascript:alert(2)\"\n```\n"
+  },
+  {
+    "id": "katex-malicious",
+    "category": "math",
+    "input": "$$\n\\href{javascript:alert(1)}{x} + \\htmlClass{evil}{y}\n$$\n",
+    "output": "$$\n\\href{javascript:alert(1)}{x} + \\htmlClass{evil}{y}\n$$\n"
+  },
+  {
+    "id": "remote-image-links",
+    "category": "images",
+    "input": "![remote](https://example.com/tracker.png)\n\n[link](https://example.com) and [anchor](#section)\n",
+    "output": "![remote](https://example.com/tracker.png)\n\n[link](https://example.com) and [anchor](#section)\n"
+  },
+  {
+    "id": "frontmatter-no-body",
+    "category": "frontmatter",
+    "input": "---\ntitle: Empty\n---\n",
+    "output": "---\ntitle: Empty\n---\n"
+  },
+  {
+    "id": "frontmatter-only",
+    "category": "frontmatter",
+    "input": "---\ntitle: Only front matter\n---\n",
+    "output": "---\ntitle: Only front matter\n---\n"
+  },
+  {
+    "id": "no-trailing-newline",
+    "category": "whitespace",
+    "input": "# No trailing newline",
+    "output": "# No trailing newline\n"
+  }
+]

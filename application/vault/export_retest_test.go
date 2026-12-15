@@ -4,7 +4,6 @@ import (
 	"context"
 	"testing"
 
-	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/domain/vaultimport"
 )
 
@@ -114,7 +113,6 @@ func TestFamilyOnlyImportsReportCreatedCounts(t *testing.T) {
 	}{
 		{ExportKeys, 1},
 		{ExportSnippets, 4}, // two Snippet packages plus two Snippets
-		{ExportNotesZIP, 5}, // two Note Groups plus three Notes
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.format), func(t *testing.T) {
@@ -171,41 +169,6 @@ func TestVaultJSONCountsFamiliesAndHostsTogether(t *testing.T) {
 		t.Fatalf("family %d + groups %d = %d, preview total %d",
 			result.FamilyCreated, len(result.GroupsCreated), got,
 			preview.FamilyCounts.Total())
-	}
-}
-
-// TestNotesZIPKeepsEmptyNoteGroups covers a Note Group with no Note: the
-// manifest carries the group list, not only per-note paths.
-func TestNotesZIPKeepsEmptyNoteGroups(t *testing.T) {
-	ctx := context.Background()
-	source := newFamilySource(t)
-	source.notes.notes = nil
-	source.notes.groups = []domainvault.NoteGroup{
-		{Path: "Empty", OrderKey: 1000},
-		{Path: "Empty/Child", OrderKey: 2000},
-	}
-	exported, err := source.service.ExportVault(ctx, ExportOptions{
-		Format: ExportNotesZIP, ExportedAt: fixedFamilyTime(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	destination := newDestination(t)
-	preview, err := destination.service.PreviewImport(ctx, string(exported.Content),
-		PreviewImportOptions{})
-	if err != nil {
-		t.Fatalf("PreviewImport: %v", err)
-	}
-	result, err := destination.service.CommitImport(ctx, preview, ImportCommitOptions{})
-	if err != nil {
-		t.Fatalf("CommitImport: %v", err)
-	}
-	if result.FamilyCreated != 2 {
-		t.Fatalf("FamilyCreated = %d, want the two empty groups", result.FamilyCreated)
-	}
-	if !containsNoteGroup(destination.notes.groups, "Empty") ||
-		!containsNoteGroup(destination.notes.groups, "Empty/Child") {
-		t.Fatalf("Note Groups = %+v", destination.notes.groups)
 	}
 }
 

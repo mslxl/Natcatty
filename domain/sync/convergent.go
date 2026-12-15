@@ -33,8 +33,12 @@ import (
 	"strings"
 )
 
-// ConvergentSchemaVersion is the only v2 schema this build reads or writes.
-const ConvergentSchemaVersion = 2
+// ConvergentSchemaVersion is the schema this build writes. Version 3 removes
+// the host Note families from the CRDT; version 2 is read only to upgrade a
+// replica whose Note families are empty.
+const ConvergentSchemaVersion = 3
+
+const legacyConvergentSchemaVersion = 2
 
 // ConvergentEncodingMaterializedWinner is the envelope encoding name. The
 // payload keeps a complete materialized v1 snapshot beside the envelope so an
@@ -50,6 +54,9 @@ var (
 	ErrConvergentInvalid = errors.New("sync: invalid convergent state")
 	// ErrConvergentDotConflict reports one dot reused for different payloads.
 	ErrConvergentDotConflict = errors.New("sync: a convergent dot was reused for different data")
+	// ErrConvergentLegacyNotes reports a schema-2 replica that still carries
+	// host Note data and cannot be upgraded without discarding it.
+	ErrConvergentLegacyNotes = errors.New("sync: convergent state contains legacy Note data")
 )
 
 // VersionVector maps a device (node) id to the highest counter this replica has
@@ -113,7 +120,7 @@ type ConvergentState struct {
 }
 
 // ConvergentEnvelope is stored inside the encrypted payload under
-// "convergentSync". Plaintext metadata only advertises syncSchemaVersion: 2.
+// "convergentSync". Plaintext metadata advertises the matching sync schema.
 type ConvergentEnvelope struct {
 	SchemaVersion int             `json:"schemaVersion"`
 	Encoding      string          `json:"encoding"`
@@ -812,6 +819,10 @@ func ValidateConvergentState(state ConvergentState) error {
 	if state.SchemaVersion != ConvergentSchemaVersion {
 		return fmt.Errorf("%w: schema %d", ErrConvergentSchema, state.SchemaVersion)
 	}
+	return validateConvergentStateBody(state)
+}
+
+func validateConvergentStateBody(state ConvergentState) error {
 	if state.HLC.WallTime < 0 {
 		return fmt.Errorf("%w: negative state clock", ErrConvergentInvalid)
 	}
@@ -993,8 +1004,22 @@ func NormalizeConvergentState(state ConvergentState) (ConvergentState, error) {
 	if err := ValidateConvergentState(state); err != nil {
 		return ConvergentState{}, err
 	}
+	return normalizeConvergentStateBody(state), nil
+}
+
+func normalizeConvergentStateForVersion(state ConvergentState) (ConvergentState, error) {
+	if state.SchemaVersion != ConvergentSchemaVersion && state.SchemaVersion != legacyConvergentSchemaVersion {
+		return ConvergentState{}, fmt.Errorf("%w: schema %d", ErrConvergentSchema, state.SchemaVersion)
+	}
+	if err := validateConvergentStateBody(state); err != nil {
+		return ConvergentState{}, err
+	}
+	return normalizeConvergentStateBody(state), nil
+}
+
+func normalizeConvergentStateBody(state ConvergentState) ConvergentState {
 	clone := ConvergentState{
-		SchemaVersion: ConvergentSchemaVersion,
+		SchemaVersion: state.SchemaVersion,
 		Version:       cloneVector(state.Version),
 		HLC:           state.HLC,
 		DotOrigins:    make(map[string]map[string]string, len(state.DotOrigins)),
@@ -1022,7 +1047,7 @@ func NormalizeConvergentState(state ConvergentState) (ConvergentState, error) {
 		}
 		clone.Collections[family] = ConvergentCollection{Entities: entities}
 	}
-	return clone, nil
+	return clone
 }
 
 func cloneVector(vector VersionVector) VersionVector {
@@ -1054,7 +1079,7 @@ func normalizeRegister(register MultiValueRegister) MultiValueRegister {
 // Replicas that have seen the same set of operations produce identical bytes
 // regardless of delivery order or duplication.
 func CanonicalConvergentBytes(state ConvergentState) ([]byte, error) {
-	normalized, err := NormalizeConvergentState(state)
+	normalized, err := normalizeConvergentStateForVersion(state)
 	if err != nil {
 		return nil, err
 	}
@@ -1568,8 +1593,6 @@ func DefaultConvergentFamilies() []ConvergentFamily {
 		{Name: "snippets", KeyFields: []string{"id"}},
 		{Name: "groups", KeyFields: []string{"path"}},
 		{Name: "snippetPackages", KeyFields: []string{"path"}},
-		{Name: "notes", KeyFields: []string{"id"}},
-		{Name: "noteGroups", KeyFields: []string{"path"}},
 		{Name: "portForwardingRules", KeyFields: []string{"id"}},
 		{Name: "secrets", KeyFields: []string{"entityType", "entityId", "field"}},
 	}
@@ -2617,10 +2640,59 @@ func WrapConvergentEnvelope(state ConvergentState) (ConvergentEnvelope, error) {
 	}, nil
 }
 
+// UpgradeConvergentState upgrades a schema-2 replica to the current schema.
+// Empty Note collections are removed; any retained Note entity or causal dot
+// is refused so a migration cannot erase Note history.
+func UpgradeConvergentState(state ConvergentState) (ConvergentState, bool, error) {
+	if state.SchemaVersion != ConvergentSchemaVersion {
+		if state.SchemaVersion != legacyConvergentSchemaVersion {
+			return ConvergentState{}, false, fmt.Errorf("%w: schema %d", ErrConvergentSchema, state.SchemaVersion)
+		}
+		if err := validateConvergentStateBody(state); err != nil {
+			return ConvergentState{}, false, err
+		}
+	}
+	if hasLegacyNoteState(state) {
+		return ConvergentState{}, false, ErrConvergentLegacyNotes
+	}
+	if state.SchemaVersion == ConvergentSchemaVersion {
+		if err := ValidateConvergentState(state); err != nil {
+			return ConvergentState{}, false, err
+		}
+		return state, false, nil
+	}
+	upgraded := normalizeConvergentStateBody(state)
+	delete(upgraded.Collections, "notes")
+	delete(upgraded.Collections, "noteGroups")
+	upgraded.SchemaVersion = ConvergentSchemaVersion
+	if err := ValidateConvergentState(upgraded); err != nil {
+		return ConvergentState{}, false, err
+	}
+	return upgraded, true, nil
+}
+
+func hasLegacyNoteState(state ConvergentState) bool {
+	for _, family := range []string{"notes", "noteGroups"} {
+		if collection, ok := state.Collections[family]; ok && len(collection.Entities) > 0 {
+			return true
+		}
+		prefix := family + "\x00"
+		for _, counters := range state.DotOrigins {
+			for _, identity := range counters {
+				if strings.HasPrefix(identity, prefix) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 // ParseConvergentEnvelope strictly decodes the envelope. Unknown or newer
 // schemas, wrong encodings, and malformed states are typed errors; this is the
-// fail-closed boundary that prevents a v2 payload being read as v1 or vice
-// versa.
+// fail-closed boundary that prevents a convergent payload being read as v1 or
+// vice versa. Schema 2 is accepted only so the caller can verify its legacy
+// signature and upgrade it through UpgradeConvergentState.
 func ParseConvergentEnvelope(raw json.RawMessage) (ConvergentEnvelope, error) {
 	if len(raw) == 0 || bytes.Equal(bytes.TrimSpace(raw), []byte("null")) {
 		return ConvergentEnvelope{}, fmt.Errorf("%w: missing convergent envelope", ErrConvergentSchema)
@@ -2636,7 +2708,7 @@ func ParseConvergentEnvelope(raw json.RawMessage) (ConvergentEnvelope, error) {
 	if shape.SchemaVersion == nil {
 		return ConvergentEnvelope{}, fmt.Errorf("%w: envelope has no schema version", ErrConvergentSchema)
 	}
-	if *shape.SchemaVersion != ConvergentSchemaVersion {
+	if *shape.SchemaVersion != ConvergentSchemaVersion && *shape.SchemaVersion != legacyConvergentSchemaVersion {
 		return ConvergentEnvelope{}, fmt.Errorf("%w: envelope schema %d (supported: %d)",
 			ErrConvergentSchema, *shape.SchemaVersion, ConvergentSchemaVersion)
 	}
@@ -2650,12 +2722,16 @@ func ParseConvergentEnvelope(raw json.RawMessage) (ConvergentEnvelope, error) {
 	if err := json.Unmarshal(shape.State, &state); err != nil {
 		return ConvergentEnvelope{}, fmt.Errorf("%w: malformed state: %v", ErrConvergentInvalid, err)
 	}
-	normalized, err := NormalizeConvergentState(state)
+	if state.SchemaVersion != *shape.SchemaVersion {
+		return ConvergentEnvelope{}, fmt.Errorf("%w: envelope schema %d disagrees with state schema %d",
+			ErrConvergentSchema, *shape.SchemaVersion, state.SchemaVersion)
+	}
+	normalized, err := normalizeConvergentStateForVersion(state)
 	if err != nil {
 		return ConvergentEnvelope{}, err
 	}
 	return ConvergentEnvelope{
-		SchemaVersion: ConvergentSchemaVersion,
+		SchemaVersion: *shape.SchemaVersion,
 		Encoding:      ConvergentEncodingMaterializedWinner,
 		State:         normalized,
 	}, nil

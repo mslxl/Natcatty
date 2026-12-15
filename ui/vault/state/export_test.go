@@ -100,7 +100,7 @@ func TestExportRequiresThePlaintextConfirmation(t *testing.T) {
 	state, exports, writer := exportState(t, true)
 	state.BeginExport()
 	state.SetExportIncludeSecrets(true)
-	if err := state.Export(""); err != nil {
+	if err := state.Export(); err != nil {
 		t.Fatal(err)
 	}
 	if len(exports.options) != 0 || writer.calls != 0 {
@@ -112,7 +112,7 @@ func TestExportRequiresThePlaintextConfirmation(t *testing.T) {
 	}
 
 	state.ConfirmExportSecrets()
-	if err := state.Export(""); err != nil {
+	if err := state.Export(); err != nil {
 		t.Fatal(err)
 	}
 	if len(exports.options) != 1 || !exports.options[0].IncludeSecrets {
@@ -150,7 +150,7 @@ func TestCancelledSaveDialogKeepsThePanelOpen(t *testing.T) {
 	state := NewState(&fakeHosts{}, WithExports(&fakeExports{}),
 		WithExportWriter(cancelPathWriter{}), WithRedrawRequest(func() {}))
 	state.BeginExport()
-	if err := state.Export(""); err != nil {
+	if err := state.Export(); err != nil {
 		t.Fatal(err)
 	}
 	if !state.ExportOpen() || state.ExportProblem() != ProblemNone {
@@ -180,7 +180,7 @@ func TestCancelledDestructiveExportKeepsNoFileOrOutcome(t *testing.T) {
 	state.BeginExport()
 	state.SetExportIncludeSecrets(true)
 	state.ConfirmExportSecrets()
-	if err := state.Export(""); err != nil {
+	if err := state.Export(); err != nil {
 		t.Fatal(err)
 	}
 	if len(exports.options) != 1 || !exports.options[0].IncludeSecrets {
@@ -199,7 +199,7 @@ func TestCancelledDestructiveExportKeepsNoFileOrOutcome(t *testing.T) {
 func TestExportUnavailableAndWriterFailuresAreReported(t *testing.T) {
 	state := NewState(&fakeHosts{}, WithRedrawRequest(func() {}))
 	state.BeginExport()
-	if err := state.Export(""); err != nil {
+	if err := state.Export(); err != nil {
 		t.Fatal(err)
 	}
 	if state.ExportProblem() != ProblemExportUnavailable {
@@ -209,7 +209,7 @@ func TestExportUnavailableAndWriterFailuresAreReported(t *testing.T) {
 	state, _, writer := exportState(t, false)
 	state.BeginExport()
 	writer.err = errors.New("disk full")
-	if err := state.Export(""); err == nil {
+	if err := state.Export(); err == nil {
 		t.Fatal("writer failure was swallowed")
 	}
 	if state.ExportProblem() != ProblemExportWriter || !state.ExportOpen() {
@@ -228,7 +228,7 @@ func TestExportValidationReportsTheFormatAndTheMissingHost(t *testing.T) {
 		t.Fatal("an unknown format was accepted")
 	}
 	state.SetExportScope(ExportScopeSelected)
-	if err := state.Export(""); err != nil {
+	if err := state.Export(); err != nil {
 		t.Fatal(err)
 	}
 	if state.ExportProblem() != ProblemExportNoHost {
@@ -240,7 +240,7 @@ func TestExportAPIErrorIsLocalizedAndKeepsThePanel(t *testing.T) {
 	state, exports, _ := exportState(t, false)
 	state.BeginExport()
 	exports.err = &appvault.Error{Kind: appvault.KindValidation}
-	if err := state.Export(""); err == nil {
+	if err := state.Export(); err == nil {
 		t.Fatal("export error was swallowed")
 	}
 	if state.ExportProblem() != ProblemExportFormat || !state.ExportOpen() {
@@ -251,7 +251,7 @@ func TestExportAPIErrorIsLocalizedAndKeepsThePanel(t *testing.T) {
 func TestDismissExportOutcome(t *testing.T) {
 	state, _, _ := exportState(t, false)
 	state.BeginExport()
-	if err := state.Export(""); err != nil {
+	if err := state.Export(); err != nil {
 		t.Fatal(err)
 	}
 	if _, ok := state.ExportOutcome(); !ok {

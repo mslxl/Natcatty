@@ -94,11 +94,11 @@ func TestProgressiveLoadingAllExposesEveryTool(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load all: %v", err)
 	}
-	if len(newly) != 53 {
-		t.Fatalf("newly loaded = %d, want 53", len(newly))
+	if len(newly) != 47 {
+		t.Fatalf("newly loaded = %d, want 47", len(newly))
 	}
-	if view.VisibleCount() != 68 {
-		t.Fatalf("visible tools = %d, want 68", view.VisibleCount())
+	if view.VisibleCount() != 62 {
+		t.Fatalf("visible tools = %d, want 62", view.VisibleCount())
 	}
 	if view.RemainingCatalogCount() != 0 {
 		t.Fatalf("remaining = %d, want 0", view.RemainingCatalogCount())

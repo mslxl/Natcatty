@@ -531,21 +531,21 @@ func TestSidePanelCloseKeepsItsToolAlive(t *testing.T) {
 	setting := sidePanelSetting(true, true,
 		domainpreferences.MotionPopin, domainpreferences.MotionPopin)
 	hides := 0
-	notes := state.SideTool{
-		ID: state.SideNotes,
+	scripts := state.SideTool{
+		ID: state.SideScripts,
 		View: func(state.SideTarget, float32) func(*ui.Context) {
-			return func(c *ui.Context) { ui.Text(c, "notes-panel") }
+			return func(c *ui.Context) { ui.Text(c, "scripts-panel") }
 		},
 		Hide: func() { hides++ },
 	}
 	g, tt, wm, tabID, _ := startSidePanelTerminal(t, setting, state.DockLeft,
-		sidePanelViewText("files-panel"), notes)
+		sidePanelViewText("files-panel"), scripts)
 	openSidePanel(t, tt, g, tabID)
 	finishPanelRun(t, tt, wm)
-	g.state.SetSideTool(tabID, state.SideNotes)
-	pumpUntil(t, tt, "the notes tool", func() bool { return tt.HasText("notes-panel") })
+	g.state.SetSideTool(tabID, state.SideScripts)
+	pumpUntil(t, tt, "the scripts tool", func() bool { return tt.HasText("scripts-panel") })
 	if hides != 0 {
-		t.Fatalf("the notes tool was hidden %d times while shown", hides)
+		t.Fatalf("the scripts tool was hidden %d times while shown", hides)
 	}
 
 	g.state.CloseFiles(tabID)
@@ -553,7 +553,7 @@ func TestSidePanelCloseKeepsItsToolAlive(t *testing.T) {
 	if wm.panel.run == nil || wm.panel.run.kind != motion.PaneClose {
 		t.Fatalf("the close run = %+v, want PaneClose", wm.panel.run)
 	}
-	if !tt.HasText("notes-panel") {
+	if !tt.HasText("scripts-panel") {
 		t.Fatal("the closing drawer does not paint the tool the user saw")
 	}
 	if hides != 0 {
@@ -561,18 +561,18 @@ func TestSidePanelCloseKeepsItsToolAlive(t *testing.T) {
 	}
 	tt.Advance(60 * time.Millisecond)
 	tt.Frame()
-	if !tt.HasText("notes-panel") {
+	if !tt.HasText("scripts-panel") {
 		t.Fatal("the closing drawer lost its tool mid-run")
 	}
 	if hides != 0 {
 		t.Fatalf("the closing drawer stopped its tool %d frames early", hides)
 	}
 	finishPanelRun(t, tt, wm)
-	if tt.HasText("notes-panel") {
-		t.Fatal("the notes tool is still painted after the drawer left")
+	if tt.HasText("scripts-panel") {
+		t.Fatal("the scripts tool is still painted after the drawer left")
 	}
 	if hides != 1 {
-		t.Fatalf("the notes tool was hidden %d times after the drawer, want once", hides)
+		t.Fatalf("the scripts tool was hidden %d times after the drawer, want once", hides)
 	}
 }
 

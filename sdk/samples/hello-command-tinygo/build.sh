@@ -6,9 +6,9 @@
 # memory, and the manifest's 64 MiB maximum.
 #
 # TinyGo's c-shared link mode exports compiler-rt helpers and _initialize. The
-# module contract has a closed export table, so wasm-opt removes exactly those
-# toolchain symbols. The guest never calls _initialize: the sample has no
-# package init, heap, scheduler, or WASI dependency.
+# reactor contract permits _initialize as the one toolchain-owned optional
+# export, so wasm-opt keeps it and removes only the other runtime helpers. The
+# host calls it before natcatty_init when present.
 #
 # After rebuilding, update [wasm].sha256 in plugin.toml with the value the
 # script prints and commit both files.
@@ -34,7 +34,7 @@ fi
 )
 
 "$wasm_opt" \
-  --remove-exports='fminimum,fminimumf,fmaximum,fmaximumf,_initialize' \
+  --remove-exports='fminimum,fminimumf,fmaximum,fmaximumf' \
   -o "$here/plugin.wasm" "$here/plugin.raw.wasm"
 rm -f "$here/plugin.raw.wasm"
 

@@ -1,8 +1,6 @@
 package vault
 
 import (
-	"archive/zip"
-	"bytes"
 	"context"
 	"testing"
 
@@ -22,7 +20,6 @@ func TestFamilyDocumentsAreDetectedAndPreviewedThroughTheProductionPath(t *testi
 	}{
 		{ExportSnippets, "snippets", func(p ImportPreview) bool { return p.FamilyCounts.Snippets == 2 }},
 		{ExportKeys, "keys", func(p ImportPreview) bool { return p.FamilyCounts.Keys == 1 }},
-		{ExportNotesZIP, "notes_zip", func(p ImportPreview) bool { return p.FamilyCounts.Notes == 3 }},
 	}
 	for _, tc := range cases {
 		t.Run(string(tc.format), func(t *testing.T) {
@@ -79,7 +76,7 @@ func TestExportReportsOmittedCredentialsWithoutIncludeSecrets(t *testing.T) {
 }
 
 // TestOmittedSecretsAreScopedToTheExportedFamilies keeps the omission count
-// honest: a Notes or Themes document carries no credential, so it must not
+// honest: a Snippets or Themes document carries no credential, so it must not
 // report Host or Identity secrets it never could have written.
 func TestOmittedSecretsAreScopedToTheExportedFamilies(t *testing.T) {
 	ctx := context.Background()
@@ -92,7 +89,6 @@ func TestOmittedSecretsAreScopedToTheExportedFamilies(t *testing.T) {
 		{ExportCSV, 2},      // Host password and the referenced Key passphrase
 		{ExportKeys, 1},     // Key material/passphrase
 		{ExportSnippets, 0}, // no credential field
-		{ExportNotesZIP, 0}, // no credential field
 		{ExportThemes, 0},   // no credential field
 	}
 	for _, tc := range cases {
@@ -110,22 +106,14 @@ func TestOmittedSecretsAreScopedToTheExportedFamilies(t *testing.T) {
 	}
 }
 
-// TestEmptyZIPNamedArchivePreviewsAsNotes covers the ".zip" half of format
-// detection: an empty archive has no entry to sniff.
-func TestEmptyZIPNamedArchivePreviewsAsNotes(t *testing.T) {
-	var buffer bytes.Buffer
-	archive := zip.NewWriter(&buffer)
-	if err := archive.Close(); err != nil {
-		t.Fatal(err)
-	}
+// TestZIPArchiveIsNoLongerAnImportFormat covers the retired Notes archive:
+// a .zip file must not be guessed as a supported format.
+func TestZIPArchiveIsNoLongerAnImportFormat(t *testing.T) {
 	destination := newDestination(t)
-	preview, err := destination.service.PreviewImport(context.Background(), buffer.String(),
+	_, err := destination.service.PreviewImport(context.Background(), "PK\x05\x06",
 		PreviewImportOptions{FileName: "empty.zip"})
-	if err != nil {
-		t.Fatalf("PreviewImport: %v", err)
-	}
-	if preview.Format != "notes_zip" {
-		t.Fatalf("detected format = %q", preview.Format)
+	if err == nil {
+		t.Fatal("PreviewImport accepted a ZIP archive")
 	}
 }
 
@@ -151,46 +139,6 @@ func TestFamilyHostGroupsAreCreatedWithoutImportedHosts(t *testing.T) {
 	if !containsGroup(destination.groups.items, "Solo") ||
 		!containsGroup(destination.groups.items, "Solo/Child") {
 		t.Fatalf("Host Groups = %+v", destination.groups.items)
-	}
-}
-
-// TestNotesZIPSuffixCollisionKeepsEveryNote covers the collision between a
-// duplicate title's generated suffix and a real title: "A", "A", "A-2" must
-// produce three distinct entries and three restored titles.
-func TestNotesZIPSuffixCollisionKeepsEveryNote(t *testing.T) {
-	ctx := context.Background()
-	source := newFamilySource(t)
-	source.notes.notes = []domainvault.Note{
-		{ID: "note-a1", Title: "A", Content: "one", OrderKey: 1000},
-		{ID: "note-a2", Title: "A", Content: "two", OrderKey: 2000},
-		{ID: "note-a3", Title: "A-2", Content: "three", OrderKey: 3000},
-	}
-	exported, err := source.service.ExportVault(ctx, ExportOptions{
-		Format: ExportNotesZIP, ExportedAt: fixedFamilyTime(),
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	destination := newDestination(t)
-	if _, err := destination.service.ImportNotesZIP(ctx, exported.Content); err != nil {
-		t.Fatalf("ImportNotesZIP: %v", err)
-	}
-	if len(destination.notes.notes) != 3 {
-		t.Fatalf("Notes = %+v", destination.notes.notes)
-	}
-	titles := map[string]int{}
-	contents := map[string]bool{}
-	for _, note := range destination.notes.notes {
-		titles[note.Title]++
-		contents[note.Content] = true
-	}
-	if titles["A"] != 2 || titles["A-2"] != 1 {
-		t.Fatalf("titles = %v", titles)
-	}
-	for _, want := range []string{"one", "two", "three"} {
-		if !contents[want] {
-			t.Fatalf("content %q lost; notes = %+v", want, destination.notes.notes)
-		}
 	}
 }
 

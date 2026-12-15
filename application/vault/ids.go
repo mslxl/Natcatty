@@ -47,10 +47,6 @@ func newNetworkPeerID() string { return newULID() }
 // as a Host identifier.
 func newSnippetID() string { return newULID() }
 
-// newNoteID returns a Vault Note identifier with the same opaque ULID shape as
-// a Host identifier.
-func newNoteID() string { return newULID() }
-
 // newGroupID returns a Host Group identifier with the same opaque ULID shape
 // as a Host identifier. Unlike a group path, this value survives a rename or
 // move and is what convergent sync keys the group tree by.

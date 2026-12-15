@@ -107,11 +107,6 @@ type vaultPages struct {
 	// package lists, their editors, and the run form. The Shell installs it
 	// because a run reaches the Sessions section.
 	snippets *snippetPages
-	// notes owns the Vault's Notes section: the shared Note and Note Group
-	// lists, the Vault section's viewer and editors, and the export writer.
-	// The Session Tools surface reads the same records with its own per-Pane
-	// view state.
-	notes *notePages
 	// forwarding owns the Vault's Forwarding section: the shared Port
 	// Forwarding Rule list, editor, and runtime actions. A Host's detail page
 	// and the Session Tools surface draw the same runtime restricted to one
@@ -137,7 +132,6 @@ func newVaultPages() *vaultPages {
 		knownStatus:      vaultLoading,
 		proxyStatus:      vaultLoading,
 		networks:         newNetworkPages(),
-		notes:            newNotePages(),
 		forwarding:       newForwardingPages(),
 	}
 }
@@ -159,9 +153,6 @@ func (v *vaultPages) load(ctx context.Context) error {
 		v.proxyStatus, v.proxyProblem = vaultFailed, unavailable
 		if v.snippets != nil {
 			v.snippets.status, v.snippets.problem = vaultFailed, unavailable
-		}
-		if v.notes != nil {
-			v.notes.status, v.notes.problem = vaultFailed, unavailable
 		}
 		// Forwarding is its own runtime, not a Vault list: a build may wire it
 		// even when no other Vault store exists, so it still gets its chance to
@@ -220,7 +211,6 @@ func (v *vaultPages) load(ctx context.Context) error {
 	}
 	v.loadNetworks(ctx)
 	v.loadSnippets(ctx)
-	v.loadNotes(ctx)
 	// The rule list loads through the same manager the desktop uses. A failure
 	// is this page's own error state and never hides another Vault section.
 	if v.forwarding != nil {
@@ -284,8 +274,6 @@ func (v *vaultPages) draw(c *ui.Context, p page) {
 		v.forwarding.draw(c)
 	case "/snippets":
 		v.drawSnippets(c)
-	case "/notes":
-		v.drawNotes(c)
 	case "/known-hosts":
 		v.drawKnownHosts(c)
 	}

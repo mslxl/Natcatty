@@ -38,6 +38,23 @@ func (s ViewSurface) Effective() ViewSurface {
 // Webview reports whether the surface is the sandboxed HTML page.
 func (s ViewSurface) Webview() bool { return s.Effective() == ViewSurfaceWebview }
 
+// WebviewCSPProfile is the closed set of host-owned CSP profiles a plugin
+// WebView may be served under. It is host policy chosen in code, never
+// manifest data.
+type WebviewCSPProfile string
+
+const (
+	// WebviewCSPProfileStrict is the default policy for every plugin page.
+	WebviewCSPProfileStrict WebviewCSPProfile = ""
+	// WebviewCSPProfileRichMarkdown is the reviewed Note editor profile.
+	WebviewCSPProfileRichMarkdown WebviewCSPProfile = "rich-markdown"
+)
+
+// Valid reports whether p is a declared profile. The empty profile is strict.
+func (p WebviewCSPProfile) Valid() bool {
+	return p == WebviewCSPProfileStrict || p == WebviewCSPProfileRichMarkdown
+}
+
 const (
 	// WebviewScheme is the one custom scheme every plugin page is served
 	// from. The URL host is the plugin id, so each plugin is its own origin.
@@ -169,6 +186,9 @@ type ViewContribution struct {
 	// its backend. A native View declares it when its tree may contain an
 	// embedded webview node. The page never supplies a method name.
 	Bridge []string `toml:"bridge"`
+	// SectionBacked is host-derived metadata: the View is the target of a
+	// Vault section and must not also appear in the generic Home page list.
+	SectionBacked bool `toml:"-" json:"-"`
 }
 
 // EffectiveEntry returns the validated entry, defaulting to the standard

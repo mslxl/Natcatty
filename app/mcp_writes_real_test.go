@@ -222,7 +222,7 @@ func newMCPRealWriteFixture(t *testing.T) *mcpRealWriteFixture {
 	}
 	vault := appvault.NewService(database, appvault.WithSecrets(secrets),
 		appvault.WithKeys(database), appvault.WithGroups(database),
-		appvault.WithNotes(database), appvault.WithSnippets(database),
+		appvault.WithSnippets(database),
 		appvault.WithIdentities(database), appvault.WithProxyProfiles(database),
 		appvault.WithKnownHosts(database), appvault.WithImportStore(database))
 

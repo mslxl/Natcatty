@@ -42,6 +42,16 @@ func SourceTagURL(version string) string {
 	return RepositoryURL + "/tree/v" + version
 }
 
+// SourceBundleName returns the per-release archive that carries the exact
+// upstream sources, build recipes, and notices for the Note WebView.
+func SourceBundleName(version string) string {
+	version = normalizeVersion(version)
+	if version == "" {
+		version = "dev"
+	}
+	return "natcatty-" + version + "-sources.tar.gz"
+}
+
 // SourceOffer returns the Markdown Corresponding Source section carried by the
 // standalone SOURCE-OFFER.md document.
 func SourceOffer(version string) string {
@@ -58,6 +68,13 @@ Build instructions are in `+"`docs/packaging.md`"+`. The license text is in
 `+"`LICENSE`"+`, the modification and copyright notice is in `+"`NOTICE`"+`, and the
 third-party components with their sources are in
 `+"`THIRD-PARTY-NOTICES.md`"+`.
+
+The Note WebView ships prebuilt third-party assets. Each release also
+publishes `+"`%[3]s`"+` beside the application binary. It contains the pinned
+upstream archives, `+"`source-manifest.json`"+`, `+"`source-recipes.json`"+`,
+`+"`BUILD-RECIPE.md`"+`, the Vditor patch, and the full third-party notice
+file. The package carries the self-contained Note UI notice and license texts
+under `+"`plugins/notes/ui/licenses/`"+`.
 
 In-process transport clients:
 
@@ -78,7 +95,7 @@ In-process transport clients:
 This program is distributed in the hope that it will be useful, but WITHOUT
 ANY WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS
 FOR A PARTICULAR PURPOSE. See the GNU General Public License for more details.
-`, version, SourceTagURL(version))
+`, version, SourceTagURL(version), SourceBundleName(version))
 }
 
 // SourceOfferDocument returns the standalone SOURCE-OFFER.md document for a

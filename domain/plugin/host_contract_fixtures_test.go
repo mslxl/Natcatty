@@ -27,6 +27,23 @@ func TestHostContractFixturesMatchTheClosedEnvelopes(t *testing.T) {
 		if len(manifests) == 0 {
 			t.Skip("no guest plugin packages in this checkout")
 		}
+		// Only data-provider packages emit the result and metadata envelopes
+		// these fixtures cover; a package without a data provider (such as a
+		// Markdown Notes plugin) has nothing to conform to.
+		dataProvider := false
+		for _, manifest := range manifests {
+			data, err := os.ReadFile(manifest)
+			if err != nil {
+				t.Fatalf("read guest plugin manifest %s: %v", manifest, err)
+			}
+			if strings.Contains(string(data), "data_providers") {
+				dataProvider = true
+				break
+			}
+		}
+		if !dataProvider {
+			t.Skip("no guest data-provider plugins in this checkout")
+		}
 		t.Fatal("no plugin host-contract fixtures found")
 	}
 	var results, metadata int

@@ -43,8 +43,6 @@ func TestApplySyncReplacesSyncedFamiliesAndPreservesLocalOnes(t *testing.T) {
 		}},
 		Snippets:        []domainvault.Snippet{{ID: "snippet-1", Label: "s", Command: "ls", CreatedAt: now, UpdatedAt: now}},
 		SnippetPackages: []domainvault.SnippetPackage{{Path: "pkg", CreatedAt: now, UpdatedAt: now}},
-		Notes:           []domainvault.Note{{ID: "note-1", Title: "n", CreatedAt: now, UpdatedAt: now}},
-		NoteGroups:      []domainvault.NoteGroup{{Path: "ng", CreatedAt: now, UpdatedAt: now}},
 	}
 	if err := store.ApplySync(ctx, payload); err != nil {
 		t.Fatalf("ApplySync: %v", err)
@@ -76,14 +74,6 @@ func TestApplySyncReplacesSyncedFamiliesAndPreservesLocalOnes(t *testing.T) {
 	packages, _ := store.ListSnippetPackages(ctx)
 	if len(packages) != 1 || packages[0].Path != "pkg" {
 		t.Fatalf("packages = %+v", packages)
-	}
-	notes, _ := store.ListNotes(ctx)
-	if len(notes) != 1 || notes[0].ID != "note-1" {
-		t.Fatalf("notes = %+v", notes)
-	}
-	noteGroups, _ := store.ListNoteGroups(ctx)
-	if len(noteGroups) != 1 || noteGroups[0].Path != "ng" {
-		t.Fatalf("note groups = %+v", noteGroups)
 	}
 	known, err := store.ListKnownHosts(ctx)
 	if err != nil {

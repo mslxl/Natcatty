@@ -1,0 +1,34 @@
+manifest_version = 1
+id = "acme.notes-consumer"
+name = "Notes Service Consumer Fixture"
+version = "1.0.0"
+plugin_api = "^0.1"
+abi = 1
+default_locale = "en"
+description = "Test fixture that invokes the Note service and receives Note events."
+author = "Natcatty contributors"
+license = "GPL-3.0-only"
+
+[wasm]
+path = "plugin.wasm"
+sha256 = "b02172c1b07ba430aa18bb039da3c3c903fb8bd767f9555f9cbee16c68fbcf86"
+memory_max_mib = 64
+toolchain = "c"
+
+[permissions]
+required = ["commands"]
+optional = ["services.invoke"]
+
+[permissions.scopes."services.invoke"]
+service = "plugin.natcatty.notes.api"
+provider = "natcatty.notes"
+version = "^1.0"
+access = "write"
+
+[[inject]]
+service = "plugin.natcatty.notes.api"
+version = "^1.0"
+
+[[contributions.commands]]
+id = "selftest"
+title = "Exercise the Note Service"

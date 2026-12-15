@@ -32,3 +32,16 @@ mcp-helper version="dev":
 # Package the app for the current operating system and architecture in build/.
 build: prepare-mygo mcp-helper
     go tool mygo build
+
+# Rebuild the committed Note WebView with the pinned Node/npm toolchain.
+notes-ui:
+    npm --prefix plugins/notes/web ci
+    npm --prefix plugins/notes/web run build
+
+# Build the Note UI and fail when the committed package output is stale.
+notes-ui-check: notes-ui
+    git diff --exit-code -- plugins/notes/ui plugins/notes/web/source-manifest.json resources/THIRD-PARTY-NOTICES.md
+
+# Stage the Note package into the install-relative resources tree without Node.
+notes-stage:
+    go run ./internal/tools/pluginstage -src plugins/notes -root resources -expected resources/plugins.expected.json

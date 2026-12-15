@@ -1,5 +1,5 @@
 {
-  "count": 67,
+  "count": 61,
   "tools": [
     {
       "capabilityId": "session.environment",
@@ -570,7 +570,7 @@
       "mcpTool": "vault_hosts_create",
       "rpcMethod": "public/vault/hosts/create",
       "publicRpcMethod": "public/vault/hosts/create",
-      "description": "Create vault hosts from structured host objects. Use when the user wants to add/create a host (Vault → Hosts). NOT for Vault → Notes sidebar documentation. Use when the user wants to add/create a host in Vault → Hosts (创建主机、SSH 连接凭据). NOT for Vault → Notes sidebar docs. Put SSH password in password, or a local private-key file path in keyPath. If that key is encrypted and the user supplied its passphrase, put it in passphrase so later connections do not prompt. Put long remarks/admin tables in host notes. Never fall back to vault_notes_create if this fails.",
+      "description": "Create vault hosts from structured host objects. Use when the user wants to add/create a host (Vault → Hosts). Use when the user wants to add/create a host in Vault → Hosts (创建主机、SSH 连接凭据). Put SSH password in password, or a local private-key file path in keyPath. If that key is encrypted and the user supplied its passphrase, put it in passphrase so later connections do not prompt. Put long remarks/admin tables in host notes.",
       "policy": {
         "write": true,
         "sensitiveRead": false,
@@ -584,7 +584,7 @@
         "hosts": {
           "type": "string",
           "optional": false,
-          "description": "JSON array of host objects you extracted from the user's text. Each object: hostname (required; host/ip aliases accepted), label (name alias accepted), port, username, password, keyPath or keypath (local private-key file path), passphrase (saved passphrase for that key path), group, tags (array or comma-separated string), notes (Host Details remarks — NOT Vault sidebar Notes), protocol (ssh|telnet|local), os (linux|windows|macos)."
+          "description": "JSON array of host objects you extracted from the user's text. Each object: hostname (required; host/ip aliases accepted), label (name alias accepted), port, username, password, keyPath or keypath (local private-key file path), passphrase (saved passphrase for that key path), group, tags (array or comma-separated string), notes (Host Details remarks), protocol (ssh|telnet|local), os (linux|windows|macos)."
         },
         "dryRun": {
           "type": "string",
@@ -836,7 +836,7 @@
       "mcpTool": "host_notes_get",
       "rpcMethod": "public/vault/hostNotes/get",
       "publicRpcMethod": "public/vault/hostNotes/get",
-      "description": "Read host metadata notes attached to a saved host (Host Details panel — not Vault sidebar Notes). Host metadata notes on a saved host — not Vault → Notes sidebar entries.",
+      "description": "Read host metadata notes attached to a saved host (Host Details panel).",
       "policy": {
         "write": false,
         "sensitiveRead": true,
@@ -860,7 +860,7 @@
       "mcpTool": "host_notes_set",
       "rpcMethod": "public/vault/hostNotes/set",
       "publicRpcMethod": "public/vault/hostNotes/set",
-      "description": "Update host metadata notes on a saved host (Host Details panel — not Vault sidebar Notes). Host metadata notes on a saved host — not Vault → Notes sidebar entries. Prefer vault_notes_create/update when the user wants vault notes they can open in the Notes sidebar.",
+      "description": "Update host metadata notes on a saved host (Host Details panel).",
       "policy": {
         "write": true,
         "sensitiveRead": false,
@@ -879,230 +879,7 @@
         "notes": {
           "type": "string",
           "optional": false,
-          "description": "Host metadata notes (Host Details — not Vault sidebar Notes)."
-        }
-      }
-    },
-    {
-      "capabilityId": "vault.note.list",
-      "domain": "vault",
-      "mcpTool": "vault_notes_list",
-      "rpcMethod": "public/vault/notes/list",
-      "publicRpcMethod": "public/vault/notes/list",
-      "description": "List notes in Vault → Notes (markdown notes visible in the vault sidebar).",
-      "policy": {
-        "write": false,
-        "sensitiveRead": false,
-        "longRunning": false,
-        "requiresChatSession": false,
-        "bypassesObserverBlock": false,
-        "bypassesApproval": true,
-        "bypassesChatCancel": true
-      },
-      "inputShape": {}
-    },
-    {
-      "capabilityId": "vault.note.get",
-      "domain": "vault",
-      "mcpTool": "vault_notes_get",
-      "rpcMethod": "public/vault/notes/get",
-      "publicRpcMethod": "public/vault/notes/get",
-      "description": "Read or search a Vault → Notes entry by exact id, at most 6000 characters per call. Content is only the returned range, not necessarily the whole note. Follow nextOffset with expectedUpdatedAt until null for a complete read; query searches only return matching excerpts. Read every range without query before summarizing the whole note or replacing its content; never treat unread text as absent. For long notes, retain section summaries rather than repeatedly loading all ranges. If the note changed, restart.",
-      "policy": {
-        "write": false,
-        "sensitiveRead": false,
-        "longRunning": false,
-        "requiresChatSession": false,
-        "bypassesObserverBlock": false,
-        "bypassesApproval": true,
-        "bypassesChatCancel": true
-      },
-      "inputShape": {
-        "noteId": {
-          "type": "string",
-          "optional": false,
-          "description": "Vault note ID from vault_notes_list."
-        },
-        "offset": {
-          "type": "number",
-          "optional": true,
-          "description": "Zero-based UTF-16 offset; default 0. Continue with returned nextOffset."
-        },
-        "maxChars": {
-          "type": "number",
-          "optional": true,
-          "description": "Maximum excerpt length in UTF-16 units, at least 2; default and hard cap 6000."
-        },
-        "query": {
-          "type": "string",
-          "optional": true,
-          "description": "Optional case-sensitive literal search, 1-200 UTF-16 units. Returns an excerpt starting at the next match at/after offset; matchOffset=null means no match. Keep query when continuing search."
-        },
-        "expectedUpdatedAt": {
-          "type": "number",
-          "optional": true,
-          "description": "Pass note.updatedAt from the first read on subsequent reads to detect changes; restart if it changed."
-        }
-      }
-    },
-    {
-      "capabilityId": "vault.note.create",
-      "domain": "vault",
-      "mcpTool": "vault_notes_create",
-      "rpcMethod": "public/vault/notes/create",
-      "publicRpcMethod": "public/vault/notes/create",
-      "description": "Create a note in Vault → Notes sidebar (markdown documentation). NOT for adding SSH hosts — use vault_hosts_create for that. Use ONLY when the user wants markdown documentation in Vault → Notes sidebar (保险箱笔记). Do NOT use when the user asked to create/add a host — use vault_hosts_create instead.",
-      "policy": {
-        "write": true,
-        "sensitiveRead": false,
-        "longRunning": false,
-        "requiresChatSession": false,
-        "bypassesObserverBlock": false,
-        "bypassesApproval": false,
-        "bypassesChatCancel": false
-      },
-      "inputShape": {
-        "title": {
-          "type": "string",
-          "optional": false,
-          "description": "Note title shown in Vault → Notes."
-        },
-        "content": {
-          "type": "string",
-          "optional": false,
-          "description": "Markdown note body. An empty string creates an empty note."
-        },
-        "group": {
-          "type": "string",
-          "optional": true,
-          "description": "Optional folder path (e.g. infra/prod)."
-        },
-        "linkedHostIds": {
-          "type": "string",
-          "optional": true,
-          "description": "Optional JSON array of vault host IDs to link."
-        },
-        "tags": {
-          "type": "string",
-          "optional": true,
-          "description": "Optional JSON array of tag strings."
-        }
-      }
-    },
-    {
-      "capabilityId": "vault.note.update",
-      "domain": "vault",
-      "mcpTool": "vault_notes_update",
-      "rpcMethod": "public/vault/notes/update",
-      "publicRpcMethod": "public/vault/notes/update",
-      "description": "Update an existing Vault → Notes entry by id. Update an existing Vault → Notes entry (visible in the vault notes sidebar).",
-      "policy": {
-        "write": true,
-        "sensitiveRead": false,
-        "longRunning": false,
-        "requiresChatSession": false,
-        "bypassesObserverBlock": false,
-        "bypassesApproval": false,
-        "bypassesChatCancel": false
-      },
-      "inputShape": {
-        "noteId": {
-          "type": "string",
-          "optional": false,
-          "description": "Vault note ID to update."
-        },
-        "title": {
-          "type": "string",
-          "optional": true,
-          "description": "New title."
-        },
-        "content": {
-          "type": "string",
-          "optional": true,
-          "description": "New markdown body. An empty string clears the body."
-        },
-        "group": {
-          "type": "string",
-          "optional": true,
-          "description": "New folder path. An empty string clears the folder."
-        },
-        "linkedHostIds": {
-          "type": "string",
-          "optional": true,
-          "description": "Optional JSON array of vault host IDs to link."
-        },
-        "tags": {
-          "type": "string",
-          "optional": true,
-          "description": "Optional JSON array of tag strings."
-        }
-      }
-    },
-    {
-      "capabilityId": "vault.note.delete",
-      "domain": "vault",
-      "mcpTool": "vault_notes_delete",
-      "rpcMethod": "public/vault/notes/delete",
-      "publicRpcMethod": "public/vault/notes/delete",
-      "description": "Delete a Vault → Notes entry by id.",
-      "policy": {
-        "write": true,
-        "sensitiveRead": false,
-        "longRunning": false,
-        "requiresChatSession": false,
-        "bypassesObserverBlock": false,
-        "bypassesApproval": false,
-        "bypassesChatCancel": false
-      },
-      "inputShape": {
-        "noteId": {
-          "type": "string",
-          "optional": false,
-          "description": "Vault note ID to delete."
-        }
-      }
-    },
-    {
-      "capabilityId": "vault.note.import",
-      "domain": "vault",
-      "mcpTool": "vault_notes_import",
-      "rpcMethod": "public/vault/notes/import",
-      "publicRpcMethod": "public/vault/notes/import",
-      "description": "Import one or more markdown documents into Vault → Notes. Titles come from an explicit title, the first level-one heading, or the file name. NOT for adding SSH hosts. Import generated or attached markdown into Vault → Notes. Use content plus fileName for one document, or documents for a batch. This creates notes; it does not add SSH hosts. Confirm mode asks the user to approve the import.",
-      "policy": {
-        "write": true,
-        "sensitiveRead": false,
-        "longRunning": false,
-        "requiresChatSession": false,
-        "bypassesObserverBlock": false,
-        "bypassesApproval": false,
-        "bypassesChatCancel": false
-      },
-      "inputShape": {
-        "content": {
-          "type": "string",
-          "optional": true,
-          "description": "Markdown body for a single document. An empty string is valid. Omit when documents is set."
-        },
-        "fileName": {
-          "type": "string",
-          "optional": true,
-          "description": "Source file name for a single document, such as runbook.md. Used when the body has no heading."
-        },
-        "title": {
-          "type": "string",
-          "optional": true,
-          "description": "Optional title override for a single document. Otherwise the first level-one heading or file name is used."
-        },
-        "documents": {
-          "type": "string",
-          "optional": true,
-          "description": "JSON array of {fileName, content, title?} for a batch import. Do not combine with content."
-        },
-        "group": {
-          "type": "string",
-          "optional": true,
-          "description": "Optional folder path applied to every imported note."
+          "description": "Host metadata notes (Host Details)."
         }
       }
     },

@@ -3462,6 +3462,7 @@ pub mod service {
 
 // Guest export names.
 pub const EXPORT_ABI_VERSION: &str = "natcatty_abi_version";
+pub const EXPORT_INITIALIZE: &str = "_initialize";
 pub const EXPORT_INIT: &str = "natcatty_init";
 pub const EXPORT_DISPATCH: &str = "natcatty_dispatch";
 pub const EXPORT_POLL: &str = "natcatty_poll";

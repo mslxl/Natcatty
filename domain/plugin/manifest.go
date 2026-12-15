@@ -508,6 +508,9 @@ func (c Contributions) validate(pluginID string, permissions Permissions) error 
 	if err := c.validateViews(permissions); err != nil {
 		return err
 	}
+	if err := c.validateVaultSections(permissions); err != nil {
+		return err
+	}
 	if err := c.validateHostContributions(commands, permissions); err != nil {
 		return err
 	}

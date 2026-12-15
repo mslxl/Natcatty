@@ -3,6 +3,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -12,10 +13,18 @@ import (
 	appplugin "github.com/mslxl/natcatty/application/plugin"
 	appview "github.com/mslxl/natcatty/application/view"
 	domainnativeui "github.com/mslxl/natcatty/domain/nativeui"
+	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/pluginwebview"
 	"github.com/mslxl/natcatty/ui/shell/state"
 )
+
+// pluginWebviewProfileByView is the host review table for CSP profiles. It is
+// keyed by qualified View identity and bound by the session to the exact entry
+// the host opened; a manifest cannot name, request, or inherit a profile.
+var pluginWebviewProfileByView = map[string]domainplugin.WebviewCSPProfile{
+	domainplugin.QualifiedViewID("natcatty.notes", "notes"): domainplugin.WebviewCSPProfileRichMarkdown,
+}
 
 // pluginWebviewStateSurface adapts one sandboxed page to the shell's Surface
 // contract. Closing it destroys the native page and closes every pending
@@ -28,8 +37,19 @@ type pluginWebviewStateSurface struct {
 	closeSession func()
 }
 
+var _ state.ClosePreflight = (*pluginWebviewStateSurface)(nil)
+
 func (s *pluginWebviewStateSurface) View(c *ui.Context) ui.Element {
 	return s.renderer.View(c)
+}
+
+// BeforeClose runs the page's optional lifecycle hook without tearing down the
+// native page, so the shell can leave the View alive when the page refuses.
+func (s *pluginWebviewStateSurface) BeforeClose(ctx context.Context) error {
+	if s == nil || s.surface == nil {
+		return nil
+	}
+	return s.surface.BeforeClose(ctx)
 }
 
 func (s *pluginWebviewStateSurface) Close() {
@@ -71,6 +91,7 @@ func newPluginWebviewSurface(instance *appview.Instance, manager *appplugin.Mana
 	contribution := instance.Contribution()
 	var renderer *pluginwebview.Surface
 	surface, err := webviews.OpenWebview(appplugin.WebviewSurfaceRequest{
+		Profile: pluginWebviewProfileByView[instance.ViewID()],
 		Entry:   contribution.Entry,
 		Methods: contribution.Bridge,
 		Target:  target,

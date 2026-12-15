@@ -60,7 +60,7 @@ func TestVaultHomeShowsCredentialOutageUntilForegroundRetry(t *testing.T) {
 		t.Fatalf("the Vault home does not state the credential outage; texts: %v", home.Texts())
 	}
 	// Non-secret navigation still works while credentials are unavailable.
-	for _, section := range []string{"Hosts", "Keychain", "Notes", "Known hosts"} {
+	for _, section := range []string{"Hosts", "Keychain", "Known hosts"} {
 		if !home.HasText(section) {
 			t.Fatalf("the Vault home hides %q during the outage; texts: %v", section, home.Texts())
 		}

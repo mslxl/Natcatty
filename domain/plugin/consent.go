@@ -171,11 +171,12 @@ type ConsentReview struct {
 	// Path, Digest, PreviousDigest, and Views describe an app-directory
 	// package. They are empty for an installed package, whose consent screen
 	// already names its source and version.
-	Path           string           `json:"path,omitempty"`
-	Digest         string           `json:"digest,omitempty"`
-	PreviousDigest string           `json:"previous_digest,omitempty"`
-	Views          []ViewConsent    `json:"views,omitempty"`
-	Commands       []CommandConsent `json:"commands,omitempty"`
+	Path           string                `json:"path,omitempty"`
+	Digest         string                `json:"digest,omitempty"`
+	PreviousDigest string                `json:"previous_digest,omitempty"`
+	Views          []ViewConsent         `json:"views,omitempty"`
+	VaultSections  []VaultSectionConsent `json:"vault_sections,omitempty"`
+	Commands       []CommandConsent      `json:"commands,omitempty"`
 }
 
 // ViewConsent is one View Contribution shown on an app-directory approval
@@ -185,6 +186,17 @@ type ViewConsent struct {
 	ID         string      `json:"id"`
 	Title      string      `json:"title"`
 	Placements []Placement `json:"placements,omitempty"`
+}
+
+// VaultSectionConsent is one Vault navigation contribution included in the
+// approval review. It names the local View the section may open.
+type VaultSectionConsent struct {
+	ID       string `json:"id"`
+	View     string `json:"view"`
+	Title    string `json:"title"`
+	TitleKey string `json:"title_key,omitempty"`
+	Icon     string `json:"icon,omitempty"`
+	Order    int    `json:"order,omitempty"`
 }
 
 // CommandConsent is one Command Contribution shown on an app-directory
@@ -424,6 +436,9 @@ type InstallRecord struct {
 	Dependencies  []Dependency        `json:"dependencies,omitempty"`
 	Grants        []PermissionGrant   `json:"grants,omitempty"`
 	Remembered    []RememberedGrant   `json:"remembered,omitempty"`
+	// VaultSections is the approved navigation snapshot. The Vault reads this
+	// record instead of an unapproved on-disk manifest.
+	VaultSections []VaultSection `json:"vault_sections,omitempty"`
 	// Previous is the one retained version that rollback restores.
 	Previous *PreviousInstall `json:"previous,omitempty"`
 }

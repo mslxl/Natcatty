@@ -111,6 +111,7 @@ type managerOptions struct {
 
 	catalogSource       CatalogSource
 	locale              string
+	theme               WebviewTheme
 	localeFormatter     LocaleFormatter
 	connectionHost      *ProviderHost
 	connectionRegistrar ConnectionProviderRegistrar
@@ -121,6 +122,19 @@ type managerOptions struct {
 
 	appDirectory      AppDirectorySource
 	appDirectoryState AppDirectoryStateStore
+	appDirGuard       func(string) error
+}
+
+// WithAppDirectoryActivationGuard rejects an app-directory load without
+// turning the package into an install or manifest error. The caller owns the
+// durable state behind the decision; Restore reports it as an unavailable
+// plugin instead of failing the rest of startup.
+func WithAppDirectoryActivationGuard(guard func(string) error) ManagerOption {
+	return func(o *managerOptions) {
+		if guard != nil {
+			o.appDirGuard = guard
+		}
+	}
 }
 
 // WithManagerPluginDataDiagnostics adds the provider-data diagnostics source
@@ -411,6 +425,12 @@ func WithLocale(locale string) ManagerOption {
 	return func(o *managerOptions) { o.locale = locale }
 }
 
+// WithTheme sets the initial host appearance propagated to native and WebView
+// surfaces. SetTheme updates live surfaces without reloading plugin code.
+func WithTheme(theme WebviewTheme) ManagerOption {
+	return func(o *managerOptions) { o.theme = theme }
+}
+
 // WithLocaleFormatter attaches the host formatter for numbers, dates, and
 // relative times in plugin text.
 func WithLocaleFormatter(formatter LocaleFormatter) ManagerOption {
@@ -510,11 +530,15 @@ type Manager struct {
 
 	appDirectory      AppDirectorySource
 	appDirectoryState AppDirectoryStateStore
+	appDirGuard       func(string) error
 
 	appDirMu      sync.Mutex
 	appDirScanned bool
 	appDirEntries []AppDirectoryEntry
 	appDirScanErr error
+
+	vaultCatalogMu sync.Mutex
+	vaultCatalogs  map[string]vaultSectionCatalogCache
 	// appDirUpdates holds staged replacement progress by plugin id. The
 	// update mutex serializes the whole stage/replace/discard sequence.
 	appDirUpdates map[string]AppDirectoryUpdateStatus
@@ -599,6 +623,7 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 		catalogSource:     o.catalogSource,
 		appDirectory:      o.appDirectory,
 		appDirectoryState: o.appDirectoryState,
+		appDirGuard:       o.appDirGuard,
 		dev:               make(map[string]*DevelopmentPlugin),
 		diagnostics:       make(map[string]DiagnosticsEntry),
 		builtins:          make(map[string]*builtinEntry),
@@ -651,6 +676,7 @@ func NewManager(runtime Runtime, manifests ManifestSource,
 		ReservedPaths:   o.reservedPaths,
 		Limits:          o.serviceLimits,
 		Locale:          o.locale,
+		Theme:           o.theme,
 		LocaleFormatter: o.localeFormatter,
 	})
 	m.language = NewLanguageHost(LanguageHostOptions{

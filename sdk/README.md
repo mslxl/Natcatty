@@ -217,9 +217,11 @@ TinyGo sample uses
 `samples/hello-command-tinygo/target.json`, derived from TinyGo's
 `wasm-unknown` target, with `gc=none`, `panic=trap`, `scheduler=none`, no entry
 point, exported memory, and the manifest's 64 MiB maximum. TinyGo's c-shared
-linker exports compiler-rt helpers and `_initialize`; `build.sh` removes those
-toolchain symbols with `wasm-opt --remove-exports` because the plugin contract
-has a closed export table. The Zig sample compiles `src/main.zig` together with
+linker exports compiler-rt helpers and `_initialize`; `build.sh` removes the
+other toolchain symbols with `wasm-opt --remove-exports` and keeps
+`_initialize`, the one optional reactor export owned by a compiler runtime.
+The host calls `_initialize` once after ABI negotiation and before
+`natcatty_init`. The Zig sample compiles `src/main.zig` together with
 the generated `natcatty_v1.c`; Zig's `@cImport` cannot carry clang's
 `import_module`/`import_name` attributes, so the generated C file, not the Zig
 source, binds the wasm imports. Zig still reads every constant, enum, module
@@ -253,18 +255,19 @@ guest export name, and the ABI check), but payloads are raw.
 | Connection/data providers, language service, MCP tools, cross-plugin broker | typed helpers | raw JSON/binary envelopes | raw envelopes | raw envelopes |
 | In-language mock host | yes | no | no | no |
 | Guest exports | SDK `ensure_compatible_abi` + typed handlers | generated export macros, `natcatty_guest_init` | sample `//export` glue, generated `GuestInit` | Zig `export fn`, generated `natcatty_guest_init` |
-| Runtime constraints | wasm32 reactor | wasm32 freestanding, no libc/WASI | freestanding target, `gc=none`, no scheduler, no goroutines, no package init or heap allocation | wasm32 freestanding, no Zig std libc/allocator |
+| Runtime constraints | wasm32 reactor | wasm32 freestanding, no libc/WASI | freestanding target, `gc=none`, no scheduler, no goroutines, no heap allocation; optional `_initialize` is host-called | wasm32 freestanding, no Zig std libc/allocator |
 | Toolchain | rustc/cargo (not in the flake) | clang 21.1.8 + wasm-ld 21.1.8 | TinyGo 0.43.0 + binaryen 133 | Zig 0.16.0 |
 
 Limits shared by C, TinyGo, and Zig: only the wire ABI is generated, so a
 plugin that wants typed UI/provider/service ergonomics or the mock host should
 use Rust; JSON and native-UI payload encoding stays in plugin code. The
-TinyGo target deliberately has no allocator and runs no `_initialize`, so use
-static buffers and `unsafe.StringData`/`unsafe.SliceData` rather than package
-init or heap allocation; the samples export `natcatty_scratch` instead of
-`natcatty_alloc`. The Zig sample also has no allocator and exports a static
-scratch buffer. All three samples declare only the `commands` permission and
-answer the manifest's `greet` command.
+TinyGo sample deliberately has no allocator or package init, so use static
+buffers and `unsafe.StringData`/`unsafe.SliceData`; it exports
+`natcatty_scratch` instead of `natcatty_alloc`. A TinyGo reactor that needs
+package init may keep the compiler's `_initialize`, which the host calls once
+before `natcatty_init`. The Zig sample also has no allocator and exports a
+static scratch buffer. All three samples declare only the `commands` permission
+and answer the manifest's `greet` command.
 
 ## Regenerating bindings
 

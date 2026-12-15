@@ -216,11 +216,11 @@ func serviceScopeCovers(granted, required Scope) bool {
 		return false
 	}
 	if required.Version != "" && granted.Version != "" {
-		version, ok := ParseSemver(required.Version)
-		if !ok {
-			return false
-		}
-		if !RangeContains(granted.Version, version) {
+		if version, ok := ParseSemver(required.Version); ok {
+			if !RangeContains(granted.Version, version) {
+				return false
+			}
+		} else if !rangeCovers(granted.Version, required.Version) {
 			return false
 		}
 	}

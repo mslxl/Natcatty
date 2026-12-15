@@ -26,7 +26,6 @@ import (
 
 type fakeVault struct {
 	hosts      []domainvault.Host
-	notes      []domainvault.Note
 	identities []domainvault.Identity
 	proxies    []domainvault.ProxyProfile
 	groups     []domainvault.Group
@@ -48,22 +47,6 @@ func (f fakeVault) Get(_ context.Context, id model.HostID) (domainvault.Host, er
 		}
 	}
 	return domainvault.Host{}, appvault.ErrNotFound
-}
-
-func (f fakeVault) ListNotes(context.Context) ([]domainvault.Note, error) {
-	return f.notes, f.err
-}
-
-func (f fakeVault) GetNote(_ context.Context, id string) (domainvault.Note, error) {
-	if f.err != nil {
-		return domainvault.Note{}, f.err
-	}
-	for _, note := range f.notes {
-		if note.ID == id {
-			return note, nil
-		}
-	}
-	return domainvault.Note{}, appvault.ErrNotFound
 }
 
 func (f fakeVault) ListIdentities(context.Context) ([]domainvault.Identity, error) {

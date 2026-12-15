@@ -223,28 +223,6 @@ type snippetPackageSchema struct {
 
 func (snippetPackageSchema) TableName() string { return "snippet_packages" }
 
-type noteSchema struct {
-	ID        string `gorm:"column:id;type:text;primaryKey;index:vault_notes_order,priority:3"`
-	Title     string `gorm:"column:title;type:text;not null;index:vault_notes_order,priority:2,collate:nocase"`
-	GroupPath string `gorm:"column:group_path;type:text;not null;default:'';index:vault_notes_group,priority:1"`
-	OrderKey  int64  `gorm:"column:order_key;not null;default:0;index:vault_notes_order,priority:1;index:vault_notes_group,priority:2"`
-	CreatedAt int64  `gorm:"column:created_at;not null"`
-	UpdatedAt int64  `gorm:"column:updated_at;not null"`
-	Data      string `gorm:"column:data;type:text;not null"`
-}
-
-func (noteSchema) TableName() string { return "vault_notes" }
-
-type noteGroupSchema struct {
-	Path      string `gorm:"column:path;type:text;primaryKey;index:note_groups_order,priority:2,collate:nocase"`
-	OrderKey  int64  `gorm:"column:order_key;not null;default:0;index:note_groups_order,priority:1"`
-	CreatedAt int64  `gorm:"column:created_at;not null"`
-	UpdatedAt int64  `gorm:"column:updated_at;not null"`
-	Data      string `gorm:"column:data;type:text;not null"`
-}
-
-func (noteGroupSchema) TableName() string { return "note_groups" }
-
 type connectionLogSchema struct {
 	ID        string `gorm:"column:id;type:text;primaryKey;index:connection_logs_started,priority:2,sort:desc"`
 	SessionID string `gorm:"column:session_id;type:text;not null;default:''"`
@@ -332,8 +310,6 @@ var schemaModels = []any{
 	&pluginDataQuarantineSchema{},
 	&snippetSchema{},
 	&snippetPackageSchema{},
-	&noteSchema{},
-	&noteGroupSchema{},
 	&connectionLogSchema{},
 	&historyEntrySchema{},
 	&historyRecordSchema{},

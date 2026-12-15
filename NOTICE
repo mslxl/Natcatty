@@ -46,6 +46,13 @@ Build instructions are in [`docs/packaging.md`](docs/packaging.md). The
 in-process Mosh and EternalTerminal clients, with their sources, are identified
 in [`resources/THIRD-PARTY-NOTICES.md`](resources/THIRD-PARTY-NOTICES.md).
 
+The Note plugin WebView ships prebuilt third-party assets. Each release also
+publishes `natcatty-<version>-sources.tar.gz` beside the application binary.
+It contains the pinned upstream archives, `source-manifest.json`,
+`source-recipes.json`, `BUILD-RECIPE.md`, the Vditor patch, and the full
+third-party notice file. The package's self-contained Note UI notice and
+license texts are under `plugins/notes/ui/licenses/`.
+
 ## No warranty
 
 This program is distributed in the hope that it will be useful, but **WITHOUT

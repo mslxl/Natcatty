@@ -18,8 +18,6 @@ const (
 	FamilyKindGroup          = "group"
 	FamilyKindSnippetPackage = "snippet_package"
 	FamilyKindSnippet        = "snippet"
-	FamilyKindNoteGroup      = "note_group"
-	FamilyKindNote           = "note"
 	FamilyKindKey            = "key"
 	FamilyKindIdentity       = "identity"
 	FamilyKindProxyProfile   = "proxy_profile"
@@ -46,8 +44,6 @@ func (preview *ImportPreview) collectFamilyPlan(missingGroups map[string]bool) {
 		Groups:          len(family.Groups),
 		SnippetPackages: len(family.SnippetPackages),
 		Snippets:        len(family.Snippets),
-		NoteGroups:      len(family.NoteGroups),
-		Notes:           len(family.Notes),
 		Keys:            len(family.Keys),
 		Identities:      len(family.Identities),
 		ProxyProfiles:   len(family.ProxyProfiles),
@@ -67,14 +63,6 @@ func (preview *ImportPreview) collectFamilyPlan(missingGroups map[string]bool) {
 	for _, snippet := range family.Snippets {
 		rows = append(rows, ImportFamilyRow{
 			Kind: FamilyKindSnippet, Label: snippet.Label, Detail: snippet.Package,
-		})
-	}
-	for _, group := range family.NoteGroups {
-		rows = append(rows, ImportFamilyRow{Kind: FamilyKindNoteGroup, Label: group})
-	}
-	for _, note := range family.Notes {
-		rows = append(rows, ImportFamilyRow{
-			Kind: FamilyKindNote, Label: note.Title, Detail: note.Group,
 		})
 	}
 	for _, key := range family.Keys {
@@ -465,7 +453,7 @@ func networkProfileDraftFromFamily(profile vaultimport.FamilyNetworkProfile) dom
 	return draft
 }
 
-// commitFamilyRecords restores Snippets, Notes, and Known Hosts. It runs once,
+// commitFamilyRecords restores Snippets and Known Hosts. It runs once,
 // in the chunk that starts at offset zero; the plan's maps make a retry
 // idempotent.
 func (s *Service) commitFamilyRecords(ctx context.Context, preview ImportPreview,
@@ -479,9 +467,6 @@ func (s *Service) commitFamilyRecords(ctx context.Context, preview ImportPreview
 		return err
 	}
 	if err := s.commitFamilySnippets(ctx, preview, family, result); err != nil {
-		return err
-	}
-	if err := s.commitFamilyNotes(ctx, preview, family, result); err != nil {
 		return err
 	}
 	if err := s.commitFamilyKnownHosts(ctx, preview, family, result); err != nil {
@@ -624,81 +609,6 @@ func (preview *ImportPreview) remapSnippetTargets(targets []string) []model.Host
 		out = append(out, model.HostID(target))
 	}
 	return out
-}
-
-func (s *Service) commitFamilyNotes(ctx context.Context, preview ImportPreview,
-	family *vaultimport.Family, result *ImportCommitResult) error {
-
-	if len(family.NoteGroups) > 0 {
-		if s.notes == nil {
-			result.FamilySkipped += len(family.NoteGroups)
-		} else {
-			groups := append([]string(nil), family.NoteGroups...)
-			sort.Strings(groups)
-			for _, group := range groups {
-				if _, err := s.CreateNoteGroup(ctx,
-					domainvault.NoteGroupDraft{Path: group}); err != nil {
-					if typed, ok := err.(*Error); ok && typed.Kind == KindConflict {
-						continue
-					}
-					return err
-				}
-				result.FamilyCreated++
-			}
-		}
-	}
-	if len(family.Notes) == 0 {
-		return nil
-	}
-	if s.notes == nil {
-		result.FamilySkipped += len(family.Notes)
-		return nil
-	}
-	existing, err := s.notes.ListNotes(ctx)
-	if err != nil {
-		return internal(err)
-	}
-	order := nextNoteOrder(existing)
-	for _, item := range family.Notes {
-		if item.ID != "" {
-			if _, done := preview.noteIDs[item.ID]; done {
-				continue
-			}
-			if found, err := s.notes.GetNote(ctx, item.ID); err == nil {
-				preview.noteIDs[item.ID] = found.ID
-				result.FamilySkipped++
-				continue
-			} else if !errors.Is(err, ErrNotFound) {
-				return internal(err)
-			}
-		}
-		normalized, err := domainvault.NormalizeNoteDraft(domainvault.NoteDraft{
-			Title: item.Title, Content: item.Content, Group: item.Group,
-		})
-		if err != nil {
-			result.FamilySkipped++
-			continue
-		}
-		now := s.now()
-		note := domainvault.Note{
-			ID:        s.newNoteID(),
-			Title:     normalized.Title,
-			Content:   normalized.Content,
-			Group:     normalized.Group,
-			OrderKey:  order,
-			CreatedAt: now,
-			UpdatedAt: now,
-		}
-		if err := s.notes.SaveNote(ctx, note); err != nil {
-			return internal(err)
-		}
-		order += orderStep
-		if item.ID != "" {
-			preview.noteIDs[item.ID] = note.ID
-		}
-		result.FamilyCreated++
-	}
-	return nil
 }
 
 func (s *Service) commitFamilyKnownHosts(ctx context.Context, preview ImportPreview,

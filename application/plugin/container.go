@@ -1493,7 +1493,14 @@ func (c *Container) registerContributions(fiber *Fiber) error {
 		}
 	}
 	if registrar, ok := c.contributions.(ViewRegistrar); ok {
+		sectionBacked := make(map[string]bool, len(fiber.manifest.Contributions.VaultSections))
+		for _, section := range fiber.manifest.Contributions.VaultSections {
+			sectionBacked[section.View] = true
+		}
 		for _, view := range fiber.manifest.Contributions.Views {
+			if sectionBacked[view.ID] {
+				view.SectionBacked = true
+			}
 			disposer, err := registrar.RegisterView(fiber.ref, view)
 			if err != nil {
 				return fmt.Errorf("plugin %s: register view %q: %w",

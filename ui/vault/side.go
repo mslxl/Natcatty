@@ -5,7 +5,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"github.com/mslxl/natcatty/domain/markdown"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/icons"
 	"github.com/mslxl/natcatty/ui/kit"
@@ -14,21 +13,17 @@ import (
 	vaultstate "github.com/mslxl/natcatty/ui/vault/state"
 )
 
-// SidePanels are the Scripts and Notes tools of a Session's side panel. They
-// read the Vault state the Vault pages use, keeping only their own search and
-// the Note being read, so the pages and the panel never fight over a filter.
+// SidePanels are the Scripts tool of a Session's side panel. It reads the
+// Vault state the Vault pages use, keeping only its own search so the pages
+// and the panel never fight over a filter.
 type SidePanels struct {
 	state *vaultstate.State
-	// open shows a Vault page, for what the panel leaves to it: creating and
-	// editing Snippets and Notes.
+	// open shows a Vault page for what the panel leaves to it: creating and
+	// editing Snippets.
 	open func(section.Section)
 
 	scriptSearch string
 	runScroll    ui.ScrollState
-
-	noteSearch string
-	noteID     string
-	noteScroll ui.ScrollState
 }
 
 // NewSidePanels returns the side panel's Vault tools over s. open shows a
@@ -168,137 +163,4 @@ func firstLine(text string) string {
 		return line + " …"
 	}
 	return text
-}
-
-// Notes is the side panel's Note reader, as the original's Notes tool: the
-// Vault's Notes by group, and a Note opens in place with its Markdown
-// rendered. Writing a Note happens on the Vault's Notes page.
-func (p *SidePanels) Notes() func(*ui.Context) {
-	return func(c *ui.Context) {
-		m := locales.In(c.Locale())
-		t := c.Theme()
-		s := p.state
-		ui.Column(c).Fill().MinWidth(0).Children(func() {
-			if p.noteID != "" {
-				if note, ok := s.NoteByID(p.noteID); ok {
-					p.noteReader(c, m, t, note)
-					return
-				}
-				p.noteID = ""
-			}
-			if kit.SidePanelHeader(c, &p.noteSearch, m.VaultNoteSearchPlaceholder(), func() {
-				if kit.IconButton(c, icons.Plus, m.VaultNoteNew()).Clicked() {
-					s.BeginCreateNote()
-					p.openPage(section.Notes)
-				}
-			}) {
-				c.Invalidate()
-			}
-			notes := p.matchingNotes()
-			if len(notes) == 0 {
-				text := m.VaultNoteEmpty()
-				if strings.TrimSpace(p.noteSearch) != "" {
-					text = m.VaultNoteSearchEmpty(strings.TrimSpace(p.noteSearch))
-				}
-				kit.EmptyState(c, icons.NotebookPen, text, "", nil)
-				return
-			}
-			ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).Children(func() {
-				ui.Column(c).FillWidth().Padding(0, 8, 8, 8).Gap(2).Children(func() {
-					group := "\x00"
-					for _, note := range notes {
-						if note.Group != group {
-							group = note.Group
-							if group != "" {
-								kit.SectionHeader(c, kit.SectionGroup, icons.Folder, group, "")
-							}
-						}
-						p.noteRow(c, t, note)
-					}
-				})
-			})
-		})
-	}
-}
-
-// matchingNotes are the Notes whose title or text contain the search,
-// grouped Notes first in the Vault's group order.
-func (p *SidePanels) matchingNotes() []domainvault.Note {
-	query := strings.ToLower(strings.TrimSpace(p.noteSearch))
-	matches := func(note domainvault.Note) bool {
-		return query == "" || strings.Contains(strings.ToLower(note.Title+"\n"+note.Content+"\n"+note.Group), query)
-	}
-	var out []domainvault.Note
-	for _, group := range p.state.NoteGroups() {
-		for _, note := range p.state.NotesInGroup(group.Path) {
-			if matches(note) {
-				out = append(out, note)
-			}
-		}
-	}
-	for _, note := range p.state.NotesInGroup("") {
-		if matches(note) {
-			out = append(out, note)
-		}
-	}
-	return out
-}
-
-func (p *SidePanels) noteRow(c *ui.Context, t *ui.Theme, note domainvault.Note) {
-	c.Key("side-note-" + note.ID)
-	row := ui.ButtonBase(c).Label(note.Title).FillWidth().Padding(6, 8).Gap(8).
-		Radius(kit.M(c).Radius.Control).AlignItems(ui.Center)
-	if row.Hovered() {
-		row.Background(kit.Subtle(t))
-	}
-	row.Children(func() {
-		ui.Box(c).Size(26, 26).Radius(kit.M(c).Radius.Control).Background(kit.Muted(t)).Center().TextColor(t.TextMuted).Shrink(0).
-			Children(func() { ui.Icon(c, icons.Lucide(icons.FileText)).Size(13, 13) })
-		ui.Column(c).Grow(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, note.Title).FontSize(kit.M(c).Font.Callout).FontWeight(500).SingleLine()
-			if preview := notePreview(note.Content); preview != "" {
-				ui.Text(c, preview).FontSize(kit.M(c).Font.Caption).TextColor(t.TextMuted).SingleLine()
-			}
-		})
-	})
-	if row.Clicked() {
-		p.noteID = note.ID
-		p.noteScroll = ui.ScrollState{}
-		c.Invalidate()
-	}
-}
-
-// notePreview is a Note's first line of text, without Markdown markers.
-func notePreview(content string) string {
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "#>-*+ "))
-		if line != "" {
-			return line
-		}
-	}
-	return ""
-}
-
-// noteReader shows one Note in the panel: back, its title, Edit, which opens
-// the Vault's editor, and the rendered Markdown.
-func (p *SidePanels) noteReader(c *ui.Context, m locales.Messages, t *ui.Theme, note domainvault.Note) {
-	ui.Row(c).FillWidth().Gap(4).Padding(8, 8, 4, 4).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if kit.IconButton(c, icons.ArrowLeft, m.VaultNoteBack()).Clicked() {
-			p.noteID = ""
-			c.Invalidate()
-		}
-		ui.Text(c, note.Title).FontSize(kit.M(c).Font.Body).FontWeight(600).SingleLine().Grow(1).MinWidth(0)
-		if kit.IconButton(c, icons.Pencil, m.VaultHostEdit()).Clicked() {
-			p.state.BeginEditNote(note.ID)
-			p.openPage(section.Notes)
-		}
-	})
-	if note.Group != "" {
-		ui.Text(c, note.Group).FontSize(kit.M(c).Font.Caption).TextColor(t.TextMuted).Padding(0, 12, 4, 12)
-	}
-	ui.Scroll(c).FillWidth().Grow(1).MinHeight(0).TrackScroll(&p.noteScroll).Children(func() {
-		ui.Column(c).FillWidth().MinWidth(0).Padding(4, 12, 12, 12).Gap(10).Children(func() {
-			noteBlocks(c, markdown.Parse(note.Content).Blocks, m, t, 0)
-		})
-	})
 }

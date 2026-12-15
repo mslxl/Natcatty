@@ -103,7 +103,6 @@ func vaultRecordTool(tool string) bool {
 	switch tool {
 	case "vault_hosts_create", "vault_hosts_update", "vault_hosts_delete",
 		"vault_hosts_import", "host_notes_set",
-		"vault_notes_create", "vault_notes_update", "vault_notes_delete", "vault_notes_import",
 		"vault_groups_create", "vault_groups_update", "vault_groups_delete",
 		"snippets_create", "snippets_update", "snippets_delete":
 		return true
@@ -164,8 +163,6 @@ func (e *mcpWriteExecutor) execute(ctx context.Context, toolName string,
 	case "vault_hosts_create", "vault_hosts_update", "vault_hosts_delete",
 		"vault_hosts_import", "host_notes_set":
 		return e.executeHosts(ctx, toolName, arguments)
-	case "vault_notes_create", "vault_notes_update", "vault_notes_delete", "vault_notes_import":
-		return e.executeNotes(ctx, toolName, arguments)
 	case "vault_groups_create", "vault_groups_update", "vault_groups_delete":
 		return e.executeGroups(ctx, toolName, arguments)
 	case "snippets_run", "snippets_create", "snippets_update", "snippets_delete":

@@ -4,12 +4,13 @@ package plugin
 // Runtime registration is not allowed in v1: the host knows every
 // contribution before the guest starts.
 type Contributions struct {
-	Commands    []Command             `toml:"commands"`
-	Menus       []Menu                `toml:"menus"`
-	Keybindings []Keybinding          `toml:"keybindings"`
-	Views       []ViewContribution    `toml:"views"`
-	Language    LanguageContributions `toml:"language"`
-	SystemPanel []PanelSection        `toml:"system_panel"`
+	Commands      []Command             `toml:"commands"`
+	Menus         []Menu                `toml:"menus"`
+	Keybindings   []Keybinding          `toml:"keybindings"`
+	Views         []ViewContribution    `toml:"views"`
+	VaultSections []VaultSection        `toml:"vault_sections"`
+	Language      LanguageContributions `toml:"language"`
+	SystemPanel   []PanelSection        `toml:"system_panel"`
 	// MCPTools are the external-MCP tools this plugin contributes to the
 	// host's single MCP server. They are declared statically so install
 	// consent, the client-visible list, and audit agree before any guest code

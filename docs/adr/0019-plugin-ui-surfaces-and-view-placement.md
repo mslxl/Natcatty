@@ -29,6 +29,11 @@ rich text, virtual lists, custom fonts, animations, and an embedded WebView node
   `natcatty-plugin://<plugin-id>/`, strict CSP, a verified bridge, and no access to the
   host browser session. The host-routed browser remains the only WebView outside that
   sandbox.
+- The Note WebView-first exception does not relax that sandbox. Its rich-Markdown CSP
+  profile and DOM-sanitizer policy are host-owned and reviewed per View; another
+  plugin cannot declare or inherit the Note profile, and raw HTML never becomes a
+  trusted script surface. The richer profile is bound to the Note View's opened entry;
+  no other View, embedded WebView, or asset of the plugin inherits it.
 - Placements are `pane`, `tab`, `page`, `window`, and `aside`. Moving a view preserves
   the same View Instance and its logical state. `page` supports both policies: a
   singleton View Contribution keeps one page, while a multi-instance View Contribution

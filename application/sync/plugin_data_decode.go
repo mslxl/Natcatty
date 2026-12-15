@@ -29,6 +29,16 @@ func decodePayloadLenient(data []byte) (Payload, error) {
 	if top == nil {
 		return Payload{}, fmt.Errorf("payload is not an object")
 	}
+	for _, name := range []string{"notes", "noteGroups"} {
+		raw, exists := top[name]
+		if !exists {
+			continue
+		}
+		if err := rejectLegacyNoteFamily(name, raw); err != nil {
+			return Payload{}, err
+		}
+		delete(top, name)
+	}
 	rawHosts, hasHosts := top["hosts"]
 	delete(top, "hosts")
 	rawProfiles, hasProfiles := top["dataProfiles"]
@@ -87,6 +97,18 @@ func decodePayloadLenient(data []byte) (Payload, error) {
 		}
 	}
 	return payload, nil
+}
+
+func rejectLegacyNoteFamily(name string, raw json.RawMessage) error {
+	trimmed := bytes.TrimSpace(raw)
+	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
+		return nil
+	}
+	var records []json.RawMessage
+	if err := json.Unmarshal(trimmed, &records); err != nil || len(records) > 0 {
+		return fmt.Errorf("%w: cloud copy contains legacy %s records", ErrUnsupportedVersion, name)
+	}
+	return nil
 }
 
 // decodePayloadRecord decodes one Host or DataProfile record. When the record

@@ -1,0 +1,122 @@
+{
+  "components": [
+    {
+      "id": "vditor",
+      "version": "4.0.1",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2020-present Vanessa219 and contributors",
+      "package": "vditor",
+      "source": "https://github.com/Vanessa219/vditor",
+      "files": [
+        "index.css",
+        "css/content-theme/",
+        "js/icons/",
+        "js/i18n/"
+      ]
+    },
+    {
+      "id": "lute",
+      "version": "1.7.6",
+      "license": "MulanPSL-2.0",
+      "copyright": "Copyright (c) 2019-present, b3log.org",
+      "source": "https://github.com/88250/lute",
+      "files": ["js/lute/"]
+    },
+    {
+      "id": "go-runtime",
+      "version": "1.21.13",
+      "license": "BSD-3-Clause",
+      "copyright": "Copyright (c) 2009 The Go Authors",
+      "source": "https://go.dev/",
+      "bundledInto": "lute"
+    },
+    {
+      "id": "chroma",
+      "version": "0.10.0",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2013-2024 Alec Thomas and contributors",
+      "source": "https://github.com/alecthomas/chroma",
+      "bundledInto": "lute"
+    },
+    {
+      "id": "gopherjs",
+      "version": "1.17.2",
+      "license": "BSD-2-Clause",
+      "copyright": "Copyright (c) 2013-2024 The GopherJS Authors",
+      "source": "https://github.com/gopherjs/gopherjs",
+      "bundledInto": "lute"
+    },
+    {
+      "id": "golang.org/x/text",
+      "version": "0.7.0",
+      "license": "BSD-3-Clause",
+      "copyright": "Copyright (c) 2009 The Go Authors",
+      "source": "https://pkg.go.dev/golang.org/x/text",
+      "bundledInto": "lute"
+    },
+    {
+      "id": "regexp2",
+      "version": "1.8.1",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2018-2024 The regexp2 Authors",
+      "source": "https://github.com/dlclark/regexp2",
+      "bundledInto": "lute"
+    },
+    {
+      "id": "katex",
+      "version": "0.16.9",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2013-2020 Khan Academy and other contributors",
+      "source": "https://github.com/KaTeX/KaTeX",
+      "files": ["js/katex/"]
+    },
+    {
+      "id": "highlight.js",
+      "version": "11.7.0",
+      "license": "BSD-3-Clause",
+      "copyright": "Copyright (c) 2006, Ivan Sagalaev",
+      "source": "https://github.com/highlightjs/highlight.js",
+      "files": ["js/highlight.js/"]
+    },
+    {
+      "id": "mermaid",
+      "version": "11.17.2",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2014-2024 Knut Sveidqvist and contributors",
+      "package": "mermaid",
+      "source": "https://github.com/mermaid-js/mermaid",
+      "files": ["js/mermaid/"]
+    },
+    {
+      "id": "dompurify",
+      "version": "3.5.1",
+      "license": "Apache-2.0",
+      "copyright": "Copyright (c) 2015-2026 Cure53 and other contributors",
+      "package": "dompurify",
+      "source": "https://github.com/cure53/DOMPurify"
+    },
+    {
+      "id": "svelte",
+      "version": "5.61.1",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2016-2025 Svelte contributors",
+      "package": "svelte",
+      "source": "https://github.com/sveltejs/svelte"
+    },
+    {
+      "id": "vite",
+      "version": "7.3.8",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2019-present Evan You & Vite contributors",
+      "package": "vite",
+      "source": "https://github.com/vitejs/vite"
+    },
+    {
+      "id": "ant-design-icons",
+      "version": "bundled-by-vditor",
+      "license": "MIT",
+      "copyright": "Copyright (c) Ant Design contributors",
+      "source": "https://github.com/ant-design/ant-design-icons"
+    }
+  ]
+}

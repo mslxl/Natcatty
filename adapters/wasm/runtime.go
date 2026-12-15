@@ -256,6 +256,7 @@ func (r *Runtime) Instantiate(ctx context.Context, spec appplugin.ModuleSpec,
 		dataBridge:      dataBridge,
 		callBudget:      &callBudgetRef,
 		abi:             module.ExportedFunction(domainpluginabi.ExportABIVersion),
+		initialize:      module.ExportedFunction(domainpluginabi.ExportInitialize),
 		init:            module.ExportedFunction(domainpluginabi.ExportInit),
 		dispatch:        module.ExportedFunction(domainpluginabi.ExportDispatch),
 		poll:            module.ExportedFunction(domainpluginabi.ExportPoll),
@@ -830,6 +831,7 @@ type instance struct {
 	dataBridge     *dataResponseBridge
 
 	abi             api.Function
+	initialize      api.Function
 	init            api.Function
 	dispatch        api.Function
 	poll            api.Function
@@ -849,9 +851,10 @@ type instance struct {
 	// callBudget is the active dispatch compute budget. Service imports pause
 	// it while host work runs so the guest's ordinary compute limit still
 	// applies without charging host work to the guest.
-	callBudget *atomic.Pointer[callBudget]
-	closed     atomic.Bool
-	unusable   atomic.Bool
+	callBudget  *atomic.Pointer[callBudget]
+	closed      atomic.Bool
+	unusable    atomic.Bool
+	initialized atomic.Bool
 }
 
 var _ appplugin.Instance = (*instance)(nil)
@@ -882,11 +885,27 @@ func (i *instance) Init(ctx context.Context) error {
 	if err := i.ready(); err != nil {
 		return err
 	}
+	if i.initialized.Load() {
+		return nil
+	}
 	callCtx, cancel := context.WithTimeout(ctx, i.limits.InitTimeout)
 	defer cancel()
 	stop := i.startWatchdog(i.limits.InitTimeout + i.limits.WatchdogGrace)
 	defer stop()
-	return i.callStatus(callCtx, "init", i.limits.InitTimeout, i.init)
+	if i.initialize != nil {
+		results, err := i.initialize.Call(callCtx)
+		if err != nil {
+			return i.callError(callCtx, "_initialize", i.limits.InitTimeout, err)
+		}
+		if len(results) != 0 {
+			return &appplugin.GuestStatusError{Operation: "_initialize", Status: -1}
+		}
+	}
+	if err := i.callStatus(callCtx, "init", i.limits.InitTimeout, i.init); err != nil {
+		return err
+	}
+	i.initialized.Store(true)
+	return nil
 }
 
 // Dispatch copies command into guest memory and runs the dispatch export.

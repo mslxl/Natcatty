@@ -36,7 +36,6 @@ func openRoundTripVault(t *testing.T, directory string) (*appvault.Service, *sto
 		appvault.WithProxyProfiles(database),
 		appvault.WithKnownHosts(database),
 		appvault.WithSnippets(database),
-		appvault.WithNotes(database),
 		appvault.WithImportStore(database),
 	)
 	t.Cleanup(func() {

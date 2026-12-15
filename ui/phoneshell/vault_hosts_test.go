@@ -75,7 +75,7 @@ func TestVaultRootListsSectionsInDesktopOrder(t *testing.T) {
 	tt := ui.NewTester(shell.View(Vault), 390, 844)
 	tt.Frame()
 
-	want := []string{"Hosts", "Keychain", "Proxies", "Networks", "Forwarding", "Snippets", "Notes", "Known hosts"}
+	want := []string{"Hosts", "Keychain", "Proxies", "Networks", "Forwarding", "Snippets", "Known hosts"}
 	next := 0
 	for _, text := range tt.Texts() {
 		if next < len(want) && text == want[next] {
@@ -110,7 +110,6 @@ func TestVaultSectionsNavigate(t *testing.T) {
 		{"Networks", "/networks", "Network Profiles are not available on this device."},
 		{"Forwarding", "/forwarding", "Port forwarding rules are not available on this device."},
 		{"Snippets", "/snippets", "Snippets are not available on this device."},
-		{"Notes", "/notes", "Notes are not available on this device."},
 		{"Known hosts", "/known-hosts", "No known hosts yet"},
 	}
 	for _, tc := range cases {

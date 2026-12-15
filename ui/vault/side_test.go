@@ -56,36 +56,3 @@ func TestSideScriptsRunASnippetInTheFocusedSession(t *testing.T) {
 		t.Fatalf("New Snippet opened %v", opened)
 	}
 }
-
-func TestSideNotesReadANoteInPlace(t *testing.T) {
-	state, _ := newNoteProductionState(t)
-	state.BeginCreateNote()
-	form := state.NoteForm()
-	form.Title = "Runbook"
-	form.Content = "# Restart\n\nRun **deploy**."
-	if err := state.SaveNote(); err != nil {
-		t.Fatalf("SaveNote: %v", err)
-	}
-	note := domainvault.Note{Title: "Runbook"}
-	panels := NewSidePanels(state, nil)
-	tt := ui.NewTester(panels.Notes(), 360, 600)
-	tt.SetLocale("en")
-	tt.Frame()
-	if !tt.HasText(note.Title) || !tt.HasText("Restart") {
-		t.Fatalf("Notes lacks the Note or its preview, texts %q", tt.Texts())
-	}
-	if err := tt.Click(note.Title); err != nil {
-		t.Fatalf("click the Note: %v", err)
-	}
-	tt.Frame()
-	if !tt.HasText("deploy") {
-		t.Fatalf("the Note did not open in the panel, texts %q", tt.Texts())
-	}
-	if err := tt.Click(locales.In("en").VaultNoteBack()); err != nil {
-		t.Fatalf("click Back: %v", err)
-	}
-	tt.Frame()
-	if tt.HasText("deploy") {
-		t.Fatalf("Back did not return to the list, texts %q", tt.Texts())
-	}
-}

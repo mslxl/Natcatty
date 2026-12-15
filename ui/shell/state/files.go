@@ -157,7 +157,6 @@ const (
 	SideHistory SideToolID = "history"
 	SideTheme   SideToolID = "theme"
 	SideSystem  SideToolID = "system"
-	SideNotes   SideToolID = "notes"
 )
 
 // SideTarget is what a Tab's side panel serves: the Session's Host, or this

@@ -11,7 +11,6 @@
 package vaultexport
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"fmt"
@@ -23,7 +22,6 @@ import (
 
 	domainconn "github.com/mslxl/natcatty/domain/connection"
 	domainhistory "github.com/mslxl/natcatty/domain/history"
-	"github.com/mslxl/natcatty/domain/markdown"
 	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/domain/vaultimport"
@@ -39,12 +37,6 @@ const (
 	FormatCSV Format = "csv"
 	// FormatSnippets is the portable Snippets JSON document.
 	FormatSnippets Format = "snippets"
-	// FormatNotesMarkdown writes every Note as one Markdown document.
-	FormatNotesMarkdown Format = "notes_markdown"
-	// FormatNotesHTML writes every Note as one HTML document.
-	FormatNotesHTML Format = "notes_html"
-	// FormatNotesZIP writes one Markdown archive entry per Note.
-	FormatNotesZIP Format = "notes_zip"
 	// FormatKeys writes SSH Key metadata plus the public authorized_keys line,
 	// and private material with IncludeSecrets.
 	FormatKeys Format = "keys"
@@ -61,7 +53,6 @@ const (
 func Formats() []Format {
 	return []Format{
 		FormatJSON, FormatCSV, FormatSnippets,
-		FormatNotesMarkdown, FormatNotesHTML, FormatNotesZIP,
 		FormatKeys, FormatThemes, FormatLogsJSON, FormatLogsCSV,
 	}
 }
@@ -83,12 +74,6 @@ func (f Format) Extension() string {
 		return "csv"
 	case FormatSnippets, FormatKeys, FormatThemes, FormatLogsJSON:
 		return "json"
-	case FormatNotesMarkdown:
-		return "md"
-	case FormatNotesHTML:
-		return "html"
-	case FormatNotesZIP:
-		return "zip"
 	default:
 		return "json"
 	}
@@ -154,8 +139,6 @@ type Dataset struct {
 	KnownHosts      []domainconn.KnownHost
 	Snippets        []domainvault.Snippet
 	SnippetPackages []domainvault.SnippetPackage
-	Notes           []domainvault.Note
-	NoteGroups      []domainvault.NoteGroup
 	Logs            []domainhistory.ConnectionLog
 	// IdentityPasswords and ProxyProfilePasswords carry credential plaintext
 	// for the profiles a JSON export restores. They are keyed by source id and
@@ -171,9 +154,6 @@ type Dataset struct {
 
 // Options configure one export.
 type Options struct {
-	// Title is the document title of a Notes HTML export. The application
-	// passes the localized title; an empty value falls back to English.
-	Title string
 	// IncludeSecrets writes passwords, key passphrases, and private key
 	// material in plaintext. Without it only non-secret metadata is written.
 	IncludeSecrets bool
@@ -232,13 +212,6 @@ func ExportWithIssues(d Dataset, format Format, opts Options) ([]byte, []Issue, 
 	case FormatSnippets:
 		content, err := exportSnippets(d, opts)
 		return content, nil, err
-	case FormatNotesMarkdown:
-		return exportNotesMarkdown(d), nil, nil
-	case FormatNotesHTML:
-		return exportNotesHTML(d, opts), nil, nil
-	case FormatNotesZIP:
-		content, err := exportNotesZIP(d)
-		return content, nil, err
 	case FormatKeys:
 		content, err := exportKeys(d, opts)
 		return content, nil, err
@@ -271,8 +244,6 @@ type jsonDocument struct {
 	KnownHosts      []jsonKnownHost            `json:"knownHosts"`
 	Snippets        []jsonSnippet              `json:"snippets"`
 	SnippetPackages []string                   `json:"snippetPackages"`
-	Notes           []domainvault.Note         `json:"notes"`
-	NoteGroups      []string                   `json:"noteGroups"`
 }
 
 // jsonIdentity adds the credential plaintext the domain Identity deliberately
@@ -399,8 +370,6 @@ func exportJSON(d Dataset, opts Options) ([]byte, error) {
 		ExportedAt:      opts.exportedAt(),
 		Groups:          sortedGroups(d.Groups),
 		SnippetPackages: sortedStrings(snippetPackagePaths(d)),
-		Notes:           sortedNotes(d.Notes),
-		NoteGroups:      sortedStrings(noteGroupPaths(d)),
 	}
 	for _, identity := range sortedIdentities(d.Identities) {
 		entry := jsonIdentity{Identity: identity}
@@ -883,144 +852,6 @@ func snippetPackagePaths(d Dataset) []string {
 	return paths
 }
 
-// ---------------------------------------------------------------- Notes
-
-func exportNotesMarkdown(d Dataset) []byte {
-	var out strings.Builder
-	for index, note := range sortedNotes(d.Notes) {
-		if index > 0 {
-			out.WriteString("\n\n---\n\n")
-		}
-		if group := domainvault.NormalizeGroup(note.Group); group != "" {
-			fmt.Fprintf(&out, "<!-- group: %s -->\n\n", group)
-		}
-		fmt.Fprintf(&out, "# %s\n\n", note.Title)
-		out.WriteString(note.Content)
-	}
-	return []byte(out.String())
-}
-
-func exportNotesHTML(d Dataset, opts Options) []byte {
-	notes := sortedNotes(d.Notes)
-	var source strings.Builder
-	for index, note := range notes {
-		if index > 0 {
-			source.WriteString("\n\n---\n\n")
-		}
-		fmt.Fprintf(&source, "# %s\n\n%s", note.Title, note.Content)
-	}
-	title := opts.Title
-	if title == "" {
-		title = "Vault Notes"
-	}
-	return []byte(markdown.HTMLPage(title, source.String()))
-}
-
-func exportNotesZIP(d Dataset) ([]byte, error) {
-	return NotesArchive(d.Notes, d.NoteGroups)
-}
-
-// NotesArchive writes one Markdown entry per Note plus a versioned manifest.
-// The directory layout stays human-readable; the manifest records the exact
-// Note Group, title, and identity, so duplicate titles and titles containing
-// path separators round-trip without ambiguity. The manifest entry name is
-// reserved before Note names are assigned so a Note cannot shadow it.
-func NotesArchive(notes []domainvault.Note, noteGroups []domainvault.NoteGroup) ([]byte, error) {
-	sorted := sortedNotes(notes)
-	groupSet := make(map[string]bool)
-	for _, group := range noteGroups {
-		for _, groupPath := range domainvault.GroupAncestors(group.Path) {
-			groupSet[groupPath] = true
-		}
-	}
-	for _, note := range sorted {
-		for _, groupPath := range domainvault.GroupAncestors(note.Group) {
-			groupSet[groupPath] = true
-		}
-	}
-	groups := make([]string, 0, len(groupSet))
-	for groupPath := range groupSet {
-		groups = append(groups, groupPath)
-	}
-	sort.Strings(groups)
-	var buffer bytes.Buffer
-	archive := zip.NewWriter(&buffer)
-	used := map[string]int{strings.ToLower(vaultimport.NotesManifestName): 1}
-	taken := map[string]bool{strings.ToLower(vaultimport.NotesManifestName): true}
-	entries := make([]vaultimport.NotesManifestEntry, 0, len(sorted))
-	for _, note := range sorted {
-		base := noteArchiveName(note)
-		key := strings.ToLower(base)
-		used[key]++
-		name := base
-		if used[key] > 1 {
-			name = addNameSuffix(base, used[key])
-		}
-		// A suffixed name can itself collide with a real title ("A" and
-		// "A-2"), and duplicate entry names would make the manifest path
-		// ambiguous. Keep counting until the path is actually free.
-		for taken[strings.ToLower(name)] {
-			used[key]++
-			name = addNameSuffix(base, used[key])
-		}
-		taken[strings.ToLower(name)] = true
-		if err := writeZipEntry(archive, name, note.Content); err != nil {
-			_ = archive.Close()
-			return nil, err
-		}
-		entries = append(entries, vaultimport.NotesManifestEntry{
-			Path: name, Title: note.Title,
-			Group: domainvault.NormalizeGroup(note.Group), ID: note.ID,
-		})
-	}
-	manifest, err := marshal(vaultimport.NotesManifest{
-		Kind: vaultimport.KindNotes, Version: Version, Entries: entries,
-		NoteGroups: groups,
-	})
-	if err != nil {
-		_ = archive.Close()
-		return nil, err
-	}
-	if err := writeZipEntry(archive, vaultimport.NotesManifestName, string(manifest)); err != nil {
-		_ = archive.Close()
-		return nil, err
-	}
-	if err := archive.Close(); err != nil {
-		return nil, err
-	}
-	return buffer.Bytes(), nil
-}
-
-func writeZipEntry(archive *zip.Writer, name, content string) error {
-	writer, err := archive.Create(name)
-	if err != nil {
-		return err
-	}
-	_, err = writer.Write([]byte(content))
-	return err
-}
-
-func noteArchiveName(note domainvault.Note) string {
-	segments := make([]string, 0, 4)
-	for _, segment := range strings.Split(domainvault.NormalizeGroup(note.Group), "/") {
-		if segment == "" {
-			continue
-		}
-		segments = append(segments, SanitizeName(segment, "group"))
-	}
-	segments = append(segments, SanitizeName(note.Title, "note")+".md")
-	return strings.Join(segments, "/")
-}
-
-func addNameSuffix(name string, count int) string {
-	dot := strings.LastIndexByte(name, '.')
-	suffix := "-" + strconv.Itoa(count)
-	if dot < 0 {
-		return name + suffix
-	}
-	return name[:dot] + suffix + name[dot:]
-}
-
 // ---------------------------------------------------------------- Keys
 
 type keysDocument struct {
@@ -1201,11 +1032,6 @@ func sortedSnippets(items []domainvault.Snippet) []domainvault.Snippet {
 		func(s domainvault.Snippet) string { return s.ID })
 }
 
-func sortedNotes(items []domainvault.Note) []domainvault.Note {
-	return sortedByOrder(items, func(n domainvault.Note) int64 { return n.OrderKey },
-		func(n domainvault.Note) string { return n.ID })
-}
-
 func sortedLogs(items []domainhistory.ConnectionLog) []domainhistory.ConnectionLog {
 	out := append([]domainhistory.ConnectionLog(nil), items...)
 	sort.SliceStable(out, func(i, j int) bool {
@@ -1237,14 +1063,6 @@ func sortedStrings(values []string) []string {
 	}
 	sort.Strings(out)
 	return out
-}
-
-func noteGroupPaths(d Dataset) []string {
-	paths := make([]string, 0, len(d.NoteGroups))
-	for _, group := range d.NoteGroups {
-		paths = append(paths, group.Path)
-	}
-	return paths
 }
 
 func knownHostDocuments(items []domainconn.KnownHost) []jsonKnownHost {

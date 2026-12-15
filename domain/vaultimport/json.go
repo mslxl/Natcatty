@@ -20,8 +20,11 @@ type jsonDocument struct {
 	KnownHosts      []jsonKnownHost      `json:"knownHosts"`
 	Snippets        []jsonSnippet        `json:"snippets"`
 	SnippetPackages []string             `json:"snippetPackages"`
-	Notes           []jsonNote           `json:"notes"`
-	NoteGroups      []string             `json:"noteGroups"`
+	// Notes and NoteGroups are read raw only to reject legacy Note families.
+	// The host Notes path is gone, so a non-empty value fails the import while
+	// an empty one is stripped.
+	Notes      json.RawMessage `json:"notes"`
+	NoteGroups json.RawMessage `json:"noteGroups"`
 }
 
 type jsonGroup struct {
@@ -222,13 +225,6 @@ type jsonSnippet struct {
 	TriggerPattern  string            `json:"triggerPattern"`
 }
 
-type jsonNote struct {
-	ID      string `json:"id"`
-	Title   string `json:"title"`
-	Content string `json:"content"`
-	Group   string `json:"group"`
-}
-
 // parseJSON reads a Netcatty JSON document. Hosts without a usable hostname
 // are reported by row and skipped; an unknown protocol never becomes SSH. The
 // non-Host families are parsed in full so a round trip restores them too.
@@ -246,6 +242,10 @@ func parseJSON(text string) Result {
 	}
 	if document.Version != 0 && document.Version != 1 {
 		result.Issues = append(result.Issues, errorIssue(IssueUnsupportedEntry, 0, "version"))
+		return result
+	}
+	if hasLegacyNoteEntries(document.Notes) || hasLegacyNoteEntries(document.NoteGroups) {
+		result.Issues = append(result.Issues, errorIssue(IssueLegacyNotes, 0, ""))
 		return result
 	}
 
@@ -404,7 +404,6 @@ func parseJSON(text string) Result {
 func familyFromJSON(document jsonDocument) *Family {
 	family := &Family{
 		SnippetPackages: append([]string(nil), document.SnippetPackages...),
-		NoteGroups:      append([]string(nil), document.NoteGroups...),
 	}
 	for _, group := range document.Groups {
 		if path := normalizeGroup(group.Path); path != "" {
@@ -474,13 +473,21 @@ func familyFromJSON(document jsonDocument) *Family {
 			TriggerPattern: snippet.TriggerPattern,
 		})
 	}
-	for _, note := range document.Notes {
-		family.Notes = append(family.Notes, FamilyNote{
-			ID: note.ID, Title: note.Title, Content: note.Content,
-			Group: normalizeGroup(note.Group),
-		})
-	}
 	return family
+}
+
+// hasLegacyNoteEntries reports whether a legacy notes/noteGroups field carries
+// data. Null or an empty array is stripped; any other value fails closed.
+func hasLegacyNoteEntries(raw json.RawMessage) bool {
+	trimmed := strings.TrimSpace(string(raw))
+	if trimmed == "" || trimmed == "null" {
+		return false
+	}
+	var entries []json.RawMessage
+	if err := json.Unmarshal(raw, &entries); err != nil {
+		return true
+	}
+	return len(entries) > 0
 }
 
 func normalizeTargetIDs(targets []string) []string {

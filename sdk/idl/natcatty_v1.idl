@@ -1162,6 +1162,10 @@ idl "natcatty" {
   // Guest exports. The reactor has no _start and no thread entry points.
   guest "natcatty" {
     export abi_version "natcatty_abi_version" () -> i32
+    // Compiler runtimes such as TinyGo may supply this optional reactor
+    // initializer. The host calls it once after ABI negotiation and before
+    // natcatty_init; plugin source does not define it.
+    toolchain export initialize "_initialize" () -> ()
     export init "natcatty_init" () -> i32
     export dispatch "natcatty_dispatch" (command_ptr: u32, command_len: u32) -> i32
     export poll "natcatty_poll" () -> i32

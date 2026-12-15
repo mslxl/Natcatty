@@ -122,6 +122,9 @@ type Export struct {
 	Result string
 	// Optional reports that the host accepts a module without this export.
 	Optional bool
+	// Toolchain reports an ABI export supplied by a compiler runtime rather
+	// than by plugin source. Bindings may name it but must not declare it.
+	Toolchain bool
 }
 
 // Parse parses the embedded IDL.
@@ -714,8 +717,14 @@ func (p *parser) parseGuest() (Guest, error) {
 	guest := Guest{Name: name.text}
 	for p.peek().kind != tokenRBrace {
 		optional := false
+		toolchain := false
 		if p.peek().kind == tokenIdent && p.peek().text == "optional" {
 			p.next()
+			optional = true
+		}
+		if p.peek().kind == tokenIdent && p.peek().text == "toolchain" {
+			p.next()
+			toolchain = true
 			optional = true
 		}
 		if err := p.expectKeyword("export"); err != nil {
@@ -734,11 +743,12 @@ func (p *parser) parseGuest() (Guest, error) {
 			return Guest{}, err
 		}
 		guest.Exports = append(guest.Exports, Export{
-			Name:     symbolic.text,
-			Wire:     wire.text,
-			Params:   function.Params,
-			Result:   function.Result,
-			Optional: optional,
+			Name:      symbolic.text,
+			Wire:      wire.text,
+			Params:    function.Params,
+			Result:    function.Result,
+			Optional:  optional,
+			Toolchain: toolchain,
 		})
 	}
 	if _, err := p.expect(tokenRBrace, "}"); err != nil {
@@ -820,6 +830,13 @@ func (p *parser) parseSignature(name string) (Function, error) {
 	}
 	if p.peek().kind == tokenArrow {
 		p.next()
+		if p.peek().kind == tokenLParen {
+			p.next()
+			if _, err := p.expect(tokenRParen, ")"); err != nil {
+				return Function{}, err
+			}
+			return function, nil
+		}
 		result, err := p.expectIdent("result type")
 		if err != nil {
 			return Function{}, err
