@@ -216,6 +216,97 @@ func TestFlowSkippedBlocksKeepPromptRowsInSelection(t *testing.T) {
 	}
 }
 
+// Eviction leaves a selection on surviving rows untouched, removes an evicted
+// block from the transcript, and clears the selection when its owner is gone.
+func TestEvictionKeepsSurvivingSelectionAndRemovesBlock(t *testing.T) {
+	const nb, nl = 4, 40
+	h := newFlowHarness(t, 700, 350, nb, nl)
+	h.frames(4)
+
+	// Select the last rows of block 3 at the pinned end.
+	first, ok := h.sel.RowRect(h.outKey(3, 36))
+	if !ok {
+		t.Fatal("block 3 row 36 is not registered")
+	}
+	h.tester.Press(first.X+1, first.Y+first.H/2)
+	h.tester.Release(first.X+1, first.Y+first.H/2)
+	last, ok := h.sel.RowRect(h.outKey(3, 39))
+	if !ok {
+		t.Fatal("block 3 row 39 is not registered")
+	}
+	h.tester.ClickAtWith(ui.Shift, last.X+last.W-20, last.Y+last.H/2)
+	want := h.sel.Text()
+	if want == "" {
+		t.Fatal("selection on block 3 is empty")
+	}
+
+	// Shrink the budget to exactly blocks 1..3: block 0 is evicted whole.
+	keep := int64(0)
+	for b := 1; b < nb; b++ {
+		for _, line := range h.store.RawLines(b) {
+			keep += int64(len(line))
+		}
+	}
+	h.store.SetHistoryBudget(keep)
+	h.frames(2)
+	if !h.store.Block(0).Evicted {
+		t.Fatal("block 0 was not evicted")
+	}
+	if got := h.sel.Text(); got != want {
+		t.Fatalf("eviction changed the surviving selection: %q -> %q", want, got)
+	}
+	if _, ok := h.sel.RowRect(h.outKey(3, 39)); !ok {
+		t.Fatal("a surviving row of block 3 is no longer registered")
+	}
+
+	// Scrolled to the top, the evicted block is gone and block 1 leads.
+	h.scroll.Y = 0
+	h.frames(2)
+	joined := strings.Join(h.tester.Texts(), "\n")
+	if strings.Contains(joined, "b00-line") {
+		t.Fatal("an evicted block is still drawn")
+	}
+	if !strings.Contains(joined, "b01-line") {
+		t.Fatalf("the next surviving block is not drawn: %.200q", joined)
+	}
+
+	// Shrink to block 3's last ten lines: its oldest lines go, while the
+	// selected rows keep their row indices and text.
+	h.scroll.Y = h.scroll.MaxY
+	h.frames(2)
+	tailKeep := int64(0)
+	for _, line := range h.store.RawLines(3)[30:] {
+		tailKeep += int64(len(line))
+	}
+	h.store.SetHistoryBudget(tailKeep)
+	h.frames(2)
+	if got := h.store.Block(3).EvictedLines; got != 30 {
+		t.Fatalf("block 3 evicted lines = %d, want 30", got)
+	}
+	if got := h.sel.Text(); got != want {
+		t.Fatalf("trimming a block changed its surviving selection: %q -> %q", want, got)
+	}
+	if _, ok := h.sel.RowRect(h.outKey(3, 39)); !ok {
+		t.Fatal("the surviving last row lost its key after trimming")
+	}
+
+	// A zero budget evicts the rest: the selection's owner is gone and the
+	// selection is dropped; no finished output stays retained.
+	h.store.SetHistoryBudget(0)
+	h.frames(2)
+	for b := range nb {
+		if !h.store.Block(b).Evicted {
+			t.Fatalf("block %d was not evicted at budget 0", b)
+		}
+	}
+	if !h.sel.Empty() {
+		t.Fatalf("selection survived its owner's eviction: %q", h.sel.Text())
+	}
+	if h.store.RetainedBytes() != 0 {
+		t.Fatalf("retained bytes after full eviction = %d", h.store.RetainedBytes())
+	}
+}
+
 // A block inserted at the tail while scrolled to the top does not bring the
 // far-off blocks above into the build, and the visible block keeps its place.
 func TestFlowTailInsertLeavesFarBlocksSkipped(t *testing.T) {
@@ -386,6 +477,22 @@ func flowBenchSetup(b *testing.B, blocks, lines int) (*flowHarness, *terminal.Te
 	tt.Frame()
 	tt.Frame()
 	return &flowHarness{tester: tt, scroll: scroll, sel: sel, store: store}, term
+}
+
+// BenchmarkFlow100x1000Evicting measures frames while new output keeps
+// arriving under a history budget small enough to evict old blocks.
+func BenchmarkFlow100x1000Evicting(b *testing.B) {
+	h, _ := flowBenchSetup(b, 100, 1000)
+	h.store.SetHistoryBudget(2 << 20)
+	h.frames(3)
+	chunk := []byte("\nnew line of output after the old history is full\n")
+	b.ResetTimer()
+	for b.Loop() {
+		h.store.Begin(lensmodel.Cmd{})
+		h.store.Append(chunk)
+		h.store.End(0)
+		h.tester.Frame()
+	}
 }
 
 // BenchmarkFlow100x1000Frame measures a steady frame of a transcript holding

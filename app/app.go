@@ -1334,6 +1334,9 @@ func run(options runOptions) error {
 			sessionui.WithCopyOnSelect(func() bool {
 				return terminalService.Settings().CopyOnSelect
 			}),
+			sessionui.WithHistoryBudget(func() int64 {
+				return terminalService.Settings().HistoryBudgetBytes
+			}),
 			sessionui.WithDropAction(func() domainterminal.DropAction {
 				return terminalService.Settings().DropAction
 			}),

@@ -251,6 +251,14 @@ func (s *Service) SetCopyOnSelect(enabled bool) error {
 	})
 }
 
+// SetHistoryBudgetBytes sets how much finished command output each pane
+// retains before evicting the oldest lines.
+func (s *Service) SetHistoryBudgetBytes(bytes int64) error {
+	return s.Update(func(settings *domainterminal.Settings) {
+		settings.HistoryBudgetBytes = domainterminal.NormalizeHistoryBudgetBytes(bytes)
+	})
+}
+
 // SetHistoryCaptureHookEnabled installs or skips the session-scoped shell
 // hook. It applies to Sessions opened after the change.
 func (s *Service) SetHistoryCaptureHookEnabled(enabled bool) error {

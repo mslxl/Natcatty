@@ -283,10 +283,11 @@ func OutputRanges(store *model.Store, b *model.Block) []LineRange {
 	if total == 0 {
 		return nil
 	}
+	base := b.EvictedLines
 	if total > rawFoldAbove && !rawFoldGet(rawKey(store, b)) {
-		return []LineRange{{First: 0, Count: rawFoldHead}, {First: total - rawFoldTail, Count: rawFoldTail}}
+		return []LineRange{{First: base, Count: rawFoldHead}, {First: base + total - rawFoldTail, Count: rawFoldTail}}
 	}
-	return []LineRange{{First: 0, Count: total}}
+	return []LineRange{{First: base, Count: total}}
 }
 
 // EstimateBodyHeight estimates the height of a raw/cell body column at the
@@ -336,6 +337,33 @@ func rawInnerHeight(viewportH float32) float32 {
 		}
 	}
 	return maxH
+}
+
+// DropCaches releases the per-block layout, fold and inner-scroll state of one
+// store run, as a Clear resets the pane's history.
+func DropCaches(storeUID uint64) {
+	prefix := strconv.FormatUint(storeUID, 10) + ":"
+	rawLayoutsMu.Lock()
+	for k := range rawLayouts {
+		if strings.HasPrefix(k, prefix) {
+			delete(rawLayouts, k)
+		}
+	}
+	rawLayoutsMu.Unlock()
+	rawFoldMu.Lock()
+	for k := range rawExpanded {
+		if strings.HasPrefix(k, prefix) {
+			delete(rawExpanded, k)
+		}
+	}
+	rawFoldMu.Unlock()
+	rawInnerMu.Lock()
+	for k := range rawInnerScrolls {
+		if strings.HasPrefix(k, prefix) {
+			delete(rawInnerScrolls, k)
+		}
+	}
+	rawInnerMu.Unlock()
 }
 
 // rawInnerScrolls keeps the scroll position of each block that uses the
@@ -404,8 +432,12 @@ func outputVirtualBody(c *ui.Context, store *model.Store, b *model.Block, lines 
 
 	tr := transcriptOf(selection)
 	if tr != nil {
-		tr.AddVirtual(transcript.Output, b.ID, total, func(i int) string {
-			return strings.TrimRight(lines[i], " ")
+		base := b.EvictedLines
+		tr.AddVirtualRange(transcript.Output, b.ID, base, total, false, func(i int) string {
+			if i < base || i >= base+total {
+				return ""
+			}
+			return strings.TrimRight(lines[i-base], " ")
 		})
 	}
 
@@ -519,7 +551,7 @@ func outputVirtualRow(c *ui.Context, b *model.Block, lines []string, idx int, la
 	if line != "" {
 		txt = line
 	}
-	key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: idx}
+	key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: b.EvictedLines + idx}
 	m := seltext.Plain(strings.TrimRight(line, " "))
 	spans := []ui.Span{{Text: txt}}
 	if tr != nil {

@@ -70,6 +70,11 @@ func flowStateFor(store *model.Store, epoch uint64) *flowState {
 	defer flowStateMu.Unlock()
 	st := flowStates[id]
 	if st == nil || st.epoch != epoch {
+		if st != nil {
+			// A Clear dropped the pane's history: release its block layout
+			// caches too.
+			blockview.DropCaches(id)
+		}
 		if len(flowStates) > 64 {
 			flowStates = map[uint64]*flowState{}
 		}
@@ -332,11 +337,13 @@ func registerSkippedBlockRows(store *model.Store, b *model.Block, prompt [][]ui.
 	if len(lines) == 0 {
 		return
 	}
+	base := b.EvictedLines
 	text := func(i int) string {
-		if i < 0 || i >= len(lines) {
+		local := i - base
+		if local < 0 || local >= len(lines) {
 			return ""
 		}
-		return strings.TrimRight(lines[i], " ")
+		return strings.TrimRight(lines[local], " ")
 	}
 	for _, r := range blockview.OutputRanges(store, b) {
 		tr.AddVirtualRange(transcript.Output, b.ID, r.First, r.Count, false, text)

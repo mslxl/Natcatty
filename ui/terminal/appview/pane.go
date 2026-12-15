@@ -479,6 +479,9 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 			var rendered []int
 			if renderHistory {
 				for i := range blocks {
+					if blocks[i].Evicted {
+						continue
+					}
 					runningWithView := !blocks[i].Exited && blocks[i].Native != nil
 					if !blocks[i].Exited && !runningWithView {
 						continue

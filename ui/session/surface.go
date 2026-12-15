@@ -104,6 +104,9 @@ type Options struct {
 	// RawTerminal reports the global raw terminal display mode. It is read
 	// while rendering so a setting change applies to every open Session.
 	RawTerminal func() bool
+	// HistoryBudget reads the live per-pane history byte budget. It is applied
+	// while rendering, so lowering it evicts old output immediately.
+	HistoryBudget func() int64
 	// View is an already claimed live connection. Resume supplies the
 	// ResumedView that replays the hibernated screen; nil claims the
 	// Session's one live view with AttachView.
@@ -317,6 +320,11 @@ func WithTerminalKeybinds(fn func() []terminal.Keybind) Option {
 // WithRawTerminal supplies the global raw terminal display mode.
 func WithRawTerminal(fn func() bool) Option {
 	return func(options *Options) { options.RawTerminal = fn }
+}
+
+// WithHistoryBudget supplies the live finished-history byte budget.
+func WithHistoryBudget(fn func() int64) Option {
+	return func(options *Options) { options.HistoryBudget = fn }
 }
 
 // WithView binds the Surface to a connection the caller already claimed. A
@@ -1547,6 +1555,9 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 		cols, rows := s.terminal.Size()
 		s.flow.setSize(cols, rows)
 		s.flowAnim.Prepare(c, s.terminal, cols, rows, s.terminalLiveFocused)
+		if s.options.HistoryBudget != nil {
+			s.flow.store.SetHistoryBudget(s.options.HistoryBudget())
+		}
 		blocks := s.flow.store.Snapshot()
 		lastID, lastExited := -1, false
 		if len(blocks) > 0 {

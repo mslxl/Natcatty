@@ -43,6 +43,7 @@ func TestTerminalSettingsRoundTrip(t *testing.T) {
 		HistoryCaptureHookEnabled: false,
 		LocalAutoCloseOnExit:      false,
 		LegacyAlgorithms:          true,
+		HistoryBudgetBytes:        domainterminal.DefaultHistoryBudgetBytes,
 	}
 	if err := store.Save(context.Background(), want); err != nil {
 		t.Fatal(err)

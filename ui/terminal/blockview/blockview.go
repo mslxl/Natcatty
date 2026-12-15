@@ -75,7 +75,7 @@ func Render(c *ui.Context, store *model.Store, engine *lens.Engine, viewport ui.
 			// running colour, `data-state='running'`), and the caller crops the
 			// same command's rows out of the live area so the view is its only
 			// copy of the output.
-			if !blocks[i].Exited && blocks[i].Native == nil {
+			if blocks[i].Evicted || !blocks[i].Exited && blocks[i].Native == nil {
 				continue
 			}
 			RenderCommand(c, store, engine, &blocks[i], viewport, onCopy, menu)
@@ -881,7 +881,7 @@ func outputRows(c *ui.Context, b *model.Block, lines []string, first int, select
 		if line != "" {
 			txt = line
 		}
-		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: first + i}
+		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: b.EvictedLines + first + i}
 		// A line's source is the canonical line without the blank cells past
 		// its text, as the cell rows trim them; an inner blank line stays an
 		// empty line.
