@@ -162,12 +162,18 @@ func (d *Definition) GenerateCHeader() []byte {
 	}
 	out.WriteString("\n#if defined(__wasm__)\n")
 	for _, export := range guest.Exports {
+		if export.Toolchain {
+			continue
+		}
 		upper := strings.ToUpper(snakeCase(export.Name))
 		fmt.Fprintf(&out, "#define NATCATTY_EXPORT_%s __attribute__((visibility(\"default\"), export_name(%q)))\n",
 			upper, export.Wire)
 	}
 	out.WriteString("#else\n")
 	for _, export := range guest.Exports {
+		if export.Toolchain {
+			continue
+		}
 		upper := strings.ToUpper(snakeCase(export.Name))
 		fmt.Fprintf(&out, "#define NATCATTY_EXPORT_%s\n", upper)
 	}

@@ -173,8 +173,6 @@ func entityCountsInOriginalOrder(payload *Payload) []familyCount {
 		{"snippets", len(payload.Snippets)},
 		{"groups", len(payload.Groups)},
 		{"snippetPackages", len(payload.SnippetPackages)},
-		{"notes", len(payload.Notes)},
-		{"noteGroups", len(payload.NoteGroups)},
 		{"portForwardingRules", len(payload.PortForwardingRules)},
 	}
 }

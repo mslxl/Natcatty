@@ -79,11 +79,18 @@ const (
 	TableForwardingRules = "forwarding_rules"
 	TableSnippets        = "snippets"
 	TableSnippetPackages = "snippet_packages"
-	TableNotes           = "vault_notes"
-	TableNoteGroups      = "note_groups"
 	TableDataProfiles    = "data_profiles"
 	TableSecrets         = "secret_values"
 	TableCryptoKeys      = "crypto_keys"
+)
+
+// legacyTableNotes and legacyTableNoteGroups identify the host Note tables
+// that schema versions 1 and 2 still carried. They are recognized only while
+// parsing a legacy backup so a restore can reject non-empty Note families
+// instead of silently dropping them.
+const (
+	legacyTableNotes      = "vault_notes"
+	legacyTableNoteGroups = "note_groups"
 )
 
 // Tables is the fixed set a Snapshot may contain, in canonical order.
@@ -97,8 +104,6 @@ var Tables = []string{
 	TableKeys,
 	TableKnownHosts,
 	TableNetworkProfiles,
-	TableNoteGroups,
-	TableNotes,
 	TableProxyProfiles,
 	TableSecrets,
 	TableSnippetPackages,
@@ -115,12 +120,46 @@ func OptionalTable(name string) bool {
 }
 
 func knownTable(name string) bool {
+	if IsLegacyNoteTable(name) {
+		return true
+	}
 	for _, table := range Tables {
 		if table == name {
 			return true
 		}
 	}
 	return false
+}
+
+// IsLegacyNoteTable reports whether name is one of the removed host Note
+// tables carried by schema versions 1 and 2.
+func IsLegacyNoteTable(name string) bool {
+	return name == legacyTableNotes || name == legacyTableNoteGroups
+}
+
+// StripLegacyNoteTables returns a snapshot without the removed host Note
+// tables. The caller must separately reject a legacy snapshot whose Note
+// tables still contain rows.
+func StripLegacyNoteTables(snapshot Snapshot) Snapshot {
+	tables := make([]Table, 0, len(snapshot.Tables))
+	for _, table := range snapshot.Tables {
+		if IsLegacyNoteTable(table.Name) {
+			continue
+		}
+		tables = append(tables, table)
+	}
+	return Snapshot{SchemaVersion: snapshot.SchemaVersion, Tables: tables}
+}
+
+// LegacyNoteRows reports how many rows the removed host Note tables carry.
+func (s Snapshot) LegacyNoteRows() int {
+	rows := 0
+	for _, table := range s.Tables {
+		if IsLegacyNoteTable(table.Name) {
+			rows += len(table.Rows)
+		}
+	}
+	return rows
 }
 
 // ValueKind names a SQLite value's type so a round trip preserves it.
@@ -212,8 +251,6 @@ type Counts struct {
 	ForwardingRules int `json:"forwardingRules"`
 	Snippets        int `json:"snippets"`
 	SnippetPackages int `json:"snippetPackages"`
-	Notes           int `json:"notes"`
-	NoteGroups      int `json:"noteGroups"`
 	DataProfiles    int `json:"dataProfiles"`
 }
 
@@ -221,7 +258,7 @@ type Counts struct {
 func (c Counts) Total() int {
 	return c.Hosts + c.Groups + c.Keys + c.Identities + c.ProxyProfiles +
 		c.NetworkProfiles + c.KnownHosts + c.ForwardingRules + c.Snippets +
-		c.SnippetPackages + c.Notes + c.NoteGroups + c.DataProfiles
+		c.SnippetPackages + c.DataProfiles
 }
 
 // Summary describes one stored backup without its encrypted payload.
@@ -371,10 +408,6 @@ func (s Snapshot) Counts() Counts {
 			counts.Snippets = rows
 		case TableSnippetPackages:
 			counts.SnippetPackages = rows
-		case TableNotes:
-			counts.Notes = rows
-		case TableNoteGroups:
-			counts.NoteGroups = rows
 		case TableDataProfiles:
 			counts.DataProfiles = rows
 		}

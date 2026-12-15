@@ -1698,11 +1698,12 @@ type Function struct {
 
 // GuestExport is one generated guest export signature.
 type GuestExport struct {
-	Name     string
-	Wire     string
-	Params   []Param
-	Result   string
-	Optional bool
+	Name      string
+	Wire      string
+	Params    []Param
+	Result    string
+	Optional  bool
+	Toolchain bool
 }
 
 // HostModuleName is the imported module for the v1 ABI.
@@ -2237,6 +2238,7 @@ func AllowsHostImport(module, name string) bool {
 // Guest module export names.
 const (
 	ExportABIVersion          = "natcatty_abi_version"
+	ExportInitialize          = "_initialize"
 	ExportInit                = "natcatty_init"
 	ExportDispatch            = "natcatty_dispatch"
 	ExportPoll                = "natcatty_poll"
@@ -2252,18 +2254,19 @@ const (
 
 // GuestExports lists the reactor exports the host understands.
 var GuestExports = []GuestExport{
-	{Name: "abi_version", Wire: "natcatty_abi_version", Params: nil, Result: "i32", Optional: false},
-	{Name: "init", Wire: "natcatty_init", Params: nil, Result: "i32", Optional: false},
-	{Name: "dispatch", Wire: "natcatty_dispatch", Params: []Param{{Name: "command_ptr", Type: "u32"}, {Name: "command_len", Type: "u32"}}, Result: "i32", Optional: false},
-	{Name: "poll", Wire: "natcatty_poll", Params: nil, Result: "i32", Optional: false},
-	{Name: "shutdown", Wire: "natcatty_shutdown", Params: nil, Result: "i32", Optional: false},
-	{Name: "alloc", Wire: "natcatty_alloc", Params: []Param{{Name: "size", Type: "u32"}}, Result: "u32", Optional: true},
-	{Name: "scratch", Wire: "natcatty_scratch", Params: nil, Result: "u32", Optional: true},
-	{Name: "language_request", Wire: "natcatty_language_request", Params: []Param{{Name: "request_id", Type: "u64"}, {Name: "kind", Type: "LanguageKind"}, {Name: "ptr", Type: "u32"}, {Name: "len", Type: "u32"}}, Result: "i32", Optional: true},
-	{Name: "language_cancel", Wire: "natcatty_language_cancel", Params: []Param{{Name: "request_id", Type: "u64"}}, Result: "i32", Optional: true},
-	{Name: "service_request", Wire: "natcatty_service_request", Params: []Param{{Name: "request_id", Type: "u64"}, {Name: "ptr", Type: "u32"}, {Name: "len", Type: "u32"}}, Result: "i32", Optional: true},
-	{Name: "provider_request", Wire: "natcatty_provider_request", Params: []Param{{Name: "request_id", Type: "u64"}, {Name: "method", Type: "ProviderMethod"}, {Name: "ptr", Type: "u32"}, {Name: "len", Type: "u32"}}, Result: "i32", Optional: true},
-	{Name: "data_provider_request", Wire: "natcatty_data_provider_request", Params: []Param{{Name: "request_id", Type: "u64"}, {Name: "method", Type: "DataProviderMethod"}, {Name: "ptr", Type: "u32"}, {Name: "len", Type: "u32"}}, Result: "i32", Optional: true},
+	{Name: "abi_version", Wire: "natcatty_abi_version", Params: nil, Result: "i32", Optional: false, Toolchain: false},
+	{Name: "initialize", Wire: "_initialize", Params: nil, Result: "", Optional: true, Toolchain: true},
+	{Name: "init", Wire: "natcatty_init", Params: nil, Result: "i32", Optional: false, Toolchain: false},
+	{Name: "dispatch", Wire: "natcatty_dispatch", Params: []Param{{Name: "command_ptr", Type: "u32"}, {Name: "command_len", Type: "u32"}}, Result: "i32", Optional: false, Toolchain: false},
+	{Name: "poll", Wire: "natcatty_poll", Params: nil, Result: "i32", Optional: false, Toolchain: false},
+	{Name: "shutdown", Wire: "natcatty_shutdown", Params: nil, Result: "i32", Optional: false, Toolchain: false},
+	{Name: "alloc", Wire: "natcatty_alloc", Params: []Param{{Name: "size", Type: "u32"}}, Result: "u32", Optional: true, Toolchain: false},
+	{Name: "scratch", Wire: "natcatty_scratch", Params: nil, Result: "u32", Optional: true, Toolchain: false},
+	{Name: "language_request", Wire: "natcatty_language_request", Params: []Param{{Name: "request_id", Type: "u64"}, {Name: "kind", Type: "LanguageKind"}, {Name: "ptr", Type: "u32"}, {Name: "len", Type: "u32"}}, Result: "i32", Optional: true, Toolchain: false},
+	{Name: "language_cancel", Wire: "natcatty_language_cancel", Params: []Param{{Name: "request_id", Type: "u64"}}, Result: "i32", Optional: true, Toolchain: false},
+	{Name: "service_request", Wire: "natcatty_service_request", Params: []Param{{Name: "request_id", Type: "u64"}, {Name: "ptr", Type: "u32"}, {Name: "len", Type: "u32"}}, Result: "i32", Optional: true, Toolchain: false},
+	{Name: "provider_request", Wire: "natcatty_provider_request", Params: []Param{{Name: "request_id", Type: "u64"}, {Name: "method", Type: "ProviderMethod"}, {Name: "ptr", Type: "u32"}, {Name: "len", Type: "u32"}}, Result: "i32", Optional: true, Toolchain: false},
+	{Name: "data_provider_request", Wire: "natcatty_data_provider_request", Params: []Param{{Name: "request_id", Type: "u64"}, {Name: "method", Type: "DataProviderMethod"}, {Name: "ptr", Type: "u32"}, {Name: "len", Type: "u32"}}, Result: "i32", Optional: true, Toolchain: false},
 }
 
 // GuestExportByName returns the generated signature for a permitted export.

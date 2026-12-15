@@ -25,6 +25,7 @@ keeps the SemVer form.
 | Linux arm64 | `natcatty-0.1.0-linux-arm64.tar.gz`, `natcatty-0.1.0-linux-arm64.deb` | Same shape. |
 | Android (universal) | `natcatty-0.1.0-android.apk` | One APK with the `arm64-v8a`, `armeabi-v7a` and `x86_64` libraries, all 16 KB page compatible. Signed with the project's release keystore. Installed from the file, not a store. See [android-release.md](android-release.md). |
 | iOS arm64 (unsigned) | `natcatty-0.1.0-ios-unsigned.ipa` | Device build with no signature and no provisioning profile. A sideloading tool signs it with the installer's Apple ID before installing. See [ios-unsigned.md](releases/ios-unsigned.md). |
+| All platforms | `natcatty-0.1.0-sources.tar.gz` | Exact upstream sources, build recipes, and notices required to rebuild the Note WebView assets. Published beside the binaries and covered by `SHA256SUMS`; not embedded in the app. |
 
 Every desktop artifact copies the `resources/` tree next to the executable
 (inside `Contents/Resources` on macOS). That includes `THIRD-PARTY-NOTICES.md`,
@@ -60,6 +61,31 @@ debug-signed APK, which is enough for development.
 
 No transport client binary needs to be fetched or placed before packaging:
 every Mosh and EternalTerminal Session runs in process.
+
+The Note WebView output in `plugins/notes/ui/` is committed and rebuilt with
+the pinned Node toolchain:
+
+```sh
+npm --prefix plugins/notes/web ci
+npm --prefix plugins/notes/web run sources:manifest:check
+npm --prefix plugins/notes/web run build
+```
+
+Build the per-release corresponding-source bundle after the version in
+`mygo.json` is final:
+
+```sh
+npm --prefix plugins/notes/web run sources:bundle -- \
+  --version 0.1.0 --out dist/natcatty-0.1.0-sources.tar.gz
+node plugins/notes/web/scripts/source-bundle.mjs \
+  --verify dist/natcatty-0.1.0-sources.tar.gz --version 0.1.0
+```
+
+The bundle is deterministic for a given source tree and pinned upstream
+archives. It carries `source-manifest.json`, `source-recipes.json`,
+`BUILD-RECIPE.md`, the Vditor patch, every pinned upstream archive, and the
+full third-party notices. The self-contained Note UI notice and license texts
+under `plugins/notes/ui/licenses/` are part of the `ui/` package closure.
 
 ## MCP stdio helper
 
@@ -147,9 +173,12 @@ Stage the closure before every build that packages resources:
 nu scripts/release.nu stage-plugins
 # or, without Nushell:
 go run ./internal/tools/pluginstage \
-  -src plugins/natcatty.datadeck -root resources \
+  -src plugins/notes -root resources \
   -expected resources/plugins.expected.json
 ```
+
+For the shipped Note package, `just notes-stage` runs the same Go staging step
+without Node.
 
 Staging derives the file closure from the package manifest and conventional
 runtime directories. It copies the manifest, the declared module, `i18n/`,
@@ -375,7 +404,10 @@ commit of the pushed tag or the dispatched ref, and `validate` asserts that
 `git rev-parse HEAD` equals it.
 
 1. **validate** reads the version and pre-release flag from `mygo.json` with
-   `nu scripts/release.nu`, computes the Android version code with
+   `nu scripts/release.nu`, builds and verifies
+   `natcatty-<version>-sources.tar.gz` against `source-manifest.json`, checks
+   that `NOTICE` points at the bundle and `plugins/notes/ui/licenses/` is
+   present, computes the Android version code with
    `internal/tools/androidversion` and fails unless it is greater than the
    previous release tag's, refuses updater or desktop signing environment
    variables, rejects committed keystore files and any committed
@@ -433,8 +465,9 @@ commit of the pushed tag or the dispatched ref, and `validate` asserts that
    verifies that the executable is device-targeted (`vtool -show-build`
    reports `platform IOS`) and that the archive holds neither a
    `_CodeSignature` directory nor an `embedded.mobileprovision`.
-5. **checksums** downloads the platform artifacts, flattens the release set
-   with `nu scripts/release.nu collect`, asserts the exact ten-file set, and
+5. **checksums** downloads the platform and source-bundle artifacts, flattens
+   the release set with `nu scripts/release.nu collect`, asserts the exact
+   eleven-file set, and
    generates one aggregate checksum manifest with relative names. Both the
    platform artifacts and the aggregate manifest are uploaded as workflow
    artifacts. It depends on `build`, `build-android` and `build-ios-unsigned`,
@@ -580,8 +613,9 @@ go run ./internal/tools/sourceoffer -version 0.1.0 -out SOURCE-OFFER.md
 It uses `internal/legal.SourceOfferDocument`, the same legal text the packaged
 application exposes, so the offer cannot drift from the in-app documents. The
 document names the GPL-3.0-or-later license, the repository URL at the release
-tag, the in-process Mosh and EternalTerminal attributions, and the warranty
-disclaimer. The build job
+tag, the per-release `natcatty-<version>-sources.tar.gz` bundle, the
+in-process Mosh and EternalTerminal attributions, and the warranty disclaimer.
+The build job
 writes it to `resources/SOURCE-OFFER.md` for the manifest version, and every
 artifact check requires the file in the package.
 
@@ -613,10 +647,10 @@ build tag strips either engine. Supported plugin platforms are macOS arm64, macO
 Windows arm64, Linux 386/armv7, and BSD build and run the rest of the app, but report
 plugins as unavailable instead of attempting a best-effort engine.
 
-The first-party DataDeck package is staged into every release artifact under
-the install-relative `plugins/` root and is discovered as an app-directory
-package. It is not compiled into the executable; removing the staged tree
-removes the package from discovery. See
+The first-party Notes package (`natcatty.notes`) is staged into every release
+artifact under the install-relative `plugins/` root and is discovered as an
+app-directory package. It is not compiled into the executable; removing the
+staged tree removes the package from discovery. See
 [App-directory plugin packages](#app-directory-plugin-packages) for the
 closure, digest, and per-artifact checks.
 
@@ -695,16 +729,12 @@ is identical. Treat the aggregate checksum manifest as identifying the
 artifacts of one workflow run, not as a promise that rebuilding later gives the
 same container bytes.
 
-The bundled wasm plugins are reproducible from a neutral `git archive` export.
-Cargo derives its metadata hash and rustc records source paths from the package
-location, so a plain build in two different checkouts is not byte-identical.
-The first-party plugin packages ship a `reproducible-build.sh` wrapper that
-stages the package and its path dependencies at a fixed canonical path under
-`/tmp`, builds there under a lock, and copies the module out. Reproducing the
-committed DataDeck module additionally requires the same pinned toolchain:
-the flake's clang/LLD 21.1.8, rustc 1.97.0 with a provisioned
-`wasm32-unknown-unknown` standard library, and
-`sh plugins/natcatty.datadeck/reproducible-build.sh`. A different C compiler
-(such as the host's Apple clang) produces different bytes, so an ordinary
-export is not sufficient on its own; `natcatty-plugin build --artifact` then
-refreshes the manifest sha256 and the package tree digest.
+The first-party Notes module (`plugins/notes/plugin.wasm`) is built from a
+neutral checkout with the pinned dev-shell toolchain: TinyGo 0.43, `wasm-opt`
+from binaryen, and the target settings in `plugins/notes/target.json`. The
+build script uses `-trimpath` and `-buildvcs=false`, so the module bytes do not
+depend on checkout paths or git metadata. Run `sh plugins/notes/build.sh`, put
+the printed sha256 into `[wasm].sha256` in `plugins/notes/plugin.toml`, and run
+`just notes-stage` so `resources/plugins.expected.json` records the matching
+package tree digest. A different TinyGo or `wasm-opt` version produces
+different bytes.

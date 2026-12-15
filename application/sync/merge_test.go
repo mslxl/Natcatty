@@ -173,12 +173,10 @@ func TestMergeEmptyBaseIsASetUnionPreferringLocal(t *testing.T) {
 	local := &Payload{
 		Hosts:  []domainvault.Host{mergeTestHost("shared", "Local", "shared.example")},
 		Groups: []domainvault.Group{mergeTestGroup("team", "local notes")},
-		Notes:  []domainvault.Note{{ID: "note-local", Title: "Local"}},
 	}
 	remote := &Payload{
 		Hosts:  []domainvault.Host{mergeTestHost("shared", "Remote", "shared.example")},
 		Groups: []domainvault.Group{mergeTestGroup("team", "remote notes"), mergeTestGroup("remote", "")},
-		Notes:  []domainvault.Note{{ID: "note-remote", Title: "Remote"}},
 	}
 	result, err := MergePayloads(nil, *local, *remote, MergeOptions{})
 	if err != nil {
@@ -190,10 +188,7 @@ func TestMergeEmptyBaseIsASetUnionPreferringLocal(t *testing.T) {
 	if len(result.Payload.Groups) != 2 || result.Payload.Groups[0].Path != "team" {
 		t.Fatalf("groups = %+v", result.Payload.Groups)
 	}
-	if len(result.Payload.Notes) != 2 {
-		t.Fatalf("notes = %+v", result.Payload.Notes)
-	}
-	if result.Summary.AddedLocal != 1 || result.Summary.AddedRemote != 2 {
+	if result.Summary.AddedLocal != 0 || result.Summary.AddedRemote != 1 {
 		t.Fatalf("summary = %+v", result.Summary)
 	}
 }
@@ -517,17 +512,14 @@ func TestMergeRecordsNewTombstonesForDeletedEntities(t *testing.T) {
 func TestMergePathIdentifiedFamilies(t *testing.T) {
 	base := &Payload{
 		Groups:          []domainvault.Group{mergeTestGroup("team", "base")},
-		NoteGroups:      []domainvault.NoteGroup{{Path: "notes", OrderKey: 1}},
 		SnippetPackages: []domainvault.SnippetPackage{{Path: "pkg", OrderKey: 1}},
 	}
 	local := &Payload{
 		Groups:          []domainvault.Group{mergeTestGroup("team", "local")},
-		NoteGroups:      []domainvault.NoteGroup{{Path: "notes", OrderKey: 2}},
 		SnippetPackages: []domainvault.SnippetPackage{{Path: "pkg", OrderKey: 1}},
 	}
 	remote := &Payload{
 		Groups:          []domainvault.Group{mergeTestGroup("team", "base")},
-		NoteGroups:      []domainvault.NoteGroup{{Path: "notes", OrderKey: 1}},
 		SnippetPackages: []domainvault.SnippetPackage{{Path: "pkg", OrderKey: 3}},
 	}
 	result, err := MergePayloads(base, *local, *remote, MergeOptions{})
@@ -536,9 +528,6 @@ func TestMergePathIdentifiedFamilies(t *testing.T) {
 	}
 	if result.Payload.Groups[0].Notes != "local" {
 		t.Fatalf("groups = %+v", result.Payload.Groups)
-	}
-	if result.Payload.NoteGroups[0].OrderKey != 2 {
-		t.Fatalf("note groups = %+v", result.Payload.NoteGroups)
 	}
 	if result.Payload.SnippetPackages[0].OrderKey != 3 {
 		t.Fatalf("snippet packages = %+v", result.Payload.SnippetPackages)

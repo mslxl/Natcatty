@@ -23,6 +23,7 @@ require (
 	// the sandbox must not gain filesystem or network host capabilities.
 	github.com/MoeForge/moejs v0.1.1
 	github.com/BurntSushi/toml v1.6.0
+	github.com/mslxl/natcatty/plugins/notes v0.0.0
 	github.com/coder/websocket v1.8.15
 	github.com/ebitengine/purego v0.11.1
 	github.com/egoist/mygo v0.10.0
@@ -124,3 +125,5 @@ replace golang.zx2c4.com/wireguard/tun/netstack => golang.zx2c4.com/wireguard v0
 // patch against the new source and updating or dropping it; a new patch is a
 // product decision and needs the maintainer's approval.
 replace github.com/egoist/mygo => ./third_party/mygo
+
+replace github.com/mslxl/natcatty/plugins/notes => ./plugins/notes

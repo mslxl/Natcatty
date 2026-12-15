@@ -1693,6 +1693,7 @@ func SchedulerAuthorize(request, response []byte) int32 {
 // Guest export wire names.
 const (
 	ExportABIVersion          = "natcatty_abi_version"
+	ExportInitialize          = "_initialize"
 	ExportInit                = "natcatty_init"
 	ExportDispatch            = "natcatty_dispatch"
 	ExportPoll                = "natcatty_poll"

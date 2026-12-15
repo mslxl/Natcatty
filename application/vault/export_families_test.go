@@ -27,7 +27,6 @@ type familySource struct {
 	proxies    *fakeProxies
 	known      *fakeKnownHosts
 	snippets   *fakeSnippets
-	notes      *fakeNotes
 	secrets    *fakeSecrets
 }
 
@@ -43,11 +42,10 @@ func newFamilySource(t *testing.T) *familySource {
 		proxies:    &fakeProxies{},
 		known:      &fakeKnownHosts{},
 		snippets:   &fakeSnippets{},
-		notes:      &fakeNotes{},
 		secrets:    newFakeSecrets(),
 	}
 	store := &fakeImportStore{hosts: source.hosts, groups: source.groups}
-	var hostIDs, keyIDs, identityIDs, proxyIDs, snippetIDs, noteIDs int
+	var hostIDs, keyIDs, identityIDs, proxyIDs, snippetIDs int
 	source.service = NewService(source.hosts,
 		WithGroups(source.groups),
 		WithKeys(source.keys),
@@ -55,7 +53,6 @@ func newFamilySource(t *testing.T) *familySource {
 		WithProxyProfiles(source.proxies),
 		WithKnownHosts(source.known),
 		WithSnippets(source.snippets),
-		WithNotes(source.notes),
 		WithSecrets(source.secrets),
 		WithImportStore(store),
 		WithKeyInspector(&fakeInspector{}),
@@ -78,10 +75,6 @@ func newFamilySource(t *testing.T) *familySource {
 		WithSnippetIDGenerator(func() string {
 			snippetIDs++
 			return "snippet-" + strconv.Itoa(snippetIDs)
-		}),
-		WithNoteIDGenerator(func() string {
-			noteIDs++
-			return "note-" + strconv.Itoa(noteIDs)
 		}),
 		WithClock(fixedFamilyTime),
 	)
@@ -144,14 +137,6 @@ func newFamilySource(t *testing.T) *familySource {
 			MultiLineRunMode: domainvault.SnippetRunPaste, OrderKey: 2000,
 		},
 	}
-	source.notes.notes = []domainvault.Note{
-		{ID: "note-1", Title: "Runbook", Content: "first\r\n", Group: "Ops", OrderKey: 1000},
-		{ID: "note-2", Title: "Runbook", Content: "second", Group: "Ops", OrderKey: 2000},
-		{ID: "note-3", Title: "Config / Draft", Content: "# Draft", Group: "Ops/Config", OrderKey: 3000},
-	}
-	source.notes.groups = []domainvault.NoteGroup{
-		{Path: "Ops", OrderKey: 1000}, {Path: "Ops/Config", OrderKey: 2000},
-	}
 	// Credential plaintext lives only in the field-secret store.
 	source.secrets.values[HostSecretRef("host-1", FieldPassword)] = "hostpass"
 	source.secrets.values[KeySecretRef("key-1", FieldPrivateKey)] = "PRIVATE MATERIAL"
@@ -176,11 +161,10 @@ func newDestination(t *testing.T) *familySource {
 		proxies:    &fakeProxies{},
 		known:      &fakeKnownHosts{},
 		snippets:   &fakeSnippets{},
-		notes:      &fakeNotes{},
 		secrets:    newFakeSecrets(),
 	}
 	store := &fakeImportStore{hosts: destination.hosts, groups: destination.groups}
-	var hostIDs, keyIDs, identityIDs, proxyIDs, snippetIDs, noteIDs int
+	var hostIDs, keyIDs, identityIDs, proxyIDs, snippetIDs int
 	destination.service = NewService(destination.hosts,
 		WithGroups(destination.groups),
 		WithKeys(destination.keys),
@@ -188,7 +172,6 @@ func newDestination(t *testing.T) *familySource {
 		WithProxyProfiles(destination.proxies),
 		WithKnownHosts(destination.known),
 		WithSnippets(destination.snippets),
-		WithNotes(destination.notes),
 		WithSecrets(destination.secrets),
 		WithImportStore(store),
 		WithKeyInspector(&fakeInspector{}),
@@ -211,10 +194,6 @@ func newDestination(t *testing.T) *familySource {
 		WithSnippetIDGenerator(func() string {
 			snippetIDs++
 			return "new-snippet-" + strconv.Itoa(snippetIDs)
-		}),
-		WithNoteIDGenerator(func() string {
-			noteIDs++
-			return "new-note-" + strconv.Itoa(noteIDs)
 		}),
 		WithClock(fixedFamilyTime),
 	)
@@ -385,39 +364,9 @@ func TestVaultJSONRoundTripRestoresEveryFamilyAndLink(t *testing.T) {
 		t.Fatalf("all-hosts Snippet kept explicit targets: %v", everyone.Targets)
 	}
 
-	if len(destination.notes.notes) != 3 {
-		t.Fatalf("Notes = %+v", destination.notes.notes)
-	}
-	titles := make(map[string]int)
-	for _, note := range destination.notes.notes {
-		titles[note.Title]++
-	}
-	if titles["Runbook"] != 2 {
-		t.Fatalf("duplicate Note titles collapsed: %v", titles)
-	}
-	if titles["Config / Draft"] != 1 {
-		t.Fatalf("slash Note title was renamed: %v", titles)
-	}
-	for _, note := range destination.notes.notes {
-		switch note.Title {
-		case "Runbook":
-			if note.Group != "Ops" || (note.Content != "first\r\n" && note.Content != "second") {
-				t.Fatalf("Runbook = %+v", note)
-			}
-		case "Config / Draft":
-			if note.Group != "Ops/Config" || note.Content != "# Draft" {
-				t.Fatalf("Config Note = %+v", note)
-			}
-		}
-	}
-
 	if !containsGroup(destination.groups.items, "Prod") ||
 		!containsGroup(destination.groups.items, "Prod/Web") {
 		t.Fatalf("Host Groups = %+v", destination.groups.items)
-	}
-	if !containsNoteGroup(destination.notes.groups, "Ops") ||
-		!containsNoteGroup(destination.notes.groups, "Ops/Config") {
-		t.Fatalf("Note Groups = %+v", destination.notes.groups)
 	}
 }
 
@@ -561,50 +510,6 @@ func (f *fakeKnownHosts) UpsertKnownHost(_ context.Context, record domainconn.Kn
 	return nil
 }
 
-func containsNoteGroup(groups []domainvault.NoteGroup, path string) bool {
-	for _, group := range groups {
-		if group.Path == path {
-			return true
-		}
-	}
-	return false
-}
-
-// TestNotesZIPRoundTripPreservesExactTitles covers the manifest fix: two
-// Notes may share a title, and a title may contain a slash, without the
-// archive layout renaming either on import.
-func TestNotesZIPRoundTripPreservesExactTitles(t *testing.T) {
-	ctx := context.Background()
-	source := newFamilySource(t)
-	archive, err := source.service.ExportVault(ctx, ExportOptions{
-		Format: ExportNotesZIP, ExportedAt: fixedFamilyTime(),
-	})
-	if err != nil {
-		t.Fatalf("ExportNotesZIP: %v", err)
-	}
-	destination := newDestination(t)
-	result, err := destination.service.ImportNotesZIP(ctx, archive.Content)
-	if err != nil {
-		t.Fatalf("ImportNotesZIP: %v", err)
-	}
-	if result.Created != 3 {
-		t.Fatalf("created = %+v", result)
-	}
-	if len(destination.notes.notes) != 3 {
-		t.Fatalf("Notes = %+v", destination.notes.notes)
-	}
-	titles := map[string]int{}
-	for _, note := range destination.notes.notes {
-		titles[note.Title]++
-	}
-	if titles["Runbook"] != 2 {
-		t.Fatalf("duplicate titles = %v", titles)
-	}
-	if titles["Config / Draft"] != 1 {
-		t.Fatalf("slash title = %v", titles)
-	}
-}
-
 // TestSnippetsJSONImportKeepsExplicitTargets covers the scope-loss defect: a
 // Snippet's explicit Host ids are references, so an import without those
 // Hosts must keep them dangling rather than silently widening the Snippet.
@@ -659,12 +564,6 @@ func TestFamilyDocumentsImportThroughPreviewCommitWithoutAFormatOverride(t *test
 		{ExportKeys, func(d *familySource) error {
 			if len(d.keys.keys) != 1 {
 				return fmt.Errorf("Keys = %d", len(d.keys.keys))
-			}
-			return nil
-		}},
-		{ExportNotesZIP, func(d *familySource) error {
-			if len(d.notes.notes) != 3 {
-				return fmt.Errorf("Notes = %d", len(d.notes.notes))
 			}
 			return nil
 		}},

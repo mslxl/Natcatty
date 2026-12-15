@@ -49,6 +49,7 @@ type sampleWebviewPage struct {
 	mu        sync.Mutex
 	locale    string
 	direction appplugin.UIDirection
+	theme     appplugin.WebviewTheme
 	destroys  int
 }
 
@@ -66,6 +67,11 @@ func (p *sampleWebviewPage) Destroy() {
 func (p *sampleWebviewPage) SetLocale(locale string, direction appplugin.UIDirection) {
 	p.mu.Lock()
 	p.locale, p.direction = locale, direction
+	p.mu.Unlock()
+}
+func (p *sampleWebviewPage) SetTheme(theme appplugin.WebviewTheme) {
+	p.mu.Lock()
+	p.theme = theme
 	p.mu.Unlock()
 }
 
@@ -254,6 +260,11 @@ func startWebviewSample(t *testing.T, grantNative bool) *sampleRun {
 // shell state and the app's real surface factory. The native widget is faked
 // by the port, so no window is needed.
 func openWebviewSampleShell(t *testing.T, run *sampleRun, viewIDs ...string) *state.State {
+	return openWebviewSampleShellAt(t, run, domainplugin.PlacementPane, viewIDs...)
+}
+
+func openWebviewSampleShellAt(t *testing.T, run *sampleRun,
+	placement domainplugin.Placement, viewIDs ...string) *state.State {
 	t.Helper()
 	shell := state.NewState(state.WithViews(run.views,
 		func(instance *appview.Instance) (state.Surface, error) {
@@ -268,7 +279,7 @@ func openWebviewSampleShell(t *testing.T, run *sampleRun, viewIDs ...string) *st
 		}))
 	for _, viewID := range viewIDs {
 		if _, err := shell.OpenView(appview.OpenRequest{
-			ViewID: viewID, Placement: domainplugin.PlacementPane,
+			ViewID: viewID, Placement: placement,
 		}); err != nil {
 			t.Fatalf("OpenView(%s): %v", viewID, err)
 		}
@@ -434,6 +445,9 @@ func TestWebviewSampleServesBothSurfacesThroughTheVerifiedBridge(t *testing.T) {
 	// The real guest answers the standalone page through the real bridge and
 	// the real poll export.
 	webPage := run.port.pageFor(t, "ui/index.html", false)
+	if webPage.request.Profile != domainplugin.WebviewCSPProfileStrict {
+		t.Fatalf("sample web View profile = %q, want strict", webPage.request.Profile)
+	}
 	if answer := callSampleBridge(t, run, webSurface, webPage, "greet", "Ada"); answer != webviewSampleGreeting {
 		t.Fatalf("greet answer = %q", answer)
 	}
@@ -446,6 +460,9 @@ func TestWebviewSampleServesBothSurfacesThroughTheVerifiedBridge(t *testing.T) {
 
 	// The embedded node's page uses the same allowlist and backend.
 	embedPage := run.port.pageFor(t, "ui/embed.html", true)
+	if embedPage.request.Profile != domainplugin.WebviewCSPProfileStrict {
+		t.Fatalf("embedded webview profile = %q, want strict", embedPage.request.Profile)
+	}
 	if answer := callSampleBridge(t, run, embedSurface, embedPage, "greet", "embedded page"); answer !=
 		"Hello, embedded page! Served by acme.webview-view.\n" {
 		t.Fatalf("embedded greet answer = %q", answer)

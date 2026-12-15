@@ -27,6 +27,7 @@ import (
 	domaintelnet "github.com/mslxl/natcatty/domain/model/telnet"
 	domaintheme "github.com/mslxl/natcatty/domain/model/theme"
 	domainvnc "github.com/mslxl/natcatty/domain/model/vnc"
+	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	domainterminal "github.com/mslxl/natcatty/domain/terminal"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
@@ -93,6 +94,13 @@ type ScreenSplitter interface {
 type Surface interface {
 	View(c *ui.Context) ui.Element
 	Close()
+}
+
+// ClosePreflight is implemented by a Surface that must run a bounded hook
+// before it is destroyed. BeforeClose runs off the UI thread; returning an
+// error cancels the close and leaves the Surface and its container untouched.
+type ClosePreflight interface {
+	BeforeClose(context.Context) error
 }
 
 // KeyReleaser is implemented by a Surface that can tell its remote peer to
@@ -284,6 +292,14 @@ type State struct {
 	vaultVisible  bool
 	// vaultSection is the Vault page the sidebar chose.
 	vaultSection section.Section
+	// vaultSections is the live catalog of sections registered by active
+	// plugin fibers.
+	vaultSections func() []domainplugin.VaultSectionEntry
+	// vaultPluginSection is the host-owned status page shown for a disabled or
+	// unavailable section.
+	vaultPluginSection       domainplugin.VaultSectionEntry
+	vaultPluginSectionShown  bool
+	vaultPluginSectionReason string
 	// hostListChord resolves the catalog's host-list toggle for the active
 	// scheme and the user's overrides. The shell registers it on the terminal
 	// Pane and the Vault list rather than at window scope, so a focused text
@@ -369,6 +385,10 @@ type State struct {
 	pageShown string
 	// asides holds View Instances placed in a side slot, keyed by instance id.
 	asides map[string]*asideEntry
+	// closePending tracks the close-preflight targets currently in flight so a
+	// repeated close of the same View is ignored until Flush resolves it.
+	// Mutated only on the UI thread.
+	closePending map[string]bool
 	// plaintextPrompt asks the user to accept an unencrypted VNC connection
 	// before an unrouted Host dials. It is the same prompt the VNC transport
 	// factory waits on.
@@ -495,6 +515,9 @@ type State struct {
 	// first renderer to draw takes it and announces it as a toast, so the
 	// failure is news once rather than a banner that outlives its attempt.
 	problemToast error
+	// closeOutcomes carries finished Surface close preflights from their
+	// goroutines to Flush, which commits or abandons the close on the UI thread.
+	closeOutcomes []closeOutcome
 
 	// Broadcast and compose input state. The Session input hook runs off the
 	// UI thread and touches only the fields under inputMu; Tabs and surfaces
@@ -1129,7 +1152,62 @@ func (s *State) VaultSection() section.Section { return s.vaultSection }
 // ShowVaultSection shows the Vault at page.
 func (s *State) ShowVaultSection(page section.Section) {
 	s.vaultSection = page
+	s.vaultPluginSectionShown = false
 	s.ShowVault()
+}
+
+// SetVaultSections installs the live registered-section reader.
+func (s *State) SetVaultSections(load func() []domainplugin.VaultSectionEntry) {
+	s.vaultSections = load
+}
+
+// VaultSections returns the current ordered plugin navigation catalog.
+func (s *State) VaultSections() []domainplugin.VaultSectionEntry {
+	if s == nil || s.vaultSections == nil {
+		return nil
+	}
+	return s.vaultSections()
+}
+
+// ShowVaultPluginSection shows a host-owned status page without opening guest
+// code. reason overrides the catalog reason when opening an active View fails.
+func (s *State) ShowVaultPluginSection(entry domainplugin.VaultSectionEntry, reason string) {
+	s.vaultPluginSection = entry
+	s.vaultPluginSectionShown = true
+	s.vaultPluginSectionReason = reason
+	s.ShowVault()
+}
+
+// VaultPluginSection returns the selected host-owned section status page.
+func (s *State) VaultPluginSection() (domainplugin.VaultSectionEntry, string, bool) {
+	if s == nil || !s.vaultPluginSectionShown {
+		return domainplugin.VaultSectionEntry{}, "", false
+	}
+	if s.vaultSections != nil {
+		found := false
+		for _, entry := range s.vaultSections() {
+			if entry.ID == s.vaultPluginSection.ID {
+				s.vaultPluginSection = entry
+				found = true
+				break
+			}
+		}
+		if !found {
+			s.vaultPluginSectionShown = false
+			s.vaultSection = section.Hosts
+			return domainplugin.VaultSectionEntry{}, "", false
+		}
+	}
+	if s.vaultPluginSection.Status == domainplugin.VaultSectionActive {
+		s.vaultPluginSectionShown = false
+		s.vaultSection = section.Hosts
+		return domainplugin.VaultSectionEntry{}, "", false
+	}
+	reason := s.vaultPluginSectionReason
+	if reason == "" {
+		reason = s.vaultPluginSection.Reason
+	}
+	return s.vaultPluginSection, reason, true
 }
 
 // HomePage is one page of the home Tab. The Vault's sidebar lists them beside
@@ -1777,8 +1855,13 @@ func (s *State) Flush() {
 	s.bells = nil
 	startupFailures := s.startupFailures
 	s.startupFailures = 0
+	closeOutcomes := s.closeOutcomes
+	s.closeOutcomes = nil
 	s.mu.Unlock()
 
+	for _, outcome := range closeOutcomes {
+		s.applyCloseOutcome(outcome)
+	}
 	for _, label := range pendingAdds {
 		s.pending = append(s.pending, label)
 	}

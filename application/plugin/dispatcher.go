@@ -1165,7 +1165,7 @@ func scheduledJobView(job domainplugin.ScheduledJob) map[string]any {
 	}
 }
 
-func (d serviceDispatcher) sessions(_ context.Context, call ServiceCall) serviceEnvelope {
+func (d serviceDispatcher) sessions(ctx context.Context, call ServiceCall) serviceEnvelope {
 	switch call.Method {
 	case domainpluginabi.SessionsMethodList:
 		var request struct{}
@@ -1199,7 +1199,7 @@ func (d serviceDispatcher) sessions(_ context.Context, call ServiceCall) service
 		if err := decodeServiceRequest(call, &request); err != nil {
 			return invalidEnvelope(call, err.Error())
 		}
-		session, err := d.session.SessionsConnect(request.HostID)
+		session, err := d.session.SessionsConnectContext(ctx, request.HostID)
 		if err != nil {
 			return errorEnvelope(call, err)
 		}

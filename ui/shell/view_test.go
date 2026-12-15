@@ -497,7 +497,6 @@ func TestShellSidebarChoosesTheVaultPage(t *testing.T) {
 		{m.NavNetworks(), section.Networks},
 		{m.NavForwarding(), section.Forwarding},
 		{m.NavSnippets(), section.Snippets},
-		{m.NavNotes(), section.Notes},
 		{m.NavKnownHosts(), section.KnownHosts},
 		{m.NavHosts(), section.Hosts},
 	} {

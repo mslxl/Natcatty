@@ -512,10 +512,6 @@ type sessionTabs struct {
 	// browser backs the Tools surface's Browser tool. Nil means the entry is
 	// absent and the catalog states this build has no browser.
 	browser BrowserProvider
-	// notes backs the Tools surface's Notes tool. It is the same record set
-	// the Vault section lists; each Pane's toolsState holds its own selection
-	// and draft. Nil means the tool reports why it is unavailable.
-	notes *notePages
 	// files backs the Tools surface's Files tool. It is the shared transfer
 	// service; each Pane's toolsState holds its own directory and selection.
 	// Nil means the tool reports why it is unavailable.

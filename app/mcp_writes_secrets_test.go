@@ -139,12 +139,12 @@ func TestMCPWriteSecretsAreRedactedAndNeverReachable(t *testing.T) {
 }
 
 // TestMCPWriteCatalogHasNoSecretOrAICapability pins the external surface: the
-// catalog keeps the original 67 tools and adds no secret-store or AI-chat
+// catalog keeps the 61 tools and adds no secret-store or AI-chat
 // capability.
 func TestMCPWriteCatalogHasNoSecretOrAICapability(t *testing.T) {
 	tools := catalog.All()
-	if len(tools) != 67 {
-		t.Fatalf("catalog tools = %d, want the original 67", len(tools))
+	if len(tools) != 61 {
+		t.Fatalf("catalog tools = %d, want 61", len(tools))
 	}
 	forbidden := []string{
 		"secret", "credential", "keychain", "password-manager",

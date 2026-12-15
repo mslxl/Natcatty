@@ -1051,7 +1051,7 @@ func inlineMalformedConvergentContent(t *testing.T, state domainsync.ConvergentS
 		convergentTestPassword, domainsync.EncryptOptions{
 			Version: 1, UpdatedAt: 9000, DeviceID: "other-device",
 			DeviceName: "Other Device", AppVersion: "1.0",
-			KDFIterations: testKDFIterations, SyncSchemaVersion: 2,
+			KDFIterations: testKDFIterations, SyncSchemaVersion: domainsync.ConvergentSchemaVersion,
 		})
 	if err != nil {
 		t.Fatalf("EncryptPayload: %v", err)

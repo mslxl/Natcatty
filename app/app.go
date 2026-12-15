@@ -97,7 +97,6 @@ import (
 	"github.com/mslxl/natcatty/internal/adapters/mcprpc"
 	nctruntime "github.com/mslxl/natcatty/internal/nct/runtime"
 	platformsecrets "github.com/mslxl/natcatty/platform/secrets"
-	pluginsample "github.com/mslxl/natcatty/plugins/sample"
 	uiapplock "github.com/mslxl/natcatty/ui/applock"
 	editorui "github.com/mslxl/natcatty/ui/editor"
 	uiforwarding "github.com/mslxl/natcatty/ui/forwarding"
@@ -469,6 +468,14 @@ func run(options runOptions) error {
 		return err
 	}
 	defer database.Close()
+	pluginStore := adapterplugininstall.Open(userData)
+	// Legacy Vault Notes move into the Note plugin's private storage before
+	// backup, sync, the Vault service, or plugin activation can observe them.
+	// A failure keeps the old tables and leaves the plugin unavailable until a
+	// later launch retries.
+	legacyNoteMigrationErr := migrateLegacyNotes(
+		context.Background(), database, pluginStore)
+	reportLegacyNoteMigrationError(legacyNoteMigrationErr)
 
 	// Connection logs and Command History share the Vault database. Only
 	// Connection Log retention is configurable; Command History is never
@@ -641,7 +648,6 @@ func run(options runOptions) error {
 		appvault.WithNetworkProfileChanged(networkRuntime.InvalidateProfile),
 		appvault.WithKnownHosts(database),
 		appvault.WithSnippets(database),
-		appvault.WithNotes(database),
 		appvault.WithKeyInspector(sshadapter.KeyParser{}),
 		appvault.WithImportStore(database),
 		appvault.WithImportFiles(importFileReader{}),
@@ -755,7 +761,32 @@ func run(options runOptions) error {
 	grantPrompt := sessionui.NewGrantPrompt(
 		sessionui.WithGrantPromptRedrawRequest(invalidate))
 	grantPicker := sessionui.NewGrantPicker(
-		sessionui.WithGrantPickerRedrawRequest(invalidate))
+		sessionui.WithGrantPickerRedrawRequest(invalidate),
+		sessionui.WithGrantPickerHosts(func() []sessionui.GrantPickerHost {
+			hosts, err := vaultService.List(context.Background())
+			if err != nil {
+				return nil
+			}
+			out := make([]sessionui.GrantPickerHost, 0, len(hosts))
+			for _, host := range hosts {
+				detail := host.Hostname
+				if host.Username != "" && host.Hostname != "" {
+					detail = host.Username + "@" + host.Hostname
+				}
+				if host.Port > 0 && host.Hostname != "" {
+					detail = fmt.Sprintf("%s:%d", detail, host.Port)
+				}
+				out = append(out, sessionui.GrantPickerHost{
+					ID:       string(host.ID),
+					Label:    host.Label,
+					Detail:   detail,
+					Protocol: string(host.Protocol),
+					Group:    host.Group,
+				})
+			}
+			return out
+		}),
+	)
 
 	// A persisted host-key trust decision marks the Vault's Known Host list
 	// stale through this pointer, which is declared with the app's other
@@ -1003,14 +1034,12 @@ func run(options runOptions) error {
 		vaultstate.WithKnownHosts(vaultService),
 		vaultstate.WithHostCredentials(vaultService),
 		vaultstate.WithSnippets(vaultService),
-		vaultstate.WithNotes(vaultService),
-		vaultstate.WithNoteFileWriter(noteFileWriter{}),
 		vaultstate.WithImports(vaultService),
 		vaultstate.WithImportPicker(importFilePicker{locale: func() string { return mygo.App.Locale() }}),
 		vaultstate.WithWireGuardConfPicker(wireguardConfPicker{locale: func() string { return mygo.App.Locale() }}),
 		vaultstate.WithTOTPQRPicker(totpQRPicker{locale: func() string { return mygo.App.Locale() }}),
 		vaultstate.WithExports(vaultService),
-		vaultstate.WithExportWriter(noteFileWriter{}),
+		vaultstate.WithExportWriter(exportFileWriter{}),
 		vaultstate.WithBackups(backupService),
 		vaultstate.WithBackupAfterRestore(func() { _ = forwardingState.Reload() }),
 		vaultstate.WithSnippetRunner(snippetRunner{
@@ -1819,9 +1848,6 @@ func run(options runOptions) error {
 					return uisysmanager.SideView(sideSystemState)
 				},
 				Hide: sideSystemState.Hide},
-			state.SideTool{ID: state.SideNotes, View: func(state.SideTarget, float32) func(*ui.Context) {
-				return vaultSide.Notes()
-			}},
 		),
 		state.WithEditor(editorui.View(editorState)),
 		state.WithSearch(overlayState),
@@ -2018,7 +2044,6 @@ func run(options runOptions) error {
 		}),
 		appplugin.WithPluginDataSecrets(store.NewDataProfileSecrets(secretStore)),
 	)
-	pluginStore := adapterplugininstall.Open(userData)
 	// App-directory packages ship inside the install-relative resource root.
 	// The source reads them in place and never seeds a copy into user data;
 	// only enable state and approved digests live in the separate state file.
@@ -2056,6 +2081,9 @@ func run(options runOptions) error {
 		appplugin.WithRegistry(openPluginRegistry()),
 		appplugin.WithAppDirectory(pluginDirectorySource,
 			adapterplugindirectory.OpenState(userData)),
+		appplugin.WithAppDirectoryActivationGuard(func(id string) error {
+			return legacyNoteActivationGuard(id, legacyNoteMigrationErr)
+		}),
 		appplugin.WithTrustStore(pluginStore),
 		appplugin.WithPreferencesStore(pluginStore),
 		appplugin.WithManagerFeedback(pluginSurfaceState.ShowFeedback),
@@ -2141,6 +2169,9 @@ func run(options runOptions) error {
 		appplugin.WithWebviewDevTools(mygo.IsDev()),
 	)
 	pluginSurfaceState.SetLocalizer(pluginManager.Localize)
+	if shellState != nil {
+		shellState.SetVaultSections(pluginSurfaceState.VaultSections)
+	}
 	// Host lifecycle events are published from the committed record write. The
 	// existing event bus delivers them only to fibers holding the exact event
 	// grant; a plugin that never subscribed cannot receive them.
@@ -2403,6 +2434,17 @@ func run(options runOptions) error {
 	// values that only seed a future surface (terminal bindings, tab layout,
 	// SFTP and sync) are read by those surfaces when they are built.
 	applyPreferences := func(current domainpreferences.Settings) {
+		updatePluginTheme := func() {
+			if pluginManager != nil {
+				pluginManager.SetTheme(pluginWebviewTheme(
+					resolveUITheme(current.Appearance, mygo.Theme.IsDark())))
+			}
+		}
+		if mygo.App.IsReady() {
+			updatePluginTheme()
+		} else {
+			mygo.App.WhenReady(updatePluginTheme)
+		}
 		if windows != nil {
 			// SetOpacity also syncs the windows' vibrancy, so an Interface Style
 			// change lands here too.
@@ -2517,6 +2559,7 @@ func run(options runOptions) error {
 		if mygo.App.IsReady() {
 			setMenu(mygo.App.Locale())
 		}
+		invalidate()
 	})
 	// A binding change rebuilds both tables and repaints every window. New
 	// terminals read the new terminal bindings; open terminals keep the table
@@ -2594,16 +2637,6 @@ func run(options runOptions) error {
 
 	mygo.App.WhenReady(func() {
 		desktopService.RefreshAutoStart()
-		// Built-ins register before restore so their contributions and service
-		// provisions exist while installed and development plugins activate. A
-		// failure is confined to its own fiber and never aborts app startup.
-		if err := pluginManager.RegisterBuiltin(context.Background(), appplugin.Builtin{
-			Manifest: pluginsample.Manifest,
-			Setup:    pluginsample.Setup,
-		}); err != nil {
-			fmt.Fprintf(os.Stderr, "natcatty: built-in plugin %s: %v\n",
-				pluginsample.Manifest.ID, err)
-		}
 		if err := pluginManager.Restore(context.Background()); err != nil {
 			fmt.Fprintf(os.Stderr, "natcatty: restore plugins: %v\n", err)
 		}

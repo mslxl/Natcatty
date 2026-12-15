@@ -81,7 +81,7 @@
 
 ## Features
 
-Netcatty Native is a **ground-up native rewrite** of [binaricat/Netcatty](https://github.com/binaricat/Netcatty), built with Go and [MyGo](https://github.com/egoist/mygo). The interface uses immediate-mode native widgets and the terminal is powered by libghostty-vt. **No Node.js, Chromium renderer, or plugin runtime is shipped.**
+Netcatty Native is a **ground-up native rewrite** of [binaricat/Netcatty](https://github.com/binaricat/Netcatty), built with Go and [MyGo](https://github.com/egoist/mygo). The interface uses immediate-mode native widgets and the terminal is powered by libghostty-vt. **No Node.js or Chromium renderer is shipped.**
 
 <table>
   <tr>
@@ -117,6 +117,7 @@ Netcatty Native is a **ground-up native rewrite** of [binaricat/Netcatty](https:
       • Encrypted sync envelope (AES-256-GCM / PBKDF2), three-way merge, conflict backups<br>
       • Import / export, encrypted Local Backups, protective backup before Restore<br>
       • External MCP stdio server and tool catalog (with permission prompts)<br>
+      • Sandboxed WASM plugins with scoped permissions, a plugin SDK, and author CLI<br>
       • Monitoring panels and System Manager (processes / ports / services / tmux / Docker / GPU)<br>
       • 5 locales, 124 interface presets, 198 terminal color schemes
     </td>
@@ -128,7 +129,7 @@ Netcatty Native is a **ground-up native rewrite** of [binaricat/Netcatty](https:
 
 <br>
 
-To describe the feature set accurately, the following are **explicitly out of scope** in the current version: a plugin runtime and plugin sync providers, a built-in AI assistant, custom CSS, terminal content search / selection export, inline images, a second live terminal view, a terminal accessibility tree, per-Host cookie partitioning, SSH compression and several legacy algorithms, and Windows arm64.
+To describe the feature set accurately, the following are **explicitly out of scope** in the current version: plugin sync providers, a built-in AI assistant, custom CSS, terminal content search / selection export, inline images, a second live terminal view, a terminal accessibility tree, per-Host cookie partitioning, SSH compression and several legacy algorithms, and Windows arm64.
 
 </details>
 
@@ -144,6 +145,10 @@ To describe the feature set accurately, the following are **explicitly out of sc
   compatibility and fail-closed policy, licensing and trademark rules, and the
   independent-client notice. Netcatty is an independent client and is not
   affiliated with Atuin, Inc.
+- [Plugin lifecycle](docs/plugin-lifecycle.md): package layout, installation,
+  consent, updates, and failure behavior.
+- [Plugin SDK](sdk/README.md): the v1 ABI, language bindings, samples, and the
+  `natcatty-plugin` author CLI.
 
 ---
 

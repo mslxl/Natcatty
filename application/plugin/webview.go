@@ -26,6 +26,39 @@ const WebviewCSP = "default-src 'self'; script-src 'self'; object-src 'none'; " 
 	"frame-src 'none'; frame-ancestors 'none'; base-uri 'none'; " +
 	"form-action 'none'; connect-src 'self'; worker-src 'none'"
 
+// WebviewRichMarkdownCSP is the reviewed profile for a code-owned rich
+// Markdown surface. It still has no script exception or network connection:
+// inline styles and local/data/blob images are the only additions over strict.
+const WebviewRichMarkdownCSP = "default-src 'none'; script-src 'self'; " +
+	"style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; " +
+	"connect-src 'self'; media-src 'none'; worker-src 'none'; frame-src 'none'; " +
+	"object-src 'none'; child-src 'none'; manifest-src 'none'; base-uri 'none'; " +
+	"form-action 'none'; frame-ancestors 'none'"
+
+// WebviewTheme is the generic host appearance contract. Values are bounded
+// scalar tokens, never page-supplied CSS.
+type WebviewTheme struct {
+	Dark         bool
+	ReduceMotion bool
+	Background   string
+	Foreground   string
+	Muted        string
+	Accent       string
+	Border       string
+	FontFamily   string
+}
+
+// WebviewCSPFor returns the response header for a validated profile. An
+// unknown profile stays strict; OpenWebview rejects it before a page opens.
+func WebviewCSPFor(profile domainplugin.WebviewCSPProfile) string {
+	switch profile {
+	case domainplugin.WebviewCSPProfileRichMarkdown:
+		return WebviewRichMarkdownCSP
+	default:
+		return WebviewCSP
+	}
+}
+
 // WebviewBridgeMethodHeader carries the fixed allowlist method name of a
 // bridge request. The body is the bounded payload, and the page URL the host
 // observed decides the caller, never a header.
@@ -65,6 +98,7 @@ var (
 	ErrWebviewRequest      = errors.New("plugin webview: unknown bridge request")
 	ErrWebviewStorage      = errors.New("plugin webview: page storage could not be cleared")
 	ErrWebviewUnavailable  = errors.New("plugin webview: the host webview port is not configured")
+	ErrWebviewProfile      = errors.New("plugin webview: invalid or conflicting CSP profile")
 )
 
 // WebviewPort is the consumer-owned boundary to the platform web engine. The
@@ -90,6 +124,31 @@ type WebviewPage interface {
 	Reload()
 	Destroy()
 	SetLocale(locale string, direction UIDirection)
+	SetTheme(theme WebviewTheme)
+}
+
+// WebviewCloseGuard is the optional generic page-close hook. A page may expose
+// window.natcattyLifecycle.beforeClose as an async function; returning false or
+// throwing cancels the close. The application can call BeforeClose with its
+// own deadline before destroying the surface.
+type WebviewCloseGuard interface {
+	BeforeClose(context.Context) error
+}
+
+// WebviewContext is the generic host placement and active Host context
+// reflected onto a sandboxed plugin page as read-only data attributes.
+// HostID and HostLabel carry only the opaque Host id and display label of an
+// active aside target, never credentials or connection details.
+type WebviewContext struct {
+	Placement string
+	HostID    string
+	HostLabel string
+}
+
+// WebviewContextSetter is an optional interface a WebviewPage may implement to
+// receive host placement and active aside Host updates without reloading.
+type WebviewContextSetter interface {
+	SetContext(context WebviewContext)
 }
 
 // WebviewOpenRequest is what the application hands a port. The bridge,
@@ -97,16 +156,22 @@ type WebviewPage interface {
 // port may apply; it must not add trusted origins, preload scripts, host bindings
 // of its own, or a host browser session.
 type WebviewOpenRequest struct {
-	PluginID  string
-	Origin    string
-	URL       string
-	Entry     string
+	PluginID string
+	Origin   string
+	URL      string
+	Entry    string
+	// Profile is the host-selected CSP profile for this page. The port must
+	// not synthesize or weaken a CSP of its own; the asset transport decides
+	// the header from the opened entry.
+	Profile   domainplugin.WebviewCSPProfile
 	Title     string
 	Target    any
 	Embedded  bool
 	DevTools  bool
 	Locale    string
 	Direction UIDirection
+	Theme     WebviewTheme
+	Context   WebviewContext
 	Methods   []string
 
 	Bridge          func(ctx context.Context, caller any, origin, method, payload string) (string, error)
@@ -130,11 +195,15 @@ type WebviewOpenRequest struct {
 // the copy of the View Contribution's fixed allowlist; the page cannot extend
 // it.
 type WebviewSurfaceRequest struct {
+	// Profile is the host-selected CSP profile for this page. Embedded nodes
+	// and ordinary Views leave it strict.
+	Profile  domainplugin.WebviewCSPProfile
 	Entry    string
 	Methods  []string
 	Target   any
 	Embedded bool
 	Title    string
+	Context  WebviewContext
 	// OnCrash observes an unrecoverable page crash. The bridge is already
 	// closed when it runs; the host may show an error surface and reload.
 	OnCrash func(reason string)
@@ -164,14 +233,24 @@ type WebviewSession struct {
 	files     fs.FS
 	devTools  bool
 	surfaces  map[Handle]*WebviewSurface
+	profiles  map[string]webviewProfileState
 	handles   *HandleTable
 	locale    string
 	direction UIDirection
+	theme     WebviewTheme
+}
+
+// webviewProfileState binds one live CSP profile to the exact packaged entry
+// the host opened. The refcount returns the entry to strict after the last
+// surface closes.
+type webviewProfileState struct {
+	profile domainplugin.WebviewCSPProfile
+	refs    int
 }
 
 // newWebviewSession builds the webview half of a service session.
 func newWebviewSession(owner *ServiceSession, port WebviewPort, files fs.FS,
-	devTools bool, locale string, direction UIDirection) *WebviewSession {
+	devTools bool, locale string, direction UIDirection, theme WebviewTheme) *WebviewSession {
 	return &WebviewSession{
 		owner:     owner,
 		ref:       owner.ref,
@@ -179,9 +258,11 @@ func newWebviewSession(owner *ServiceSession, port WebviewPort, files fs.FS,
 		files:     files,
 		devTools:  devTools,
 		surfaces:  make(map[Handle]*WebviewSurface),
+		profiles:  make(map[string]webviewProfileState),
 		handles:   NewHandleTable(MaxWebviews),
 		locale:    locale,
 		direction: direction,
+		theme:     theme,
 	}
 }
 
@@ -223,6 +304,9 @@ func (s *WebviewSession) OpenWebview(request WebviewSurfaceRequest) (*WebviewSur
 	if !domainplugin.ValidWebviewEntry(entry) {
 		return nil, fmt.Errorf("%w: %q", ErrWebviewAssetPath, entry)
 	}
+	if !request.Profile.Valid() {
+		return nil, fmt.Errorf("%w: %q", ErrWebviewProfile, request.Profile)
+	}
 	if len(request.Methods) > domainplugin.MaxWebviewBridgeMethods {
 		return nil, fmt.Errorf("%w: %d methods", ErrWebviewLimit, len(request.Methods))
 	}
@@ -249,7 +333,18 @@ func (s *WebviewSession) OpenWebview(request WebviewSurfaceRequest) (*WebviewSur
 		s.mu.Unlock()
 		return nil, ErrWebviewLimit
 	}
-	locale, direction := s.locale, s.direction
+	if state, ok := s.profiles[entry]; ok && state.profile != request.Profile {
+		s.mu.Unlock()
+		return nil, fmt.Errorf("%w: %s is already live as %q, requested %q",
+			ErrWebviewProfile, entry, state.profile, request.Profile)
+	}
+	if state, ok := s.profiles[entry]; ok {
+		state.refs++
+		s.profiles[entry] = state
+	} else {
+		s.profiles[entry] = webviewProfileState{profile: request.Profile, refs: 1}
+	}
+	locale, direction, theme := s.locale, s.direction, s.theme
 	s.mu.Unlock()
 
 	origin := s.Origin()
@@ -266,6 +361,7 @@ func (s *WebviewSession) OpenWebview(request WebviewSurfaceRequest) (*WebviewSur
 	}
 	handle, err := s.handles.Issue(surface)
 	if err != nil {
+		s.releaseProfile(entry)
 		var limit *LimitError
 		if errors.As(err, &limit) {
 			return nil, fmt.Errorf("%w: %v", ErrWebviewLimit, err)
@@ -278,12 +374,15 @@ func (s *WebviewSession) OpenWebview(request WebviewSurfaceRequest) (*WebviewSur
 		Origin:          origin,
 		URL:             surface.url,
 		Entry:           entry,
+		Profile:         request.Profile,
 		Title:           request.Title,
 		Target:          request.Target,
 		Embedded:        request.Embedded,
 		DevTools:        s.devTools,
 		Locale:          locale,
 		Direction:       direction,
+		Theme:           theme,
+		Context:         request.Context,
 		Methods:         append([]string(nil), request.Methods...),
 		Bridge:          surface.Bridge,
 		AllowNavigation: surface.allowNavigation,
@@ -296,6 +395,7 @@ func (s *WebviewSession) OpenWebview(request WebviewSurfaceRequest) (*WebviewSur
 	page, err := s.port.Open(context.Background(), openRequest)
 	if err != nil {
 		_ = s.handles.Release(handle)
+		s.releaseProfile(entry)
 		return nil, err
 	}
 	surface.page = page
@@ -305,6 +405,7 @@ func (s *WebviewSession) OpenWebview(request WebviewSurfaceRequest) (*WebviewSur
 		s.mu.Unlock()
 		_ = s.handles.Release(handle)
 		page.Destroy()
+		s.releaseProfile(entry)
 		return nil, ErrWebviewClosed
 	}
 	s.surfaces[handle] = surface
@@ -355,7 +456,9 @@ func (s *WebviewSession) Surfaces() []*WebviewSurface {
 // Serve returns one packaged UI asset for the plugin origin. The request path
 // is validated here, not in the app adapter: only files under ui/ with a
 // known static type are readable, traversal and encoded separators are
-// rejected, and the response never carries CORS or cookies.
+// rejected, and the response never carries CORS or cookies. A live surface
+// binds its profile to the exact entry the host opened; every other asset and
+// unopened page stays strict.
 func (s *WebviewSession) Serve(origin, requestPath string) (WebviewAsset, error) {
 	if s == nil {
 		return WebviewAsset{}, ErrWebviewUnavailable
@@ -391,11 +494,18 @@ func (s *WebviewSession) Serve(origin, requestPath string) (WebviewAsset, error)
 	if err != nil {
 		return WebviewAsset{}, fmt.Errorf("%w: %v", ErrWebviewAssetMissing, err)
 	}
+	s.mu.Lock()
+	state, live := s.profiles[entry]
+	s.mu.Unlock()
+	csp := WebviewCSP
+	if live {
+		csp = WebviewCSPFor(state.profile)
+	}
 	return WebviewAsset{
 		ContentType: contentType,
 		Body:        body,
 		Headers: map[string]string{
-			"Content-Security-Policy":      WebviewCSP,
+			"Content-Security-Policy":      csp,
 			"X-Content-Type-Options":       "nosniff",
 			"Referrer-Policy":              "no-referrer",
 			"Cross-Origin-Resource-Policy": "same-origin",
@@ -501,6 +611,27 @@ func (s *WebviewSession) setLocale(locale string, direction UIDirection) {
 	}
 }
 
+// setTheme propagates a host appearance change without reloading pages.
+func (s *WebviewSession) setTheme(theme WebviewTheme) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return
+	}
+	s.theme = theme
+	surfaces := make([]*WebviewSurface, 0, len(s.surfaces))
+	for _, surface := range s.surfaces {
+		surfaces = append(surfaces, surface)
+	}
+	s.mu.Unlock()
+	for _, surface := range surfaces {
+		surface.setTheme(theme)
+	}
+}
+
 // Reply completes one bridge request. The dispatcher resolves the handle and
 // calls this; the page can never call it directly.
 func (s *WebviewSession) Reply(reply domainnativeui.WebviewReply) error {
@@ -567,6 +698,7 @@ func (s *WebviewSession) close() {
 		surfaces = append(surfaces, surface)
 	}
 	s.surfaces = make(map[Handle]*WebviewSurface)
+	s.profiles = make(map[string]webviewProfileState)
 	for _, surface := range surfaces {
 		_ = s.handles.Release(surface.handle)
 	}
@@ -591,9 +723,32 @@ func (s *WebviewSession) detach(surface *WebviewSurface) {
 	s.mu.Lock()
 	if current, ok := s.surfaces[surface.handle]; ok && current == surface {
 		delete(s.surfaces, surface.handle)
+		s.releaseProfileLocked(surface.entry)
 	}
 	s.mu.Unlock()
 	_ = s.handles.Release(surface.handle)
+}
+
+func (s *WebviewSession) releaseProfile(entry string) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	s.releaseProfileLocked(entry)
+	s.mu.Unlock()
+}
+
+func (s *WebviewSession) releaseProfileLocked(entry string) {
+	state, ok := s.profiles[entry]
+	if !ok {
+		return
+	}
+	state.refs--
+	if state.refs <= 0 {
+		delete(s.profiles, entry)
+		return
+	}
+	s.profiles[entry] = state
 }
 
 // WebviewSurface is one sandboxed page. Its origin is the plugin origin, its
@@ -706,6 +861,33 @@ func (s *WebviewSurface) Close() error {
 	return nil
 }
 
+// BeforeClose lets a page flush work without tying the protocol to a plugin.
+// It never destroys the surface; a caller decides what to do with the result.
+func (s *WebviewSurface) BeforeClose(ctx context.Context) error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	page, closed := s.page, s.closed
+	s.mu.Unlock()
+	if closed || page == nil {
+		return nil
+	}
+	guard, ok := page.(WebviewCloseGuard)
+	if !ok {
+		return nil
+	}
+	return guard.BeforeClose(ctx)
+}
+
+// CloseGracefully runs the optional page hook before the ordinary close.
+func (s *WebviewSurface) CloseGracefully(ctx context.Context) error {
+	if err := s.BeforeClose(ctx); err != nil {
+		return err
+	}
+	return s.Close()
+}
+
 func (s *WebviewSurface) closeFromSession() {
 	s.mu.Lock()
 	if s.closed {
@@ -761,6 +943,35 @@ func (s *WebviewSurface) setLocale(locale string, direction UIDirection) {
 	s.mu.Unlock()
 	if page != nil && !closed {
 		page.SetLocale(locale, direction)
+	}
+}
+
+func (s *WebviewSurface) setTheme(theme WebviewTheme) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	page, closed := s.page, s.closed
+	s.mu.Unlock()
+	if page != nil && !closed {
+		page.SetTheme(theme)
+	}
+}
+
+// SetContext propagates the surface's placement and active aside Host context
+// to the page without reloading.
+func (s *WebviewSurface) SetContext(ctx WebviewContext) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	page, closed := s.page, s.closed
+	s.mu.Unlock()
+	if page == nil || closed {
+		return
+	}
+	if setter, ok := page.(WebviewContextSetter); ok {
+		setter.SetContext(ctx)
 	}
 }
 

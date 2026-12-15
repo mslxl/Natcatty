@@ -1635,6 +1635,14 @@ func pluginUpdateReview(c *ui.Context, state *PluginsState, m locales.Messages, 
 						FontSize(11).TextColor(t.TextMuted).MinWidth(0)
 				}
 			}
+			if len(plan.AppDirectory.VaultSections) > 0 {
+				ui.Text(c, m.SettingsPluginsAppDirectoryViews()).
+					FontSize(12).FontWeight(600)
+				for _, section := range plan.AppDirectory.VaultSections {
+					ui.Text(c, section.Title+" -> "+section.View).
+						FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+				}
+			}
 			if len(plan.AppDirectory.Commands) > 0 {
 				ui.Text(c, m.SettingsPluginsAppDirectoryCommands()).
 					FontSize(12).FontWeight(600)
@@ -2443,6 +2451,13 @@ func pluginConsent(c *ui.Context, state *PluginsState, m locales.Messages, t *ui
 			ui.Text(c, m.SettingsPluginsAppDirectoryViews()).FontSize(13).FontWeight(600)
 			for _, view := range review.Views {
 				ui.Text(c, pluginViewText(view.ID, view.Title, view.Placements)).
+					FontSize(11).TextColor(t.TextMuted).MinWidth(0)
+			}
+		}
+		if len(review.VaultSections) > 0 {
+			ui.Text(c, m.SettingsPluginsAppDirectoryViews()).FontSize(13).FontWeight(600)
+			for _, section := range review.VaultSections {
+				ui.Text(c, section.Title+" -> "+section.View).
 					FontSize(11).TextColor(t.TextMuted).MinWidth(0)
 			}
 		}

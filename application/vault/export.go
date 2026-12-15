@@ -35,9 +35,6 @@ const (
 	ExportJSON          = vaultexport.FormatJSON
 	ExportCSV           = vaultexport.FormatCSV
 	ExportSnippets      = vaultexport.FormatSnippets
-	ExportNotesMarkdown = vaultexport.FormatNotesMarkdown
-	ExportNotesHTML     = vaultexport.FormatNotesHTML
-	ExportNotesZIP      = vaultexport.FormatNotesZIP
 	ExportKeys          = vaultexport.FormatKeys
 	ExportThemes        = vaultexport.FormatThemes
 	ExportLogsJSON      = vaultexport.FormatLogsJSON
@@ -69,8 +66,6 @@ func WithThemeSource(source func() string) Option {
 // ExportOptions select one export.
 type ExportOptions struct {
 	Format ExportFormat
-	// Title is the document title a Notes HTML export writes.
-	Title string
 	// IncludeSecrets writes passwords, key passphrases, and private key
 	// material in plaintext. The UI must confirm it before setting it.
 	IncludeSecrets bool
@@ -110,7 +105,6 @@ func (s *Service) ExportVault(ctx context.Context, opts ExportOptions) (Export, 
 		return Export{}, err
 	}
 	content, issues, err := vaultexport.ExportWithIssues(dataset, opts.Format, vaultexport.Options{
-		Title:          opts.Title,
 		IncludeSecrets: opts.IncludeSecrets,
 		ExportedAt:     opts.ExportedAt,
 	})
@@ -128,9 +122,9 @@ func (s *Service) ExportVault(ctx context.Context, opts ExportOptions) (Export, 
 }
 
 // omittedSecrets counts the stored credentials a non-destructive export left
-// out. Only the families the chosen format writes are counted: a Notes or
-// Themes export carries no credential, so it reports none. With IncludeSecrets
-// set nothing is omitted by choice.
+// out. Only the families the chosen format writes are counted: a Themes export
+// carries no credential, so it reports none. With IncludeSecrets set nothing
+// is omitted by choice.
 func omittedSecrets(dataset vaultexport.Dataset, format ExportFormat, includeSecrets bool) int {
 	if includeSecrets {
 		return 0
@@ -378,18 +372,6 @@ func (s *Service) exportDataset(ctx context.Context, opts ExportOptions) (vaulte
 		}
 		dataset.SnippetPackages = packages
 	}
-	if s.notes != nil {
-		notes, err := s.notes.ListNotes(ctx)
-		if err != nil {
-			return dataset, 0, internal(err)
-		}
-		dataset.Notes = notes
-		groups, err := s.notes.ListNoteGroups(ctx)
-		if err != nil {
-			return dataset, 0, internal(err)
-		}
-		dataset.NoteGroups = groups
-	}
 	if s.history != nil {
 		// Connection Logs are allowed in a portable export. Command History is
 		// not (spec O5), so the port cannot even ask for it here.
@@ -498,12 +480,6 @@ func exportFilename(format ExportFormat) string {
 		return "hosts_export_" + date + ".csv"
 	case ExportSnippets:
 		return "netcatty-snippets-" + date + ".json"
-	case ExportNotesMarkdown:
-		return "netcatty-notes-" + date + ".md"
-	case ExportNotesHTML:
-		return "netcatty-notes-" + date + ".html"
-	case ExportNotesZIP:
-		return "netcatty-notes-" + date + ".zip"
 	case ExportKeys:
 		return "netcatty-keys-" + date + ".json"
 	case ExportThemes:

@@ -1,0 +1,38 @@
+{
+  "name": "natcatty-notes-ui",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "engines": {
+    "node": ">=24 <25"
+  },
+  "scripts": {
+    "vendor": "node scripts/vendor-vditor.mjs && node scripts/build-mermaid.mjs",
+    "sources:manifest": "node scripts/generate-source-manifest.mjs",
+    "sources:manifest:check": "node scripts/generate-source-manifest.mjs --check",
+    "sources:bundle": "node scripts/source-bundle.mjs --build",
+    "notices": "node scripts/generate-notices.mjs",
+    "notices:check": "node scripts/generate-notices.mjs --check",
+    "prebuild": "npm run vendor && npm run sources:manifest",
+    "dev": "npm run vendor && vite",
+    "build": "tsc --noEmit && vite build && npm run notices && npm run check:assets",
+    "check": "svelte-check --tsconfig ./tsconfig.json && npm run sources:manifest:check && npm run check:assets",
+    "check:assets": "node scripts/check-ui.mjs",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "dompurify": "3.5.1",
+    "mermaid": "11.17.2",
+    "svelte": "5.61.1",
+    "vditor": "4.0.1"
+  },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "6.2.4",
+    "esbuild": "0.27.2",
+    "happy-dom": "20.0.11",
+    "svelte-check": "4.3.4",
+    "typescript": "5.9.3",
+    "vite": "7.3.8",
+    "vitest": "4.0.18"
+  }
+}

@@ -12,7 +12,7 @@ license = "GPL-3.0-only"
 [wasm]
 path = "plugin.wasm"
 # Regenerate with build.sh; the script prints the new value to put here.
-sha256 = "39cb1e9095778dfa70084c5a0d7c21cb8b064c18126fe63f87c26f73231e3b33"
+sha256 = "d067a76a00148f9e6ad5e8068cebd7fea46469ac9de909ce9c2802c53b0fb5ae"
 memory_max_mib = 64
 toolchain = "tinygo"
 

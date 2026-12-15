@@ -15,11 +15,8 @@ import (
 )
 
 // newVaultSearch builds the Vault's inline search. Its records cover every
-// entity the Vault holds, so one field finds a Host by address or tag, a
-// Note by title, and a Note's body as Knowledge.
+// entity the Vault holds, so one field finds a Host by address or tag.
 func newVaultSearch(s *vaultstate.State) *uisearch.State {
-	// The source reads the state's own query: a Note whose body alone matches
-	// joins the Knowledge section instead of the Notes one.
 	var state *uisearch.State
 	state = uisearch.New(
 		uisearch.WithSource(func(_ uisearch.Mode, _ string) []appsearch.Record {
@@ -42,13 +39,11 @@ type vaultSnapshot struct {
 	identities      []domainvault.Identity
 	snippets        []domainvault.Snippet
 	snippetPackages []domainvault.SnippetPackage
-	notes           []domainvault.Note
-	noteGroups      []domainvault.NoteGroup
 	proxies         []domainvault.ProxyProfile
 }
 
 // vaultRecords reads the live Vault state and builds its search records.
-func vaultRecords(s *vaultstate.State, query string) []appsearch.Record {
+func vaultRecords(s *vaultstate.State, _ string) []appsearch.Record {
 	if s == nil {
 		return nil
 	}
@@ -59,20 +54,14 @@ func vaultRecords(s *vaultstate.State, query string) []appsearch.Record {
 		identities:      s.Identities(),
 		snippets:        s.Snippets(),
 		snippetPackages: s.SnippetPackages(),
-		notes:           s.Notes(),
-		noteGroups:      s.NoteGroups(),
 		proxies:         s.ProxyProfiles(),
-	}, query)
+	})
 }
 
 // snapshotRecords lists every searchable Vault entity in the order the list
-// shows their sections. The current query decides whether a Note belongs to
-// the Notes section or, when only its body matches, to Knowledge.
-func snapshotRecords(snapshot vaultSnapshot, query string) []appsearch.Record {
-	prepared := appsearch.Prepare(query)
-	records := make([]appsearch.Record, 0, len(snapshot.hosts)+len(snapshot.notes)+16)
-	// Knowledge comes last, after every entity the Vault lists directly.
-	var knowledge []appsearch.Record
+// shows their sections.
+func snapshotRecords(snapshot vaultSnapshot) []appsearch.Record {
+	records := make([]appsearch.Record, 0, len(snapshot.hosts)+16)
 
 	for _, host := range snapshot.hosts {
 		fields := []appsearch.Field{
@@ -164,48 +153,6 @@ func snapshotRecords(snapshot vaultSnapshot, query string) []appsearch.Record {
 		})
 	}
 
-	for _, note := range snapshot.notes {
-		titleRecord := appsearch.Record{
-			Kind:  appsearch.KindNote,
-			ID:    note.ID,
-			Title: note.Title,
-			Fields: []appsearch.Field{
-				{Text: note.Title, Weight: appsearch.WeightLabel},
-				{Text: note.Group, Weight: appsearch.WeightGroup},
-			},
-		}
-		if _, ok := appsearch.Match(prepared, titleRecord); ok {
-			titleRecord.Subtitle = note.Group
-			records = append(records, titleRecord)
-			continue
-		}
-		// A body-only match is Knowledge: the note is worth finding for what
-		// it says, not for its title.
-		bodyRecord := appsearch.Record{
-			Kind:  appsearch.KindKnowledge,
-			ID:    note.ID,
-			Title: note.Title,
-			Fields: []appsearch.Field{
-				{Text: note.Content, Weight: appsearch.WeightContent, Body: true},
-			},
-		}
-		if _, ok := appsearch.Match(prepared, bodyRecord); ok {
-			bodyRecord.Subtitle = note.Group
-			knowledge = append(knowledge, bodyRecord)
-		}
-	}
-
-	for _, group := range snapshot.noteGroups {
-		records = append(records, appsearch.Record{
-			Kind:  appsearch.KindNoteGroup,
-			ID:    group.Path,
-			Title: group.Path,
-			Fields: []appsearch.Field{
-				{Text: group.Path, Weight: appsearch.WeightLabel},
-			},
-		})
-	}
-
 	for _, proxy := range snapshot.proxies {
 		records = append(records, appsearch.Record{
 			Kind:     appsearch.KindProxyProfile,
@@ -221,10 +168,10 @@ func snapshotRecords(snapshot vaultSnapshot, query string) []appsearch.Record {
 		})
 	}
 
-	return append(records, knowledge...)
+	return records
 }
 
-// openVaultResult shows the editor or viewer for a search result.
+// openVaultResult shows the editor for a search result.
 func openVaultResult(s *vaultstate.State, result appsearch.Result) bool {
 	if s == nil {
 		return false
@@ -243,10 +190,6 @@ func openVaultResult(s *vaultstate.State, result appsearch.Result) bool {
 		return s.BeginEditSnippet(id)
 	case appsearch.KindSnippetPackage:
 		return s.BeginEditSnippetPackage(id)
-	case appsearch.KindNote, appsearch.KindKnowledge:
-		return s.BeginViewNote(id)
-	case appsearch.KindNoteGroup:
-		return s.BeginEditNoteGroup(id)
 	case appsearch.KindProxyProfile:
 		return s.BeginEditProxyProfile(id)
 	default:

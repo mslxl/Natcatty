@@ -114,6 +114,9 @@ func upgradeSnapshotV1(snapshot domainbackup.Snapshot) (domainbackup.Snapshot, e
 		Tables:        make([]domainbackup.Table, 0, len(snapshot.Tables)),
 	}
 	for _, table := range snapshot.Tables {
+		if domainbackup.IsLegacyNoteTable(table.Name) {
+			continue
+		}
 		switch table.Name {
 		case domainbackup.TableGroups:
 			upgraded.Tables = append(upgraded.Tables, domainbackup.Table{Name: table.Name, Rows: groupRows})

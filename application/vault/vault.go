@@ -46,7 +46,6 @@ type Service struct {
 	networkState        NetworkProfileStateCleaner
 	knownHosts          KnownHostRepository
 	snippets            SnippetRepository
-	notes               NoteRepository
 	inspector           KeyInspector
 	secrets             FieldSecrets
 	newID               func() model.HostID
@@ -56,7 +55,6 @@ type Service struct {
 	newNetworkProfileID func() string
 	newNetworkPeerID    func() string
 	newSnippetID        func() string
-	newNoteID           func() string
 	newGroupID          func() string
 	now                 func() time.Time
 	importStore         ImportStore
@@ -179,7 +177,6 @@ func NewService(repo HostRepository, opts ...Option) *Service {
 		newNetworkProfileID: newNetworkProfileID,
 		newNetworkPeerID:    newNetworkPeerID,
 		newSnippetID:        newSnippetID,
-		newNoteID:           newNoteID,
 		newGroupID:          newGroupID,
 		now:                 time.Now,
 	}

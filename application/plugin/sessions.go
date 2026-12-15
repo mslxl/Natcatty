@@ -70,22 +70,46 @@ func (s *ServiceSession) SessionsGet(id string) (SessionSummary, error) {
 // the Host scope bounds every Session the fiber creates. The new Session needs
 // no per-session grant for this fiber's later read and control calls.
 func (s *ServiceSession) SessionsConnect(hostID string) (SessionSummary, error) {
-	grant, err := s.requireGrant(ServiceSessions, "connect", domainplugin.PermissionSessionsControl)
-	if err != nil {
-		return SessionSummary{}, err
+	return s.SessionsConnectContext(context.Background(), hostID)
+}
+
+// SessionsConnectContext opens a Session for one Host. When the plugin already
+// holds a hosts.read grant covering the Host (for example from hosts.pick) and
+// no sessions.control grant yet covers it, the host asks the user once via its
+// consent prompt (session or persistent) before connecting.
+func (s *ServiceSession) SessionsConnectContext(ctx context.Context, hostID string) (SessionSummary, error) {
+	if s == nil || s.host == nil || s.host.authority == nil {
+		return SessionSummary{}, &ServiceError{
+			Service: ServiceSessions, Method: "connect", Code: ServiceCodeFault,
+			Permission: domainplugin.PermissionSessionsControl,
+			Message:    ErrServiceUnavailable.Error(), Cause: ErrServiceUnavailable,
+		}
+	}
+	if s.isClosed() {
+		return SessionSummary{}, &ServiceError{
+			Service: ServiceSessions, Method: "connect", Code: ServiceCodeInvalid,
+			Permission: domainplugin.PermissionSessionsControl,
+			Message:    "the plugin instance is closed",
+		}
 	}
 	if strings.TrimSpace(hostID) == "" {
 		return SessionSummary{}, s.recordFailure(ServiceSessions, "connect",
-			domainplugin.PermissionSessionsControl, grant.Scope, workspaceInvalid("host id must not be empty"))
+			domainplugin.PermissionSessionsControl, domainplugin.Scope{},
+			workspaceInvalid("host id must not be empty"))
 	}
-	if err := s.authorizeConnectHost(hostID, grant); err != nil {
+	grant, err := s.authorizeConnectSession(ctx, hostID)
+	if err != nil {
 		return SessionSummary{}, err
 	}
 	if s.host.sessionCatalog == nil {
 		return SessionSummary{}, s.recordFailure(ServiceSessions, "connect",
 			domainplugin.PermissionSessionsControl, grant.Scope, unavailableSessionCatalog())
 	}
-	session, err := s.host.sessionCatalog.Connect(context.Background(), hostID)
+	connectCtx := ctx
+	if connectCtx == nil {
+		connectCtx = context.Background()
+	}
+	session, err := s.host.sessionCatalog.Connect(connectCtx, hostID)
 	if err != nil {
 		return SessionSummary{}, s.recordFailure(ServiceSessions, "connect",
 			domainplugin.PermissionSessionsControl, grant.Scope, err)
@@ -98,6 +122,77 @@ func (s *ServiceSession) SessionsConnect(hostID string) (SessionSummary, error) 
 	s.mu.Unlock()
 	s.recordSuccess(ServiceSessions, "connect", domainplugin.PermissionSessionsControl, grant.Scope)
 	return session, nil
+}
+
+// authorizeConnectSession authorizes sessions.connect for one exact Host.
+// An existing host-scoped sessions.control grant covering hostID, or an
+// existing session-scoped sessions.control grant paired with hosts.read,
+// succeeds without prompting. Otherwise, when the Host is already visible
+// under hosts.read and a host consent surface is wired, the user is prompted
+// once for this exact Host (allow once or allow always).
+func (s *ServiceSession) authorizeConnectSession(ctx context.Context, hostID string) (domainplugin.PermissionGrant, error) {
+	scope := hostScope(hostID)
+	controlGrants := s.host.authority.GrantsFor(s.subject, domainplugin.PermissionSessionsControl)
+	for _, grant := range controlGrants {
+		if grant.Scope.Covers(scope) {
+			if err := s.authorizeConnectHost(hostID, grant); err != nil {
+				return domainplugin.PermissionGrant{}, err
+			}
+			s.touchGrant(grant)
+			return grant, nil
+		}
+	}
+	for _, grant := range controlGrants {
+		if grant.Scope.Kind == domainplugin.ScopeSession {
+			if err := s.authorizeConnectHost(hostID, grant); err != nil {
+				return domainplugin.PermissionGrant{}, err
+			}
+			s.touchGrant(grant)
+			return grant, nil
+		}
+	}
+	// No covering sessions.control grant exists yet. Never prompt unless the
+	// Host is already authorized for hosts.read (e.g. chosen via hosts.pick).
+	if s.host.hostCatalog == nil {
+		return s.requireGrant(ServiceSessions, "connect", domainplugin.PermissionSessionsControl)
+	}
+	host, err := s.requireConnectableHost(hostID)
+	if err != nil {
+		return domainplugin.PermissionGrant{}, err
+	}
+	if s.host.consent == nil {
+		return s.requireGrant(ServiceSessions, "connect", domainplugin.PermissionSessionsControl)
+	}
+	var details []domainplugin.ConsentDetail
+	if host.Label != "" {
+		details = append(details, domainplugin.ConsentDetail{Name: "host", Value: host.Label})
+	}
+	if host.Hostname != "" {
+		details = append(details, domainplugin.ConsentDetail{Name: "address", Value: host.Hostname})
+	}
+	return s.authorizeGrant(ctx, ServiceSessions, "connect",
+		domainplugin.PermissionSessionsControl, scope,
+		domainplugin.GrantOriginConsent, domainplugin.ConsentRiskNetwork,
+		"sessions.connect", details...)
+}
+
+func (s *ServiceSession) requireConnectableHost(hostID string) (HostSummary, error) {
+	host, ok, err := s.lookupHost(hostID)
+	if err != nil {
+		return HostSummary{}, s.recordFailure(ServiceSessions, "connect",
+			domainplugin.PermissionSessionsControl, hostScope(hostID), err)
+	}
+	if !ok {
+		return HostSummary{}, s.recordFailure(ServiceSessions, "connect",
+			domainplugin.PermissionSessionsControl, hostScope(hostID), workspaceNotFound("host does not exist"))
+	}
+	readGrants := s.host.authority.GrantsFor(s.subject, domainplugin.PermissionHostsRead)
+	if len(readGrants) == 0 || !s.hostVisible(host, readGrants) {
+		cause := workspaceDenied("host is outside the granted Host scope")
+		return HostSummary{}, s.recordFailure(ServiceSessions, "connect",
+			domainplugin.PermissionHostsRead, hostScope(hostID), cause)
+	}
+	return host, nil
 }
 
 // SessionsReconnect reopens one Session's transport. Provider-created and

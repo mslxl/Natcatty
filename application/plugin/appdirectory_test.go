@@ -5,6 +5,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -417,6 +418,39 @@ func TestAppDirectoryDiscoveryUsesTheReadModelWithoutSeeding(t *testing.T) {
 	}
 	if _, err := os.Stat(entry.Directory); err != nil {
 		t.Fatalf("discovery moved the package: %v", err)
+	}
+}
+
+func TestAppDirectoryActivationGuardLeavesPackageUnavailable(t *testing.T) {
+	ctx := context.Background()
+	manifest := appDirectoryManifest("acme.guarded")
+	entry := appDirectoryEntry(t, manifest, "digest-one", "")
+	source := &fakeAppDirectory{writable: true, entries: []appplugin.AppDirectoryEntry{entry}}
+	state := appplugin.NewMemoryAppDirectoryStateStore()
+	runtime := newTrackingRuntime()
+	guardErr := errors.New("legacy Notes migration failed")
+	manager, _, _, _ := newAppDirectoryManager(t, manifest, source, state, runtime, nil,
+		appplugin.WithAppDirectoryActivationGuard(func(id string) error {
+			if id == manifest.ID {
+				return guardErr
+			}
+			return nil
+		}))
+	if err := reviewedEnable(t, manager, "app-directory/"+manifest.ID, manifest); !errors.Is(err, guardErr) {
+		t.Fatalf("Enable with activation guard = %v", err)
+	}
+	if got := runtime.activeInstances(); got != 0 {
+		t.Fatalf("guarded package instances = %d", got)
+	}
+	if err := manager.RestoreAppDirectory(ctx); err != nil {
+		t.Fatalf("RestoreAppDirectory should keep startup usable: %v", err)
+	}
+	record, ok, err := state.AppDirectoryRecord(ctx, manifest.ID)
+	if err != nil || !ok || !strings.Contains(record.Reason, guardErr.Error()) {
+		t.Fatalf("guarded package record = %+v, %v, %v", record, ok, err)
+	}
+	if got := runtime.activeInstances(); got != 0 {
+		t.Fatalf("Restore loaded guarded package instances = %d", got)
 	}
 }
 

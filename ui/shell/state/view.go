@@ -925,7 +925,9 @@ func (s *State) FocusView(instanceID string) error {
 
 // CloseView closes one View Instance and every surface that shows it. A Tab
 // that held only this View closes; a shared split keeps its sibling Panes; a
-// page, aside, or detached window closes. The guest handle becomes stale.
+// page, aside, or detached window closes. The guest handle becomes stale. A
+// guarded Surface closes after its preflight hook allows it, on a later Flush;
+// a refusal leaves the View placed.
 func (s *State) CloseView(instanceID string) error {
 	if s == nil || s.views == nil {
 		return ErrNoViews
@@ -934,32 +936,52 @@ func (s *State) CloseView(instanceID string) error {
 	if !ok || instance.Closed() {
 		return appview.ErrUnknownInstance
 	}
+	content, placed := s.locateViewContent(instanceID)
+	if placed && content != nil {
+		s.beforeCloseAll("view:"+instanceID, []Surface{content.surface}, func() {
+			s.closeViewNow(instanceID)
+		})
+		return nil
+	}
+	s.closeViewNow(instanceID)
+	return nil
+}
+
+func (s *State) closeViewNow(instanceID string) {
+	if s == nil || s.views == nil {
+		return
+	}
 	shownBefore := s.pageShown
 	content, placed := s.locateViewContent(instanceID)
+	if !placed {
+		if instance, ok := s.views.Instance(instanceID); ok && !instance.Closed() {
+			_ = instance.Close()
+		}
+		s.save()
+		s.RequestRedraw()
+		return
+	}
 	wasPage := false
 	for key, entry := range s.pages {
-		if entry != nil && entry.instance == instance && key == shownBefore {
+		if entry != nil && entry.instance == content.instance && key == shownBefore {
 			wasPage = true
 			break
 		}
 	}
-	if placed {
-		if content.remove != nil {
-			content.remove()
-		}
-		if content.surface != nil {
-			content.surface.Close()
-		}
-		_ = instance.Close()
-	} else {
-		_ = instance.Close()
+	if content.remove != nil {
+		content.remove()
+	}
+	if content.surface != nil {
+		content.surface.Close()
+	}
+	if content.instance != nil {
+		_ = content.instance.Close()
 	}
 	if wasPage && s.pageShown == "" {
 		s.ShowVault()
 	}
 	s.save()
 	s.RequestRedraw()
-	return nil
 }
 
 // DuplicateView creates an independent multi-instance copy. No state is
@@ -1324,6 +1346,9 @@ func (s *State) HomePages() []HomePageInfo {
 	listed := make(map[string]bool)
 	if s != nil && s.views != nil {
 		for _, contribution := range s.views.Contributions() {
+			if contribution.SectionBacked {
+				continue
+			}
 			if !contributionAllows(contribution, domainplugin.PlacementPage) {
 				continue
 			}
@@ -1385,7 +1410,8 @@ func contributionAllows(contribution appview.Contribution, placement domainplugi
 }
 
 // ClosePage closes a View Page's surface and disposes its instance. It accepts
-// an instance id or a view id; a view id closes that view's page entry.
+// an instance id or a view id; a view id closes that view's page entry. A
+// guarded surface closes after its preflight hook allows it.
 func (s *State) ClosePage(id string) bool {
 	key := id
 	entry := s.pages[key]
@@ -1395,6 +1421,21 @@ func (s *State) ClosePage(id string) bool {
 	}
 	if entry == nil {
 		return false
+	}
+	closeKey := "page:" + key
+	if entry.instance != nil {
+		closeKey = "view:" + entry.instance.ID()
+	}
+	s.beforeCloseAll(closeKey, []Surface{entry.surface}, func() {
+		s.closePageNow(key)
+	})
+	return true
+}
+
+func (s *State) closePageNow(key string) {
+	entry := s.pages[key]
+	if entry == nil {
+		return
 	}
 	delete(s.pages, key)
 	if s.pageShown == key {
@@ -1406,7 +1447,6 @@ func (s *State) ClosePage(id string) bool {
 	}
 	s.save()
 	s.RequestRedraw()
-	return true
 }
 
 // AsideViews returns every View Instance placed in a side slot, ordered by
@@ -1481,19 +1521,37 @@ func (s *State) showAside(instanceID string) bool {
 	return true
 }
 
-// CloseAside closes an aside slot's surface and disposes its instance.
+// CloseAside closes an aside slot's surface and disposes its instance. A
+// guarded surface closes after its preflight hook allows it.
 func (s *State) CloseAside(instanceID string) bool {
 	entry := s.asides[instanceID]
 	if entry == nil {
 		return false
 	}
+	closeKey := "aside:" + instanceID
+	if entry.instance != nil {
+		closeKey = "view:" + entry.instance.ID()
+	}
+	s.beforeCloseAll(closeKey, []Surface{entry.surface}, func() {
+		s.closeAsideNow(instanceID)
+	})
+	return true
+}
+
+func (s *State) closeAsideNow(instanceID string) {
+	entry := s.asides[instanceID]
+	if entry == nil {
+		return
+	}
 	delete(s.asides, instanceID)
 	s.disposeViewEntry(entry.instance, entry.surface)
 	s.save()
 	s.RequestRedraw()
-	return true
 }
 
+// disposeViewEntry destroys a View entry's surface and closes its instance. It
+// is the post-preflight teardown for user closes; a close that may be refused
+// must run beforeCloseAll first.
 func (s *State) disposeViewEntry(instance *appview.Instance, surface Surface) {
 	if surface != nil {
 		surface.Close()
@@ -1822,7 +1880,16 @@ func (s *State) viewAsideFace(viewID string, target SideTarget) func(*ui.Context
 	if !ok {
 		return unavailableViewFace(viewID)
 	}
+	syncAsideContext := func(surface Surface) {
+		if aware, ok := surface.(interface {
+			SetAsideContext(hostID, hostLabel string)
+		}); ok {
+			hostID := string(target.Host)
+			aware.SetAsideContext(hostID, s.HostLabel(hostID))
+		}
+	}
 	if entry := s.asideForViewContext(viewID, contextKey); entry != nil && entry.surface != nil {
+		syncAsideContext(entry.surface)
 		return func(c *ui.Context) { entry.surface.View(c) }
 	}
 	instance, created, err := s.views.Open(appview.OpenRequest{
@@ -1840,6 +1907,7 @@ func (s *State) viewAsideFace(viewID string, target SideTarget) func(*ui.Context
 	}
 	if entry := s.asideFor(instance); entry != nil && entry.surface != nil {
 		s.showAside(instance.ID())
+		syncAsideContext(entry.surface)
 		return func(c *ui.Context) { entry.surface.View(c) }
 	}
 	surface, err := s.viewSurfaces(instance)
@@ -1858,6 +1926,7 @@ func (s *State) viewAsideFace(viewID string, target SideTarget) func(*ui.Context
 		descriptor: instance.Descriptor(),
 	}
 	s.showAside(instance.ID())
+	syncAsideContext(surface)
 	return func(c *ui.Context) { surface.View(c) }
 }
 

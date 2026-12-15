@@ -32,8 +32,6 @@ type Records interface {
 	ListForwardingRules(ctx context.Context) ([]domainforward.Rule, error)
 	ListSnippets(ctx context.Context) ([]domainvault.Snippet, error)
 	ListSnippetPackages(ctx context.Context) ([]domainvault.SnippetPackage, error)
-	ListNotes(ctx context.Context) ([]domainvault.Note, error)
-	ListNoteGroups(ctx context.Context) ([]domainvault.NoteGroup, error)
 	ApplySync(ctx context.Context, payload appsync.Payload) error
 	// PluginDataDiagnostics reports the persisted quarantine rows this device
 	// holds. The sync report must surface namespaces an import rejected, not
@@ -292,18 +290,6 @@ func (v *Vault) Snapshot(ctx context.Context) (appsync.Payload, error) {
 	}
 	for _, pkg := range payload.SnippetPackages {
 		add(pkg.UpdatedAt.UnixMilli())
-	}
-	if payload.Notes, err = v.records.ListNotes(ctx); err != nil {
-		return appsync.Payload{}, err
-	}
-	for _, note := range payload.Notes {
-		add(note.UpdatedAt.UnixMilli())
-	}
-	if payload.NoteGroups, err = v.records.ListNoteGroups(ctx); err != nil {
-		return appsync.Payload{}, err
-	}
-	for _, group := range payload.NoteGroups {
-		add(group.UpdatedAt.UnixMilli())
 	}
 	if err := decorateGroupReferences(&payload); err != nil {
 		return appsync.Payload{}, err

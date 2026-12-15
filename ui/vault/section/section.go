@@ -21,15 +21,13 @@ const (
 	Forwarding Section = "forwarding"
 	// Snippets lists the Snippets and their packages.
 	Snippets Section = "snippets"
-	// Notes lists the Notes and their groups.
-	Notes Section = "notes"
 	// KnownHosts lists the trusted host keys.
 	KnownHosts Section = "known-hosts"
 )
 
 // Pages returns the Vault's pages in sidebar order.
 func Pages() []Section {
-	return []Section{Hosts, Keychain, Proxies, Networks, Forwarding, Snippets, Notes, KnownHosts}
+	return []Section{Hosts, Keychain, Proxies, Networks, Forwarding, Snippets, KnownHosts}
 }
 
 // Shows reports whether the page current draws the family of page s.

@@ -1,8 +1,11 @@
 package app
 
 import (
+	"fmt"
+
 	"github.com/egoist/mygo/ui"
 
+	appplugin "github.com/mslxl/natcatty/application/plugin"
 	domaintheme "github.com/mslxl/natcatty/domain/model/theme"
 	domainpreferences "github.com/mslxl/natcatty/domain/preferences"
 	uitheme "github.com/mslxl/natcatty/ui/theme"
@@ -17,6 +20,24 @@ func resolveUITheme(appearance domainpreferences.Appearance, systemDark bool) *u
 		AccentHSL:    appearance.AccentColor,
 		Font:         appearance.UIFont,
 	})
+}
+
+func pluginWebviewTheme(theme *ui.Theme) appplugin.WebviewTheme {
+	if theme == nil {
+		return appplugin.WebviewTheme{}
+	}
+	color := func(value ui.Color) string {
+		return fmt.Sprintf("#%02x%02x%02x", value.R, value.G, value.B)
+	}
+	return appplugin.WebviewTheme{
+		Dark:       theme.Dark,
+		Background: color(theme.Background),
+		Foreground: color(theme.Text),
+		Muted:      color(theme.TextMuted),
+		Accent:     color(theme.Accent),
+		Border:     color(theme.Border),
+		FontFamily: theme.Font,
+	}
 }
 
 // activePreset returns the appearance and UI preset the window shows.

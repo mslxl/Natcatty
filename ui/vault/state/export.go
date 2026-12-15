@@ -154,7 +154,7 @@ func (s *State) CancelExport() {
 // Export renders the selection and saves it through the native dialog. The
 // panel stays open when the dialog is cancelled or the write fails; secrets
 // cannot be exported until their warning is confirmed.
-func (s *State) Export(title string) error {
+func (s *State) Export() error {
 	if !s.exportActive {
 		return nil
 	}
@@ -176,7 +176,6 @@ func (s *State) Export(title string) error {
 	}
 	opts := appvault.ExportOptions{
 		Format:         format,
-		Title:          title,
 		IncludeSecrets: s.exportSecrets,
 	}
 	if s.ExportScopeValue() == ExportScopeSelected {

@@ -6,7 +6,6 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	appsearch "github.com/mslxl/natcatty/application/search"
-	appvault "github.com/mslxl/natcatty/application/vault"
 	domainvault "github.com/mslxl/natcatty/domain/vault"
 	"github.com/mslxl/natcatty/ui/locales"
 	vaultstate "github.com/mslxl/natcatty/ui/vault/state"
@@ -26,11 +25,6 @@ func searchFixture() vaultSnapshot {
 			{ID: "sn1", Label: "restart nginx", Command: "systemctl restart nginx", Package: "ops", Tags: []string{"web"}},
 		},
 		snippetPackages: []domainvault.SnippetPackage{{Path: "ops"}},
-		notes: []domainvault.Note{
-			{ID: "n1", Title: "Runbook", Content: "Open the firewall before the deploy.", Group: "ops"},
-			{ID: "n2", Title: "Onboarding", Content: "Read the Runbook first."},
-		},
-		noteGroups: []domainvault.NoteGroup{{Path: "ops"}},
 		proxies: []domainvault.ProxyProfile{
 			{ID: "p1", Label: "corp proxy", Config: domainvault.ProxyConfig{Type: "socks5", Host: "proxy.local"}},
 		},
@@ -64,13 +58,10 @@ func TestVaultSearchCoversEveryEntity(t *testing.T) {
 		{"deployer", appsearch.KindIdentity, "i1"},
 		{"nginx", appsearch.KindSnippet, "sn1"},
 		{"ops", appsearch.KindSnippetPackage, "ops"},
-		{"Runbook", appsearch.KindNote, "n1"},
-		{"firewall", appsearch.KindKnowledge, "n1"},
-		{"ops", appsearch.KindNoteGroup, "ops"},
 		{"proxy.local", appsearch.KindProxyProfile, "p1"},
 	}
 	for _, testCase := range cases {
-		results := appsearch.Rank(testCase.query, snapshotRecords(snapshot, testCase.query))
+		results := appsearch.Rank(testCase.query, snapshotRecords(snapshot))
 		if !hasRecord(results, testCase.kind, testCase.id) {
 			t.Errorf("%q did not find %s %q: %v", testCase.query, testCase.kind, testCase.id, recordNames(results))
 		}
@@ -81,7 +72,7 @@ func TestVaultSearchCoversEveryEntity(t *testing.T) {
 // weights: the Host named for the query leads the Host whose address matches.
 func TestVaultSearchRanksLabelsAboveHostnames(t *testing.T) {
 	snapshot := searchFixture()
-	results := appsearch.Rank("prod-db", snapshotRecords(snapshot, "prod-db"))
+	results := appsearch.Rank("prod-db", snapshotRecords(snapshot))
 	if len(results) < 2 {
 		t.Fatalf("results = %v, want both Hosts", recordNames(results))
 	}
@@ -91,36 +82,14 @@ func TestVaultSearchRanksLabelsAboveHostnames(t *testing.T) {
 	}
 }
 
-// TestVaultSearchSeparatesTitleAndBodyMatches proves a Note appears once: in
-// Notes when its title matches, in Knowledge when only its body does.
-func TestVaultSearchSeparatesTitleAndBodyMatches(t *testing.T) {
-	snapshot := searchFixture()
-
-	titleMatches := appsearch.Rank("Runbook", snapshotRecords(snapshot, "Runbook"))
-	if !hasRecord(titleMatches, appsearch.KindNote, "n1") {
-		t.Fatalf("title match missing from Notes: %v", recordNames(titleMatches))
-	}
-	if hasRecord(titleMatches, appsearch.KindKnowledge, "n1") {
-		t.Fatal("a title match also appeared as Knowledge")
-	}
-
-	bodyMatches := appsearch.Rank("firewall", snapshotRecords(snapshot, "firewall"))
-	if !hasRecord(bodyMatches, appsearch.KindKnowledge, "n1") {
-		t.Fatalf("body match missing from Knowledge: %v", recordNames(bodyMatches))
-	}
-	if hasRecord(bodyMatches, appsearch.KindNote, "n1") {
-		t.Fatal("a body match also appeared as a Note title")
-	}
-}
-
 // TestVaultSearchEmptyQueryListsTheWholeVault keeps the list's own order
 // meaningful before anything is typed.
 func TestVaultSearchEmptyQueryListsTheWholeVault(t *testing.T) {
-	records := snapshotRecords(searchFixture(), "")
+	records := snapshotRecords(searchFixture())
 	for _, kind := range []appsearch.Kind{
 		appsearch.KindHost, appsearch.KindHostGroup, appsearch.KindKey,
 		appsearch.KindIdentity, appsearch.KindSnippet, appsearch.KindSnippetPackage,
-		appsearch.KindNote, appsearch.KindNoteGroup, appsearch.KindProxyProfile,
+		appsearch.KindProxyProfile,
 	} {
 		found := false
 		for _, record := range records {
@@ -133,18 +102,6 @@ func TestVaultSearchEmptyQueryListsTheWholeVault(t *testing.T) {
 			t.Errorf("the empty list has no %s record", kind)
 		}
 	}
-	if hasKind(records, appsearch.KindKnowledge) {
-		t.Fatal("Knowledge appears before a query is typed")
-	}
-}
-
-func hasKind(records []appsearch.Record, kind appsearch.Kind) bool {
-	for _, record := range records {
-		if record.Kind == kind {
-			return true
-		}
-	}
-	return false
 }
 
 func recordNames(results []appsearch.Result) []string {
@@ -155,30 +112,22 @@ func recordNames(results []appsearch.Result) []string {
 	return out
 }
 
-func newSearchVault(t *testing.T) (*vaultstate.State, *noteTestRepo) {
+func newSearchVault(t *testing.T) *vaultstate.State {
 	t.Helper()
-	repo := &noteTestRepo{
-		notes: []domainvault.Note{
-			{ID: "n1", Title: "Firewall Runbook", Content: "Open the firewall before deploying.", Group: "ops"},
-			{ID: "n2", Title: "Onboarding", Content: "Read the Runbook first."},
-		},
-		groups: []domainvault.NoteGroup{{Path: "ops"}},
-	}
-	service := appvault.NewService(nil, appvault.WithNotes(repo))
 	state := vaultstate.NewState(&entityHosts{items: []domainvault.Host{
 		{ID: "host-1", Label: "web", Hostname: "example.com", Port: 22,
 			Username: "root", Protocol: domainvault.ProtocolSSH},
-	}}, vaultstate.WithNotes(service))
+	}})
 	if err := state.Reload(); err != nil {
 		t.Fatalf("Reload: %v", err)
 	}
-	return state, repo
+	return state
 }
 
 // TestVaultSearchFieldFiltersAndOpensTheMatch drives the real field: click it,
-// type, then Enter opens the Note viewer.
+// type, then Enter opens the Host editor.
 func TestVaultSearchFieldFiltersAndOpensTheMatch(t *testing.T) {
-	state, _ := newSearchVault(t)
+	state := newSearchVault(t)
 	search := newVaultSearch(state)
 	tester := ui.NewTester(View(state, withSearch(search)), 1100, 720)
 	tester.SetLocale("en")
@@ -188,27 +137,27 @@ func TestVaultSearchFieldFiltersAndOpensTheMatch(t *testing.T) {
 	if err := tester.Click(m.VaultSearchPlaceholder()); err != nil {
 		t.Fatalf("the search field has no accessible name: %v", err)
 	}
-	tester.Type("deploying")
+	tester.Type("example.com")
 	tester.Frame()
 
-	if !tester.HasText(m.SearchSectionKnowledge()) {
-		t.Fatalf("a body match did not render Knowledge: %v", tester.Texts())
+	if !tester.HasText(m.SearchSectionHost()) {
+		t.Fatalf("a Host match did not render the Host section: %v", tester.Texts())
 	}
-	if !tester.HasText("Firewall Runbook") {
-		t.Fatalf("the matching Note is missing: %v", tester.Texts())
+	if !tester.HasText("web") {
+		t.Fatalf("the matching Host is missing: %v", tester.Texts())
 	}
 
 	tester.Key(0, ui.KeyEnter)
 	tester.Frame()
-	if !state.ViewingNote() {
-		t.Fatalf("Enter did not open the Note viewer: %v", tester.Texts())
+	if !state.Editing() {
+		t.Fatalf("Enter did not open the Host editor: %v", tester.Texts())
 	}
 }
 
 // TestVaultSearchNoResultsAndEscapeClear checks both empty outcomes and the
 // way back to the unfiltered list.
 func TestVaultSearchNoResultsAndEscapeClear(t *testing.T) {
-	state, _ := newSearchVault(t)
+	state := newSearchVault(t)
 	search := newVaultSearch(state)
 	tester := ui.NewTester(View(state, withSearch(search)), 1100, 720)
 	tester.SetLocale("en")

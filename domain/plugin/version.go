@@ -209,6 +209,206 @@ func RangeContains(raw string, version Semver) bool {
 	return rangeContains(raw, version)
 }
 
+// rangeCovers reports whether the granted range admits every version the
+// required range admits. Manifest permission scopes declare ranges while
+// runtime checks name one concrete version, so services matching compares a
+// grant against either form with the same clause grammar.
+func rangeCovers(granted, required string) bool {
+	grantedInterval, ok := parseRangeInterval(granted)
+	if !ok {
+		return false
+	}
+	requiredInterval, ok := parseRangeInterval(required)
+	if !ok {
+		return false
+	}
+	if requiredInterval.empty {
+		return true
+	}
+	if grantedInterval.empty {
+		return false
+	}
+	return intervalContains(grantedInterval, requiredInterval)
+}
+
+type rangeBound struct {
+	value     Semver
+	inclusive bool
+}
+
+type rangeInterval struct {
+	lower    rangeBound
+	hasLower bool
+	upper    rangeBound
+	hasUpper bool
+	empty    bool
+}
+
+func parseRangeInterval(raw string) (rangeInterval, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return rangeInterval{}, false
+	}
+	out := rangeInterval{}
+	for _, clause := range strings.Split(raw, ",") {
+		clause = strings.TrimSpace(clause)
+		if clause == "" {
+			return rangeInterval{}, false
+		}
+		next, ok := clauseInterval(clause)
+		if !ok {
+			return rangeInterval{}, false
+		}
+		out = intersectIntervals(out, next)
+	}
+	return out, true
+}
+
+func clauseInterval(clause string) (rangeInterval, bool) {
+	if clause == "*" {
+		return rangeInterval{}, true
+	}
+	switch {
+	case strings.HasPrefix(clause, "^"):
+		base, ok := parseRangeBase(clause[1:])
+		if !ok {
+			return rangeInterval{}, false
+		}
+		return boundedInterval(base, true, caretUpper(base), false), true
+	case strings.HasPrefix(clause, "~"):
+		base, ok := parseRangeBase(clause[1:])
+		if !ok {
+			return rangeInterval{}, false
+		}
+		return boundedInterval(base, true, tildeUpper(base), false), true
+	case strings.HasPrefix(clause, ">="):
+		base, ok := parseRangeBase(clause[2:])
+		if !ok {
+			return rangeInterval{}, false
+		}
+		return rangeInterval{
+			lower: rangeBound{value: base, inclusive: true}, hasLower: true,
+		}, true
+	case strings.HasPrefix(clause, "<="):
+		base, ok := parseRangeBase(clause[2:])
+		if !ok {
+			return rangeInterval{}, false
+		}
+		return rangeInterval{
+			upper: rangeBound{value: base, inclusive: true}, hasUpper: true,
+		}, true
+	case strings.HasPrefix(clause, ">"):
+		base, ok := parseRangeBase(clause[1:])
+		if !ok {
+			return rangeInterval{}, false
+		}
+		return rangeInterval{
+			lower: rangeBound{value: base, inclusive: false}, hasLower: true,
+		}, true
+	case strings.HasPrefix(clause, "<"):
+		base, ok := parseRangeBase(clause[1:])
+		if !ok {
+			return rangeInterval{}, false
+		}
+		return rangeInterval{
+			upper: rangeBound{value: base, inclusive: false}, hasUpper: true,
+		}, true
+	default:
+		base, ok := parseRangeBase(clause)
+		if !ok {
+			return rangeInterval{}, false
+		}
+		return boundedInterval(base, true, base, true), true
+	}
+}
+
+func boundedInterval(lower Semver, lowerInclusive bool, upper Semver,
+	upperInclusive bool) rangeInterval {
+	return rangeInterval{
+		lower:    rangeBound{value: lower, inclusive: lowerInclusive},
+		hasLower: true,
+		upper:    rangeBound{value: upper, inclusive: upperInclusive},
+		hasUpper: true,
+	}
+}
+
+func intersectIntervals(a, b rangeInterval) rangeInterval {
+	out := rangeInterval{empty: a.empty || b.empty}
+	switch {
+	case !a.hasLower:
+		out.lower, out.hasLower = b.lower, b.hasLower
+	case !b.hasLower:
+		out.lower, out.hasLower = a.lower, a.hasLower
+	default:
+		cmp := a.lower.value.Compare(b.lower.value)
+		switch {
+		case cmp > 0:
+			out.lower = a.lower
+		case cmp < 0:
+			out.lower = b.lower
+		default:
+			out.lower = rangeBound{
+				value:     a.lower.value,
+				inclusive: a.lower.inclusive && b.lower.inclusive,
+			}
+		}
+		out.hasLower = true
+	}
+	switch {
+	case !a.hasUpper:
+		out.upper, out.hasUpper = b.upper, b.hasUpper
+	case !b.hasUpper:
+		out.upper, out.hasUpper = a.upper, a.hasUpper
+	default:
+		cmp := a.upper.value.Compare(b.upper.value)
+		switch {
+		case cmp < 0:
+			out.upper = a.upper
+		case cmp > 0:
+			out.upper = b.upper
+		default:
+			out.upper = rangeBound{
+				value:     a.upper.value,
+				inclusive: a.upper.inclusive && b.upper.inclusive,
+			}
+		}
+		out.hasUpper = true
+	}
+	if out.hasLower && out.hasUpper {
+		cmp := out.lower.value.Compare(out.upper.value)
+		if cmp > 0 || (cmp == 0 && (!out.lower.inclusive || !out.upper.inclusive)) {
+			out.empty = true
+		}
+	}
+	return out
+}
+
+func intervalContains(granted, required rangeInterval) bool {
+	if required.hasLower {
+		if !granted.hasLower {
+			return false
+		}
+		cmp := granted.lower.value.Compare(required.lower.value)
+		if cmp > 0 || (cmp == 0 && !granted.lower.inclusive && required.lower.inclusive) {
+			return false
+		}
+	} else if granted.hasLower {
+		return false
+	}
+	if required.hasUpper {
+		if !granted.hasUpper {
+			return false
+		}
+		cmp := granted.upper.value.Compare(required.upper.value)
+		if cmp < 0 || (cmp == 0 && !granted.upper.inclusive && required.upper.inclusive) {
+			return false
+		}
+	} else if granted.hasUpper {
+		return false
+	}
+	return true
+}
+
 func rangeContains(raw string, host Semver) bool {
 	raw = strings.TrimSpace(raw)
 	if raw == "" {

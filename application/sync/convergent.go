@@ -52,7 +52,8 @@ const (
 // stored in plaintext.
 type ConvergentConfig struct {
 	// SchemaVersion is the explicit v2 migration marker. It is absent before
-	// migration and must be 2 once set; any other value fails closed.
+	// migration and must be 2 (legacy, upgraded on sync) or the current schema
+	// once set; any other value fails closed.
 	SchemaVersion int `json:"schemaVersion,omitempty"`
 	// Enabled is device-local. Disabling pauses v2 without deleting the
 	// replica or the provider's metadata, and never falls back to v1.
@@ -209,7 +210,8 @@ func convergentInfoFor(config Config) ConvergentInfo {
 	switch {
 	case config.Convergent.SchemaVersion == 0:
 		info.Phase = "disabled"
-	case config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion:
+	case config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion &&
+		config.Convergent.SchemaVersion != 2:
 		info.Phase = "blocked"
 		info.Migration = &ConvergentMigrationPreview{
 			SchemaVersion: domainsync.ConvergentSchemaVersion,
@@ -570,7 +572,8 @@ func (s *Service) openSealedConvergent(blob, signature, password string, kind st
 // loadConvergentStateStrict never falls back to an empty state: a marker with
 // missing, corrupt, or unsupported data is a partial migration and fails.
 func (s *Service) loadConvergentStateStrict(config Config) (domainsync.ConvergentState, error) {
-	if config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion {
+	if config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion &&
+		config.Convergent.SchemaVersion != 2 {
 		return domainsync.ConvergentState{}, fmt.Errorf("%w: local marker %d", ErrConvergentCorrupt, config.Convergent.SchemaVersion)
 	}
 	plaintext, err := s.openSealedConvergent(config.Convergent.Replica, config.Convergent.ReplicaSignature, s.passwordValue(), "convergent replica")
@@ -581,6 +584,10 @@ func (s *Service) loadConvergentStateStrict(config Config) (domainsync.Convergen
 	if err != nil {
 		return domainsync.ConvergentState{}, fmt.Errorf("%w: %v", ErrConvergentCorrupt, err)
 	}
+	if envelope.SchemaVersion != config.Convergent.SchemaVersion {
+		return domainsync.ConvergentState{}, fmt.Errorf("%w: local replica schema %d disagrees with marker %d",
+			ErrConvergentCorrupt, envelope.SchemaVersion, config.Convergent.SchemaVersion)
+	}
 	hash, err := domainsync.ConvergentStateHash(envelope.State)
 	if err != nil {
 		return domainsync.ConvergentState{}, fmt.Errorf("%w: %v", ErrConvergentCorrupt, err)
@@ -588,7 +595,14 @@ func (s *Service) loadConvergentStateStrict(config Config) (domainsync.Convergen
 	if hash != config.Convergent.ReplicaSignature {
 		return domainsync.ConvergentState{}, fmt.Errorf("%w: replica signature mismatch", ErrConvergentCorrupt)
 	}
-	state, _, err := migrateGroupFamily(envelope.State)
+	state, _, err := domainsync.UpgradeConvergentState(envelope.State)
+	if err != nil {
+		if errors.Is(err, domainsync.ErrConvergentLegacyNotes) {
+			return domainsync.ConvergentState{}, fmt.Errorf("%w: local replica contains legacy Note data", ErrUnsupportedVersion)
+		}
+		return domainsync.ConvergentState{}, fmt.Errorf("%w: %v", ErrConvergentCorrupt, err)
+	}
+	state, _, err = migrateGroupFamily(state)
 	if err != nil {
 		return domainsync.ConvergentState{}, fmt.Errorf("%w: %v", ErrConvergentCorrupt, err)
 	}
@@ -630,6 +644,9 @@ func (s *Service) loadVerifiedPayloadStrict(config Config) (*Payload, error) {
 	}
 	payload, err := decodePayloadBytes(plaintext)
 	if err != nil {
+		if errors.Is(err, ErrUnsupportedVersion) {
+			return nil, err
+		}
 		return nil, fmt.Errorf("%w: verified payload: %v", ErrConvergentCorrupt, err)
 	}
 	actual, err := payload.Signature()
@@ -677,6 +694,7 @@ const (
 	convergentRemoteMissing convergentRemoteKind = "missing"
 	convergentRemoteV1      convergentRemoteKind = "v1"
 	convergentRemoteV2      convergentRemoteKind = "v2"
+	convergentRemoteIncompatible convergentRemoteKind = "incompatible"
 	convergentRemoteFuture  convergentRemoteKind = "future"
 	convergentRemoteInvalid convergentRemoteKind = "invalid"
 )
@@ -696,13 +714,16 @@ type convergentRemote struct {
 	// every pluginData spelling is stripped. The state wins, but the provider
 	// must be rewritten once with the canonical materialization.
 	PayloadMismatch bool
+	// NeedsUpgrade reports that the provider still uses the legacy schema and
+	// must be rewritten with the current one.
+	NeedsUpgrade bool
 }
 
 func (r convergentRemote) exists() bool { return r.Kind != convergentRemoteMissing }
 
 func (r convergentRemote) structuralError() error {
 	switch r.Kind {
-	case convergentRemoteFuture:
+	case convergentRemoteFuture, convergentRemoteIncompatible:
 		return fmt.Errorf("%w: provider schema %d", ErrUnsupportedVersion, r.SchemaVersion)
 	case convergentRemoteInvalid:
 		return fmt.Errorf("%w: %s", ErrConvergentCorrupt, r.Detail)
@@ -740,8 +761,10 @@ func (s *Service) readConvergentRemote(ctx context.Context, token domainsync.Tok
 	switch {
 	case envelope.Meta.SyncSchemaVersion == 0 || envelope.Meta.SyncSchemaVersion == 1:
 		base.Kind = convergentRemoteV1
-	case envelope.Meta.SyncSchemaVersion == domainsync.ConvergentSchemaVersion:
+	case envelope.Meta.SyncSchemaVersion == 2 ||
+		envelope.Meta.SyncSchemaVersion == domainsync.ConvergentSchemaVersion:
 		base.Kind = convergentRemoteV2
+		base.NeedsUpgrade = envelope.Meta.SyncSchemaVersion < domainsync.ConvergentSchemaVersion
 	case envelope.Meta.SyncSchemaVersion > domainsync.ConvergentSchemaVersion:
 		base.Kind = convergentRemoteFuture
 		base.Code = "unsupported-newer-schema"
@@ -769,6 +792,12 @@ func (s *Service) readConvergentRemote(ctx context.Context, token domainsync.Tok
 	}
 	payload, err := decodePayloadBytes(plaintext)
 	if err != nil {
+		if errors.Is(err, ErrUnsupportedVersion) {
+			base.Kind = convergentRemoteIncompatible
+			base.Code = "legacy-notes"
+			base.Detail = err.Error()
+			return base, nextToken, nil
+		}
 		base.Kind = convergentRemoteInvalid
 		base.Code = "corrupt-envelope"
 		base.Detail = err.Error()
@@ -798,16 +827,43 @@ func (s *Service) readConvergentRemote(ctx context.Context, token domainsync.Tok
 		base.Detail = err.Error()
 		return base, nextToken, nil
 	}
+	if parsed.SchemaVersion != base.SchemaVersion {
+		base.Kind = convergentRemoteInvalid
+		base.Code = "envelope-metadata-mismatch"
+		base.Detail = "provider metadata and envelope schema versions disagree"
+		return base, nextToken, nil
+	}
+	upgraded, upgradedState, err := domainsync.UpgradeConvergentState(parsed.State)
+	if err != nil {
+		if errors.Is(err, domainsync.ErrConvergentLegacyNotes) {
+			base.Kind = convergentRemoteIncompatible
+			base.Code = "legacy-notes"
+			base.Detail = "provider state contains legacy Note data"
+			return base, nextToken, nil
+		}
+		base.Kind = convergentRemoteInvalid
+		base.Code = "damaged-envelope"
+		base.Detail = err.Error()
+		return base, nextToken, nil
+	}
+	if upgradedState {
+		parsed.SchemaVersion = domainsync.ConvergentSchemaVersion
+		base.NeedsUpgrade = true
+	}
+	parsed.State = upgraded
 	// A replica written before Host Groups had stable IDs is migrated before
 	// it is compared with the inline snapshot. The migration is derived from
 	// the old state, so every device that joins the same replica performs the
 	// same rewrite.
-	migrated, _, err := migrateGroupFamily(parsed.State)
+	migrated, migratedGroups, err := migrateGroupFamily(parsed.State)
 	if err != nil {
 		base.Kind = convergentRemoteInvalid
 		base.Code = "damaged-envelope"
 		base.Detail = err.Error()
 		return base, nextToken, nil
+	}
+	if migratedGroups {
+		base.NeedsUpgrade = true
 	}
 	parsed.State = migrated
 	materialized, err := payloadSnapshot(payload)
@@ -915,6 +971,10 @@ func planConvergentMigration(input convergentMigrationInput) convergentPlan {
 	remote := input.Remote
 	if remote.Kind == convergentRemoteFuture {
 		plan.block("unsupported-newer-schema", fmt.Sprintf("provider schema %d", remote.SchemaVersion))
+		return plan
+	}
+	if remote.Kind == convergentRemoteIncompatible {
+		plan.block(remote.Code, remote.Detail)
 		return plan
 	}
 	if remote.Kind == convergentRemoteInvalid {
@@ -1470,7 +1530,8 @@ func (s *Service) setConvergentEnabled(ctx context.Context, enabled bool) (Conve
 		if config.Convergent.SchemaVersion == 0 {
 			return ConvergentMigrationPreview{SchemaVersion: domainsync.ConvergentSchemaVersion, CanInitialize: true}, nil
 		}
-		if config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion {
+		if config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion &&
+			config.Convergent.SchemaVersion != 2 {
 			s.finishSync(ProblemConvergentCorrupt)
 			return ConvergentMigrationPreview{}, ErrConvergentCorrupt
 		}
@@ -1515,7 +1576,8 @@ func (s *Service) setConvergentEnabled(ctx context.Context, enabled bool) (Conve
 		}
 	}
 
-	if config.Convergent.SchemaVersion == domainsync.ConvergentSchemaVersion {
+	if config.Convergent.SchemaVersion == domainsync.ConvergentSchemaVersion ||
+		config.Convergent.SchemaVersion == 2 {
 		// Already initialized (possibly paused): resume without a second
 		// migration and without touching provider bytes.
 		config.Convergent.Enabled = true
@@ -1545,6 +1607,22 @@ func (s *Service) setConvergentEnabled(ctx context.Context, enabled bool) (Conve
 	if err != nil {
 		s.fail(problemFor(err))
 		return ConvergentMigrationPreview{}, err
+	}
+	if remote.Kind == convergentRemoteIncompatible {
+		preview := ConvergentMigrationPreview{
+			SchemaVersion:         domainsync.ConvergentSchemaVersion,
+			ProviderSchemaVersion: remote.SchemaVersion,
+			BlockedReasons: []ConvergentBlockedReason{{
+				Code:   remote.Code,
+				Detail: remote.Detail,
+			}},
+		}
+		info := convergentInfoFor(config)
+		info.Phase = "blocked"
+		info.Migration = &preview
+		s.setConvergentInfo(info)
+		s.finishSync(ProblemUnsupported)
+		return preview, fmt.Errorf("%w: %s", ErrUnsupportedVersion, remote.Detail)
 	}
 	if remote.exists() {
 		// The migration compares the local snapshot with the provider's
@@ -1857,7 +1935,8 @@ func (s *Service) RestoreLastVerified(ctx context.Context) (Result, error) {
 	s.syncMu.Lock()
 	defer s.syncMu.Unlock()
 	config := s.currentConfig()
-	if config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion {
+	if config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion &&
+		config.Convergent.SchemaVersion != 2 {
 		return Result{Trigger: TriggerManual}, ErrConvergentCorrupt
 	}
 	if s.passwordValue() == "" {
@@ -2151,7 +2230,7 @@ func (s *Service) syncConvergent(
 			if roundSatisfied(round, expected, *fresh.State) &&
 				manifestsDominate(*fresh.State, expected) &&
 				len(fresh.Payload.PluginDataQuarantines) == 0 &&
-				!fresh.PayloadMismatch {
+				!fresh.PayloadMismatch && !fresh.NeedsUpgrade {
 				needsUpload = false
 				verifiedRemote = fresh
 			}
@@ -2480,6 +2559,8 @@ func (s *Service) joinConvergentRemote(state domainsync.ConvergentState, remote 
 		return next, changed, nil
 	case convergentRemoteFuture:
 		return state, false, fmt.Errorf("%w: provider schema %d", ErrUnsupportedVersion, remote.SchemaVersion)
+	case convergentRemoteIncompatible:
+		return state, false, fmt.Errorf("%w: %s", ErrUnsupportedVersion, remote.Detail)
 	case convergentRemoteInvalid:
 		if remote.Code == "envelope-metadata-mismatch" || remote.Code == "missing-envelope" || remote.Code == "damaged-envelope" {
 			return state, false, fmt.Errorf("%w: %s", ErrConvergentCorrupt, remote.Detail)

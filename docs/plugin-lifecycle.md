@@ -5,9 +5,8 @@ installation's resource root that the host discovers at startup. This page
 covers where packages install, how the first enable is approved, what happens
 when a package changes, and how disable, update, and uninstall behave.
 
-DataDeck is the first-party package that ships with every release and is used
-as the example below. The rules are generic: any package id follows the same
-lifecycle.
+First-party packages use the same app-directory path as other plugins. The
+rules below are generic: no package id has a privileged lifecycle.
 
 ## Install locations
 
@@ -29,10 +28,16 @@ manifest, the package catalogs and assets, any worker assets, and
 user data directory: the host reads the package in place and stores only enable
 state and approved digests in a separate state file.
 
-The release ships one package, `natcatty.datadeck`. The application directory
+The release ships one package, `natcatty.notes`. The application directory
 also lists the complete shipped set in `plugins.expected.json`; release
 tooling uses that declaration to verify artifacts. It is not a runtime trust
 pin.
+
+The Note WebView contract is verified in the real WKWebView, WebView2, and
+WebKitGTK engines before release artifacts can be built. Each platform records
+the rich-markdown CSP, input-event, image, and save/reopen checks; the release
+gate requires evidence for all three engines and preserves it as workflow
+artifacts.
 
 ## First enable: approval and trust-on-first-use
 

@@ -37,13 +37,14 @@ type AppDirectoryUpdateSource interface {
 // The package is already staged when the review opens; nothing is visible to
 // the loader until the user confirms.
 type AppDirectoryUpdatePlan struct {
-	FromVersion string
-	FromDigest  string
-	ToVersion   string
-	ToDigest    string
-	Staged      AppDirectoryStagedPackage
-	Views       []domainplugin.ViewConsent
-	Commands    []domainplugin.CommandConsent
+	FromVersion   string
+	FromDigest    string
+	ToVersion     string
+	ToDigest      string
+	Staged        AppDirectoryStagedPackage
+	Views         []domainplugin.ViewConsent
+	VaultSections []domainplugin.VaultSectionConsent
+	Commands      []domainplugin.CommandConsent
 }
 
 // AppDirectoryRecovery repairs a package publication interrupted between its
@@ -235,13 +236,14 @@ func (m *Manager) PlanAppDirectoryUpdate(ctx context.Context, id,
 		RequiresConsent: updateRequiredConsent(record, approved, newRequired, diff),
 		PackageSHA256:   staged.Digest,
 		AppDirectory: &AppDirectoryUpdatePlan{
-			FromVersion: entry.Manifest.Version,
-			FromDigest:  entry.Digest,
-			ToVersion:   staged.Manifest.Version,
-			ToDigest:    staged.Digest,
-			Staged:      staged,
-			Views:       appDirectoryViewConsents(staged.Manifest),
-			Commands:    appDirectoryCommandConsents(staged.Manifest),
+			FromVersion:   entry.Manifest.Version,
+			FromDigest:    entry.Digest,
+			ToVersion:     staged.Manifest.Version,
+			ToDigest:      staged.Digest,
+			Staged:        staged,
+			Views:         appDirectoryViewConsents(staged.Manifest),
+			VaultSections: appDirectoryVaultSectionConsents(staged.Manifest),
+			Commands:      appDirectoryCommandConsents(staged.Manifest),
 		},
 	}
 	m.setAppDirectoryUpdate(id, AppDirectoryUpdateStatus{
@@ -510,6 +512,21 @@ func appDirectoryViewConsents(manifest domainplugin.Manifest) []domainplugin.Vie
 		out = append(out, domainplugin.ViewConsent{
 			ID: view.ID, Title: view.Title,
 			Placements: append([]domainplugin.Placement(nil), view.Placements...),
+		})
+	}
+	return out
+}
+
+func appDirectoryVaultSectionConsents(manifest domainplugin.Manifest) []domainplugin.VaultSectionConsent {
+	if len(manifest.Contributions.VaultSections) == 0 {
+		return nil
+	}
+	out := make([]domainplugin.VaultSectionConsent, 0,
+		len(manifest.Contributions.VaultSections))
+	for _, section := range manifest.Contributions.VaultSections {
+		out = append(out, domainplugin.VaultSectionConsent{
+			ID: section.ID, View: section.View, Title: section.Title,
+			TitleKey: section.TitleKey, Icon: section.Icon, Order: section.Order,
 		})
 	}
 	return out

@@ -154,7 +154,7 @@ func TestLoaderExposesAToolsetAndNotifiesListChanged(t *testing.T) {
 	if payload["loadedCatalogToolCount"].(float64) != 20 || payload["visibleToolCount"].(float64) != 21 {
 		t.Fatalf("loader counts = %v", payload)
 	}
-	if payload["remainingCatalogToolCount"].(float64) != 47 {
+	if payload["remainingCatalogToolCount"].(float64) != 41 {
 		t.Fatalf("remaining = %v", payload["remainingCatalogToolCount"])
 	}
 
@@ -176,8 +176,8 @@ func TestLoaderAllExposesEveryTool(t *testing.T) {
 		request(2, "tools/list", nil),
 	)
 	names := toolNames(t, resultOf(t, messages, 2))
-	if len(names) != 68 {
-		t.Fatalf("visible tools = %d, want 68", len(names))
+	if len(names) != 62 {
+		t.Fatalf("visible tools = %d, want 62", len(names))
 	}
 	for _, tool := range catalog.All() {
 		if !contains(names, tool.Name) {

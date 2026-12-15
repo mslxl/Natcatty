@@ -809,6 +809,7 @@ natcatty_i32 natcatty_svc_scheduler_invoke(natcatty_u32 method_id, const void *r
 
 /* Guest export wire names and export attributes. */
 #define NATCATTY_WIRE_ABI_VERSION "natcatty_abi_version"
+#define NATCATTY_WIRE_INITIALIZE "_initialize"
 #define NATCATTY_WIRE_INIT "natcatty_init"
 #define NATCATTY_WIRE_DISPATCH "natcatty_dispatch"
 #define NATCATTY_WIRE_POLL "natcatty_poll"

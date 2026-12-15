@@ -5,6 +5,8 @@
 #   nu scripts/release.nu version [--manifest mygo.json] [--debian]
 #   nu scripts/release.nu prerelease [--manifest mygo.json]
 #   nu scripts/release.nu android-manifest --keystore FILE --key-alias NAME --version-code N
+#   nu scripts/release.nu stage-plugins [--src DIR] [--root DIR] [--expected FILE] [--check-stale]
+#   nu scripts/release.nu check-plugins [--root DIR] [--expected FILE]
 #   nu scripts/release.nu rename-assets --dir dist --version 0.1.0
 #   nu scripts/release.nu make-portable --dir dist/windows-amd64 --out FILE [--exclude PATH]
 #   nu scripts/release.nu generate-sums --dir release [--out release/SHA256SUMS]
@@ -12,7 +14,33 @@
 
 # Print the subcommand list; a bare invocation does nothing else.
 def main [] {
-    print "usage: nu scripts/release.nu <version|prerelease|android-manifest|rename-assets|make-portable|generate-sums|collect> [flags]"
+    print "usage: nu scripts/release.nu <version|prerelease|android-manifest|stage-plugins|check-plugins|rename-assets|make-portable|generate-sums|collect> [flags]"
+}
+
+# Stage one package's runtime closure into the install-relative resources root
+# and refresh the declaration. Only the declaration is committed; the staged
+# tree is a build product. --check-stale verifies an existing staged tree
+# instead of writing.
+def "main stage-plugins" [
+    --src: path = "plugins/notes"
+    --root: path = "resources"
+    --expected: path = "resources/plugins.expected.json"
+    --check-stale
+] {
+    if $check_stale {
+        ^go run ./internal/tools/pluginstage -src $src -root $root -expected $expected -check-stale
+    } else {
+        ^go run ./internal/tools/pluginstage -src $src -root $root -expected $expected
+    }
+}
+
+# Verify a staged or unpacked plugins directory against the committed
+# declaration. The root is the plugins directory itself.
+def "main check-plugins" [
+    --root: path = "resources/plugins"
+    --expected: path = "resources/plugins.expected.json"
+] {
+    ^go run ./internal/tools/plugindigest -root $root -check -expected $expected
 }
 
 # MyGo encodes the first "-" of a SemVer pre-release as "~" in the Debian

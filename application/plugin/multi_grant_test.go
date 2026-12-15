@@ -1164,3 +1164,55 @@ func TestRevokingAnAuthorizedGrantClosesItsHandles(t *testing.T) {
 		t.Fatal("a revoked write grant still wrote the open handle")
 	}
 }
+
+func TestSessionsConnectPromptsConsentForPickedHost(t *testing.T) {
+	sessions := appplugin.NewMemorySessionCatalog()
+	fixture := newMultiGrantFixtureWith(t, func(deps *appplugin.ServiceDeps) {
+		deps.Sessions = sessions
+	},
+		appplugin.HostSummary{ID: "host-a", Label: "Prod A", Hostname: "a.example", Port: 22, Protocol: "ssh"},
+		appplugin.HostSummary{ID: "host-b", Label: "Prod B", Hostname: "b.example", Port: 22, Protocol: "ssh"},
+	)
+	fixture.picker.picked = []domainplugin.PickedResource{{Host: "host-a"}}
+	fixture.consent.decision = domainplugin.ConsentDecision{Allow: true, Persist: true}
+
+	// Connecting to a Host without hosts.read fails without prompting consent.
+	if _, err := fixture.session.SessionsConnectContext(context.Background(), "host-a"); err == nil {
+		t.Fatal("connecting before hosts.pick succeeded")
+	}
+	if got := len(fixture.consent.snapshot()); got != 0 {
+		t.Fatalf("consent prompts before hosts.pick = %d, want 0", got)
+	}
+
+	// Picking host-a grants hosts.read for host-a.
+	picked, _, err := fixture.session.HostsPick(context.Background())
+	if err != nil || picked.ID != "host-a" {
+		t.Fatalf("HostsPick = %+v, %v", picked, err)
+	}
+	promptsAfterPick := len(fixture.consent.snapshot())
+
+	// First connect prompts once for sessions.control scoped to host-a.
+	session, err := fixture.session.SessionsConnectContext(context.Background(), "host-a")
+	if err != nil || session.HostID != "host-a" {
+		t.Fatalf("SessionsConnectContext(host-a) = %+v, %v", session, err)
+	}
+	if got := len(fixture.consent.snapshot()); got != promptsAfterPick+1 {
+		t.Fatalf("consent prompts after first connect = %d, want %d", got, promptsAfterPick+1)
+	}
+
+	// Second connect reuses the host-scoped grant without prompting again.
+	if _, err := fixture.session.SessionsConnectContext(context.Background(), "host-a"); err != nil {
+		t.Fatalf("second SessionsConnectContext(host-a): %v", err)
+	}
+	if got := len(fixture.consent.snapshot()); got != promptsAfterPick+1 {
+		t.Fatalf("consent prompts after second connect = %d, want %d", got, promptsAfterPick+1)
+	}
+
+	// Connecting to an unpicked Host (host-b) is still denied without prompting.
+	if _, err := fixture.session.SessionsConnectContext(context.Background(), "host-b"); err == nil {
+		t.Fatal("connecting to unpicked host-b succeeded")
+	}
+	if got := len(fixture.consent.snapshot()); got != promptsAfterPick+1 {
+		t.Fatalf("consent prompts after denied host-b = %d, want %d", got, promptsAfterPick+1)
+	}
+}

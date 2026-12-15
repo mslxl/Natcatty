@@ -1,0 +1,2052 @@
+{
+  "schemaVersion": 1,
+  "vendorManifest": "vendor-manifest.json",
+  "packageLock": "package-lock.json",
+  "sourceRecipes": "source-recipes.json",
+  "components": [
+    {
+      "id": "ant-design-icons",
+      "version": "bundled-by-vditor",
+      "license": "MIT",
+      "copyright": "Copyright (c) Ant Design contributors",
+      "source": "https://github.com/ant-design/ant-design-icons",
+      "kind": "bundled",
+      "coveredBy": [
+        "npm:vditor@4.0.1"
+      ],
+      "bundledInto": "vditor"
+    },
+    {
+      "id": "chroma",
+      "version": "0.10.0",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2013-2024 Alec Thomas and contributors",
+      "source": "https://github.com/alecthomas/chroma",
+      "kind": "go-module",
+      "coveredBy": [
+        "go:github.com/alecthomas/chroma@0.10.0"
+      ]
+    },
+    {
+      "id": "dompurify",
+      "version": "3.5.1",
+      "license": "Apache-2.0",
+      "copyright": "Copyright (c) 2015-2026 Cure53 and other contributors",
+      "source": "https://github.com/cure53/DOMPurify",
+      "kind": "npm",
+      "coveredBy": [
+        "npm:dompurify@3.5.1"
+      ]
+    },
+    {
+      "id": "go-runtime",
+      "version": "1.21.13",
+      "license": "BSD-3-Clause",
+      "copyright": "Copyright (c) 2009 The Go Authors",
+      "source": "https://go.dev/",
+      "kind": "archive",
+      "coveredBy": [
+        "archive:go-runtime@1.21.13"
+      ]
+    },
+    {
+      "id": "golang.org/x/text",
+      "version": "0.7.0",
+      "license": "BSD-3-Clause",
+      "copyright": "Copyright (c) 2009 The Go Authors",
+      "source": "https://pkg.go.dev/golang.org/x/text",
+      "kind": "go-module",
+      "coveredBy": [
+        "go:golang.org/x/text@0.7.0"
+      ]
+    },
+    {
+      "id": "gopherjs",
+      "version": "1.17.2",
+      "license": "BSD-2-Clause",
+      "copyright": "Copyright (c) 2013-2024 The GopherJS Authors",
+      "source": "https://github.com/gopherjs/gopherjs",
+      "kind": "go-module",
+      "coveredBy": [
+        "go:github.com/gopherjs/gopherjs@1.17.2"
+      ]
+    },
+    {
+      "id": "highlight.js",
+      "version": "11.7.0",
+      "license": "BSD-3-Clause",
+      "copyright": "Copyright (c) 2006, Ivan Sagalaev",
+      "source": "https://github.com/highlightjs/highlight.js",
+      "kind": "npm-archive",
+      "coveredBy": [
+        "npm:highlight.js@11.7.0"
+      ]
+    },
+    {
+      "id": "katex",
+      "version": "0.16.9",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2013-2020 Khan Academy and other contributors",
+      "source": "https://github.com/KaTeX/KaTeX",
+      "kind": "npm-archive",
+      "coveredBy": [
+        "npm:katex@0.16.9"
+      ]
+    },
+    {
+      "id": "lute",
+      "version": "1.7.6",
+      "license": "MulanPSL-2.0",
+      "copyright": "Copyright (c) 2019-present, b3log.org",
+      "source": "https://github.com/88250/lute",
+      "kind": "go-module",
+      "coveredBy": [
+        "go:github.com/88250/lute@1.7.6"
+      ]
+    },
+    {
+      "id": "mermaid",
+      "version": "11.17.2",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2014-2024 Knut Sveidqvist and contributors",
+      "source": "https://github.com/mermaid-js/mermaid",
+      "kind": "npm",
+      "coveredBy": [
+        "npm:mermaid@11.17.2"
+      ]
+    },
+    {
+      "id": "regexp2",
+      "version": "1.8.1",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2018-2024 The regexp2 Authors",
+      "source": "https://github.com/dlclark/regexp2",
+      "kind": "go-module",
+      "coveredBy": [
+        "go:github.com/dlclark/regexp2@1.8.1"
+      ]
+    },
+    {
+      "id": "svelte",
+      "version": "5.61.1",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2016-2025 Svelte contributors",
+      "source": "https://github.com/sveltejs/svelte",
+      "kind": "npm",
+      "coveredBy": [
+        "npm:svelte@5.61.1"
+      ]
+    },
+    {
+      "id": "vditor",
+      "version": "4.0.1",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2020-present Vanessa219 and contributors",
+      "source": "https://github.com/Vanessa219/vditor",
+      "kind": "npm",
+      "coveredBy": [
+        "npm:vditor@4.0.1"
+      ]
+    },
+    {
+      "id": "vite",
+      "version": "7.3.8",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2019-present Evan You & Vite contributors",
+      "source": "https://github.com/vitejs/vite",
+      "kind": "npm",
+      "coveredBy": [
+        "npm:vite@7.3.8"
+      ]
+    }
+  ],
+  "sources": [
+    {
+      "id": "archive:go-runtime@1.21.13",
+      "kind": "archive",
+      "version": "1.21.13",
+      "url": "https://go.dev/dl/go1.21.13.src.tar.gz",
+      "bundlePath": "upstream/archives/go-runtime-1.21.13.tar.gz",
+      "roles": [
+        "compiled-into-lute"
+      ],
+      "components": [
+        "go-runtime"
+      ],
+      "archive": "go-runtime",
+      "sha256": "71fb31606a1de48d129d591e8717a63e0c5565ffba09a24ea9f899a13214c34d"
+    },
+    {
+      "id": "go:github.com/88250/lute@1.7.6",
+      "kind": "go-module",
+      "version": "1.7.6",
+      "url": "https://proxy.golang.org/github.com/88250/lute/@v/v1.7.6.zip",
+      "bundlePath": "upstream/go/github.com/88250/lute/@v/1.7.6.zip",
+      "roles": [
+        "prebuilt-lute-source"
+      ],
+      "components": [
+        "lute"
+      ],
+      "module": "github.com/88250/lute",
+      "tag": "v1.7.6",
+      "commit": "1f5951d8baaa29542bfa7c41415f4d68fa040202",
+      "sha256": "a3e1159974d12587513455049446e7d988adb34c5a89720a8f9c309ece5d0955"
+    },
+    {
+      "id": "go:github.com/alecthomas/chroma@0.10.0",
+      "kind": "go-module",
+      "version": "0.10.0",
+      "url": "https://proxy.golang.org/github.com/alecthomas/chroma/@v/v0.10.0.zip",
+      "bundlePath": "upstream/go/github.com/alecthomas/chroma/@v/0.10.0.zip",
+      "roles": [
+        "compiled-into-lute"
+      ],
+      "components": [
+        "chroma"
+      ],
+      "module": "github.com/alecthomas/chroma",
+      "tag": "v0.10.0",
+      "sha256": "beb07b996ee33bc052fe039c93d1c0726e61bcc4819ca39f7bf63304f2ae8c49"
+    },
+    {
+      "id": "go:github.com/dlclark/regexp2@1.8.1",
+      "kind": "go-module",
+      "version": "1.8.1",
+      "url": "https://proxy.golang.org/github.com/dlclark/regexp2/@v/v1.8.1.zip",
+      "bundlePath": "upstream/go/github.com/dlclark/regexp2/@v/1.8.1.zip",
+      "roles": [
+        "compiled-into-lute"
+      ],
+      "components": [
+        "regexp2"
+      ],
+      "module": "github.com/dlclark/regexp2",
+      "tag": "v1.8.1",
+      "sha256": "58df258337448035a9075c5c2283cad9e6ab21158771b05e80995af2d3614c26"
+    },
+    {
+      "id": "go:github.com/gopherjs/gopherjs@1.17.2",
+      "kind": "go-module",
+      "version": "1.17.2",
+      "url": "https://proxy.golang.org/github.com/gopherjs/gopherjs/@v/v1.17.2.zip",
+      "bundlePath": "upstream/go/github.com/gopherjs/gopherjs/@v/1.17.2.zip",
+      "roles": [
+        "lute-build-tool-source"
+      ],
+      "components": [
+        "gopherjs"
+      ],
+      "module": "github.com/gopherjs/gopherjs",
+      "tag": "v1.17.2",
+      "commit": "fcf8e05a6f4fe7573b43c6bc65c2d1166fbd48cd",
+      "sha256": "10a579f358ed01b90d8efa08878e7068b91bef929929f7c3532ffad3e20b7e67"
+    },
+    {
+      "id": "go:golang.org/x/text@0.7.0",
+      "kind": "go-module",
+      "version": "0.7.0",
+      "url": "https://proxy.golang.org/golang.org/x/text/@v/v0.7.0.zip",
+      "bundlePath": "upstream/go/golang.org/x/text/@v/0.7.0.zip",
+      "roles": [
+        "compiled-into-lute"
+      ],
+      "components": [
+        "golang.org/x/text"
+      ],
+      "module": "golang.org/x/text",
+      "tag": "v0.7.0",
+      "sha256": "4d017493c58addadf3c753056b921b47ae386a4cfd10eab2d90ed1252c6ba0e4"
+    },
+    {
+      "id": "npm:@antfu/install-pkg@2.1.0",
+      "kind": "npm",
+      "version": "2.1.0",
+      "url": "https://registry.npmjs.org/@antfu/install-pkg/-/install-pkg-2.1.0.tgz",
+      "bundlePath": "upstream/npm/@antfu-install-pkg-2.1.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@antfu/install-pkg",
+      "integrity": "sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw=="
+    },
+    {
+      "id": "npm:@braintree/sanitize-url@7.1.2",
+      "kind": "npm",
+      "version": "7.1.2",
+      "url": "https://registry.npmjs.org/@braintree/sanitize-url/-/sanitize-url-7.1.2.tgz",
+      "bundlePath": "upstream/npm/@braintree-sanitize-url-7.1.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@braintree/sanitize-url",
+      "integrity": "sha512-jigsZK+sMF/cuiB7sERuo9V7N9jx+dhmHHnQyDSVdpZwVutaBu7WvNYqMDLSgFgfB30n452TP3vjDAvFC973mA=="
+    },
+    {
+      "id": "npm:@chevrotain/types@11.1.2",
+      "kind": "npm",
+      "version": "11.1.2",
+      "url": "https://registry.npmjs.org/@chevrotain/types/-/types-11.1.2.tgz",
+      "bundlePath": "upstream/npm/@chevrotain-types-11.1.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@chevrotain/types",
+      "integrity": "sha512-U+HFai5+zmJCkK86QsaJtoITlboZHBqrVketcO2ROv865xfCMSFpELQoz1GkX5GzME8pTa+3kbKrZHQtI0gdbw=="
+    },
+    {
+      "id": "npm:@iconify/types@2.0.0",
+      "kind": "npm",
+      "version": "2.0.0",
+      "url": "https://registry.npmjs.org/@iconify/types/-/types-2.0.0.tgz",
+      "bundlePath": "upstream/npm/@iconify-types-2.0.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@iconify/types",
+      "integrity": "sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg=="
+    },
+    {
+      "id": "npm:@iconify/utils@3.1.8",
+      "kind": "npm",
+      "version": "3.1.8",
+      "url": "https://registry.npmjs.org/@iconify/utils/-/utils-3.1.8.tgz",
+      "bundlePath": "upstream/npm/@iconify-utils-3.1.8.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@iconify/utils",
+      "integrity": "sha512-+O6OVI44LJv3GEgH9SLfRiT0lII6WQtIaoUDj3/likUG8+Dc9DR6Q9UXs3d63wi7bYi+ogAlqZ/L2EhDeebHTA=="
+    },
+    {
+      "id": "npm:@mermaid-js/parser@1.2.1",
+      "kind": "npm",
+      "version": "1.2.1",
+      "url": "https://registry.npmjs.org/@mermaid-js/parser/-/parser-1.2.1.tgz",
+      "bundlePath": "upstream/npm/@mermaid-js-parser-1.2.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@mermaid-js/parser",
+      "integrity": "sha512-n12NohV3mrUyUL2o93IgG/ifeW9FTyeJn3zDxkhwa8MJ9Fxg3HQMlA3RiGmD/3UnJvheztkjjQAjA2T4LmUcpw=="
+    },
+    {
+      "id": "npm:@types/d3-array@3.2.2",
+      "kind": "npm",
+      "version": "3.2.2",
+      "url": "https://registry.npmjs.org/@types/d3-array/-/d3-array-3.2.2.tgz",
+      "bundlePath": "upstream/npm/@types-d3-array-3.2.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-array",
+      "integrity": "sha512-hOLWVbm7uRza0BYXpIIW5pxfrKe0W+D5lrFiAEYR+pb6w3N2SwSMaJbXdUfSEv+dT4MfHBLtn5js0LAWaO6otw=="
+    },
+    {
+      "id": "npm:@types/d3-axis@3.0.6",
+      "kind": "npm",
+      "version": "3.0.6",
+      "url": "https://registry.npmjs.org/@types/d3-axis/-/d3-axis-3.0.6.tgz",
+      "bundlePath": "upstream/npm/@types-d3-axis-3.0.6.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-axis",
+      "integrity": "sha512-pYeijfZuBd87T0hGn0FO1vQ/cgLk6E1ALJjfkC0oJ8cbwkZl3TpgS8bVBLZN+2jjGgg38epgxb2zmoGtSfvgMw=="
+    },
+    {
+      "id": "npm:@types/d3-brush@3.0.6",
+      "kind": "npm",
+      "version": "3.0.6",
+      "url": "https://registry.npmjs.org/@types/d3-brush/-/d3-brush-3.0.6.tgz",
+      "bundlePath": "upstream/npm/@types-d3-brush-3.0.6.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-brush",
+      "integrity": "sha512-nH60IZNNxEcrh6L1ZSMNA28rj27ut/2ZmI3r96Zd+1jrZD++zD3LsMIjWlvg4AYrHn/Pqz4CF3veCxGjtbqt7A=="
+    },
+    {
+      "id": "npm:@types/d3-chord@3.0.6",
+      "kind": "npm",
+      "version": "3.0.6",
+      "url": "https://registry.npmjs.org/@types/d3-chord/-/d3-chord-3.0.6.tgz",
+      "bundlePath": "upstream/npm/@types-d3-chord-3.0.6.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-chord",
+      "integrity": "sha512-LFYWWd8nwfwEmTZG9PfQxd17HbNPksHBiJHaKuY1XeqscXacsS2tyoo6OdRsjf+NQYeB6XrNL3a25E3gH69lcg=="
+    },
+    {
+      "id": "npm:@types/d3-color@3.1.3",
+      "kind": "npm",
+      "version": "3.1.3",
+      "url": "https://registry.npmjs.org/@types/d3-color/-/d3-color-3.1.3.tgz",
+      "bundlePath": "upstream/npm/@types-d3-color-3.1.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-color",
+      "integrity": "sha512-iO90scth9WAbmgv7ogoq57O9YpKmFBbmoEoCHDB2xMBY0+/KVrqAaCDyCE16dUspeOvIxFFRI+0sEtqDqy2b4A=="
+    },
+    {
+      "id": "npm:@types/d3-contour@3.0.6",
+      "kind": "npm",
+      "version": "3.0.6",
+      "url": "https://registry.npmjs.org/@types/d3-contour/-/d3-contour-3.0.6.tgz",
+      "bundlePath": "upstream/npm/@types-d3-contour-3.0.6.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-contour",
+      "integrity": "sha512-BjzLgXGnCWjUSYGfH1cpdo41/hgdWETu4YxpezoztawmqsvCeep+8QGfiY6YbDvfgHz/DkjeIkkZVJavB4a3rg=="
+    },
+    {
+      "id": "npm:@types/d3-delaunay@6.0.4",
+      "kind": "npm",
+      "version": "6.0.4",
+      "url": "https://registry.npmjs.org/@types/d3-delaunay/-/d3-delaunay-6.0.4.tgz",
+      "bundlePath": "upstream/npm/@types-d3-delaunay-6.0.4.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-delaunay",
+      "integrity": "sha512-ZMaSKu4THYCU6sV64Lhg6qjf1orxBthaC161plr5KuPHo3CNm8DTHiLw/5Eq2b6TsNP0W0iJrUOFscY6Q450Hw=="
+    },
+    {
+      "id": "npm:@types/d3-dispatch@3.0.7",
+      "kind": "npm",
+      "version": "3.0.7",
+      "url": "https://registry.npmjs.org/@types/d3-dispatch/-/d3-dispatch-3.0.7.tgz",
+      "bundlePath": "upstream/npm/@types-d3-dispatch-3.0.7.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-dispatch",
+      "integrity": "sha512-5o9OIAdKkhN1QItV2oqaE5KMIiXAvDWBDPrD85e58Qlz1c1kI/J0NcqbEG88CoTwJrYe7ntUCVfeUl2UJKbWgA=="
+    },
+    {
+      "id": "npm:@types/d3-drag@3.0.7",
+      "kind": "npm",
+      "version": "3.0.7",
+      "url": "https://registry.npmjs.org/@types/d3-drag/-/d3-drag-3.0.7.tgz",
+      "bundlePath": "upstream/npm/@types-d3-drag-3.0.7.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-drag",
+      "integrity": "sha512-HE3jVKlzU9AaMazNufooRJ5ZpWmLIoc90A37WU2JMmeq28w1FQqCZswHZ3xR+SuxYftzHq6WU6KJHvqxKzTxxQ=="
+    },
+    {
+      "id": "npm:@types/d3-dsv@3.0.7",
+      "kind": "npm",
+      "version": "3.0.7",
+      "url": "https://registry.npmjs.org/@types/d3-dsv/-/d3-dsv-3.0.7.tgz",
+      "bundlePath": "upstream/npm/@types-d3-dsv-3.0.7.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-dsv",
+      "integrity": "sha512-n6QBF9/+XASqcKK6waudgL0pf/S5XHPPI8APyMLLUHd8NqouBGLsU8MgtO7NINGtPBtk9Kko/W4ea0oAspwh9g=="
+    },
+    {
+      "id": "npm:@types/d3-ease@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/@types/d3-ease/-/d3-ease-3.0.2.tgz",
+      "bundlePath": "upstream/npm/@types-d3-ease-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-ease",
+      "integrity": "sha512-NcV1JjO5oDzoK26oMzbILE6HW7uVXOHLQvHshBUW4UMdZGfiY6v5BeQwh9a9tCzv+CeefZQHJt5SRgK154RtiA=="
+    },
+    {
+      "id": "npm:@types/d3-fetch@3.0.7",
+      "kind": "npm",
+      "version": "3.0.7",
+      "url": "https://registry.npmjs.org/@types/d3-fetch/-/d3-fetch-3.0.7.tgz",
+      "bundlePath": "upstream/npm/@types-d3-fetch-3.0.7.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-fetch",
+      "integrity": "sha512-fTAfNmxSb9SOWNB9IoG5c8Hg6R+AzUHDRlsXsDZsNp6sxAEOP0tkP3gKkNSO/qmHPoBFTxNrjDprVHDQDvo5aA=="
+    },
+    {
+      "id": "npm:@types/d3-force@3.0.10",
+      "kind": "npm",
+      "version": "3.0.10",
+      "url": "https://registry.npmjs.org/@types/d3-force/-/d3-force-3.0.10.tgz",
+      "bundlePath": "upstream/npm/@types-d3-force-3.0.10.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-force",
+      "integrity": "sha512-ZYeSaCF3p73RdOKcjj+swRlZfnYpK1EbaDiYICEEp5Q6sUiqFaFQ9qgoshp5CzIyyb/yD09kD9o2zEltCexlgw=="
+    },
+    {
+      "id": "npm:@types/d3-format@3.0.4",
+      "kind": "npm",
+      "version": "3.0.4",
+      "url": "https://registry.npmjs.org/@types/d3-format/-/d3-format-3.0.4.tgz",
+      "bundlePath": "upstream/npm/@types-d3-format-3.0.4.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-format",
+      "integrity": "sha512-fALi2aI6shfg7vM5KiR1wNJnZ7r6UuggVqtDA+xiEdPZQwy/trcQaHnwShLuLdta2rTymCNpxYTiMZX/e09F4g=="
+    },
+    {
+      "id": "npm:@types/d3-geo@3.1.1",
+      "kind": "npm",
+      "version": "3.1.1",
+      "url": "https://registry.npmjs.org/@types/d3-geo/-/d3-geo-3.1.1.tgz",
+      "bundlePath": "upstream/npm/@types-d3-geo-3.1.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-geo",
+      "integrity": "sha512-65Emv9fQiQQqphLlRkuQ5ypPsOmWPhtBGCMv61JDPEPMvsx+gzhGf74yw1a78xFKPj6zw4AgQICJoQv0vK9M2w=="
+    },
+    {
+      "id": "npm:@types/d3-hierarchy@3.1.7",
+      "kind": "npm",
+      "version": "3.1.7",
+      "url": "https://registry.npmjs.org/@types/d3-hierarchy/-/d3-hierarchy-3.1.7.tgz",
+      "bundlePath": "upstream/npm/@types-d3-hierarchy-3.1.7.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-hierarchy",
+      "integrity": "sha512-tJFtNoYBtRtkNysX1Xq4sxtjK8YgoWUNpIiUee0/jHGRwqvzYxkq0hGVbbOGSz+JgFxxRu4K8nb3YpG3CMARtg=="
+    },
+    {
+      "id": "npm:@types/d3-interpolate@3.0.4",
+      "kind": "npm",
+      "version": "3.0.4",
+      "url": "https://registry.npmjs.org/@types/d3-interpolate/-/d3-interpolate-3.0.4.tgz",
+      "bundlePath": "upstream/npm/@types-d3-interpolate-3.0.4.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-interpolate",
+      "integrity": "sha512-mgLPETlrpVV1YRJIglr4Ez47g7Yxjl1lj7YKsiMCb27VJH9W8NVM6Bb9d8kkpG/uAQS5AmbA48q2IAolKKo1MA=="
+    },
+    {
+      "id": "npm:@types/d3-path@3.1.1",
+      "kind": "npm",
+      "version": "3.1.1",
+      "url": "https://registry.npmjs.org/@types/d3-path/-/d3-path-3.1.1.tgz",
+      "bundlePath": "upstream/npm/@types-d3-path-3.1.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-path",
+      "integrity": "sha512-VMZBYyQvbGmWyWVea0EHs/BwLgxc+MKi1zLDCONksozI4YJMcTt8ZEuIR4Sb1MMTE8MMW49v0IwI5+b7RmfWlg=="
+    },
+    {
+      "id": "npm:@types/d3-polygon@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/@types/d3-polygon/-/d3-polygon-3.0.2.tgz",
+      "bundlePath": "upstream/npm/@types-d3-polygon-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-polygon",
+      "integrity": "sha512-ZuWOtMaHCkN9xoeEMr1ubW2nGWsp4nIql+OPQRstu4ypeZ+zk3YKqQT0CXVe/PYqrKpZAi+J9mTs05TKwjXSRA=="
+    },
+    {
+      "id": "npm:@types/d3-quadtree@3.0.6",
+      "kind": "npm",
+      "version": "3.0.6",
+      "url": "https://registry.npmjs.org/@types/d3-quadtree/-/d3-quadtree-3.0.6.tgz",
+      "bundlePath": "upstream/npm/@types-d3-quadtree-3.0.6.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-quadtree",
+      "integrity": "sha512-oUzyO1/Zm6rsxKRHA1vH0NEDG58HrT5icx/azi9MF1TWdtttWl0UIUsjEQBBh+SIkrpd21ZjEv7ptxWys1ncsg=="
+    },
+    {
+      "id": "npm:@types/d3-random@3.0.4",
+      "kind": "npm",
+      "version": "3.0.4",
+      "url": "https://registry.npmjs.org/@types/d3-random/-/d3-random-3.0.4.tgz",
+      "bundlePath": "upstream/npm/@types-d3-random-3.0.4.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-random",
+      "integrity": "sha512-UHYId5WTCx4L4YNel7NU00XUXXgvgpgZOvp10PuvsQENjMDXhh2RyFc0KBjO7B45ne4Ha1yVH7ii0vnzKkuzWA=="
+    },
+    {
+      "id": "npm:@types/d3-scale-chromatic@3.1.0",
+      "kind": "npm",
+      "version": "3.1.0",
+      "url": "https://registry.npmjs.org/@types/d3-scale-chromatic/-/d3-scale-chromatic-3.1.0.tgz",
+      "bundlePath": "upstream/npm/@types-d3-scale-chromatic-3.1.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-scale-chromatic",
+      "integrity": "sha512-iWMJgwkK7yTRmWqRB5plb1kadXyQ5Sj8V/zYlFGMUBbIPKQScw+Dku9cAAMgJG+z5GYDoMjWGLVOvjghDEFnKQ=="
+    },
+    {
+      "id": "npm:@types/d3-scale@4.0.9",
+      "kind": "npm",
+      "version": "4.0.9",
+      "url": "https://registry.npmjs.org/@types/d3-scale/-/d3-scale-4.0.9.tgz",
+      "bundlePath": "upstream/npm/@types-d3-scale-4.0.9.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-scale",
+      "integrity": "sha512-dLmtwB8zkAeO/juAMfnV+sItKjlsw2lKdZVVy6LRr0cBmegxSABiLEpGVmSJJ8O08i4+sGR6qQtb6WtuwJdvVw=="
+    },
+    {
+      "id": "npm:@types/d3-selection@3.0.14",
+      "kind": "npm",
+      "version": "3.0.14",
+      "url": "https://registry.npmjs.org/@types/d3-selection/-/d3-selection-3.0.14.tgz",
+      "bundlePath": "upstream/npm/@types-d3-selection-3.0.14.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-selection",
+      "integrity": "sha512-MNPlh+N6rSlRKvFXYpjof2vI5jplJcKrupkztVPbILLXHGTuP1UruCpAwEFZcfDuV4WBy86dENp6tEhQcfwSEg=="
+    },
+    {
+      "id": "npm:@types/d3-shape@3.2.0",
+      "kind": "npm",
+      "version": "3.2.0",
+      "url": "https://registry.npmjs.org/@types/d3-shape/-/d3-shape-3.2.0.tgz",
+      "bundlePath": "upstream/npm/@types-d3-shape-3.2.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-shape",
+      "integrity": "sha512-kVd74ta9eof3eJOvbNd1vGKS/XERRyQbT26Og63hIsvDO84cjD5gEOhsXf26w3FSoNlPVz84DOFcKv/oou+fMw=="
+    },
+    {
+      "id": "npm:@types/d3-time-format@4.0.3",
+      "kind": "npm",
+      "version": "4.0.3",
+      "url": "https://registry.npmjs.org/@types/d3-time-format/-/d3-time-format-4.0.3.tgz",
+      "bundlePath": "upstream/npm/@types-d3-time-format-4.0.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-time-format",
+      "integrity": "sha512-5xg9rC+wWL8kdDj153qZcsJ0FWiFt0J5RB6LYUNZjwSnesfblqrI/bJ1wBdJ8OQfncgbJG5+2F+qfqnqyzYxyg=="
+    },
+    {
+      "id": "npm:@types/d3-time@3.0.4",
+      "kind": "npm",
+      "version": "3.0.4",
+      "url": "https://registry.npmjs.org/@types/d3-time/-/d3-time-3.0.4.tgz",
+      "bundlePath": "upstream/npm/@types-d3-time-3.0.4.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-time",
+      "integrity": "sha512-yuzZug1nkAAaBlBBikKZTgzCeA+k1uy4ZFwWANOfKw5z5LRhV0gNA7gNkKm7HoK+HRN0wX3EkxGk0fpbWhmB7g=="
+    },
+    {
+      "id": "npm:@types/d3-timer@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/@types/d3-timer/-/d3-timer-3.0.2.tgz",
+      "bundlePath": "upstream/npm/@types-d3-timer-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-timer",
+      "integrity": "sha512-Ps3T8E8dZDam6fUyNiMkekK3XUsaUEik+idO9/YjPtfj2qruF8tFBXS7XhtE4iIXBLxhmLjP3SXpLhVf21I9Lw=="
+    },
+    {
+      "id": "npm:@types/d3-transition@3.0.9",
+      "kind": "npm",
+      "version": "3.0.9",
+      "url": "https://registry.npmjs.org/@types/d3-transition/-/d3-transition-3.0.9.tgz",
+      "bundlePath": "upstream/npm/@types-d3-transition-3.0.9.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-transition",
+      "integrity": "sha512-uZS5shfxzO3rGlu0cC3bjmMFKsXv+SmZZcgp0KD22ts4uGXp5EVYGzu/0YdwZeKmddhcAccYtREJKkPfXkZuCg=="
+    },
+    {
+      "id": "npm:@types/d3-zoom@3.0.9",
+      "kind": "npm",
+      "version": "3.0.9",
+      "url": "https://registry.npmjs.org/@types/d3-zoom/-/d3-zoom-3.0.9.tgz",
+      "bundlePath": "upstream/npm/@types-d3-zoom-3.0.9.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3-zoom",
+      "integrity": "sha512-0sE1406XBYJGiqD3AusTl9ZqC//2mIXix51tbom25gDCA8ri4xnSZg28CaSE8Srl6FClqABUKfsn0qghgdepMA=="
+    },
+    {
+      "id": "npm:@types/d3@7.4.3",
+      "kind": "npm",
+      "version": "7.4.3",
+      "url": "https://registry.npmjs.org/@types/d3/-/d3-7.4.3.tgz",
+      "bundlePath": "upstream/npm/@types-d3-7.4.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/d3",
+      "integrity": "sha512-lZXZ9ckh5R8uiFVt8ogUNf+pIrK4EsWrx2Np75WvF/eTpJ0FMHNhjXk8CKEx/+gpHbNQyJWehbFaTvqmHWB3ww=="
+    },
+    {
+      "id": "npm:@types/geojson@7946.0.16",
+      "kind": "npm",
+      "version": "7946.0.16",
+      "url": "https://registry.npmjs.org/@types/geojson/-/geojson-7946.0.16.tgz",
+      "bundlePath": "upstream/npm/@types-geojson-7946.0.16.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@types/geojson",
+      "integrity": "sha512-6C8nqWur3j98U6+lXDfTUWIfgvZU+EumvpHKcYjujKH7woYyLj2sUmff0tRhrqM7BohUw7Pz3ZB1jj2gW9Fvmg=="
+    },
+    {
+      "id": "npm:@upsetjs/venn.js@2.0.0",
+      "kind": "npm",
+      "version": "2.0.0",
+      "url": "https://registry.npmjs.org/@upsetjs/venn.js/-/venn.js-2.0.0.tgz",
+      "bundlePath": "upstream/npm/@upsetjs-venn.js-2.0.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "@upsetjs/venn.js",
+      "integrity": "sha512-WbBhLrooyePuQ1VZxrJjtLvTc4NVfpOyKx0sKqioq9bX1C1m7Jgykkn8gLrtwumBioXIqam8DLxp88Adbue6Hw=="
+    },
+    {
+      "id": "npm:commander@7.2.0",
+      "kind": "npm",
+      "version": "7.2.0",
+      "url": "https://registry.npmjs.org/commander/-/commander-7.2.0.tgz",
+      "bundlePath": "upstream/npm/commander-7.2.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "commander",
+      "integrity": "sha512-QrWXB+ZQSVPmIWIhtEO9H+gwHaMGYiF5ChvoJ+K9ZGHG/sVsa6yiesAD1GC/x46sET00Xlwo1u49RVVVzvcSkw=="
+    },
+    {
+      "id": "npm:commander@8.3.0",
+      "kind": "npm",
+      "version": "8.3.0",
+      "url": "https://registry.npmjs.org/commander/-/commander-8.3.0.tgz",
+      "bundlePath": "upstream/npm/commander-8.3.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "commander",
+      "integrity": "sha512-OkTL9umf+He2DZkUq8f8J9of7yL6RJKI24dVITBmNfZBmri9zYZQrKkuXiKhyfPSu8tUhnVBB1iKXevvnlR4Ww=="
+    },
+    {
+      "id": "npm:cose-base@1.0.3",
+      "kind": "npm",
+      "version": "1.0.3",
+      "url": "https://registry.npmjs.org/cose-base/-/cose-base-1.0.3.tgz",
+      "bundlePath": "upstream/npm/cose-base-1.0.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "cose-base",
+      "integrity": "sha512-s9whTXInMSgAp/NVXVNuVxVKzGH2qck3aQlVHxDCdAEPgtMKwc4Wq6/QKhgdEdgbLSi9rBTAcPoRa6JpiG4ksg=="
+    },
+    {
+      "id": "npm:cose-base@2.2.0",
+      "kind": "npm",
+      "version": "2.2.0",
+      "url": "https://registry.npmjs.org/cose-base/-/cose-base-2.2.0.tgz",
+      "bundlePath": "upstream/npm/cose-base-2.2.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "cose-base",
+      "integrity": "sha512-AzlgcsCbUMymkADOJtQm3wO9S3ltPfYOFD5033keQn9NJzIbtnZj+UdBJe7DYml/8TdbtHJW3j58SOnKhWY/5g=="
+    },
+    {
+      "id": "npm:cytoscape-cose-bilkent@4.1.0",
+      "kind": "npm",
+      "version": "4.1.0",
+      "url": "https://registry.npmjs.org/cytoscape-cose-bilkent/-/cytoscape-cose-bilkent-4.1.0.tgz",
+      "bundlePath": "upstream/npm/cytoscape-cose-bilkent-4.1.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "cytoscape-cose-bilkent",
+      "integrity": "sha512-wgQlVIUJF13Quxiv5e1gstZ08rnZj2XaLHGoFMYXz7SkNfCDOOteKBE6SYRfA9WxxI/iBc3ajfDoc6hb/MRAHQ=="
+    },
+    {
+      "id": "npm:cytoscape-fcose@2.2.0",
+      "kind": "npm",
+      "version": "2.2.0",
+      "url": "https://registry.npmjs.org/cytoscape-fcose/-/cytoscape-fcose-2.2.0.tgz",
+      "bundlePath": "upstream/npm/cytoscape-fcose-2.2.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "cytoscape-fcose",
+      "integrity": "sha512-ki1/VuRIHFCzxWNrsshHYPs6L7TvLu3DL+TyIGEsRcvVERmxokbf5Gdk7mFxZnTdiGtnA4cfSmjZJMviqSuZrQ=="
+    },
+    {
+      "id": "npm:cytoscape@3.35.1",
+      "kind": "npm",
+      "version": "3.35.1",
+      "url": "https://registry.npmjs.org/cytoscape/-/cytoscape-3.35.1.tgz",
+      "bundlePath": "upstream/npm/cytoscape-3.35.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "cytoscape",
+      "integrity": "sha512-Eq7vF+RzjDVmUrfm/FpgVHHhnHKEjHLhbLlvbLfsUnDYgQHZ3WoQzMUWPz5F5OCDSBmoobMmL5xGqvrPOmzcAg=="
+    },
+    {
+      "id": "npm:d3-array@2.12.1",
+      "kind": "npm",
+      "version": "2.12.1",
+      "url": "https://registry.npmjs.org/d3-array/-/d3-array-2.12.1.tgz",
+      "bundlePath": "upstream/npm/d3-array-2.12.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-array",
+      "integrity": "sha512-B0ErZK/66mHtEsR1TkPEEkwdy+WDesimkM5gpZr5Dsg54BiTA5RXtYW5qTLIAcekaS9xfZrzBLF/OAkB3Qn1YQ=="
+    },
+    {
+      "id": "npm:d3-array@3.2.5",
+      "kind": "npm",
+      "version": "3.2.5",
+      "url": "https://registry.npmjs.org/d3-array/-/d3-array-3.2.5.tgz",
+      "bundlePath": "upstream/npm/d3-array-3.2.5.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-array",
+      "integrity": "sha512-Th8qGXoBalmWsstpkuhmBuTsBQIFqYOJtjlBvNVvBfJ8E3uYusBUwUR8HU20U0qKKQkgCvKyR1YjiozWadk5QA=="
+    },
+    {
+      "id": "npm:d3-axis@3.0.1",
+      "kind": "npm",
+      "version": "3.0.1",
+      "url": "https://registry.npmjs.org/d3-axis/-/d3-axis-3.0.1.tgz",
+      "bundlePath": "upstream/npm/d3-axis-3.0.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-axis",
+      "integrity": "sha512-E5QCXfaf/uJZEHHiqoWRq+bQEm2PzoVFv2rDC7CZ3wwI0MjfMW3w83J3ubobG4IJj3lShAI5eiPJhOu/8wHofA=="
+    },
+    {
+      "id": "npm:d3-brush@3.0.1",
+      "kind": "npm",
+      "version": "3.0.1",
+      "url": "https://registry.npmjs.org/d3-brush/-/d3-brush-3.0.1.tgz",
+      "bundlePath": "upstream/npm/d3-brush-3.0.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-brush",
+      "integrity": "sha512-L5Glqa/Gb7LU3ndIOMtA5mDzlJ0aXKp5ELP2X09ctWF23jO7+faIUVDbmaIi+D6k3EemXFWn1F3lkfguExoVhA=="
+    },
+    {
+      "id": "npm:d3-chord@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-chord/-/d3-chord-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-chord-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-chord",
+      "integrity": "sha512-cGmADo5M2PTi3ewJZ2lcE32eURd4JmHtQ5JwRIUcas5L1SXqufG9yPyjWp8fW0gRi7aZi9bgbZPFZO1eyZ+1CQ=="
+    },
+    {
+      "id": "npm:d3-color@3.1.1",
+      "kind": "npm",
+      "version": "3.1.1",
+      "url": "https://registry.npmjs.org/d3-color/-/d3-color-3.1.1.tgz",
+      "bundlePath": "upstream/npm/d3-color-3.1.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-color",
+      "integrity": "sha512-lfab8x0Bj0UO7SNsY8dZSbNIA6ipbkE3X0NG9nqjCu6CfCHZseuDnOSJY7hidKrjpP++i1M2qT+FlAdPKYRilA=="
+    },
+    {
+      "id": "npm:d3-contour@4.0.3",
+      "kind": "npm",
+      "version": "4.0.3",
+      "url": "https://registry.npmjs.org/d3-contour/-/d3-contour-4.0.3.tgz",
+      "bundlePath": "upstream/npm/d3-contour-4.0.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-contour",
+      "integrity": "sha512-5DYURc8KwXPOhSUBblU0P9rVcArsSPxPOxsfO0Eud0s28oU0sB2e80aRHRL9AZW3usT8ikFKyIHpHHLNWLdRVA=="
+    },
+    {
+      "id": "npm:d3-delaunay@6.0.6",
+      "kind": "npm",
+      "version": "6.0.6",
+      "url": "https://registry.npmjs.org/d3-delaunay/-/d3-delaunay-6.0.6.tgz",
+      "bundlePath": "upstream/npm/d3-delaunay-6.0.6.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-delaunay",
+      "integrity": "sha512-DMQIEvSJhZCB6pwedcXaAlQ+MeKU5LlM2XakKtc73b/VM+RBiI1SRXycOEOKg2jsKj4zZ9F0KGYG6nCGwwWu/g=="
+    },
+    {
+      "id": "npm:d3-dispatch@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-dispatch/-/d3-dispatch-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-dispatch-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-dispatch",
+      "integrity": "sha512-sAzH4Y4nsLo8eSqw5jKiZt+LU2wZmL/qS+OkxQGjhwazB/D7TY34R/QK1eshfGr7cZEKymKZ/Haem7m+lu98Sg=="
+    },
+    {
+      "id": "npm:d3-drag@3.0.1",
+      "kind": "npm",
+      "version": "3.0.1",
+      "url": "https://registry.npmjs.org/d3-drag/-/d3-drag-3.0.1.tgz",
+      "bundlePath": "upstream/npm/d3-drag-3.0.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-drag",
+      "integrity": "sha512-OWeoayCq8J69hUIjvL+Mb6Q6Oaj/fyHV5XaXByEUAG+JUjIfTGDnk3qGpcXrD3VmQ3BSV96fcbM6fqq7C0tbPA=="
+    },
+    {
+      "id": "npm:d3-dsv@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-dsv/-/d3-dsv-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-dsv-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-dsv",
+      "integrity": "sha512-FUnXhX7I4/AXyRCZzwfZTDGSq8PGZ4oR0tiCBqNGOZMsDrQ+6sIWNQnBzcCGhzJKZ6uCvCezTwflUqI209RRiQ=="
+    },
+    {
+      "id": "npm:d3-ease@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-ease/-/d3-ease-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-ease-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-ease",
+      "integrity": "sha512-B5znKqRmKROAN4oHWQ50W/qisVjA9GXh2WMsVKdFVp4DxWmcrOsweqgUOUVsv5th96kwaZlokU6SlV4J3gak1w=="
+    },
+    {
+      "id": "npm:d3-fetch@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-fetch/-/d3-fetch-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-fetch-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-fetch",
+      "integrity": "sha512-1wGF62bgjMRbF6mqbD+6rRWBL2hwWVYQjFO2UP3Wm1nIAvJZKaQxXM5caVY7athoCa8wIq9lCf7g44lPWFk50g=="
+    },
+    {
+      "id": "npm:d3-force@3.0.1",
+      "kind": "npm",
+      "version": "3.0.1",
+      "url": "https://registry.npmjs.org/d3-force/-/d3-force-3.0.1.tgz",
+      "bundlePath": "upstream/npm/d3-force-3.0.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-force",
+      "integrity": "sha512-kAaaHLFebBYwgi5cYBXAI8vKrQFMCD2MEswj2QuPKKbdU1wYLc8WXtS7O8F/b6POCIe3gJjY6hkDstHi1yMETQ=="
+    },
+    {
+      "id": "npm:d3-format@3.1.3",
+      "kind": "npm",
+      "version": "3.1.3",
+      "url": "https://registry.npmjs.org/d3-format/-/d3-format-3.1.3.tgz",
+      "bundlePath": "upstream/npm/d3-format-3.1.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-format",
+      "integrity": "sha512-+F+/49swqmGuQJmSKnVMIDH/QkEFV5li9QRj0xm/KhyAUBv099O5PrvpQFxBp24PYph17Mnvt9mjKQV0ii0nMA=="
+    },
+    {
+      "id": "npm:d3-geo@3.1.2",
+      "kind": "npm",
+      "version": "3.1.2",
+      "url": "https://registry.npmjs.org/d3-geo/-/d3-geo-3.1.2.tgz",
+      "bundlePath": "upstream/npm/d3-geo-3.1.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-geo",
+      "integrity": "sha512-5R8ZgDQorIxmauv7R6gpE/ndz+Z0qAZssigq0aXFdvPHdY41RqtW02jrRUQAL724NdPABYXo1+gQEGBBr7uKNg=="
+    },
+    {
+      "id": "npm:d3-hierarchy@3.1.3",
+      "kind": "npm",
+      "version": "3.1.3",
+      "url": "https://registry.npmjs.org/d3-hierarchy/-/d3-hierarchy-3.1.3.tgz",
+      "bundlePath": "upstream/npm/d3-hierarchy-3.1.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-hierarchy",
+      "integrity": "sha512-GRajN5ZcnEwYFWqqdzhG1qJ3+fDg6WWzk47TJg7ePY7yvYAgRfD2r1mUx+wviBOWuCwamCUzjwMSdato43jbGA=="
+    },
+    {
+      "id": "npm:d3-interpolate@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-interpolate/-/d3-interpolate-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-interpolate-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-interpolate",
+      "integrity": "sha512-IRzGU62DtxhvsnSTWMQIdnoZ6gA+BCWwBon1EJI6SjoN595799b6z/QRBzXfFhE8iupUPp3042yBNo0STPqnzQ=="
+    },
+    {
+      "id": "npm:d3-path@1.0.9",
+      "kind": "npm",
+      "version": "1.0.9",
+      "url": "https://registry.npmjs.org/d3-path/-/d3-path-1.0.9.tgz",
+      "bundlePath": "upstream/npm/d3-path-1.0.9.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-path",
+      "integrity": "sha512-VLaYcn81dtHVTjEHd8B+pbe9yHWpXKZUC87PzoFmsFrJqgFwDe/qxfp5MlfsfM1V5E/iVt0MmEbWQ7FVIXh/bg=="
+    },
+    {
+      "id": "npm:d3-path@3.1.1",
+      "kind": "npm",
+      "version": "3.1.1",
+      "url": "https://registry.npmjs.org/d3-path/-/d3-path-3.1.1.tgz",
+      "bundlePath": "upstream/npm/d3-path-3.1.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-path",
+      "integrity": "sha512-jsbgV8zIT38ReB9O7X7gcLndTQRONSqNNd+oGIaTBdUug4r5jFmp0N6RY9R5GWbdUDucn0qoTGyfjapT4tDhcg=="
+    },
+    {
+      "id": "npm:d3-polygon@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-polygon/-/d3-polygon-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-polygon-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-polygon",
+      "integrity": "sha512-WAUvPudGU1Dn4mDPfb6+JnnbeVEV53hG/BoT+bxts6AkZsOpTEiV1jHYX+2vtwCICNFG9Wxv8QS+eW1zE/Dwfg=="
+    },
+    {
+      "id": "npm:d3-quadtree@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-quadtree/-/d3-quadtree-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-quadtree-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-quadtree",
+      "integrity": "sha512-9Lu9mqJKRbIk0d6mKDjpvPURaPdwHVK5CYbcdd0/4vBgz4ldz/7TIOse3kNERsByGNfld58KEco507AztJWyTQ=="
+    },
+    {
+      "id": "npm:d3-random@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-random/-/d3-random-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-random-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-random",
+      "integrity": "sha512-PxJi9LNV+7mulaYO77nd+oGurXGL1fhedXjHnB3pWLUcqDnQtF4VASoqnQGHgoXLByVdv5QJ/2kfwkGn5HTS8g=="
+    },
+    {
+      "id": "npm:d3-sankey@0.12.3",
+      "kind": "npm",
+      "version": "0.12.3",
+      "url": "https://registry.npmjs.org/d3-sankey/-/d3-sankey-0.12.3.tgz",
+      "bundlePath": "upstream/npm/d3-sankey-0.12.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-sankey",
+      "integrity": "sha512-nQhsBRmM19Ax5xEIPLMY9ZmJ/cDvd1BG3UVvt5h3WRxKg5zGRbvnteTyWAbzeSvlh3tW7ZEmq4VwR5mB3tutmQ=="
+    },
+    {
+      "id": "npm:d3-scale-chromatic@3.1.1",
+      "kind": "npm",
+      "version": "3.1.1",
+      "url": "https://registry.npmjs.org/d3-scale-chromatic/-/d3-scale-chromatic-3.1.1.tgz",
+      "bundlePath": "upstream/npm/d3-scale-chromatic-3.1.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-scale-chromatic",
+      "integrity": "sha512-lA5gfN2yMvmChubmptnDiBfeGpHD7Yb1EbvCz0TZE0WHXhyR6W2allPuhKtzV5ILQRqeOdefF0qYtERReLUBDg=="
+    },
+    {
+      "id": "npm:d3-scale@4.0.3",
+      "kind": "npm",
+      "version": "4.0.3",
+      "url": "https://registry.npmjs.org/d3-scale/-/d3-scale-4.0.3.tgz",
+      "bundlePath": "upstream/npm/d3-scale-4.0.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-scale",
+      "integrity": "sha512-66cWobCNzcMvlfoaDHCxuIv9TBUWG1BLOWdv9kHHFuCr1JdqAWPvTmsaEYDD5NRMyWZ5+7u0GqiCDfMXMqh3hg=="
+    },
+    {
+      "id": "npm:d3-selection@3.0.1",
+      "kind": "npm",
+      "version": "3.0.1",
+      "url": "https://registry.npmjs.org/d3-selection/-/d3-selection-3.0.1.tgz",
+      "bundlePath": "upstream/npm/d3-selection-3.0.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-selection",
+      "integrity": "sha512-ODSf35vqCrlCfp7hrm0eZjvOosSXSYLjqvIlhMBV9q9VOx7EBJG6pc+uXBswEZNJgCGJ+qnKYcWutbZDIxe/Xg=="
+    },
+    {
+      "id": "npm:d3-shape@1.3.7",
+      "kind": "npm",
+      "version": "1.3.7",
+      "url": "https://registry.npmjs.org/d3-shape/-/d3-shape-1.3.7.tgz",
+      "bundlePath": "upstream/npm/d3-shape-1.3.7.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-shape",
+      "integrity": "sha512-EUkvKjqPFUAZyOlhY5gzCxCeI0Aep04LwIRpsZ/mLFelJiUfnK56jo5JMDSE7yyP2kLSb6LtF+S5chMk7uqPqw=="
+    },
+    {
+      "id": "npm:d3-shape@3.2.1",
+      "kind": "npm",
+      "version": "3.2.1",
+      "url": "https://registry.npmjs.org/d3-shape/-/d3-shape-3.2.1.tgz",
+      "bundlePath": "upstream/npm/d3-shape-3.2.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-shape",
+      "integrity": "sha512-dm2o+lbKdzg9tY7GEag/dB9hcbodLfwkE/DkvqbELJXaMz0yKzWWhZqhbI7CKubukA7HnRyz0avdtvi7EPxPvw=="
+    },
+    {
+      "id": "npm:d3-time-format@4.1.1",
+      "kind": "npm",
+      "version": "4.1.1",
+      "url": "https://registry.npmjs.org/d3-time-format/-/d3-time-format-4.1.1.tgz",
+      "bundlePath": "upstream/npm/d3-time-format-4.1.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-time-format",
+      "integrity": "sha512-22XaqjyCjpqgda20erhsOjGmC3vvYwTNYniKAd45W5UWLDF43moeOuV9qYpRqobIlsnK0UhnKZjUUJm3VgORUA=="
+    },
+    {
+      "id": "npm:d3-time@3.1.1",
+      "kind": "npm",
+      "version": "3.1.1",
+      "url": "https://registry.npmjs.org/d3-time/-/d3-time-3.1.1.tgz",
+      "bundlePath": "upstream/npm/d3-time-3.1.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-time",
+      "integrity": "sha512-Ze7rjrhMzdeulh0/hjcfFj7XLAHOfowtEMfsoG6DU866HPynQNW7Wfen6hzXcqKTv8XzxvF6Hzr5XD6bMHr2ug=="
+    },
+    {
+      "id": "npm:d3-timer@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-timer/-/d3-timer-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-timer-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-timer",
+      "integrity": "sha512-1Il1aliroVSErrv5aulRBxAY+7+DnaoLIWGd1C6SsBTWDeobWiP/V69vwb8vT6abR1kKwaNe1196pmaQ1fK90A=="
+    },
+    {
+      "id": "npm:d3-transition@3.0.2",
+      "kind": "npm",
+      "version": "3.0.2",
+      "url": "https://registry.npmjs.org/d3-transition/-/d3-transition-3.0.2.tgz",
+      "bundlePath": "upstream/npm/d3-transition-3.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-transition",
+      "integrity": "sha512-RcjCsdFgyFoDB+QXLC5m60ZkTN0k9zH+ovoLlTdJnDS1AbfbcuowiM4pCKSTOclNibS4f4J4cbv2m7O7y8NTOQ=="
+    },
+    {
+      "id": "npm:d3-zoom@3.0.1",
+      "kind": "npm",
+      "version": "3.0.1",
+      "url": "https://registry.npmjs.org/d3-zoom/-/d3-zoom-3.0.1.tgz",
+      "bundlePath": "upstream/npm/d3-zoom-3.0.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3-zoom",
+      "integrity": "sha512-kfjD3BDQu/FOatpZ6JdMSyIoDwTxIpI29ySTI2J5ZlDaH1WbuJGQJ2Q9oJkWTEZEW98j6idezoomSD3Cn2zwiw=="
+    },
+    {
+      "id": "npm:d3@7.9.2",
+      "kind": "npm",
+      "version": "7.9.2",
+      "url": "https://registry.npmjs.org/d3/-/d3-7.9.2.tgz",
+      "bundlePath": "upstream/npm/d3-7.9.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "d3",
+      "integrity": "sha512-ZKb/mONPVKzaO5UlcWcwN8bS4ezvQaYu+bsou+XgNABdGC800kwH651ADTbbTxMPHW13UlvbQafdmJQDk1w7Mg=="
+    },
+    {
+      "id": "npm:dagre-d3-es@7.0.14",
+      "kind": "npm",
+      "version": "7.0.14",
+      "url": "https://registry.npmjs.org/dagre-d3-es/-/dagre-d3-es-7.0.14.tgz",
+      "bundlePath": "upstream/npm/dagre-d3-es-7.0.14.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "dagre-d3-es",
+      "integrity": "sha512-P4rFMVq9ESWqmOgK+dlXvOtLwYg0i7u0HBGJER0LZDJT2VHIPAMZ/riPxqJceWMStH5+E61QxFra9kIS3AqdMg=="
+    },
+    {
+      "id": "npm:dayjs@1.11.23",
+      "kind": "npm",
+      "version": "1.11.23",
+      "url": "https://registry.npmjs.org/dayjs/-/dayjs-1.11.23.tgz",
+      "bundlePath": "upstream/npm/dayjs-1.11.23.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "dayjs",
+      "integrity": "sha512-QDTCU0M0MxR3hQfnlDJfwekQiaanm1ubOD231u73WBckQ/fsamwRLiE2GBz6D3a/xF1NgfiDLJjXBa1hYOYTtQ=="
+    },
+    {
+      "id": "npm:delaunator@5.1.0",
+      "kind": "npm",
+      "version": "5.1.0",
+      "url": "https://registry.npmjs.org/delaunator/-/delaunator-5.1.0.tgz",
+      "bundlePath": "upstream/npm/delaunator-5.1.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "delaunator",
+      "integrity": "sha512-AGrQ4QSgssa1NGmWmLPqN5NY2KajF5MqxetNEO+o0n3ZwZZeTmt7bBnvzHWrmkZFxGgr4HdyFgelzgi06otLuQ=="
+    },
+    {
+      "id": "npm:dompurify@3.5.1",
+      "kind": "npm",
+      "version": "3.5.1",
+      "url": "https://registry.npmjs.org/dompurify/-/dompurify-3.5.1.tgz",
+      "bundlePath": "upstream/npm/dompurify-3.5.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency",
+        "vendor-component:dompurify"
+      ],
+      "components": [
+        "dompurify"
+      ],
+      "name": "dompurify",
+      "integrity": "sha512-9fRTM0QJhaSDzR2y4Ym59AW3J3wvNIsQrFQmDilCsExEA/Daks2t5UXh75tE38PB7v8S2/3+JP1UT89Zo9YvEg=="
+    },
+    {
+      "id": "npm:es-toolkit@1.54.0",
+      "kind": "npm",
+      "version": "1.54.0",
+      "url": "https://registry.npmjs.org/es-toolkit/-/es-toolkit-1.54.0.tgz",
+      "bundlePath": "upstream/npm/es-toolkit-1.54.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "es-toolkit",
+      "integrity": "sha512-FJGi3boRWj37yPXkjLxSJnz0NZoDrBZbmWFz1EBu4bi57oeiOubUrucPwm4TEF4z5G4RIfD28utqMrXa/evTNQ=="
+    },
+    {
+      "id": "npm:fastdom@1.0.12",
+      "kind": "npm",
+      "version": "1.0.12",
+      "url": "https://registry.npmjs.org/fastdom/-/fastdom-1.0.12.tgz",
+      "bundlePath": "upstream/npm/fastdom-1.0.12.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "fastdom",
+      "integrity": "sha512-LB+xjSTEbjHE1cWsxu+tN2Xqr1kpi+V9aADI7sVM5ZMaXyYGPHULQMzpJMYqOTULK/73pUkWVzzObFRBkPr+hg=="
+    },
+    {
+      "id": "npm:hachure-fill@0.5.2",
+      "kind": "npm",
+      "version": "0.5.2",
+      "url": "https://registry.npmjs.org/hachure-fill/-/hachure-fill-0.5.2.tgz",
+      "bundlePath": "upstream/npm/hachure-fill-0.5.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "hachure-fill",
+      "integrity": "sha512-3GKBOn+m2LX9iq+JC1064cSFprJY4jL1jCXTcpnfER5HYE2l/4EfWSGzkPa/ZDBmYI0ZOEj5VHV/eKnPGkHuOg=="
+    },
+    {
+      "id": "npm:highlight.js@11.7.0",
+      "kind": "npm",
+      "version": "11.7.0",
+      "url": "https://registry.npmjs.org/highlight.js/-/highlight.js-11.7.0.tgz",
+      "bundlePath": "upstream/npm/highlight.js-11.7.0.tgz",
+      "roles": [
+        "vditor-bundled-source"
+      ],
+      "components": [
+        "highlight.js"
+      ],
+      "name": "highlight.js",
+      "integrity": "sha512-1rRqesRFhMO/PRF+G86evnyJkCgaZFOI+Z6kdj15TA18funfoqJXvgPCLSf0SWq3SRfg1j3HlDs8o4s3EGq1oQ=="
+    },
+    {
+      "id": "npm:iconv-lite@0.6.3",
+      "kind": "npm",
+      "version": "0.6.3",
+      "url": "https://registry.npmjs.org/iconv-lite/-/iconv-lite-0.6.3.tgz",
+      "bundlePath": "upstream/npm/iconv-lite-0.6.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "iconv-lite",
+      "integrity": "sha512-4fCk79wshMdzMp2rH06qWrJE4iolqLhCUH+OiuIgU++RB0+94NlDL81atO7GX55uUKueo0txHNtvEyI6D7WdMw=="
+    },
+    {
+      "id": "npm:import-meta-resolve@4.2.0",
+      "kind": "npm",
+      "version": "4.2.0",
+      "url": "https://registry.npmjs.org/import-meta-resolve/-/import-meta-resolve-4.2.0.tgz",
+      "bundlePath": "upstream/npm/import-meta-resolve-4.2.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "import-meta-resolve",
+      "integrity": "sha512-Iqv2fzaTQN28s/FwZAoFq0ZSs/7hMAHJVX+w8PZl3cY19Pxk6jFFalxQoIfW2826i/fDLXv8IiEZRIT0lDuWcg=="
+    },
+    {
+      "id": "npm:internmap@1.0.1",
+      "kind": "npm",
+      "version": "1.0.1",
+      "url": "https://registry.npmjs.org/internmap/-/internmap-1.0.1.tgz",
+      "bundlePath": "upstream/npm/internmap-1.0.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "internmap",
+      "integrity": "sha512-lDB5YccMydFBtasVtxnZ3MRBHuaoE8GKsppq+EchKL2U4nK/DmEpPHNH8MZe5HkMtpSiTSOZwfN0tzYjO/lJEw=="
+    },
+    {
+      "id": "npm:internmap@2.0.3",
+      "kind": "npm",
+      "version": "2.0.3",
+      "url": "https://registry.npmjs.org/internmap/-/internmap-2.0.3.tgz",
+      "bundlePath": "upstream/npm/internmap-2.0.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "internmap",
+      "integrity": "sha512-5Hh7Y1wQbvY5ooGgPbDaL5iYLAPzMTUrjMulskHLH6wnv/A+1q5rgEaiuqEjB+oxGXIVZs1FF+R/KPN3ZSQYYg=="
+    },
+    {
+      "id": "npm:katex@0.16.47",
+      "kind": "npm",
+      "version": "0.16.47",
+      "url": "https://registry.npmjs.org/katex/-/katex-0.16.47.tgz",
+      "bundlePath": "upstream/npm/katex-0.16.47.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "katex",
+      "integrity": "sha512-Eeo8Ys1doU1z+x8AZsPpQu+p/QcZBI5PeOo7QGQdy2x2m0MU/hYagBbGOmXwr5KVbEfVuWv9LpnQWeehogurjg=="
+    },
+    {
+      "id": "npm:katex@0.16.9",
+      "kind": "npm",
+      "version": "0.16.9",
+      "url": "https://registry.npmjs.org/katex/-/katex-0.16.9.tgz",
+      "bundlePath": "upstream/npm/katex-0.16.9.tgz",
+      "roles": [
+        "vditor-bundled-source"
+      ],
+      "components": [
+        "katex"
+      ],
+      "name": "katex",
+      "integrity": "sha512-fsSYjWS0EEOwvy81j3vRA8TEAhQhKiqO+FQaKWp0m39qwOzHVBgAUBIXWj1pB+O2W3fIpNa6Y9KSKCVbfPhyAQ=="
+    },
+    {
+      "id": "npm:khroma@2.1.0",
+      "kind": "npm",
+      "version": "2.1.0",
+      "url": "https://registry.npmjs.org/khroma/-/khroma-2.1.0.tgz",
+      "bundlePath": "upstream/npm/khroma-2.1.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "khroma",
+      "integrity": "sha512-Ls993zuzfayK269Svk9hzpeGUKob/sIgZzyHYdjQoAdQetRKpOLj+k/QQQ/6Qi0Yz65mlROrfd+Ev+1+7dz9Kw=="
+    },
+    {
+      "id": "npm:layout-base@1.0.2",
+      "kind": "npm",
+      "version": "1.0.2",
+      "url": "https://registry.npmjs.org/layout-base/-/layout-base-1.0.2.tgz",
+      "bundlePath": "upstream/npm/layout-base-1.0.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "layout-base",
+      "integrity": "sha512-8h2oVEZNktL4BH2JCOI90iD1yXwL6iNW7KcCKT2QZgQJR2vbqDsldCTPRU9NifTCqHZci57XvQQ15YTu+sTYPg=="
+    },
+    {
+      "id": "npm:layout-base@2.0.1",
+      "kind": "npm",
+      "version": "2.0.1",
+      "url": "https://registry.npmjs.org/layout-base/-/layout-base-2.0.1.tgz",
+      "bundlePath": "upstream/npm/layout-base-2.0.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "layout-base",
+      "integrity": "sha512-dp3s92+uNI1hWIpPGH3jK2kxE2lMjdXdr+DH8ynZHpd6PUlH6x6cbuXnoMmiNumznqaNO31xu9e79F0uuZ0JFg=="
+    },
+    {
+      "id": "npm:lodash-es@4.18.1",
+      "kind": "npm",
+      "version": "4.18.1",
+      "url": "https://registry.npmjs.org/lodash-es/-/lodash-es-4.18.1.tgz",
+      "bundlePath": "upstream/npm/lodash-es-4.18.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "lodash-es",
+      "integrity": "sha512-J8xewKD/Gk22OZbhpOVSwcs60zhd95ESDwezOFuA3/099925PdHJ7OFHNTGtajL3AlZkykD32HykiMo+BIBI8A=="
+    },
+    {
+      "id": "npm:marked@16.4.2",
+      "kind": "npm",
+      "version": "16.4.2",
+      "url": "https://registry.npmjs.org/marked/-/marked-16.4.2.tgz",
+      "bundlePath": "upstream/npm/marked-16.4.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "marked",
+      "integrity": "sha512-TI3V8YYWvkVf3KJe1dRkpnjs68JUPyEa5vjKrp1XEEJUAOaQc+Qj+L1qWbPd0SJuAdQkFU0h73sXXqwDYxsiDA=="
+    },
+    {
+      "id": "npm:mermaid@11.17.2",
+      "kind": "npm",
+      "version": "11.17.2",
+      "url": "https://registry.npmjs.org/mermaid/-/mermaid-11.17.2.tgz",
+      "bundlePath": "upstream/npm/mermaid-11.17.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency",
+        "vendor-component:mermaid"
+      ],
+      "components": [
+        "mermaid"
+      ],
+      "name": "mermaid",
+      "integrity": "sha512-V6K3C8EBdEsPFZXSKMJe6ppQOENxuHARr9GvHX4hh47lAbhMRD9qf4oEK7LoaRQxULMa80/qt5gHO73aCleBBg=="
+    },
+    {
+      "id": "npm:package-manager-detector@1.10.0",
+      "kind": "npm",
+      "version": "1.10.0",
+      "url": "https://registry.npmjs.org/package-manager-detector/-/package-manager-detector-1.10.0.tgz",
+      "bundlePath": "upstream/npm/package-manager-detector-1.10.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "package-manager-detector",
+      "integrity": "sha512-FlC7wr4YYRfVyk1E3u3qwi7Vh6qVvPowYkHQSDEoSKCN0o0F7w0TzNfJSBb/1rwEQbU3c96Exx/2vMYiCIx+wQ=="
+    },
+    {
+      "id": "npm:path-data-parser@0.1.0",
+      "kind": "npm",
+      "version": "0.1.0",
+      "url": "https://registry.npmjs.org/path-data-parser/-/path-data-parser-0.1.0.tgz",
+      "bundlePath": "upstream/npm/path-data-parser-0.1.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "path-data-parser",
+      "integrity": "sha512-NOnmBpt5Y2RWbuv0LMzsayp3lVylAHLPUTut412ZA3l+C4uw4ZVkQbjShYCQ8TCpUMdPapr4YjUqLYD6v68j+w=="
+    },
+    {
+      "id": "npm:points-on-curve@0.2.0",
+      "kind": "npm",
+      "version": "0.2.0",
+      "url": "https://registry.npmjs.org/points-on-curve/-/points-on-curve-0.2.0.tgz",
+      "bundlePath": "upstream/npm/points-on-curve-0.2.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "points-on-curve",
+      "integrity": "sha512-0mYKnYYe9ZcqMCWhUjItv/oHjvgEsfKvnUTg8sAtnHr3GVy7rGkXCb6d5cSyqrWqL4k81b9CPg3urd+T7aop3A=="
+    },
+    {
+      "id": "npm:points-on-path@0.2.1",
+      "kind": "npm",
+      "version": "0.2.1",
+      "url": "https://registry.npmjs.org/points-on-path/-/points-on-path-0.2.1.tgz",
+      "bundlePath": "upstream/npm/points-on-path-0.2.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "points-on-path",
+      "integrity": "sha512-25ClnWWuw7JbWZcgqY/gJ4FQWadKxGWk+3kR/7kD0tCaDtPPMj7oHu2ToLaVhfpnHrZzYby2w6tUA0eOIuUg8g=="
+    },
+    {
+      "id": "npm:robust-predicates@3.0.3",
+      "kind": "npm",
+      "version": "3.0.3",
+      "url": "https://registry.npmjs.org/robust-predicates/-/robust-predicates-3.0.3.tgz",
+      "bundlePath": "upstream/npm/robust-predicates-3.0.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "robust-predicates",
+      "integrity": "sha512-NS3levdsRIUOmiJ8FZWCP7LG3QpJyrs/TE0Zpf1yvZu8cAJJ6QMW92H1c7kWpdIHo8RvmLxN/o2JXTKHp74lUA=="
+    },
+    {
+      "id": "npm:roughjs@4.6.6",
+      "kind": "npm",
+      "version": "4.6.6",
+      "url": "https://registry.npmjs.org/roughjs/-/roughjs-4.6.6.tgz",
+      "bundlePath": "upstream/npm/roughjs-4.6.6.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "roughjs",
+      "integrity": "sha512-ZUz/69+SYpFN/g/lUlo2FXcIjRkSu3nDarreVdGGndHEBJ6cXPdKguS8JGxwj5HA5xIbVKSmLgr5b3AWxtRfvQ=="
+    },
+    {
+      "id": "npm:rw@1.3.3",
+      "kind": "npm",
+      "version": "1.3.3",
+      "url": "https://registry.npmjs.org/rw/-/rw-1.3.3.tgz",
+      "bundlePath": "upstream/npm/rw-1.3.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "rw",
+      "integrity": "sha512-PdhdWy89SiZogBLaw42zdeqtRJ//zFd2PgQavcICDUgJT5oW10QCRKbJ6bg4r0/UY2M6BWd5tkxuGFRvCkgfHQ=="
+    },
+    {
+      "id": "npm:safer-buffer@2.1.2",
+      "kind": "npm",
+      "version": "2.1.2",
+      "url": "https://registry.npmjs.org/safer-buffer/-/safer-buffer-2.1.2.tgz",
+      "bundlePath": "upstream/npm/safer-buffer-2.1.2.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "safer-buffer",
+      "integrity": "sha512-YZo3K82SD7Riyi0E1EQPojLz7kpepnSQI9IyPbHHg1XXXevb5dJI7tpyN2ADxGcQbHG7vcyRHk0cbwqcQriUtg=="
+    },
+    {
+      "id": "npm:strictdom@1.0.1",
+      "kind": "npm",
+      "version": "1.0.1",
+      "url": "https://registry.npmjs.org/strictdom/-/strictdom-1.0.1.tgz",
+      "bundlePath": "upstream/npm/strictdom-1.0.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "strictdom",
+      "integrity": "sha512-cEmp9QeXXRmjj/rVp9oyiqcvyocWab/HaoN4+bwFeZ7QzykJD6L3yD4v12K1x0tHpqRqVpJevN3gW7kyM39Bqg=="
+    },
+    {
+      "id": "npm:stylis@4.4.0",
+      "kind": "npm",
+      "version": "4.4.0",
+      "url": "https://registry.npmjs.org/stylis/-/stylis-4.4.0.tgz",
+      "bundlePath": "upstream/npm/stylis-4.4.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "stylis",
+      "integrity": "sha512-5Z9ZpRzfuH6l/UAvCPAPUo3665Nk2wLaZU3x+TLHKVzIz33+sbJqbtrYoC3KD4/uVOr2Zp+L0LySezP9OHV9yA=="
+    },
+    {
+      "id": "npm:svelte@5.61.1",
+      "kind": "npm",
+      "version": "5.61.1",
+      "url": "https://registry.npmjs.org/svelte/-/svelte-5.61.1.tgz",
+      "bundlePath": "upstream/npm/svelte-5.61.1.tgz",
+      "roles": [
+        "vendor-component:svelte"
+      ],
+      "components": [
+        "svelte"
+      ],
+      "name": "svelte",
+      "integrity": "sha512-2YU/U7NOZETqZwyug2CM/tGF361yMEq6XwRvs1pArKGUixpLTbPKUN8oFuDi26Vtzj0QDuullT3NEAuRW4j0FQ=="
+    },
+    {
+      "id": "npm:tinyexec@1.5.1",
+      "kind": "npm",
+      "version": "1.5.1",
+      "url": "https://registry.npmjs.org/tinyexec/-/tinyexec-1.5.1.tgz",
+      "bundlePath": "upstream/npm/tinyexec-1.5.1.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "tinyexec",
+      "integrity": "sha512-ncVVchJeBcLMSNzA59tp8kx2Z6KYoQxMexzwWxBAA5NctPBN2iJxAlfRAgIGAnnTCevY3MPO0MA2aPE070LYfw=="
+    },
+    {
+      "id": "npm:ts-dedent@2.3.0",
+      "kind": "npm",
+      "version": "2.3.0",
+      "url": "https://registry.npmjs.org/ts-dedent/-/ts-dedent-2.3.0.tgz",
+      "bundlePath": "upstream/npm/ts-dedent-2.3.0.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "ts-dedent",
+      "integrity": "sha512-JfJeIHke7y2egdGGgRAvpCwYFUsHlM2gPcrVOxFkznt/4uzQ7HFmvE63iFHVLBJNDuyDOQgijDK/tXH/f6Msjg=="
+    },
+    {
+      "id": "npm:uuid@14.0.3",
+      "kind": "npm",
+      "version": "14.0.3",
+      "url": "https://registry.npmjs.org/uuid/-/uuid-14.0.3.tgz",
+      "bundlePath": "upstream/npm/uuid-14.0.3.tgz",
+      "roles": [
+        "mermaid-runtime-dependency"
+      ],
+      "components": [],
+      "name": "uuid",
+      "integrity": "sha512-Sc5u1VVln93y1Xnz4R+CunOZc7R9LUcTmhj7Rc7Eg3HVcf7rVn2FOoa812fe0W8p3jD7xeoGSYbfqCGGH2B6xw=="
+    },
+    {
+      "id": "npm:vditor@4.0.1",
+      "kind": "npm",
+      "version": "4.0.1",
+      "url": "https://registry.npmjs.org/vditor/-/vditor-4.0.1.tgz",
+      "bundlePath": "upstream/npm/vditor-4.0.1.tgz",
+      "roles": [
+        "vendor-component:vditor"
+      ],
+      "components": [
+        "vditor"
+      ],
+      "name": "vditor",
+      "integrity": "sha512-CyajvPNE8fjCgEAzAaSxVEEWwQMJ5FTIVkNn3k+5IRaldqGwPRr8Dx2QLALHGCby8L/AJ6pQXjXiSPUGhHGmDw=="
+    },
+    {
+      "id": "npm:vite@7.3.8",
+      "kind": "npm",
+      "version": "7.3.8",
+      "url": "https://registry.npmjs.org/vite/-/vite-7.3.8.tgz",
+      "bundlePath": "upstream/npm/vite-7.3.8.tgz",
+      "roles": [
+        "vendor-component:vite"
+      ],
+      "components": [
+        "vite"
+      ],
+      "name": "vite",
+      "integrity": "sha512-3tTi78MAKhVk9h+YZVXMQ8POmneJuE97QUPAWtJghHzhH7BAyiqQOC2KZh1DWOsu/USB2cRXhznPByaabvYXfw=="
+    }
+  ],
+  "mermaidDependencies": [
+    "npm:@antfu/install-pkg@2.1.0",
+    "npm:@braintree/sanitize-url@7.1.2",
+    "npm:@chevrotain/types@11.1.2",
+    "npm:@iconify/types@2.0.0",
+    "npm:@iconify/utils@3.1.8",
+    "npm:@mermaid-js/parser@1.2.1",
+    "npm:@types/d3-array@3.2.2",
+    "npm:@types/d3-axis@3.0.6",
+    "npm:@types/d3-brush@3.0.6",
+    "npm:@types/d3-chord@3.0.6",
+    "npm:@types/d3-color@3.1.3",
+    "npm:@types/d3-contour@3.0.6",
+    "npm:@types/d3-delaunay@6.0.4",
+    "npm:@types/d3-dispatch@3.0.7",
+    "npm:@types/d3-drag@3.0.7",
+    "npm:@types/d3-dsv@3.0.7",
+    "npm:@types/d3-ease@3.0.2",
+    "npm:@types/d3-fetch@3.0.7",
+    "npm:@types/d3-force@3.0.10",
+    "npm:@types/d3-format@3.0.4",
+    "npm:@types/d3-geo@3.1.1",
+    "npm:@types/d3-hierarchy@3.1.7",
+    "npm:@types/d3-interpolate@3.0.4",
+    "npm:@types/d3-path@3.1.1",
+    "npm:@types/d3-polygon@3.0.2",
+    "npm:@types/d3-quadtree@3.0.6",
+    "npm:@types/d3-random@3.0.4",
+    "npm:@types/d3-scale-chromatic@3.1.0",
+    "npm:@types/d3-scale@4.0.9",
+    "npm:@types/d3-selection@3.0.14",
+    "npm:@types/d3-shape@3.2.0",
+    "npm:@types/d3-time-format@4.0.3",
+    "npm:@types/d3-time@3.0.4",
+    "npm:@types/d3-timer@3.0.2",
+    "npm:@types/d3-transition@3.0.9",
+    "npm:@types/d3-zoom@3.0.9",
+    "npm:@types/d3@7.4.3",
+    "npm:@types/geojson@7946.0.16",
+    "npm:@upsetjs/venn.js@2.0.0",
+    "npm:commander@7.2.0",
+    "npm:commander@8.3.0",
+    "npm:cose-base@1.0.3",
+    "npm:cose-base@2.2.0",
+    "npm:cytoscape-cose-bilkent@4.1.0",
+    "npm:cytoscape-fcose@2.2.0",
+    "npm:cytoscape@3.35.1",
+    "npm:d3-array@2.12.1",
+    "npm:d3-array@3.2.5",
+    "npm:d3-axis@3.0.1",
+    "npm:d3-brush@3.0.1",
+    "npm:d3-chord@3.0.2",
+    "npm:d3-color@3.1.1",
+    "npm:d3-contour@4.0.3",
+    "npm:d3-delaunay@6.0.6",
+    "npm:d3-dispatch@3.0.2",
+    "npm:d3-drag@3.0.1",
+    "npm:d3-dsv@3.0.2",
+    "npm:d3-ease@3.0.2",
+    "npm:d3-fetch@3.0.2",
+    "npm:d3-force@3.0.1",
+    "npm:d3-format@3.1.3",
+    "npm:d3-geo@3.1.2",
+    "npm:d3-hierarchy@3.1.3",
+    "npm:d3-interpolate@3.0.2",
+    "npm:d3-path@1.0.9",
+    "npm:d3-path@3.1.1",
+    "npm:d3-polygon@3.0.2",
+    "npm:d3-quadtree@3.0.2",
+    "npm:d3-random@3.0.2",
+    "npm:d3-sankey@0.12.3",
+    "npm:d3-scale-chromatic@3.1.1",
+    "npm:d3-scale@4.0.3",
+    "npm:d3-selection@3.0.1",
+    "npm:d3-shape@1.3.7",
+    "npm:d3-shape@3.2.1",
+    "npm:d3-time-format@4.1.1",
+    "npm:d3-time@3.1.1",
+    "npm:d3-timer@3.0.2",
+    "npm:d3-transition@3.0.2",
+    "npm:d3-zoom@3.0.1",
+    "npm:d3@7.9.2",
+    "npm:dagre-d3-es@7.0.14",
+    "npm:dayjs@1.11.23",
+    "npm:delaunator@5.1.0",
+    "npm:dompurify@3.5.1",
+    "npm:es-toolkit@1.54.0",
+    "npm:fastdom@1.0.12",
+    "npm:hachure-fill@0.5.2",
+    "npm:iconv-lite@0.6.3",
+    "npm:import-meta-resolve@4.2.0",
+    "npm:internmap@1.0.1",
+    "npm:internmap@2.0.3",
+    "npm:katex@0.16.47",
+    "npm:khroma@2.1.0",
+    "npm:layout-base@1.0.2",
+    "npm:layout-base@2.0.1",
+    "npm:lodash-es@4.18.1",
+    "npm:marked@16.4.2",
+    "npm:package-manager-detector@1.10.0",
+    "npm:path-data-parser@0.1.0",
+    "npm:points-on-curve@0.2.0",
+    "npm:points-on-path@0.2.1",
+    "npm:robust-predicates@3.0.3",
+    "npm:roughjs@4.6.6",
+    "npm:rw@1.3.3",
+    "npm:safer-buffer@2.1.2",
+    "npm:strictdom@1.0.1",
+    "npm:stylis@4.4.0",
+    "npm:tinyexec@1.5.1",
+    "npm:ts-dedent@2.3.0",
+    "npm:uuid@14.0.3"
+  ],
+  "extractedSources": [
+    {
+      "source": "go:github.com/88250/lute@1.7.6",
+      "files": [
+        {
+          "archivePath": "github.com/88250/lute@v1.7.6/go.mod",
+          "bundlePath": "upstream/lute/go.mod"
+        },
+        {
+          "archivePath": "github.com/88250/lute@v1.7.6/go.sum",
+          "bundlePath": "upstream/lute/go.sum"
+        },
+        {
+          "archivePath": "github.com/88250/lute@v1.7.6/LICENSE",
+          "bundlePath": "upstream/lute/LICENSE"
+        },
+        {
+          "archivePath": "github.com/88250/lute@v1.7.6/javascript/build.sh",
+          "bundlePath": "upstream/lute/javascript/build.sh"
+        }
+      ]
+    }
+  ],
+  "recipes": {
+    "lute": {
+      "commands": [
+        "GOOS=js GOARCH=ecmascript go list -tags javascript -f {{.Deps}}",
+        "GOOS=js GOARCH=ecmascript gopherjs build --tags javascript -o lute.min.js -m"
+      ],
+      "commit": "1f5951d8baaa29542bfa7c41415f4d68fa040202",
+      "go": "1.21.13",
+      "gopherjs": "1.17.2",
+      "module": "github.com/88250/lute",
+      "note": "Build Lute's JavaScript engine from javascript/ with Go 1.21.13 and GopherJS 1.17.2, then place it at Vditor dist/js/lute/lute.min.js. Lute's Markdown logic is unmodified; the vendor script only removes the remote emoji CDN literal.",
+      "output": "javascript/lute.min.js",
+      "tag": "v1.7.6"
+    },
+    "mermaid": {
+      "buildScript": "scripts/build-mermaid.mjs",
+      "note": "Mermaid is rebuilt from the exact package-lock.json runtime dependency graph with esbuild; the generated wrapper forces securityLevel=strict, htmlLabels=false, disables the internal math renderer, and sanitizes the SVG.",
+      "package": "mermaid",
+      "version": "11.17.2"
+    },
+    "note-ui": {
+      "commands": [
+        "cd plugins/notes/web",
+        "npm ci",
+        "npm run build"
+      ],
+      "lockfile": "package-lock.json",
+      "node": "24.22.2",
+      "nodeFile": ".nvmrc",
+      "note": "The committed plugins/notes/ui tree is reproducible from this source tree and the pinned Node/npm toolchain; no runtime Node is shipped."
+    },
+    "vditor": {
+      "commit": "3a0c64cf97345c2b8a0e1d6d53abbc787d53988c",
+      "note": "The npm package is built from the v4.0.1 tag. The vendoring script copies the allowlisted offline subset and removes Lute's remote emoji CDN literal; the Vite transform applies build/vditor-patch.ts before bundling.",
+      "package": "vditor",
+      "patch": "build/vditor-patch.ts",
+      "tag": "v4.0.1",
+      "vendorScript": "scripts/vendor-vditor.mjs",
+      "version": "4.0.1"
+    }
+  },
+  "repository": {
+    "entries": [
+      {
+        "source": "LICENSE",
+        "bundlePath": "LICENSE"
+      },
+      {
+        "source": "NOTICE",
+        "bundlePath": "NOTICE"
+      },
+      {
+        "source": "resources/THIRD-PARTY-NOTICES.md",
+        "bundlePath": "THIRD-PARTY-NOTICES.md"
+      },
+      {
+        "source": "plugins/notes/web",
+        "bundlePath": "natcatty/plugins/notes/web"
+      },
+      {
+        "source": "plugins/notes/cmd",
+        "bundlePath": "natcatty/plugins/notes/cmd"
+      },
+      {
+        "source": "plugins/notes/engine",
+        "bundlePath": "natcatty/plugins/notes/engine"
+      },
+      {
+        "source": "plugins/notes/protocol",
+        "bundlePath": "natcatty/plugins/notes/protocol"
+      },
+      {
+        "source": "plugins/notes/i18n",
+        "bundlePath": "natcatty/plugins/notes/i18n"
+      },
+      {
+        "source": "plugins/notes/go.mod",
+        "bundlePath": "natcatty/plugins/notes/go.mod"
+      },
+      {
+        "source": "plugins/notes/build.sh",
+        "bundlePath": "natcatty/plugins/notes/build.sh"
+      },
+      {
+        "source": "plugins/notes/target.json",
+        "bundlePath": "natcatty/plugins/notes/target.json"
+      },
+      {
+        "source": "plugins/notes/plugin.toml",
+        "bundlePath": "natcatty/plugins/notes/plugin.toml"
+      },
+      {
+        "source": "plugins/notes/ui/licenses",
+        "bundlePath": "natcatty/plugins/notes/ui/licenses"
+      }
+    ],
+    "mustInclude": [
+      "natcatty/plugins/notes/web/package-lock.json",
+      "natcatty/plugins/notes/web/package.json",
+      "natcatty/plugins/notes/web/.nvmrc",
+      "natcatty/plugins/notes/web/vite.config.ts",
+      "natcatty/plugins/notes/web/build/vditor-patch.ts",
+      "natcatty/plugins/notes/web/scripts/vendor-vditor.mjs",
+      "natcatty/plugins/notes/web/scripts/build-mermaid.mjs",
+      "natcatty/plugins/notes/web/vendor-manifest.json",
+      "natcatty/plugins/notes/web/source-recipes.json",
+      "natcatty/plugins/notes/web/source-manifest.json",
+      "natcatty/plugins/notes/web/src/main.ts",
+      "natcatty/plugins/notes/web/src/App.svelte",
+      "natcatty/plugins/notes/web/src/editor/Editor.svelte",
+      "natcatty/plugins/notes/web/src/editor/markdown.ts",
+      "natcatty/plugins/notes/ui/licenses/THIRD-PARTY-NOTICES.txt",
+      "THIRD-PARTY-NOTICES.md",
+      "NOTICE",
+      "LICENSE"
+    ]
+  }
+}

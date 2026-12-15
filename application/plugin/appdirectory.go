@@ -765,6 +765,13 @@ func (m *Manager) appDirectoryConsentReview(ctx context.Context,
 			Placements: append([]domainplugin.Placement(nil), view.Placements...),
 		})
 	}
+	for _, section := range manifest.Contributions.VaultSections {
+		review.VaultSections = append(review.VaultSections,
+			domainplugin.VaultSectionConsent{
+				ID: section.ID, View: section.View, Title: section.Title,
+				TitleKey: section.TitleKey, Icon: section.Icon, Order: section.Order,
+			})
+	}
 	for _, command := range manifest.Contributions.Commands {
 		review.Commands = append(review.Commands, domainplugin.CommandConsent{
 			ID: command.ID, Title: command.Title,
@@ -838,6 +845,8 @@ func (m *Manager) enableAppDirectory(ctx context.Context, id string,
 	}
 	record.Dependencies = append([]domainplugin.Dependency(nil),
 		entry.Manifest.Dependencies...)
+	record.VaultSections = append([]domainplugin.VaultSection(nil),
+		entry.Manifest.Contributions.VaultSections...)
 	digestMatches := approved && record.PackageSHA256 == entry.Digest
 	if decisions == nil {
 		if !digestMatches || !grantsSatisfyManifest(record, entry.Manifest) {
@@ -942,6 +951,8 @@ func (m *Manager) enableAppDirectory(ctx context.Context, id string,
 	record.Enabled = true
 	record.Reason = ""
 	record.PackageSHA256 = entry.Digest
+	record.VaultSections = append([]domainplugin.VaultSection(nil),
+		entry.Manifest.Contributions.VaultSections...)
 	if !approved {
 		record.InstalledAt = now
 	}
@@ -998,6 +1009,13 @@ func (m *Manager) currentGrants(record domainplugin.InstallRecord,
 }
 
 func (m *Manager) loadAppDirectory(ctx context.Context, id, directory string) error {
+	if err := m.appDirectoryActivationGuard(id); err != nil {
+		if record, ok, recordErr := m.appDirectoryRecord(ctx, id); recordErr == nil && ok {
+			record.Reason = err.Error()
+			_ = m.saveAppDirectoryRecord(ctx, record)
+		}
+		return err
+	}
 	_, loadErr := m.container.LoadAppDirectory(ctx, directory)
 	if loadErr == nil {
 		m.clearDiagnostic(id)
@@ -1014,6 +1032,13 @@ func (m *Manager) loadAppDirectory(ctx context.Context, id, directory string) er
 		m.clearDiagnostic(id)
 	}
 	return loadErr
+}
+
+func (m *Manager) appDirectoryActivationGuard(id string) error {
+	if m == nil || m.appDirGuard == nil {
+		return nil
+	}
+	return m.appDirGuard(id)
 }
 
 func (m *Manager) disableAppDirectory(ctx context.Context, id string) error {
@@ -1327,6 +1352,11 @@ func (m *Manager) RestoreAppDirectory(ctx context.Context) error {
 			continue
 		}
 		if unavailable, _ := m.appDirectoryUnavailable(); unavailable {
+			continue
+		}
+		if guardErr := m.appDirectoryActivationGuard(id); guardErr != nil {
+			record.Reason = guardErr.Error()
+			_ = m.saveAppDirectoryRecord(ctx, record)
 			continue
 		}
 		record.NormalizeGrants(string(SubjectForInstalled(domainplugin.SourceAppDirectory, id)))

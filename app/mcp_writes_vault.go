@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -21,7 +20,7 @@ import (
 	"github.com/mslxl/natcatty/domain/vaultimport"
 )
 
-// This file maps the Vault, Note, Group, Snippet, and Port Forwarding write
+// This file maps the Vault, Group, Snippet, and Port Forwarding write
 // tools onto their application services. Fields the application has no
 // behavior for are reported in the result's ignoredFields list instead of
 // being silently represented as saved state.
@@ -525,165 +524,6 @@ func (e *mcpWriteExecutor) importHosts(ctx context.Context, tool string,
 		"skipped": committed.Skipped, "groupsCreated": committed.GroupsCreated,
 		"familyCreated": committed.FamilyCreated, "done": committed.Done,
 	}, nil
-}
-
-func (e *mcpWriteExecutor) executeNotes(ctx context.Context, tool string,
-	arguments map[string]any) (map[string]any, error) {
-
-	switch tool {
-	case "vault_notes_create":
-		title := stringParam(arguments, "title")
-		if title == "" {
-			return nil, appmcp.InvalidArgumentError(tool, "title is required.")
-		}
-		note, err := e.vault.CreateNote(ctx, domainvault.NoteDraft{
-			Title: title, Content: stringParam(arguments, "content"),
-			Group: stringParam(arguments, "group"),
-		})
-		if err != nil {
-			return nil, e.vaultToolError(tool, err)
-		}
-		result := noteSummary(note)
-		result["ok"] = true
-		if ignored := noteIgnoredFields(arguments); len(ignored) > 0 {
-			result["ignoredFields"] = ignored
-		}
-		return result, nil
-	case "vault_notes_update":
-		noteID := stringParam(arguments, "noteId")
-		if noteID == "" {
-			return nil, appmcp.InvalidArgumentError(tool, "noteId is required.")
-		}
-		existing, err := e.vault.GetNote(ctx, noteID)
-		if err != nil {
-			return nil, e.vaultToolError(tool, err)
-		}
-		draft := domainvault.NoteDraft{
-			Title: existing.Title, Content: existing.Content, Group: existing.Group,
-		}
-		if hasArg(arguments, "title") {
-			draft.Title = stringParam(arguments, "title")
-		}
-		if hasArg(arguments, "content") {
-			draft.Content = stringParam(arguments, "content")
-		}
-		if hasArg(arguments, "group") {
-			draft.Group = stringParam(arguments, "group")
-		}
-		note, err := e.vault.UpdateNote(ctx, noteID, draft)
-		if err != nil {
-			return nil, e.vaultToolError(tool, err)
-		}
-		result := noteSummary(note)
-		result["ok"] = true
-		if ignored := noteIgnoredFields(arguments); len(ignored) > 0 {
-			result["ignoredFields"] = ignored
-		}
-		return result, nil
-	case "vault_notes_delete":
-		noteID := stringParam(arguments, "noteId")
-		if noteID == "" {
-			return nil, appmcp.InvalidArgumentError(tool, "noteId is required.")
-		}
-		if err := e.vault.DeleteNote(ctx, noteID); err != nil {
-			return nil, e.vaultToolError(tool, err)
-		}
-		return map[string]any{"ok": true, "noteId": noteID, "deleted": true}, nil
-	case "vault_notes_import":
-		return e.importNotes(ctx, tool, arguments)
-	}
-	return nil, appmcp.ToolUnavailableError(tool, "Unsupported Note write.")
-}
-
-func noteSummary(note domainvault.Note) map[string]any {
-	return map[string]any{
-		"id": note.ID, "title": note.Title, "group": note.Group,
-		"contentLength": len(note.Content),
-	}
-}
-
-func noteIgnoredFields(arguments map[string]any) []string {
-	ignored := make([]string, 0)
-	for _, key := range []string{"linkedHostIds", "tags"} {
-		if hasArg(arguments, key) {
-			ignored = append(ignored, key)
-		}
-	}
-	return ignored
-}
-
-type noteImportDocument struct {
-	FileName string `json:"fileName"`
-	Content  string `json:"content"`
-	Title    string `json:"title"`
-}
-
-func (e *mcpWriteExecutor) importNotes(ctx context.Context, tool string,
-	arguments map[string]any) (map[string]any, error) {
-
-	group := stringParam(arguments, "group")
-	documents := make([]noteImportDocument, 0)
-	if rawDocuments := stringParam(arguments, "documents"); rawDocuments != "" {
-		if hasArg(arguments, "content") {
-			return nil, appmcp.InvalidArgumentError(tool,
-				"content and documents cannot be combined.")
-		}
-		if err := json.Unmarshal([]byte(rawDocuments), &documents); err != nil {
-			return nil, appmcp.InvalidArgumentError(tool, "documents must be a JSON array.")
-		}
-	} else {
-		documents = append(documents, noteImportDocument{
-			FileName: stringParam(arguments, "fileName"),
-			Content:  stringParam(arguments, "content"),
-			Title:    stringParam(arguments, "title"),
-		})
-	}
-	if len(documents) == 0 {
-		return nil, appmcp.InvalidArgumentError(tool, "documents must not be empty.")
-	}
-	created := make([]map[string]any, 0, len(documents))
-	for _, document := range documents {
-		title := strings.TrimSpace(document.Title)
-		if title == "" {
-			title = noteTitleFromMarkdown(document.Content)
-		}
-		if title == "" {
-			title = titleFromFileName(document.FileName)
-		}
-		if title == "" {
-			return nil, appmcp.InvalidArgumentError(tool,
-				"Each imported Note needs a title, a level-one heading, or a fileName.")
-		}
-		note, err := e.vault.CreateNote(ctx, domainvault.NoteDraft{
-			Title: title, Content: document.Content, Group: group,
-		})
-		if err != nil {
-			return nil, e.vaultToolError(tool, err)
-		}
-		created = append(created, noteSummary(note))
-	}
-	return map[string]any{"ok": true, "imported": created, "count": len(created)}, nil
-}
-
-func noteTitleFromMarkdown(content string) string {
-	for _, line := range strings.Split(content, "\n") {
-		line = strings.TrimSpace(strings.TrimSuffix(line, "\r"))
-		if strings.HasPrefix(line, "# ") {
-			if title := strings.TrimSpace(line[2:]); title != "" {
-				return title
-			}
-		}
-	}
-	return ""
-}
-
-func titleFromFileName(fileName string) string {
-	if strings.TrimSpace(fileName) == "" {
-		return ""
-	}
-	base := path.Base(strings.ReplaceAll(fileName, `\`, "/"))
-	base = strings.TrimSuffix(base, path.Ext(base))
-	return strings.TrimSpace(base)
 }
 
 func (e *mcpWriteExecutor) executeGroups(ctx context.Context, tool string,

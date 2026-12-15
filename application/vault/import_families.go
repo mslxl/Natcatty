@@ -19,13 +19,6 @@ func (s *Service) ImportSnippetsJSON(ctx context.Context, text string) (FamilyIm
 	return s.importFamilyDocument(ctx, text, vaultimport.FormatSnippets)
 }
 
-// ImportNotesZIP restores the notes export archive. The archive's versioned
-// manifest is authoritative for title and Note Group; the human-readable
-// Markdown layout is only a fallback.
-func (s *Service) ImportNotesZIP(ctx context.Context, archive []byte) (FamilyImportResult, error) {
-	return s.importFamilyDocument(ctx, string(archive), vaultimport.FormatNotesZIP)
-}
-
 // ImportKeysJSON restores Keys from a keys export. A Key without private
 // material produces no Key because an imported Key needs material to be
 // usable.
@@ -48,8 +41,6 @@ func (s *Service) importFamilyDocument(ctx context.Context, text string,
 	switch format {
 	case vaultimport.FormatSnippets:
 		created = preview.FamilyCounts.Snippets
-	case vaultimport.FormatNotesZIP:
-		created = preview.FamilyCounts.Notes
 	case vaultimport.FormatKeys:
 		created = preview.FamilyCounts.Keys
 	}

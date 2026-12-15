@@ -208,9 +208,9 @@ func TestTopdownViewFinishesItsOwnSideFrame(t *testing.T) {
 			return func(c *ui.Context) { ui.Text(c, "files-panel") }
 		}}),
 		state.WithSideTools(state.SideTool{
-			ID: state.SideNotes,
+			ID: state.SideScripts,
 			View: func(state.SideTarget, float32) func(*ui.Context) {
-				return func(c *ui.Context) { ui.Text(c, "notes-tool") }
+				return func(c *ui.Context) { ui.Text(c, "scripts-tool") }
 			},
 			Hide: func() { hidden++ },
 		}),
@@ -230,9 +230,9 @@ func TestTopdownViewFinishesItsOwnSideFrame(t *testing.T) {
 		t.Fatalf("no Tab at %d", index)
 	}
 	shellState.ToggleFiles(tabID, "", "")
-	shellState.SetSideTool(tabID, state.SideNotes)
+	shellState.SetSideTool(tabID, state.SideScripts)
 	tester.Frame()
-	if !tester.HasText("notes-tool") {
+	if !tester.HasText("scripts-tool") {
 		t.Fatalf("the top-down view did not render the side panel: %v", tester.Texts())
 	}
 	if hidden != 0 {
@@ -248,7 +248,7 @@ func TestTopdownViewFinishesItsOwnSideFrame(t *testing.T) {
 	if hidden != 0 {
 		t.Fatalf("the closing drawer stopped the tool before it left: hides = %d", hidden)
 	}
-	if !tester.HasText("notes-tool") {
+	if !tester.HasText("scripts-tool") {
 		t.Fatalf("the closing drawer did not paint the tool: %v", tester.Texts())
 	}
 	// The drawer holds the tool until its run ends; then this renderer, under

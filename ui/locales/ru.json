@@ -65,7 +65,6 @@
   "navNetworks": "Сети",
   "navForwarding": "Переадресация портов",
   "navSnippets": "Сниппеты",
-  "navNotes": "Заметки",
   "navKnownHosts": "Известные хосты",
   "vaultLocalTerminal": "Терминал",
   "vaultSerial": "COM-порт",
@@ -428,7 +427,6 @@
   "vaultImportFormatNetcattyJSON": "Netcatty JSON",
   "vaultImportFormatSnippets": "Сниппеты Netcatty",
   "vaultImportFormatKeys": "Ключи Netcatty",
-  "vaultImportFormatNotesZIP": "Заметки Netcatty (ZIP)",
   "vaultImportFamily": "{count, plural, one {Также будет восстановлена # запись вне списка хостов.} few {Также будут восстановлены # записи вне списка хостов.} many {Также будет восстановлено # записей вне списка хостов.} other {Также будет восстановлено # записей вне списка хостов.}}",
   "vaultImportFamilyRows": "Другие записи",
   "vaultImportFamilySelected": "{count, plural, one {Также будет восстановлена # другая запись.} few {Также будут восстановлены # другие записи.} many {Также будет восстановлено # других записей.} other {Также будет восстановлено # других записей.}}",
@@ -444,16 +442,12 @@
   "vaultImportFamilyGroup": "Группа",
   "vaultImportFamilySnippetPackage": "Пакет сниппетов",
   "vaultImportFamilySnippet": "Сниппет",
-  "vaultImportFamilyNoteGroup": "Группа заметок",
-  "vaultImportFamilyNote": "Заметка",
   "vaultImportFamilyKey": "Ключ",
   "vaultImportFamilyIdentity": "Учётные данные",
   "vaultImportFamilyProxyProfile": "Профиль прокси",
   "vaultImportFamilyNetworkProfile": "Профиль сети",
   "vaultImportFamilyKnownHost": "Известный хост",
-  "vaultImportIssueInvalidArchive": "Архив ZIP повреждён или недействителен.",
-  "vaultImportIssueInvalidManifest": "Манифест заметок недействителен; используются имена файлов.",
-  "vaultImportIssueMissingNoteEntry": "Для записи манифеста отсутствует файл Markdown.",
+  "vaultImportIssueLegacyNotes": "Этот файл содержит заметки хранилища из предыдущей версии. Они больше здесь не импортируются.",
   "vaultImportIssueKeyWithoutMaterial": "Ключ «{label}» восстановлен без закрытого материала; добавьте его, прежде чем использовать ключ для аутентификации.",
   "@vaultImportIssueKeyWithoutMaterial": {
     "description": "A Key record was restored without private material.",
@@ -1474,196 +1468,6 @@
   "vaultSnippetProblemMissingVariables": "Заполните все обязательные переменные перед запуском.",
   "vaultSnippetProblem": "Сниппет некорректен.",
   "vaultSnippetProblemPackage": "Некорректный путь пакета сниппетов.",
-  "vaultNoteListTitle": "Заметки ({count})",
-  "@vaultNoteListTitle": {
-    "description": "The Vault's Note list heading and its Note count.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "3"
-      }
-    }
-  },
-  "vaultNoteEmpty": "Заметок пока нет. Создайте заметку в Markdown.",
-  "@vaultNoteEmpty": {
-    "description": "Shown when the Vault has no Notes."
-  },
-  "vaultNoteNew": "Новая заметка",
-  "@vaultNoteNew": {
-    "description": "The button that opens the Note editor for a new Note."
-  },
-  "vaultNoteGroupNew": "Новая группа",
-  "@vaultNoteGroupNew": {
-    "description": "The button that opens the Note Group editor."
-  },
-  "vaultNoteSearchPlaceholder": "Поиск заметок",
-  "@vaultNoteSearchPlaceholder": {
-    "description": "The Note search field's placeholder."
-  },
-  "vaultNoteSearchLabel": "Поиск заметок",
-  "@vaultNoteSearchLabel": {
-    "description": "The accessible name of the Note search field."
-  },
-  "vaultNoteSearchEmpty": "Нет заметок, соответствующих «{query}».",
-  "@vaultNoteSearchEmpty": {
-    "description": "Shown when a Note search matches nothing.",
-    "placeholders": {
-      "query": {
-        "type": "String",
-        "example": "restart"
-      }
-    }
-  },
-  "vaultNoteOpen": "Открыть",
-  "@vaultNoteOpen": {
-    "description": "The button that opens a Note in the native Markdown viewer."
-  },
-  "vaultNoteExportMarkdown": "Экспорт Markdown",
-  "@vaultNoteExportMarkdown": {
-    "description": "The button that saves a Note's Markdown source."
-  },
-  "vaultNoteExportHTML": "Экспорт HTML",
-  "@vaultNoteExportHTML": {
-    "description": "The button that saves a Note as self-contained HTML."
-  },
-  "vaultNoteExportZIP": "Экспорт ZIP",
-  "@vaultNoteExportZIP": {
-    "description": "The button that saves a Note in a ZIP archive."
-  },
-  "vaultNoteExportAll": "Экспорт всех в ZIP",
-  "@vaultNoteExportAll": {
-    "description": "The button that saves every Note as a ZIP archive."
-  },
-  "vaultNoteExportSaved": "Сохранено в {path}.",
-  "@vaultNoteExportSaved": {
-    "description": "Confirms where a Note export was written.",
-    "placeholders": {
-      "path": {
-        "type": "String",
-        "example": "C:/Users/me/note.md"
-      }
-    }
-  },
-  "vaultNoteExportEmpty": "Нет заметок для экспорта.",
-  "@vaultNoteExportEmpty": {
-    "description": "Shown when a ZIP export finds an empty Vault."
-  },
-  "vaultNoteExportUnavailable": "Экспорт недоступен в этой сборке.",
-  "@vaultNoteExportUnavailable": {
-    "description": "Shown when no export writer is configured."
-  },
-  "vaultNoteExportFailed": "Не удалось записать экспорт.",
-  "@vaultNoteExportFailed": {
-    "description": "Shown when saving an export fails."
-  },
-  "vaultNoteFormCreateTitle": "Новая заметка",
-  "@vaultNoteFormCreateTitle": {
-    "description": "The Note editor's heading when creating."
-  },
-  "vaultNoteFormEditTitle": "Изменить заметку",
-  "@vaultNoteFormEditTitle": {
-    "description": "The Note editor's heading when editing."
-  },
-  "vaultNoteTitle": "Заголовок",
-  "@vaultNoteTitle": {
-    "description": "The Note title field."
-  },
-  "vaultNoteGroup": "Группа",
-  "@vaultNoteGroup": {
-    "description": "The Note group field."
-  },
-  "vaultNoteGroupHint": "Необязательно. Используйте косые черты для вложенности, например ops/runbooks.",
-  "@vaultNoteGroupHint": {
-    "description": "The Note group field's hint."
-  },
-  "vaultNoteContent": "Markdown",
-  "@vaultNoteContent": {
-    "description": "The Note Markdown source field."
-  },
-  "vaultNoteContentHint": "Markdown отображается во встроенном просмотрщике заметок.",
-  "@vaultNoteContentHint": {
-    "description": "The Note Markdown field's hint."
-  },
-  "vaultNoteGroupFormCreateTitle": "Новая группа заметок",
-  "@vaultNoteGroupFormCreateTitle": {
-    "description": "The Note Group editor's heading when creating."
-  },
-  "vaultNoteGroupFormEditTitle": "Переименовать группу заметок",
-  "@vaultNoteGroupFormEditTitle": {
-    "description": "The Note Group editor's heading when renaming."
-  },
-  "vaultNoteGroupPath": "Путь группы",
-  "@vaultNoteGroupPath": {
-    "description": "The Note Group path field."
-  },
-  "vaultNoteGroupPathHint": "Используйте косые черты для вложенности, например ops/runbooks.",
-  "@vaultNoteGroupPathHint": {
-    "description": "The Note Group path field's hint."
-  },
-  "vaultNoteGroupNoteCount": "{count, plural, one {# заметка} few {# заметки} many {# заметок} other {# заметки}}",
-  "@vaultNoteGroupNoteCount": {
-    "description": "How many Notes one Note Group directly contains.",
-    "placeholders": {
-      "count": {
-        "type": "int",
-        "example": "2"
-      }
-    }
-  },
-  "vaultNoteDeleteConfirm": "Удалить заметку «{title}»?",
-  "@vaultNoteDeleteConfirm": {
-    "description": "The confirmation naming the Note to delete.",
-    "placeholders": {
-      "title": {
-        "type": "String",
-        "example": "RESTART"
-      }
-    }
-  },
-  "vaultNoteGroupDeleteConfirm": "Удалить группу «{path}»? Её заметки перейдут в корень Vault.",
-  "@vaultNoteGroupDeleteConfirm": {
-    "description": "The confirmation naming the Note Group to delete.",
-    "placeholders": {
-      "path": {
-        "type": "String",
-        "example": "ops/runbooks"
-      }
-    }
-  },
-  "vaultNoteViewerRoot": "Корень Vault",
-  "@vaultNoteViewerRoot": {
-    "description": "The viewer's metadata when a Note is at the Vault root."
-  },
-  "vaultNoteViewerGroup": "Группа: {path}",
-  "@vaultNoteViewerGroup": {
-    "description": "The viewer's metadata naming a Note's group.",
-    "placeholders": {
-      "path": {
-        "type": "String",
-        "example": "ops/runbooks"
-      }
-    }
-  },
-  "vaultNoteBack": "Назад",
-  "@vaultNoteBack": {
-    "description": "The button that closes the Note viewer."
-  },
-  "vaultNoteProblem": "Введите заголовок заметки.",
-  "@vaultNoteProblem": {
-    "description": "Shown when a Note title is missing or invalid."
-  },
-  "vaultNoteProblemContent": "Markdown заметки слишком велик.",
-  "@vaultNoteProblemContent": {
-    "description": "Shown when a Note's Markdown exceeds the limit."
-  },
-  "vaultNoteProblemGroup": "Введите допустимый путь группы.",
-  "@vaultNoteProblemGroup": {
-    "description": "Shown when a Note or Note Group path is invalid."
-  },
-  "vaultNoteRoot": "Без группы",
-  "@vaultNoteRoot": {
-    "description": "Заголовок заметок в корне Vault."
-  },
   "navLogs": "Журналы",
   "logsTitle": "Журналы подключений и история",
   "logsTabConnections": "Журналы подключений ({count})",
@@ -1810,9 +1614,6 @@
   "vaultExportFormatJSON": "Netcatty JSON",
   "vaultExportFormatCSV": "Netcatty CSV",
   "vaultExportFormatSnippets": "Фрагменты (JSON)",
-  "vaultExportFormatNotesMarkdown": "Заметки (Markdown)",
-  "vaultExportFormatNotesHTML": "Заметки (HTML)",
-  "vaultExportFormatNotesZIP": "Заметки (архив ZIP)",
   "vaultExportFormatKeys": "SSH-ключи (JSON)",
   "vaultExportFormatThemes": "Темы (JSON)",
   "vaultExportFormatLogsJSON": "Журналы (JSON)",
@@ -1950,7 +1751,6 @@
   "vaultBackupProblemCorrupt": "Эта копия повреждена или создана несовместимой версией.",
   "vaultBackupProblemKeyMismatch": "Не удалось расшифровать эту копию ключом этого компьютера. Вероятно, она создана на другом компьютере или с другим ключом. Возможно, файл повреждён.",
   "vaultBackupProblemClear": "Не удалось удалить копии.",
-  "vaultExportNotesPageTitle": "Экспорт заметок хранилища",
   "vaultBackupRestoreConfirmAction": "Восстановить сейчас",
   "settingsAreaAppearance": "Внешний вид",
   "settingsAreaTerminal": "Терминал",
@@ -1992,8 +1792,6 @@
   "searchSectionIdentity": "Идентичности",
   "searchSectionSnippet": "Сниппеты",
   "searchSectionSnippetPackage": "Пакеты сниппетов",
-  "searchSectionNote": "Заметки хранилища",
-  "searchSectionNoteGroup": "Группы заметок",
   "searchSectionProxyProfile": "Профили прокси",
   "searchSectionKnowledge": "Знания",
   "searchSectionSession": "Сеансы",
@@ -3737,7 +3535,6 @@
   "sidePanelHistory": "История",
   "sidePanelTheme": "Тема",
   "sidePanelSystem": "Система",
-  "sidePanelNotes": "Заметки",
   "sidePanelSearchScripts": "Поиск сниппетов",
   "sidePanelDismiss": "Скрыть",
   "sidePanelNoMatches": "Ничего не найдено",

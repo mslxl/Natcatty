@@ -216,7 +216,7 @@ func TestToolsOpenCloseKeepsThePaneAndTerminalPosition(t *testing.T) {
 	path := fixture.shell.Router(Sessions).Path()
 
 	fixture.openToolsPanel(t, "prod box")
-	for _, want := range []string{"Command history", "Files", "Port forwarding", "System management", "Session log", "Notes"} {
+	for _, want := range []string{"Command history", "Files", "Port forwarding", "System management", "Session log"} {
 		if !fixture.tester.HasText(want) {
 			t.Errorf("Tools catalog lacks %q; texts: %q", want, fixture.tester.Texts())
 		}
@@ -574,7 +574,7 @@ func TestToolsHistoryUnavailableStillOpensTheSurface(t *testing.T) {
 		fixture.openSession(t, "prod box")
 		fixture.openToolsPanel(t, "prod box")
 
-		for _, want := range []string{"Command history", "Files", "Notes"} {
+		for _, want := range []string{"Command history", "Files"} {
 			if !fixture.tester.HasText(want) {
 				t.Errorf("the catalog lacks %q despite the history failure; texts: %q", want, fixture.tester.Texts())
 			}

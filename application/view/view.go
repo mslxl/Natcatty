@@ -55,7 +55,9 @@ type Contribution struct {
 	Entry string
 	// Bridge is the fixed backend method allowlist page code may call.
 	Bridge []string
-	Owner  Owner
+	// SectionBacked means a Vault section supplies the only navigation entry.
+	SectionBacked bool
+	Owner         Owner
 }
 
 // Allows reports whether the contribution declares placement p.
@@ -257,21 +259,22 @@ func (r *Registry) Register(owner Owner, declaration domainplugin.ViewContributi
 	}
 	registeredView := &registered{
 		contribution: Contribution{
-			ID:         qualified,
-			LocalID:    declaration.ID,
-			Title:      declaration.Title,
-			TitleKey:   declaration.TitleKey,
-			Placements: append([]domainplugin.Placement(nil), declaration.Placements...),
-			Instances:  declaration.Instances,
-			Context:    declaration.Context,
-			Home:       declaration.Home,
-			Side:       declaration.Side,
-			MinWidth:   declaration.MinWidth,
-			MinHeight:  declaration.MinHeight,
-			Surface:    declaration.Surface,
-			Entry:      declaration.Entry,
-			Bridge:     append([]string(nil), declaration.Bridge...),
-			Owner:      owner,
+			ID:            qualified,
+			LocalID:       declaration.ID,
+			Title:         declaration.Title,
+			TitleKey:      declaration.TitleKey,
+			Placements:    append([]domainplugin.Placement(nil), declaration.Placements...),
+			Instances:     declaration.Instances,
+			Context:       declaration.Context,
+			Home:          declaration.Home,
+			Side:          declaration.Side,
+			MinWidth:      declaration.MinWidth,
+			MinHeight:     declaration.MinHeight,
+			Surface:       declaration.Surface,
+			Entry:         declaration.Entry,
+			Bridge:        append([]string(nil), declaration.Bridge...),
+			SectionBacked: declaration.SectionBacked,
+			Owner:         owner,
 		},
 		instances: make(map[*Instance]bool),
 	}

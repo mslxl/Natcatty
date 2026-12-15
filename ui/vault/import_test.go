@@ -432,29 +432,30 @@ func TestImportPanelReportsFileFailures(t *testing.T) {
 
 func familyImportPreviewFixture() appvault.ImportPreview {
 	return appvault.ImportPreview{
-		Format:   vaultimport.FormatNotesZIP,
-		FileName: "netcatty-notes.zip",
+		Format:   vaultimport.FormatSnippets,
+		FileName: "snippets.json",
 		FamilyCounts: appvault.ImportFamilyCounts{
-			NoteGroups: 1, Notes: 3,
+			SnippetPackages: 1, Snippets: 3,
 		},
 		FamilyRows: []appvault.ImportFamilyRow{
-			{Kind: appvault.FamilyKindNoteGroup, Label: "Ops"},
-			{Kind: appvault.FamilyKindNote, Label: "Runbook", Detail: "Ops"},
-			{Kind: appvault.FamilyKindNote, Label: "Config / Draft", Detail: "Ops/Config"},
+			{Kind: appvault.FamilyKindSnippetPackage, Label: "Ops"},
+			{Kind: appvault.FamilyKindSnippet, Label: "Runbook", Detail: "Ops"},
+			{Kind: appvault.FamilyKindSnippet, Label: "Config / Draft", Detail: "Ops/Config"},
+			{Kind: appvault.FamilyKindSnippet, Label: "Deploy"},
 		},
 	}
 }
 
 // TestImportPanelAcceptsFamilyDocumentsAtBothSizes covers the Import screen's
-// family formats: a Notes ZIP is detected, previewed, and committed without a
-// Host row. The panel keeps the same fixed action bar and gutter behavior.
+// family formats: a Snippets document is detected, previewed, and committed
+// without a Host row. The panel keeps the same fixed action bar and gutter
+// behavior.
 func TestImportPanelAcceptsFamilyDocumentsAtBothSizes(t *testing.T) {
 	m := locales.In("en")
 	codes, labels := importFormatOptions(m)
 	for _, want := range []struct{ code, label string }{
 		{string(vaultimport.FormatSnippets), m.VaultImportFormatSnippets()},
 		{string(vaultimport.FormatKeys), m.VaultImportFormatKeys()},
-		{string(vaultimport.FormatNotesZIP), m.VaultImportFormatNotesZIP()},
 		{string(vaultimport.FormatNetcattyJSON), m.VaultImportFormatNetcattyJSON()},
 	} {
 		found := false
@@ -478,7 +479,7 @@ func TestImportPanelAcceptsFamilyDocumentsAtBothSizes(t *testing.T) {
 			state := vaultstate.NewState(hosts,
 				vaultstate.WithImports(imports),
 				vaultstate.WithImportPicker(fakeImportPicker{
-					name: "netcatty-notes.zip", content: []byte("PK\x03\x04"),
+					name: "snippets.json", content: []byte(`{}`),
 				}),
 			)
 			if err := state.Reload(); err != nil {
@@ -501,7 +502,7 @@ func TestImportPanelAcceptsFamilyDocumentsAtBothSizes(t *testing.T) {
 				m.VaultImportFamily(4),
 				m.VaultImportFamilySelected(4),
 				m.VaultImportFamilyRows(),
-				m.VaultImportFamilyNoteGroup(), m.VaultImportFamilyNote(),
+				m.VaultImportFamilySnippetPackage(), m.VaultImportFamilySnippet(),
 				"Runbook", "Config / Draft", "Ops/Config",
 			} {
 				if !tt.HasText(want) {

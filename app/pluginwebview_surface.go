@@ -3,33 +3,82 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo/ui"
 
 	appplugin "github.com/mslxl/natcatty/application/plugin"
 	appview "github.com/mslxl/natcatty/application/view"
 	domainnativeui "github.com/mslxl/natcatty/domain/nativeui"
+	domainplugin "github.com/mslxl/natcatty/domain/plugin"
 	"github.com/mslxl/natcatty/ui/locales"
 	"github.com/mslxl/natcatty/ui/pluginwebview"
 	"github.com/mslxl/natcatty/ui/shell/state"
 )
 
+// pluginWebviewProfileByView is the host review table for CSP profiles. It is
+// keyed by qualified View identity and bound by the session to the exact entry
+// the host opened; a manifest cannot name, request, or inherit a profile.
+var pluginWebviewProfileByView = map[string]domainplugin.WebviewCSPProfile{
+	domainplugin.QualifiedViewID("natcatty.notes", "notes"):         domainplugin.WebviewCSPProfileRichMarkdown,
+	domainplugin.QualifiedViewID("natcatty.notes", "notes-sidebar"): domainplugin.WebviewCSPProfileRichMarkdown,
+}
+
 // pluginWebviewStateSurface adapts one sandboxed page to the shell's Surface
 // contract. Closing it destroys the native page and closes every pending
 // bridge request; backend state stays with the plugin.
 type pluginWebviewStateSurface struct {
-	renderer *pluginwebview.Surface
-	surface  *appplugin.WebviewSurface
+	renderer  *pluginwebview.Surface
+	surface   *appplugin.WebviewSurface
+	placement domainplugin.Placement
 	// closeSession forgets the View Instance's native UI session, so a View
 	// the user closed is stale for ui.attach and a late ui.close is a no-op.
 	closeSession func()
+	mu           sync.Mutex
+	hostID       string
+	hostLabel    string
 }
+
+// SetAsideContext updates the active Terminal tab's Host context on an aside
+// WebView surface when the user switches tabs. Repeated identical values are a
+// no-op so rendering frames do not trigger redundant page evaluations.
+func (s *pluginWebviewStateSurface) SetAsideContext(hostID, hostLabel string) {
+	if s == nil || s.surface == nil {
+		return
+	}
+	s.mu.Lock()
+	if s.hostID == hostID && s.hostLabel == hostLabel {
+		s.mu.Unlock()
+		return
+	}
+	s.hostID = hostID
+	s.hostLabel = hostLabel
+	placement := string(s.placement)
+	s.mu.Unlock()
+	s.surface.SetContext(appplugin.WebviewContext{
+		Placement: placement,
+		HostID:    hostID,
+		HostLabel: hostLabel,
+	})
+}
+
+var _ state.ClosePreflight = (*pluginWebviewStateSurface)(nil)
 
 func (s *pluginWebviewStateSurface) View(c *ui.Context) ui.Element {
 	return s.renderer.View(c)
+}
+
+// BeforeClose runs the page's optional lifecycle hook without tearing down the
+// native page, so the shell can leave the View alive when the page refuses.
+func (s *pluginWebviewStateSurface) BeforeClose(ctx context.Context) error {
+	if s == nil || s.surface == nil {
+		return nil
+	}
+	return s.surface.BeforeClose(ctx)
 }
 
 func (s *pluginWebviewStateSurface) Close() {
@@ -71,10 +120,14 @@ func newPluginWebviewSurface(instance *appview.Instance, manager *appplugin.Mana
 	contribution := instance.Contribution()
 	var renderer *pluginwebview.Surface
 	surface, err := webviews.OpenWebview(appplugin.WebviewSurfaceRequest{
+		Profile: pluginWebviewProfileByView[instance.ViewID()],
 		Entry:   contribution.Entry,
 		Methods: contribution.Bridge,
 		Target:  target,
 		Title:   instance.Title(),
+		Context: appplugin.WebviewContext{
+			Placement: string(instance.Placement()),
+		},
 		OnCrash: func(string) {
 			if renderer != nil {
 				renderer.SetProblem(pluginwebview.ProblemCrashed)
@@ -89,12 +142,21 @@ func newPluginWebviewSurface(instance *appview.Instance, manager *appplugin.Mana
 		return nil, err
 	}
 	var optionList []pluginwebview.Option
+	wake := webviewWake(target, invalidate)
 	if session, ok := manager.Container().NativeUI(ref); ok {
 		poll := pluginViewPoll(func() *appplugin.Manager { return manager }, instance.ViewID())
+		var polling atomic.Bool
 		optionList = append(optionList, pluginwebview.WithPoll(func() {
-			if session.PendingEvents() > 0 {
-				poll(ref)
+			if session.PendingEvents() <= 0 || !polling.CompareAndSwap(false, true) {
+				return
 			}
+			go func() {
+				defer polling.Store(false)
+				poll(ref)
+				if session.PendingEvents() > 0 {
+					wake()
+				}
+			}()
 		}))
 	}
 	renderer = pluginwebview.New(func() ui.NativeWebView {
@@ -106,7 +168,12 @@ func newPluginWebviewSurface(instance *appview.Instance, manager *appplugin.Mana
 			container.CloseUIView(ref, instance.ID())
 		}
 	}
-	return &pluginWebviewStateSurface{renderer: renderer, surface: surface, closeSession: closeSession}, nil
+	return &pluginWebviewStateSurface{
+		renderer:     renderer,
+		surface:      surface,
+		placement:    instance.Placement(),
+		closeSession: closeSession,
+	}, nil
 }
 
 // webviewWake asks for a host frame when a page bridge request is queued. The

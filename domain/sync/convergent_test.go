@@ -519,7 +519,7 @@ func TestValidateConvergentStateRejectsInvariants(t *testing.T) {
 		t.Fatalf("manual state is invalid: %v", err)
 	}
 	cases := map[string]func(*ConvergentState){
-		"schema": func(state *ConvergentState) { state.SchemaVersion = 3 },
+		"schema": func(state *ConvergentState) { state.SchemaVersion = ConvergentSchemaVersion + 1 },
 		"empty collections": func(state *ConvergentState) {
 			state.Collections = nil
 		},
@@ -690,7 +690,7 @@ func TestEnvelopeStrictParsing(t *testing.T) {
 	}
 	var unknown map[string]any
 	_ = json.Unmarshal(data, &unknown)
-	unknown["schemaVersion"] = 3
+	unknown["schemaVersion"] = 4
 	unknownData, _ := json.Marshal(unknown)
 	if _, err := ParseConvergentEnvelope(unknownData); !errors.Is(err, ErrConvergentSchema) {
 		t.Fatalf("expected schema error, got %v", err)

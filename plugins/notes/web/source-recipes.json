@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "notes": "Exact upstream identities and build recipes for Note UI components that are not resolved through package-lock.json or that are produced by a checked-in build step. generate-source-manifest.mjs merges this file with vendor-manifest.json and package-lock.json into the committed source-manifest.json.",
+  "components": {
+    "lute": {
+      "kind": "go-module",
+      "module": "github.com/88250/lute",
+      "version": "1.7.6",
+      "tag": "v1.7.6",
+      "commit": "1f5951d8baaa29542bfa7c41415f4d68fa040202",
+      "url": "https://proxy.golang.org/github.com/88250/lute/@v/v1.7.6.zip",
+      "sha256": "a3e1159974d12587513455049446e7d988adb34c5a89720a8f9c309ece5d0955",
+      "role": "prebuilt-lute-source"
+    },
+    "go-runtime": {
+      "kind": "archive",
+      "version": "1.21.13",
+      "url": "https://go.dev/dl/go1.21.13.src.tar.gz",
+      "sha256": "71fb31606a1de48d129d591e8717a63e0c5565ffba09a24ea9f899a13214c34d",
+      "role": "compiled-into-lute"
+    },
+    "chroma": {
+      "kind": "go-module",
+      "module": "github.com/alecthomas/chroma",
+      "version": "0.10.0",
+      "tag": "v0.10.0",
+      "url": "https://proxy.golang.org/github.com/alecthomas/chroma/@v/v0.10.0.zip",
+      "sha256": "beb07b996ee33bc052fe039c93d1c0726e61bcc4819ca39f7bf63304f2ae8c49",
+      "role": "compiled-into-lute"
+    },
+    "gopherjs": {
+      "kind": "go-module",
+      "module": "github.com/gopherjs/gopherjs",
+      "version": "1.17.2",
+      "tag": "v1.17.2",
+      "commit": "fcf8e05a6f4fe7573b43c6bc65c2d1166fbd48cd",
+      "url": "https://proxy.golang.org/github.com/gopherjs/gopherjs/@v/v1.17.2.zip",
+      "sha256": "10a579f358ed01b90d8efa08878e7068b91bef929929f7c3532ffad3e20b7e67",
+      "role": "lute-build-tool-source"
+    },
+    "golang.org/x/text": {
+      "kind": "go-module",
+      "module": "golang.org/x/text",
+      "version": "0.7.0",
+      "tag": "v0.7.0",
+      "url": "https://proxy.golang.org/golang.org/x/text/@v/v0.7.0.zip",
+      "sha256": "4d017493c58addadf3c753056b921b47ae386a4cfd10eab2d90ed1252c6ba0e4",
+      "role": "compiled-into-lute"
+    },
+    "regexp2": {
+      "kind": "go-module",
+      "module": "github.com/dlclark/regexp2",
+      "version": "1.8.1",
+      "tag": "v1.8.1",
+      "url": "https://proxy.golang.org/github.com/dlclark/regexp2/@v/v1.8.1.zip",
+      "sha256": "58df258337448035a9075c5c2283cad9e6ab21158771b05e80995af2d3614c26",
+      "role": "compiled-into-lute"
+    },
+    "katex": {
+      "kind": "npm-archive",
+      "version": "0.16.9",
+      "url": "https://registry.npmjs.org/katex/-/katex-0.16.9.tgz",
+      "integrity": "sha512-fsSYjWS0EEOwvy81j3vRA8TEAhQhKiqO+FQaKWp0m39qwOzHVBgAUBIXWj1pB+O2W3fIpNa6Y9KSKCVbfPhyAQ==",
+      "role": "vditor-bundled-source"
+    },
+    "highlight.js": {
+      "kind": "npm-archive",
+      "version": "11.7.0",
+      "url": "https://registry.npmjs.org/highlight.js/-/highlight.js-11.7.0.tgz",
+      "integrity": "sha512-1rRqesRFhMO/PRF+G86evnyJkCgaZFOI+Z6kdj15TA18funfoqJXvgPCLSf0SWq3SRfg1j3HlDs8o4s3EGq1oQ==",
+      "role": "vditor-bundled-source"
+    },
+    "ant-design-icons": {
+      "kind": "bundled",
+      "bundledInto": "vditor",
+      "role": "vditor-bundled-source"
+    }
+  },
+  "recipes": {
+    "vditor": {
+      "package": "vditor",
+      "version": "4.0.1",
+      "tag": "v4.0.1",
+      "commit": "3a0c64cf97345c2b8a0e1d6d53abbc787d53988c",
+      "patch": "build/vditor-patch.ts",
+      "vendorScript": "scripts/vendor-vditor.mjs",
+      "note": "The npm package is built from the v4.0.1 tag. The vendoring script copies the allowlisted offline subset and removes Lute's remote emoji CDN literal; the Vite transform applies build/vditor-patch.ts before bundling."
+    },
+    "lute": {
+      "go": "1.21.13",
+      "gopherjs": "1.17.2",
+      "module": "github.com/88250/lute",
+      "tag": "v1.7.6",
+      "commit": "1f5951d8baaa29542bfa7c41415f4d68fa040202",
+      "output": "javascript/lute.min.js",
+      "commands": [
+        "GOOS=js GOARCH=ecmascript go list -tags javascript -f {{.Deps}}",
+        "GOOS=js GOARCH=ecmascript gopherjs build --tags javascript -o lute.min.js -m"
+      ],
+      "note": "Build Lute's JavaScript engine from javascript/ with Go 1.21.13 and GopherJS 1.17.2, then place it at Vditor dist/js/lute/lute.min.js. Lute's Markdown logic is unmodified; the vendor script only removes the remote emoji CDN literal."
+    },
+    "mermaid": {
+      "package": "mermaid",
+      "version": "11.17.2",
+      "buildScript": "scripts/build-mermaid.mjs",
+      "note": "Mermaid is rebuilt from the exact package-lock.json runtime dependency graph with esbuild; the generated wrapper forces securityLevel=strict, htmlLabels=false, disables the internal math renderer, and sanitizes the SVG."
+    },
+    "note-ui": {
+      "node": "24.22.2",
+      "nodeFile": ".nvmrc",
+      "lockfile": "package-lock.json",
+      "commands": [
+        "cd plugins/notes/web",
+        "npm ci",
+        "npm run build"
+      ],
+      "note": "The committed plugins/notes/ui tree is reproducible from this source tree and the pinned Node/npm toolchain; no runtime Node is shipped."
+    }
+  }
+}

@@ -34,10 +34,7 @@ const (
 	KindIdentity       Kind = "identity"
 	KindSnippet        Kind = "snippet"
 	KindSnippetPackage Kind = "snippetPackage"
-	KindNote           Kind = "note"
-	KindNoteGroup      Kind = "noteGroup"
 	KindProxyProfile   Kind = "proxyProfile"
-	KindKnowledge      Kind = "knowledge"
 	KindSession        Kind = "session"
 	KindCommand        Kind = "command"
 )
@@ -92,7 +89,7 @@ const (
 )
 
 // Field is one weighted piece of searchable text. Body marks prose that is
-// not the record's identity, such as a Note body or a Host's notes; a record
+// not the record's identity, such as a Host's notes; a record
 // found only through body fields ranks behind every identity match in its
 // section.
 type Field struct {

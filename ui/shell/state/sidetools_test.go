@@ -54,12 +54,12 @@ func TestSideToolsFollowSFTPOnLocalAndRemoteTabsAlike(t *testing.T) {
 
 func TestSideToolsWithoutSFTPStillOpenThePanel(t *testing.T) {
 	probe := &sideProbe{}
-	s := NewState(WithSideTools(probe.tool(SideNotes, false)))
+	s := NewState(WithSideTools(probe.tool(SideScripts, false)))
 	if !s.FilesAvailable() {
-		t.Fatal("a panel with only Notes is unavailable")
+		t.Fatal("a panel with only Scripts is unavailable")
 	}
 	s.ToggleFiles("tab", "", "")
-	if s.SideTool("tab") != SideNotes || s.FilesView("tab", 300) == nil {
+	if s.SideTool("tab") != SideScripts || s.FilesView("tab", 300) == nil {
 		t.Fatalf("the panel shows %q", s.SideTool("tab"))
 	}
 }

@@ -120,8 +120,8 @@ type ImportCounts struct {
 }
 
 // ImportFamilyRow is one non-Host record in the preview. Kind is a stable code
-// (snippet, note, key, identity, proxy, known_host, package, note_group,
-// group) the UI localizes; Label and Detail are data.
+// (snippet, key, identity, proxy, known_host, package, group) the UI
+// localizes; Label and Detail are data.
 type ImportFamilyRow struct {
 	Kind   string
 	Label  string
@@ -133,8 +133,6 @@ type ImportFamilyCounts struct {
 	Groups          int
 	SnippetPackages int
 	Snippets        int
-	NoteGroups      int
-	Notes           int
 	Keys            int
 	Identities      int
 	ProxyProfiles   int
@@ -144,7 +142,7 @@ type ImportFamilyCounts struct {
 
 // Total returns how many family records the preview will write.
 func (c ImportFamilyCounts) Total() int {
-	return c.Groups + c.SnippetPackages + c.Snippets + c.NoteGroups + c.Notes +
+	return c.Groups + c.SnippetPackages + c.Snippets +
 		c.Keys + c.Identities + c.ProxyProfiles + c.NetworkProfiles + c.KnownHosts
 }
 
@@ -184,7 +182,6 @@ type ImportPreview struct {
 	proxyProfileIDs   map[string]string
 	networkProfileIDs map[string]string
 	snippetIDs        map[string]string
-	noteIDs           map[string]string
 	// familyDone marks the family stages a commit finished, so a chunked
 	// commit writes each family record once. It is a reference value for the
 	// same reason the id maps are.
@@ -239,7 +236,6 @@ func (s *Service) PreviewImport(ctx context.Context, text string, opts PreviewIm
 		proxyProfileIDs:   make(map[string]string),
 		networkProfileIDs: make(map[string]string),
 		snippetIDs:        make(map[string]string),
-		noteIDs:           make(map[string]string),
 		familyDone:        make(map[string]bool),
 	}
 

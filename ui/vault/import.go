@@ -35,8 +35,6 @@ func importFormatLabelFor(m locales.Messages, format vaultimport.Format) string 
 		return m.VaultImportFormatSnippets()
 	case vaultimport.FormatKeys:
 		return m.VaultImportFormatKeys()
-	case vaultimport.FormatNotesZIP:
-		return m.VaultImportFormatNotesZIP()
 	case vaultimport.FormatPuTTY:
 		return m.VaultImportFormatPuTTY()
 	case vaultimport.FormatMobaXterm:
@@ -368,12 +366,8 @@ func importIssueMessage(m locales.Messages, code vaultimport.IssueCode) string {
 		return m.VaultImportIssueNothingParsed()
 	case vaultimport.IssueX11NotImported:
 		return m.VaultImportIssueX11()
-	case vaultimport.IssueInvalidArchive:
-		return m.VaultImportIssueInvalidArchive()
-	case vaultimport.IssueInvalidManifest:
-		return m.VaultImportIssueInvalidManifest()
-	case vaultimport.IssueMissingNoteEntry:
-		return m.VaultImportIssueMissingNoteEntry()
+	case vaultimport.IssueLegacyNotes:
+		return m.VaultImportIssueLegacyNotes()
 	default:
 		return m.VaultImportIssueInvalidField()
 	}
@@ -388,10 +382,6 @@ func importFamilyKindText(m locales.Messages, kind string) string {
 		return m.VaultImportFamilySnippetPackage()
 	case appvault.FamilyKindSnippet:
 		return m.VaultImportFamilySnippet()
-	case appvault.FamilyKindNoteGroup:
-		return m.VaultImportFamilyNoteGroup()
-	case appvault.FamilyKindNote:
-		return m.VaultImportFamilyNote()
 	case appvault.FamilyKindKey:
 		return m.VaultImportFamilyKey()
 	case appvault.FamilyKindIdentity:

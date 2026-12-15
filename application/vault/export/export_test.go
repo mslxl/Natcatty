@@ -1,7 +1,6 @@
 package vaultexport
 
 import (
-	"archive/zip"
 	"bytes"
 	"encoding/json"
 	"reflect"
@@ -63,10 +62,6 @@ func testDataset() Dataset {
 			Tags: []string{"ops"}, TargetGroups: []string{"Acme/Prod"},
 			OrderKey: 1000,
 		}},
-		Notes: []domainvault.Note{
-			{ID: "n1", Title: "Runbook", Content: "# Body\r\nkeep\r\n", Group: "Ops", OrderKey: 1000},
-			{ID: "n2", Title: "Runbook", Content: "second", OrderKey: 2000},
-		},
 		Logs: []domainhistory.ConnectionLog{{
 			ID: "l1", HostLabel: "Web", Hostname: "web.example.test", Kind: "ssh",
 			Status: domainhistory.ConnectionConnected, StartedAt: stamp.Add(-time.Minute),
@@ -537,46 +532,6 @@ func TestSnippetsExportDropsHostTargets(t *testing.T) {
 	}
 	if !reflect.DeepEqual(decoded.SnippetPackages, []string{"Ops", "Ops/Linux"}) {
 		t.Fatalf("packages = %v", decoded.SnippetPackages)
-	}
-}
-
-func TestNotesZIPPreservesContentAndGroupsByteForByte(t *testing.T) {
-	archive := exportFor(t, FormatNotesZIP, Options{})
-	reader, err := zip.NewReader(bytes.NewReader(archive), int64(len(archive)))
-	if err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]string{}
-	for _, entry := range reader.File {
-		file, err := entry.Open()
-		if err != nil {
-			t.Fatal(err)
-		}
-		var buffer bytes.Buffer
-		_, _ = buffer.ReadFrom(file)
-		_ = file.Close()
-		got[entry.Name] = buffer.String()
-	}
-	if got["Ops/Runbook.md"] != "# Body\r\nkeep\r\n" {
-		t.Fatalf("grouped note = %q", got["Ops/Runbook.md"])
-	}
-	if got["Runbook.md"] != "second" {
-		t.Fatalf("collision name = %v", got)
-	}
-}
-
-func TestNotesMarkdownAndHTMLIncludeEveryNote(t *testing.T) {
-	markdown := string(exportFor(t, FormatNotesMarkdown, Options{}))
-	if !strings.Contains(markdown, "# Runbook") || !strings.Contains(markdown, "second") {
-		t.Fatalf("markdown = %q", markdown)
-	}
-	html := string(exportFor(t, FormatNotesHTML, Options{}))
-	if !strings.HasPrefix(html, "<!DOCTYPE html>") || !strings.Contains(html, "second") {
-		t.Fatalf("html = %q", html[:80])
-	}
-	localized := string(exportFor(t, FormatNotesHTML, Options{Title: "Notas"}))
-	if !strings.Contains(localized, "<title>Notas</title>") {
-		t.Fatalf("custom title missing: %q", localized[:120])
 	}
 }
 

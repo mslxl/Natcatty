@@ -417,8 +417,8 @@ type Config struct {
 	RemoteBackups []RemoteBackup `json:"remoteBackups,omitempty"`
 	// Convergent holds the v2 CRDT replica and trusted materialized baselines.
 	// Only ciphertext is persisted. The device-local Enabled flag pauses v2
-	// without deleting any causal history; SchemaVersion 2 is the explicit
-	// migration marker.
+	// without deleting any causal history; SchemaVersion is the explicit
+	// migration marker, with 2 upgraded to the current schema on sync.
 	Convergent ConvergentConfig `json:"convergent,omitempty"`
 }
 
@@ -816,7 +816,9 @@ func (s *Service) Load(ctx context.Context) error {
 		s.config.BaseSignature = ""
 	}
 	s.convergent = convergentInfoFor(s.config)
-	if s.config.Convergent.SchemaVersion == 2 && !s.config.Convergent.Enabled {
+	if (s.config.Convergent.SchemaVersion == 2 ||
+		s.config.Convergent.SchemaVersion == domainsync.ConvergentSchemaVersion) &&
+		!s.config.Convergent.Enabled {
 		s.problem = ProblemConvergentPaused
 	}
 	provider := s.config.Provider
@@ -1760,7 +1762,8 @@ func (s *Service) syncLocked(ctx context.Context, trigger Trigger, force bool) (
 		// A v2 marker must never fall through to the legacy writer. An
 		// unknown marker is a partial/corrupt migration and fails closed; a
 		// paused profile waits for the user to resume.
-		if config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion {
+		if config.Convergent.SchemaVersion != domainsync.ConvergentSchemaVersion &&
+			config.Convergent.SchemaVersion != 2 {
 			s.finishSync(ProblemConvergentCorrupt)
 			return Result{Trigger: trigger}, ErrConvergentCorrupt
 		}
@@ -1997,6 +2000,9 @@ func (s *Service) decodeRemote(file RemoteFile) (Payload, int64, Problem, error)
 	}
 	payload, err := decodePayloadBytes(plaintext)
 	if err != nil {
+		if errors.Is(err, ErrUnsupportedVersion) {
+			return Payload{}, 0, ProblemUnsupported, err
+		}
 		return Payload{}, 0, ProblemCorrupt, fmt.Errorf("%w: %v", ErrRemoteCorrupt, err)
 	}
 	return payload, updatedAt, ProblemNone, nil

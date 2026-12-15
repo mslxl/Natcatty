@@ -32,29 +32,22 @@ const (
 	FormatSnippets Format = "snippets"
 	// FormatKeys is Netcatty's portable SSH Keys JSON document.
 	FormatKeys Format = "keys"
-	// FormatNotesZIP is Netcatty's Notes Markdown archive.
-	FormatNotesZIP Format = "notes_zip"
 )
 
 // KindNetcattyVault is the JSON document kind a Netcatty JSON export writes.
 const KindNetcattyVault = "netcatty.vault"
 
-// KindSnippets, KindKeys, and KindNotes are the versioned document markers for
-// the single-family exports.
+// KindSnippets and KindKeys are the versioned document markers for the
+// single-family exports.
 const (
 	KindSnippets = "netcatty.snippets"
 	KindKeys     = "netcatty.keys"
-	KindNotes    = "netcatty.notes"
 )
-
-// NotesManifestName is the reserved archive entry that maps a human-readable
-// Notes ZIP path back to its exact Note Group, title, and identity.
-const NotesManifestName = "netcatty.notes.json"
 
 // Formats returns every format the importer can parse, in menu order.
 func Formats() []Format {
 	return []Format{
-		FormatCSV, FormatNetcattyJSON, FormatSnippets, FormatKeys, FormatNotesZIP,
+		FormatCSV, FormatNetcattyJSON, FormatSnippets, FormatKeys,
 		FormatPuTTY, FormatMobaXterm, FormatFinalShell, FormatSecureCRT, FormatSSHConfig,
 	}
 }
@@ -62,7 +55,7 @@ func Formats() []Format {
 // Valid reports whether f is a supported format.
 func (f Format) Valid() bool {
 	switch f {
-	case FormatCSV, FormatNetcattyJSON, FormatSnippets, FormatKeys, FormatNotesZIP,
+	case FormatCSV, FormatNetcattyJSON, FormatSnippets, FormatKeys,
 		FormatPuTTY, FormatMobaXterm, FormatFinalShell, FormatSecureCRT, FormatSSHConfig:
 		return true
 	default:
@@ -109,9 +102,9 @@ const (
 	IssuePassphraseConflict  IssueCode = "passphrase_conflict"
 	IssueFormulaNeutralized  IssueCode = "formula_neutralized"
 	IssueNothingParsed       IssueCode = "nothing_parsed"
-	IssueInvalidArchive      IssueCode = "invalid_archive"
-	IssueInvalidManifest     IssueCode = "invalid_manifest"
-	IssueMissingNoteEntry    IssueCode = "missing_note_entry"
+	// IssueLegacyNotes reports an export that still carries Vault Notes. The
+	// host Notes path is gone; only an older app build can import those rows.
+	IssueLegacyNotes IssueCode = "legacy_notes"
 	// IssueKeyWithoutMaterial reports a restored Key record whose private
 	// material was not in the document (for example a secrets-off export).
 	IssueKeyWithoutMaterial IssueCode = "key_without_material"
@@ -283,8 +276,6 @@ type Family struct {
 	Groups          []string
 	SnippetPackages []string
 	Snippets        []FamilySnippet
-	NoteGroups      []string
-	Notes           []FamilyNote
 	Keys            []FamilyKey
 	Identities      []FamilyIdentity
 	ProxyProfiles   []FamilyProxyProfile
@@ -312,14 +303,6 @@ type FamilySnippet struct {
 	Description    string
 	Trigger        string
 	TriggerPattern string
-}
-
-// FamilyNote is one portable Vault Note.
-type FamilyNote struct {
-	ID      string
-	Title   string
-	Content string
-	Group   string
 }
 
 // FamilyKey is one portable SSH Key.
@@ -427,7 +410,7 @@ func (f *Family) HasData() bool {
 		return false
 	}
 	return len(f.Groups) > 0 || len(f.SnippetPackages) > 0 || len(f.Snippets) > 0 ||
-		len(f.NoteGroups) > 0 || len(f.Notes) > 0 || len(f.Keys) > 0 ||
+		len(f.Keys) > 0 ||
 		len(f.Identities) > 0 || len(f.ProxyProfiles) > 0 ||
 		len(f.NetworkProfiles) > 0 || len(f.KnownHosts) > 0
 }
@@ -462,8 +445,6 @@ func Parse(f Format, text string, opts Options) Result {
 		return parseSnippetsJSON(text)
 	case FormatKeys:
 		return parseKeysJSON(text)
-	case FormatNotesZIP:
-		return parseNotesZIP(text)
 	case FormatPuTTY:
 		return parsePuTTY(text)
 	case FormatMobaXterm:

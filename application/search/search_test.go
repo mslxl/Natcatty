@@ -110,10 +110,10 @@ func TestMatchQualityOrderAppliesAcrossRecordTypes(t *testing.T) {
 	records := []Record{
 		labelRecord(KindSnippet, "snippet-substring", "myprod"),
 		labelRecord(KindKey, "key-word-start", "my prod key"),
-		labelRecord(KindNote, "note-prefix", "prod-db"),
+		labelRecord(KindProxyProfile, "proxy-prefix", "prod-db"),
 		labelRecord(KindHost, "host-exact", "prod"),
 	}
-	want := []string{"host-exact", "note-prefix", "key-word-start", "snippet-substring"}
+	want := []string{"host-exact", "proxy-prefix", "key-word-start", "snippet-substring"}
 	if got := ids(Rank("prod", records)); !reflect.DeepEqual(got, want) {
 		t.Fatalf("order = %v, want %v", got, want)
 	}
@@ -157,10 +157,10 @@ func TestBodyOnlyMatchRanksLastWithinSection(t *testing.T) {
 }
 
 // TestBodyOnlySectionKeepsMatchQualityOrder keeps the tiers inside a section
-// whose records all match through their body, such as Knowledge.
+// whose records all match through their body.
 func TestBodyOnlySectionKeepsMatchQualityOrder(t *testing.T) {
 	body := func(id, text string) Record {
-		return Record{Kind: KindKnowledge, ID: id, Title: text,
+		return Record{Kind: KindSnippet, ID: id, Title: text,
 			Fields: []Field{{Text: text, Weight: WeightContent, Body: true}}}
 	}
 	records := []Record{

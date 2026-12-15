@@ -109,10 +109,12 @@ func (r *registrar) RegisterKeybinding(ref appplugin.PluginRef,
 // viewRegistrar is a registrar that also serves View Contributions.
 type viewRegistrar struct {
 	*registrar
-	mu       sync.Mutex
-	views    []domainplugin.ViewContribution
-	refs     []appplugin.PluginRef
-	disposed int
+	mu          sync.Mutex
+	views       []domainplugin.ViewContribution
+	refs        []appplugin.PluginRef
+	sections    []domainplugin.VaultSection
+	sectionRefs []appplugin.PluginRef
+	disposed    int
 }
 
 func (r *viewRegistrar) RegisterView(ref appplugin.PluginRef,
@@ -139,10 +141,39 @@ func (r *viewRegistrar) RegisterView(ref appplugin.PluginRef,
 	}, nil
 }
 
+func (r *viewRegistrar) RegisterVaultSection(ref appplugin.PluginRef,
+	section domainplugin.VaultSection) (appplugin.Disposer, error) {
+	r.mu.Lock()
+	r.sections = append(r.sections, section)
+	r.sectionRefs = append(r.sectionRefs, ref)
+	r.mu.Unlock()
+	var once sync.Once
+	return func(context.Context) error {
+		once.Do(func() {
+			r.mu.Lock()
+			for i := range r.sections {
+				if r.sections[i].ID == section.ID && r.sectionRefs[i].ID == ref.ID {
+					r.sections = append(r.sections[:i], r.sections[i+1:]...)
+					r.sectionRefs = append(r.sectionRefs[:i], r.sectionRefs[i+1:]...)
+					break
+				}
+			}
+			r.mu.Unlock()
+		})
+		return nil
+	}, nil
+}
+
 func (r *viewRegistrar) registered() []domainplugin.ViewContribution {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return append([]domainplugin.ViewContribution(nil), r.views...)
+}
+
+func (r *viewRegistrar) registeredSections() []domainplugin.VaultSection {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]domainplugin.VaultSection(nil), r.sections...)
 }
 
 func (r *registrar) commands() map[string]appplugin.Handler {
@@ -449,6 +480,41 @@ func TestViewContributionsRegisterAndDisposeOnUnload(t *testing.T) {
 	registrar.mu.Unlock()
 	if disposed != 1 {
 		t.Fatalf("view disposers run = %d, want 1", disposed)
+	}
+}
+
+func TestVaultSectionsRegisterWithViewsAndDisposeOnUnload(t *testing.T) {
+	manifest := validManifest("acme.section")
+	manifest.Permissions.Required = []string{string(domainplugin.PermissionViews)}
+	manifest.Contributions.Views = []domainplugin.ViewContribution{{
+		ID:         "workspace",
+		Title:      "Workspace",
+		Placements: []domainplugin.Placement{domainplugin.PlacementPage},
+		Instances:  domainplugin.InstanceSingleton,
+		Context:    domainplugin.ViewContextGlobal,
+	}}
+	manifest.Contributions.VaultSections = []domainplugin.VaultSection{{
+		ID: "workspace", View: "workspace", Title: "Workspace", Order: 650,
+	}}
+	dir := pluginDir(t, "section", manifest)
+	registrar := &viewRegistrar{registrar: &registrar{}}
+	container := newTestContainer(t, manifest, dir, registrar)
+	t.Cleanup(func() { _ = container.Close(context.Background()) })
+
+	fiber, err := container.LoadDevelopment(context.Background(), dir)
+	if err != nil {
+		t.Fatalf("LoadDevelopment: %v", err)
+	}
+	sections := registrar.registeredSections()
+	if len(sections) != 1 || sections[0].ID != "workspace" ||
+		sections[0].View != "workspace" {
+		t.Fatalf("registered sections = %+v", sections)
+	}
+	if err := container.Unload(context.Background(), fiber.ID()); err != nil {
+		t.Fatalf("Unload: %v", err)
+	}
+	if sections = registrar.registeredSections(); len(sections) != 0 {
+		t.Fatalf("sections after unload = %+v", sections)
 	}
 }
 

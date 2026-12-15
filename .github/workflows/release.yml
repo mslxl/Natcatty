@@ -41,7 +41,7 @@ jobs:
   validate:
     name: validate tag and manifest
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
     defaults:
       run:
         shell: bash
@@ -71,6 +71,36 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version-file: plugins/notes/web/.nvmrc
+          cache: npm
+          cache-dependency-path: plugins/notes/web/package-lock.json
+
+      - name: Validate the Note WebView
+        working-directory: plugins/notes/web
+        run: |
+          set -euo pipefail
+          npm ci
+          npm run check
+          npm test
+          npm run build
+          npm run notices:check
+
+      - name: Verify committed Note UI is current
+        run: |
+          git diff --exit-code -- plugins/notes/ui \
+            plugins/notes/web/source-manifest.json resources/THIRD-PARTY-NOTICES.md
+
+      - name: Stage and verify app-directory packages
+        run: |
+          set -euo pipefail
+          nu scripts/release.nu stage-plugins
+          nu scripts/release.nu stage-plugins --check-stale
+          git diff --exit-code -- resources/plugins.expected.json
+          nu scripts/release.nu check-plugins
+
       - name: Check the wazero size budget
         # The runtime adds both engines to every artifact. Growth over 10 MiB
         # per target fails closed; a maintainer can record an accepted
@@ -98,6 +128,32 @@ jobs:
           echo "version=${version}" >> "${GITHUB_OUTPUT}"
           echo "prerelease=${prerelease}" >> "${GITHUB_OUTPUT}"
           echo "release tag ${tag} uses mygo.json version ${version} (prerelease=${prerelease})"
+
+      - name: Build and verify the Note source bundle
+        env:
+          NATCATTY_VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          test -s plugins/notes/ui/licenses/THIRD-PARTY-NOTICES.txt
+          grep -Fq 'natcatty-<version>-sources.tar.gz' NOTICE
+          bundle="dist/natcatty-${NATCATTY_VERSION}-sources.tar.gz"
+          node plugins/notes/web/scripts/generate-source-manifest.mjs --check
+          node plugins/notes/web/scripts/source-bundle.mjs --build \
+            --version "${NATCATTY_VERSION}" --out "${bundle}"
+          node plugins/notes/web/scripts/source-bundle.mjs --verify "${bundle}" \
+            --version "${NATCATTY_VERSION}"
+          tar -tzf "${bundle}" > source-bundle-files.txt
+          grep -Fxq "MANIFEST.json" source-bundle-files.txt
+          grep -Fxq "natcatty/plugins/notes/web/source-manifest.json" source-bundle-files.txt
+          grep -Fxq "natcatty/plugins/notes/ui/licenses/THIRD-PARTY-NOTICES.txt" source-bundle-files.txt
+          test -s "${bundle}"
+
+      - name: Upload the Note source bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: natcatty-sources
+          path: dist/natcatty-${{ steps.tag.outputs.version }}-sources.tar.gz
+          if-no-files-found: error
 
       - name: Check that the Android version code increases
         # Android orders installs by versionCode; a code that does not grow
@@ -177,6 +233,92 @@ jobs:
             exit 1
           fi
           echo "release commit ${RELEASE_SHA}"
+
+  notes-webview-smoke:
+    name: notes WebView smoke (${{ matrix.engine }})
+    needs: validate
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - engine: wkwebview
+            os: macos-latest
+          - engine: webview2
+            os: windows-latest
+          - engine: webkitgtk
+            os: ubuntu-latest
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: bash
+    env:
+      GOFLAGS: -tags=nodynamic
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: recursive
+          ref: ${{ github.sha }}
+
+      - name: Prepare MyGo
+        uses: ./.github/actions/prepare-mygo
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Install WebKitGTK and a virtual display
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            libwebkit2gtk-4.1-0 xvfb dbus-x11 libgl1-mesa-dri \
+            libglx-mesa0 libegl-mesa0
+
+      - name: Run the native Note WebView smoke
+        env:
+          NATCATTY_WEBVIEW_SMOKE: "1"
+          NATCATTY_WEBVIEW_SMOKE_RESULT: ${{ runner.temp }}/webview-smoke/report.json
+          XDG_DATA_HOME: ${{ runner.temp }}/xdg-data
+          XDG_CONFIG_HOME: ${{ runner.temp }}/xdg-config
+        run: |
+          set -euo pipefail
+          if [ "${RUNNER_OS}" = "Linux" ]; then
+            xvfb-run -a dbus-run-session -- \
+              go test ./ui/pluginwebview/noteswebviewsmoke -count=1 -v
+          else
+            go test ./ui/pluginwebview/noteswebviewsmoke -count=1 -v
+          fi
+
+      - name: Upload native WebView evidence
+        uses: actions/upload-artifact@v4
+        with:
+          name: natcatty-webview-smoke-${{ matrix.engine }}
+          path: ${{ runner.temp }}/webview-smoke/report.json
+          if-no-files-found: error
+
+  notes-webview-gate:
+    name: notes WebView smoke evidence
+    needs: notes-webview-smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          ref: ${{ github.sha }}
+
+      - name: Download native WebView evidence
+        uses: actions/download-artifact@v4
+        with:
+          path: webview-evidence
+          pattern: natcatty-webview-smoke-*
+
+      - name: Require every supported WebView engine
+        run: python3 scripts/check-webview-smoke.py webview-evidence
 
   quality-gates:
     name: quality gates (architecture, IDL, full suite)
@@ -338,6 +480,7 @@ jobs:
       - quality-gates
       - plugin-conformance
       - language-sdks
+      - notes-webview-gate
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
@@ -415,6 +558,16 @@ jobs:
             arguments+=(--platform "${target}")
           done
           bash scripts/build-mcp-helper.sh --version "${NATCATTY_VERSION}" "${arguments[@]}"
+
+      - name: Stage app-directory packages
+        # resources/plugins is a build product. Stage the runtime closure from
+        # the package sources before MyGo copies resources into the artifact,
+        # and fail if the committed declaration drifted from those sources.
+        run: |
+          set -euo pipefail
+          nu scripts/release.nu stage-plugins
+          nu scripts/release.nu stage-plugins --check-stale
+          git diff --exit-code -- resources/plugins.expected.json
 
       - name: Verify app-directory packages before signing
         # MyGo copies the resources tree into the artifact before it applies
@@ -1106,13 +1259,14 @@ jobs:
           natcatty-${NATCATTY_VERSION}-linux-arm64.tar.gz
           natcatty-${NATCATTY_VERSION}-macos-amd64.dmg
           natcatty-${NATCATTY_VERSION}-macos-arm64.dmg
+          natcatty-${NATCATTY_VERSION}-sources.tar.gz
           natcatty-${NATCATTY_VERSION}-windows-amd64-portable.zip
           natcatty-${NATCATTY_VERSION}-windows-amd64-setup.exe
           EOF
           sort -o expected.txt expected.txt
           find release -maxdepth 1 -type f -printf '%f\n' | sort > actual.txt
           diff -u expected.txt actual.txt
-          test "$(wc -l < actual.txt)" -eq 10
+          test "$(wc -l < actual.txt)" -eq 11
         env:
           NATCATTY_VERSION: ${{ needs.validate.outputs.version }}
 
@@ -1260,8 +1414,8 @@ jobs:
           shopt -s nullglob
           assets=(release/*)
           # The ten installers (including the Android APK and the unsigned
-          # iOS package) plus the checksum manifest.
-          test "${#assets[@]}" -eq 11
+          # iOS package), the source bundle, and the checksum manifest.
+          test "${#assets[@]}" -eq 12
           notes="${RUNNER_TEMP}/release-notes.md"
           test -s "${notes}"
           # A SemVer pre-release is published as a GitHub pre-release and never

@@ -3,7 +3,7 @@
 package app
 
 // Ticket 19's full-surface acceptance path. One ordered script calls every one
-// of the 67 catalog tools at least once, after loading every toolset, and runs
+// of the 61 catalog tools at least once, after loading every toolset, and runs
 // unchanged through two real transports: the compiled cmd/natcatty-mcp helper
 // over stdio, and the Streamable HTTP endpoint. Both transports sit on the real
 // mcpPolicyHandler, a real SQLite Vault, and the real write executor, so each
@@ -265,15 +265,15 @@ func runMCPFullSurface(t *testing.T, caller fullSurfaceCaller,
 		return requireSurfaceOK(t, caller, tool, arguments)
 	}
 
-	// The loader is the 68th tool: loading every toolset must expose all 67
+	// The loader is the 62nd tool: loading every toolset must expose all 61
 	// catalog tools plus the loader itself.
 	loaded := caller.Call(t, "load_netcatty_tools", map[string]any{"toolset": "all"})
 	if loaded.isError {
 		t.Fatalf("load all tools failed: %s", loaded.text)
 	}
 	names := caller.ListTools(t)
-	if len(names) != 68 {
-		t.Fatalf("loaded tools = %d, want 68: %v", len(names), names)
+	if len(names) != 62 {
+		t.Fatalf("loaded tools = %d, want 62: %v", len(names), names)
 	}
 	listed := map[string]bool{}
 	for _, name := range names {
@@ -359,20 +359,6 @@ func runMCPFullSurface(t *testing.T, caller fullSurfaceCaller,
 	})
 	ok("vault_hosts_delete", map[string]any{"hostId": createdHostID})
 
-	note := ok("vault_notes_create", map[string]any{
-		"title": "full surface note", "content": "# full surface\nbody",
-	})
-	noteID := e2eField(t, note, "id")
-	ok("vault_notes_get", map[string]any{"noteId": noteID})
-	ok("vault_notes_update", map[string]any{"noteId": noteID, "content": "changed by full surface"})
-	ok("vault_notes_import", map[string]any{
-		"fileName": "full-surface.md", "content": "imported by full surface",
-	})
-	noteList := ok("vault_notes_list", nil)
-	if !surfaceListContains(noteList, "notes", "id", noteID) {
-		t.Fatalf("vault_notes_list omitted the created note: %#v", noteList)
-	}
-	ok("vault_notes_delete", map[string]any{"noteId": noteID})
 	ok("vault_identities_list", nil)
 	ok("vault_proxy_profiles_list", nil)
 

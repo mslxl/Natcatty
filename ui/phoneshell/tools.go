@@ -6,7 +6,7 @@ package phoneshell
 // surface returns to the same Pane at the same terminal position.
 //
 // The surface is a small catalog of tools. Command History is the first real
-// one; Files, Port Forwarding, System Management, Session Log, and Notes are
+// one; Files, Port Forwarding, System Management, and Session Log are
 // listed now and replaced by their own tickets through drawTool. Each Pane owns
 // its surface state, so switching focus cannot carry one Pane's overlay into
 // another, and closing a Pane discards its overlay with it.
@@ -62,7 +62,6 @@ const (
 	toolForwarding
 	toolSystem
 	toolSessionLog
-	toolNotes
 )
 
 // toolSpec is one catalog row: its identity, title, and what it does.
@@ -81,7 +80,6 @@ var toolCatalog = []toolSpec{
 	{id: toolForwarding, title: "Port forwarding"},
 	{id: toolSystem, title: "System management"},
 	{id: toolSessionLog, title: "Session log"},
-	{id: toolNotes, title: "Notes"},
 }
 
 // toolPlaceholder is the reason a catalog row has no page yet.
@@ -140,10 +138,6 @@ type toolsState struct {
 	// entered. It holds the Host's dedicated channel lease; leaving the tool
 	// closes it, so the Session's own transport is never touched.
 	browser *browserSurface
-	// notes is this Pane's Notes tool view state. The Note records live in the
-	// shared notePages; only the search, open viewer, and draft are per Pane,
-	// so one Pane's half-filled editor never appears in another.
-	notes notesViewState
 	// forwarding is this Pane's Port Forwarding view. It is made when the tool
 	// is entered and reads the shared runtime through the Session opener, so a
 	// Pane that never opens it costs nothing.
@@ -359,8 +353,6 @@ func (t *sessionTabs) drawTools(c *ui.Context, view tabView) {
 				t.drawToolSystem(c, st, view)
 			case toolSessionLog:
 				t.drawToolSessionLog(c, st, view)
-			case toolNotes:
-				t.drawToolNotes(c, st)
 			default:
 				t.drawToolPage(c, st)
 			}
@@ -416,15 +408,6 @@ func (t *sessionTabs) drawToolCatalog(c *ui.Context, st *toolsState, view tabVie
 				// completed since the last visit is part of the list.
 				t.loadToolHistory(st)
 			}
-			if spec.id == toolNotes {
-				// Entering Notes re-reads the shared Vault so a Note saved on
-				// the desktop while this surface was open is visible. The
-				// Pane's own selection and draft are kept, and the terminal
-				// stays attached.
-				if t.notes != nil {
-					_ = t.notes.reload(context.Background())
-				}
-			}
 			if spec.id == toolSessionLog {
 				// Entering Session Log re-reads the saved-log directory, so a
 				// log left by an earlier Session or an earlier app run is
@@ -473,24 +456,6 @@ func (t *sessionTabs) toolSummary(st *toolsState, id toolID, view tabView) strin
 			return "Unavailable"
 		}
 		return "Browse this Host"
-	case toolNotes:
-		if t.notes == nil || t.notes.store == nil {
-			return "Unavailable"
-		}
-		switch t.notes.status {
-		case vaultLoading:
-			return "Loading…"
-		case vaultFailed:
-			return "Unavailable"
-		}
-		switch len(t.notes.notes) {
-		case 0:
-			return "No Notes yet"
-		case 1:
-			return "1 Note"
-		default:
-			return fmt.Sprintf("%d Notes", len(t.notes.notes))
-		}
 	case toolFiles:
 		if t.files == nil {
 			return "Unavailable"
@@ -676,22 +641,6 @@ func (t *sessionTabs) drawToolBrowser(c *ui.Context, st *toolsState, view tabVie
 		st.pending = nil
 		st.closeBrowser()
 	})
-}
-
-// drawToolNotes renders the Notes tool inside the Tools surface. All tools
-// returns to the catalog; the tool's own Back returns from a Note to this
-// Pane's list. The terminal and its scroll are untouched throughout, and Done
-// in the surface bar returns to the Pane at the same position.
-func (t *sessionTabs) drawToolNotes(c *ui.Context, st *toolsState) {
-	if kit.GhostButton(c, icons.ChevronLeft, "All tools").Clicked() {
-		st.tool = toolNone
-		return
-	}
-	if t.notes == nil {
-		kit.Notice(c, icons.TriangleAlert, c.Theme().Danger, noteUnavailable, nil)
-		return
-	}
-	t.notes.drawTool(c, &st.notes)
 }
 
 // forwardingAvailable reports whether this build wired the Port Forwarding

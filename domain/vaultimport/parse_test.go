@@ -749,15 +749,13 @@ func TestDetectFormat(t *testing.T) {
 	}
 }
 
-// TestDetectNamedFallsBackToTheZipExtension covers the Import screen's chosen
-// file name: an archive whose bytes carry no local file header, such as an
-// empty ZIP, is still recognized as a Notes archive. Contents still win when
-// the two disagree.
-func TestDetectNamedFallsBackToTheZipExtension(t *testing.T) {
-	if got := DetectNamed("PK\x05\x06", "empty.zip"); got != FormatNotesZIP {
+// TestDetectNamedIgnoresZipExtension covers the retired Notes archive: a ZIP
+// file is no longer an import format, while content still decides the format.
+func TestDetectNamedIgnoresZipExtension(t *testing.T) {
+	if got := DetectNamed("PK\x05\x06", "empty.zip"); got != "" {
 		t.Fatalf("empty archive DetectNamed = %q", got)
 	}
-	if got := DetectNamed("plain text", "notes.ZIP"); got != FormatNotesZIP {
+	if got := DetectNamed("plain text", "notes.ZIP"); got != "" {
 		t.Fatalf("extension DetectNamed = %q", got)
 	}
 	if got := DetectNamed(fixture(t, "netcatty.csv"), "notes.zip"); got != FormatCSV {

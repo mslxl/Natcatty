@@ -221,7 +221,7 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 	}
 
 	// The initial progressive surface is the original core plus the loader;
-	// loading all exposes the original 67 catalog tools and adds no
+	// loading all exposes the 61 catalog tools and adds no
 	// secret-store or AI capability.
 	initial := client.request(t, "tools/list", nil)
 	initialTools, _ := initial.Result["tools"].([]any)
@@ -237,8 +237,8 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 	}
 	loaded := client.request(t, "tools/list", nil)
 	allTools, _ := loaded.Result["tools"].([]any)
-	if len(allTools) != 68 {
-		t.Fatalf("loaded tools = %d, want 67 catalog tools plus the loader", len(allTools))
+	if len(allTools) != 62 {
+		t.Fatalf("loaded tools = %d, want 61 catalog tools plus the loader", len(allTools))
 	}
 	// "credentials" appears in the original Vault descriptions as ordinary
 	// prose, so names carry the secret-capability rule while descriptions only
@@ -285,19 +285,6 @@ func TestMCPWriteEveryExecutableToolThroughARealStdioClient(t *testing.T) {
 	if imported["imported"] == nil {
 		t.Fatalf("vault_hosts_import result = %#v", imported)
 	}
-
-	// Vault Note create, update, import, delete.
-	note := e2eToolOK(t, client, "vault_notes_create", map[string]any{
-		"title": "stdio note", "content": "# stdio\nbody",
-	})
-	noteID := e2eField(t, note, "id")
-	e2eToolOK(t, client, "vault_notes_update", map[string]any{
-		"noteId": noteID, "content": "changed through stdio",
-	})
-	e2eToolOK(t, client, "vault_notes_import", map[string]any{
-		"fileName": "stdio-import.md", "content": "imported through stdio",
-	})
-	e2eToolOK(t, client, "vault_notes_delete", map[string]any{"noteId": noteID})
 
 	// Vault Group create, update, delete.
 	e2eToolOK(t, client, "vault_groups_create", map[string]any{
