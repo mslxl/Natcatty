@@ -24,6 +24,8 @@ const (
 	KindQuota           Kind = "quota"
 	KindCorrupt         Kind = "corrupt"
 	KindBusy            Kind = "busy"
+	KindDenied          Kind = "denied"
+	KindCancelled       Kind = "cancelled"
 	KindUnavailable     Kind = "unavailable"
 	KindInternal        Kind = "internal"
 )

@@ -45,6 +45,7 @@ type NoteCreateArgs struct {
 	GroupID   *string
 	GroupPath *string
 	OrderKey  *int64
+	HostLinks *[]HostLink
 }
 
 type NoteUpdateArgs struct {
@@ -56,6 +57,7 @@ type NoteUpdateArgs struct {
 	GroupID          *string
 	GroupPath        *string
 	OrderKey         *int64
+	HostLinks        *[]HostLink
 }
 
 type noteCursor struct {
@@ -409,10 +411,18 @@ func (e *Engine) CreateNoteWithGroup(args NoteCreateArgs) (NoteSummary, error) {
 			return NoteSummary{}, err
 		}
 	}
+	var hostLinks []HostLink
+	if args.HostLinks != nil {
+		hostLinks, err = normalizeHostLinks(*args.HostLinks)
+		if err != nil {
+			return NoteSummary{}, err
+		}
+	}
 	meta := NoteMeta{
 		Version: 1, ID: noteID, Title: title, GroupID: targetGroup,
 		OrderKey: orderKey, CreatedAt: now, UpdatedAt: now, Revision: 1,
 		BodySlot: 0, BodyBytes: len(body), BodySHA256: sha256Hex(body),
+		HostLinks: hostLinks,
 	}
 	encoded, err := encode(meta)
 	if err != nil {
@@ -514,6 +524,13 @@ func (e *Engine) UpdateNoteWithGroup(args NoteUpdateArgs) (NoteSummary, error) {
 	if args.OrderKey != nil {
 		nextOrder = *args.OrderKey
 	}
+	nextHostLinks := meta.HostLinks
+	if args.HostLinks != nil {
+		nextHostLinks, err = normalizeHostLinks(*args.HostLinks)
+		if err != nil {
+			return NoteSummary{}, err
+		}
+	}
 	var nextBody []byte
 	bodyChanged := false
 	if args.DraftID != "" {
@@ -548,7 +565,7 @@ func (e *Engine) UpdateNoteWithGroup(args NoteUpdateArgs) (NoteSummary, error) {
 		}
 	}
 	changed := nextTitle != meta.Title || nextGroup != meta.GroupID ||
-		nextOrder != meta.OrderKey || bodyChanged
+		nextOrder != meta.OrderKey || !hostLinksEqual(nextHostLinks, meta.HostLinks) || bodyChanged
 	if !changed {
 		if args.DraftID != "" {
 			delete(e.drafts, args.DraftID)
@@ -559,6 +576,7 @@ func (e *Engine) UpdateNoteWithGroup(args NoteUpdateArgs) (NoteSummary, error) {
 	next.Title = nextTitle
 	next.GroupID = nextGroup
 	next.OrderKey = nextOrder
+	next.HostLinks = nextHostLinks
 	next.UpdatedAt = now
 	next.Revision++
 	bodyKey := ""

@@ -729,11 +729,58 @@ func (e *Engine) isDescendant(candidate, ancestor string) bool {
 	return false
 }
 
+func (e *Engine) UpdateGroupHostLinks(id string, expectedRevision int64, hostLinks []HostLink) (GroupView, error) {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if err := e.ready(); err != nil {
+		return GroupView{}, err
+	}
+	group, err := e.readGroup(id)
+	if err != nil {
+		return GroupView{}, err
+	}
+	if err := e.requireLiveGroup(id); err != nil {
+		return GroupView{}, err
+	}
+	if expectedRevision <= 0 || group.Revision != expectedRevision {
+		return GroupView{}, fail(KindConflict, "Note Group revision changed from %d to %d", expectedRevision, group.Revision)
+	}
+	normalized, err := normalizeHostLinks(hostLinks)
+	if err != nil {
+		return GroupView{}, err
+	}
+	resolved, err := e.groupPath(id)
+	if err != nil {
+		return GroupView{}, err
+	}
+	if hostLinksEqual(normalized, group.HostLinks) {
+		return groupView(group, resolved), nil
+	}
+	next := group
+	next.HostLinks = normalized
+	next.Revision++
+	next.UpdatedAt = e.nextTimestamp()
+	encoded, err := encode(next)
+	if err != nil {
+		return GroupView{}, err
+	}
+	if err := e.set(groupKey(id), encoded); err != nil {
+		return GroupView{}, err
+	}
+	view := groupView(next, resolved)
+	e.recordChange(Change{
+		Kind: "group", ID: next.ID, Revision: next.Revision, Change: "updated",
+		ParentID: next.ParentID, Name: next.Name, Path: resolved, UpdatedAt: view.UpdatedAt,
+	})
+	return view, nil
+}
+
 func groupView(group GroupMeta, path string) GroupView {
 	return GroupView{
 		ID: group.ID, ParentID: group.ParentID, Name: group.Name, Path: path,
 		OrderKey: group.OrderKey, CreatedAt: formatTime(group.CreatedAt),
 		UpdatedAt: formatTime(group.UpdatedAt), Revision: group.Revision,
+		HostLinks: cloneHostLinks(group.HostLinks),
 	}
 }
 

@@ -28,7 +28,14 @@ const (
 	MaxBridgeAssetChunk = 44 << 10
 	MaxResponseBytes    = 48 << 10
 	MaxDraftBytes       = 1 << 20
+	MaxHostLinks        = 32
+	MaxHostLabelBytes   = 255
 )
+
+type HostLink struct {
+	HostID string `json:"hostId"`
+	Label  string `json:"label"`
+}
 
 // KV is Plugin Private Storage. Errors matching ErrTooLarge or ErrQuota are
 // translated by adapters into the engine vocabulary.
@@ -47,29 +54,31 @@ type Runtime interface {
 }
 
 type NoteMeta struct {
-	Version    int    `json:"v"`
-	ID         string `json:"id"`
-	Title      string `json:"title"`
-	GroupID    string `json:"groupId"`
-	OrderKey   int64  `json:"orderKey"`
-	CreatedAt  int64  `json:"createdAt"`
-	UpdatedAt  int64  `json:"updatedAt"`
-	Revision   int64  `json:"revision"`
-	BodySlot   int    `json:"bodySlot"`
-	BodyBytes  int    `json:"bodyBytes"`
-	BodySHA256 string `json:"bodySha256"`
+	Version    int        `json:"v"`
+	ID         string     `json:"id"`
+	Title      string     `json:"title"`
+	GroupID    string     `json:"groupId"`
+	OrderKey   int64      `json:"orderKey"`
+	CreatedAt  int64      `json:"createdAt"`
+	UpdatedAt  int64      `json:"updatedAt"`
+	Revision   int64      `json:"revision"`
+	BodySlot   int        `json:"bodySlot"`
+	BodyBytes  int        `json:"bodyBytes"`
+	BodySHA256 string     `json:"bodySha256"`
+	HostLinks  []HostLink `json:"hostLinks,omitempty"`
 }
 
 type NoteSummary struct {
-	ID        string `json:"id"`
-	Title     string `json:"title"`
-	GroupID   string `json:"groupId"`
-	GroupPath string `json:"groupPath"`
-	OrderKey  int64  `json:"orderKey"`
-	Revision  int64  `json:"revision"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
-	BodyBytes int    `json:"bodyBytes"`
+	ID        string     `json:"id"`
+	Title     string     `json:"title"`
+	GroupID   string     `json:"groupId"`
+	GroupPath string     `json:"groupPath"`
+	OrderKey  int64      `json:"orderKey"`
+	Revision  int64      `json:"revision"`
+	CreatedAt string     `json:"createdAt"`
+	UpdatedAt string     `json:"updatedAt"`
+	BodyBytes int        `json:"bodyBytes"`
+	HostLinks []HostLink `json:"hostLinks,omitempty"`
 }
 
 func (n NoteMeta) Summary(groupPath string) NoteSummary {
@@ -77,7 +86,7 @@ func (n NoteMeta) Summary(groupPath string) NoteSummary {
 		ID: n.ID, Title: n.Title, GroupID: n.GroupID, GroupPath: groupPath,
 		OrderKey: n.OrderKey, Revision: n.Revision,
 		CreatedAt: formatTime(n.CreatedAt), UpdatedAt: formatTime(n.UpdatedAt),
-		BodyBytes: n.BodyBytes,
+		BodyBytes: n.BodyBytes, HostLinks: cloneHostLinks(n.HostLinks),
 	}
 }
 
@@ -87,26 +96,28 @@ type SearchItem struct {
 }
 
 type GroupMeta struct {
-	Version   int    `json:"v"`
-	ID        string `json:"id"`
-	ParentID  string `json:"parentId"`
-	Name      string `json:"name"`
-	OrderKey  int64  `json:"orderKey"`
-	CreatedAt int64  `json:"createdAt"`
-	UpdatedAt int64  `json:"updatedAt"`
-	Revision  int64  `json:"revision"`
-	DeletedAt int64  `json:"deletedAt"`
+	Version   int        `json:"v"`
+	ID        string     `json:"id"`
+	ParentID  string     `json:"parentId"`
+	Name      string     `json:"name"`
+	OrderKey  int64      `json:"orderKey"`
+	CreatedAt int64      `json:"createdAt"`
+	UpdatedAt int64      `json:"updatedAt"`
+	Revision  int64      `json:"revision"`
+	DeletedAt int64      `json:"deletedAt"`
+	HostLinks []HostLink `json:"hostLinks,omitempty"`
 }
 
 type GroupView struct {
-	ID        string `json:"id"`
-	ParentID  string `json:"parentId"`
-	Name      string `json:"name"`
-	Path      string `json:"path"`
-	OrderKey  int64  `json:"orderKey"`
-	Revision  int64  `json:"revision"`
-	CreatedAt string `json:"createdAt"`
-	UpdatedAt string `json:"updatedAt"`
+	ID        string     `json:"id"`
+	ParentID  string     `json:"parentId"`
+	Name      string     `json:"name"`
+	Path      string     `json:"path"`
+	OrderKey  int64      `json:"orderKey"`
+	Revision  int64      `json:"revision"`
+	CreatedAt string     `json:"createdAt"`
+	UpdatedAt string     `json:"updatedAt"`
+	HostLinks []HostLink `json:"hostLinks,omitempty"`
 }
 
 type Change struct {
@@ -221,6 +232,65 @@ func validID(id string) bool {
 	}
 	for _, r := range id {
 		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeHostLinks(links []HostLink) ([]HostLink, error) {
+	if len(links) == 0 {
+		return nil, nil
+	}
+	if len(links) > MaxHostLinks {
+		return nil, fail(KindBadRequest, "at most %d Host links are allowed", MaxHostLinks)
+	}
+	out := make([]HostLink, 0, len(links))
+	seen := make(map[string]struct{}, len(links))
+	for _, link := range links {
+		hostID := strings.TrimSpace(link.HostID)
+		if !validID(hostID) {
+			return nil, fail(KindBadRequest, "host link id is invalid")
+		}
+		if _, duplicate := seen[hostID]; duplicate {
+			continue
+		}
+		seen[hostID] = struct{}{}
+		label := strings.TrimSpace(link.Label)
+		if len(label) > MaxHostLabelBytes || !utf8.ValidString(label) {
+			return nil, fail(KindBadRequest, "host link label is invalid or too long")
+		}
+		for _, r := range label {
+			if unicode.IsControl(r) {
+				return nil, fail(KindBadRequest, "host link label contains a control character")
+			}
+		}
+		if label == "" {
+			label = hostID
+		}
+		out = append(out, HostLink{HostID: hostID, Label: label})
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out, nil
+}
+
+func cloneHostLinks(links []HostLink) []HostLink {
+	if len(links) == 0 {
+		return nil
+	}
+	out := make([]HostLink, len(links))
+	copy(out, links)
+	return out
+}
+
+func hostLinksEqual(left, right []HostLink) bool {
+	if len(left) != len(right) {
+		return false
+	}
+	for i := range left {
+		if left[i] != right[i] {
 			return false
 		}
 	}

@@ -436,6 +436,15 @@
     background: var(--natcatty-background, #fff);
     color: var(--natcatty-foreground, #20242a);
     font-family: var(--natcatty-font-family, ui-sans-serif, system-ui, sans-serif);
+    --panel-background-color: var(--natcatty-background, #fff);
+    --textarea-background-color: var(--natcatty-background, #fff);
+    --textarea-text-color: var(--natcatty-foreground, #20242a);
+    --border-color: var(--natcatty-border, #d7dce2);
+    --second-color: var(--natcatty-muted, #68727f);
+  }
+
+  .note-editor :global(.vditor-toolbar) {
+    display: none;
   }
 
   .note-editor :global(.vditor-ir),
@@ -444,8 +453,49 @@
     background: var(--natcatty-background, #fff);
   }
 
+  .note-editor :global(.vditor-ir pre.vditor-reset) {
+    padding: 18px 28px 64px !important;
+    line-height: 1.72;
+    font-size: 14.5px;
+    color: var(--natcatty-foreground, #20242a);
+  }
+
+  @media (max-width: 720px) {
+    .note-editor :global(.vditor-ir pre.vditor-reset) {
+      padding: 12px 14px 48px !important;
+      font-size: 13.5px;
+    }
+  }
+
   .note-editor :global(.vditor-reset) {
     color: var(--natcatty-foreground, #20242a);
+  }
+
+  .note-editor :global(.vditor-reset h1),
+  .note-editor :global(.vditor-reset h2),
+  .note-editor :global(.vditor-reset h3) {
+    border-bottom-color: color-mix(in srgb, var(--natcatty-border, #d7dce2) 70%, transparent);
+    letter-spacing: -0.01em;
+  }
+
+  .note-editor :global(.vditor-reset blockquote) {
+    border-left: 3px solid var(--natcatty-accent, #2563eb);
+    color: var(--natcatty-muted, #68727f);
+    background: color-mix(in srgb, var(--natcatty-accent, #2563eb) 5%, transparent);
+    border-radius: 0 6px 6px 0;
+    padding: 6px 12px;
+  }
+
+  .note-editor :global(.vditor-reset code:not(.hljs):not(.highlight-chroma)) {
+    background: color-mix(in srgb, var(--natcatty-foreground, #20242a) 8%, transparent);
+    border-radius: 5px;
+    padding: 0.14em 0.42em;
+    font-size: 0.88em;
+  }
+
+  .note-editor :global(.vditor-reset pre > code) {
+    border-radius: 8px;
+    border: 1px solid color-mix(in srgb, var(--natcatty-border, #d7dce2) 75%, transparent);
   }
 
   .note-editor :global(.vditor-reset a) {

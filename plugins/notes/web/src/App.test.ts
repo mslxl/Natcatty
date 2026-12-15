@@ -419,3 +419,197 @@ describe("Note workspace save lifecycle", () => {
     unmount(instance);
   });
 });
+
+describe("Host links and Terminal sidebar context", () => {
+  afterEach(() => {
+    delete document.documentElement.dataset.placement;
+    delete document.documentElement.dataset.hostId;
+    delete document.documentElement.dataset.hostLabel;
+  });
+
+  it("links a Host to a Note via host_pick and opens it via host_connect", async () => {
+    const calls: BridgeCall[] = [];
+    let currentHostLinks: Array<{ hostId: string; label: string }> = [];
+    let revision = 1;
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string, init?: RequestInit) => {
+        const method = new Headers(init?.headers).get("X-Natcatty-Method") ?? "";
+        const args = JSON.parse(String(init?.body ?? "{}")) as Record<string, unknown>;
+        calls.push({ method, args });
+        const current = () => ({
+          id: "note-1",
+          title: "Runbook",
+          groupId: "",
+          groupPath: "",
+          orderKey: 1,
+          revision,
+          createdAt: "2026-01-01T00:00:00Z",
+          updatedAt: "2026-01-01T00:00:00Z",
+          bodyBytes: 4,
+          hostLinks: currentHostLinks,
+        });
+        let payload: unknown;
+        switch (method) {
+          case "groups_list":
+            payload = { ok: true, data: { items: [] } };
+            break;
+          case "notes_list":
+            payload = { ok: true, data: { items: [current()] } };
+            break;
+          case "notes_changes":
+            payload = { ok: true, data: { sequence: 0, changes: [] } };
+            break;
+          case "note_get":
+            payload = { ok: true, data: { note: current(), bodyBytes: 4, bodySha256: "x" } };
+            break;
+          case "note_body_read":
+            payload = { ok: true, data: { data: "body", eof: true, revision } };
+            break;
+          case "hosts_list":
+            payload = {
+              ok: true,
+              data: {
+                hosts: [
+                  { id: "host-prod", label: "Prod API", hostname: "10.0.0.5", port: 22, protocol: "ssh", username: "root" },
+                ],
+              },
+            };
+            break;
+          case "host_pick":
+            payload = {
+              ok: true,
+              data: {
+                host: { id: "host-prod", label: "Prod API", hostname: "10.0.0.5", port: 22, protocol: "ssh", username: "root" },
+              },
+            };
+            break;
+          case "note_update":
+            revision += 1;
+            if (Array.isArray(args.hostLinks)) {
+              currentHostLinks = args.hostLinks as Array<{ hostId: string; label: string }>;
+            }
+            payload = { ok: true, data: { note: current() } };
+            break;
+          case "host_connect":
+            payload = { ok: true, data: { session: { id: "sess-1", hostId: args.hostId } } };
+            break;
+          default:
+            throw new Error(`unexpected bridge method ${method}`);
+        }
+        return new Response(JSON.stringify(payload), { status: 200 });
+      }),
+    );
+
+    const target = document.createElement("div");
+    document.body.append(target);
+    const instance = mount(App, { target });
+    await vi.waitFor(() => {
+      expect(target.querySelector(".note-open")).not.toBeNull();
+    });
+    (target.querySelector(".note-open") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(target.querySelector(".hosts-strip .link-chip-btn")).not.toBeNull();
+    });
+
+    (target.querySelector(".hosts-strip .link-chip-btn") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(target.querySelector(".hosts-strip .host-chip-open")?.textContent).toContain("Prod API");
+    });
+
+    (target.querySelector(".hosts-strip .host-chip-open") as HTMLButtonElement).click();
+    await vi.waitFor(() => {
+      expect(calls.some((call) => call.method === "host_connect" && call.args.hostId === "host-prod")).toBe(true);
+    });
+    unmount(instance);
+  });
+
+  it("prioritizes notes linked directly or via Group in Terminal sidebar mode", async () => {
+    document.documentElement.dataset.placement = "aside";
+    document.documentElement.dataset.hostId = "host-prod";
+    document.documentElement.dataset.hostLabel = "Prod API";
+
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (_input: string, init?: RequestInit) => {
+        const method = new Headers(init?.headers).get("X-Natcatty-Method") ?? "";
+        let payload: unknown;
+        switch (method) {
+          case "groups_list":
+            payload = {
+              ok: true,
+              data: {
+                items: [
+                  {
+                    id: "grp-ops",
+                    parentId: "",
+                    name: "ops",
+                    path: "ops",
+                    orderKey: 1,
+                    revision: 1,
+                    createdAt: "2026-01-01T00:00:00Z",
+                    updatedAt: "2026-01-01T00:00:00Z",
+                    hostLinks: [{ hostId: "host-prod", label: "Prod API" }],
+                  },
+                ],
+              },
+            };
+            break;
+          case "notes_list":
+            payload = {
+              ok: true,
+              data: {
+                items: [
+                  {
+                    id: "note-group",
+                    title: "Inherited Ops Note",
+                    groupId: "grp-ops",
+                    groupPath: "ops",
+                    orderKey: 1,
+                    revision: 1,
+                    createdAt: "2026-01-01T00:00:00Z",
+                    updatedAt: "2026-01-01T00:00:00Z",
+                    bodyBytes: 10,
+                  },
+                  {
+                    id: "note-other",
+                    title: "Unrelated Note",
+                    groupId: "",
+                    groupPath: "",
+                    orderKey: 2,
+                    revision: 1,
+                    createdAt: "2026-01-01T00:00:00Z",
+                    updatedAt: "2026-01-01T00:00:00Z",
+                    bodyBytes: 10,
+                  },
+                ],
+              },
+            };
+            break;
+          case "notes_changes":
+            payload = { ok: true, data: { sequence: 0, changes: [] } };
+            break;
+          case "hosts_list":
+            payload = { ok: true, data: { hosts: [] } };
+            break;
+          default:
+            throw new Error(`unexpected bridge method ${method}`);
+        }
+        return new Response(JSON.stringify(payload), { status: 200 });
+      }),
+    );
+
+    const target = document.createElement("div");
+    document.body.append(target);
+    const instance = mount(App, { target });
+    await vi.waitFor(() => {
+      const hostCard = target.querySelector(".current-host-card");
+      expect(hostCard).not.toBeNull();
+      expect(hostCard?.textContent).toContain("Prod API");
+      expect(hostCard?.textContent).toContain("Inherited Ops Note");
+      expect(hostCard?.textContent).not.toContain("Unrelated Note");
+    });
+    unmount(instance);
+  });
+});

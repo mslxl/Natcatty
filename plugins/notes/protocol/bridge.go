@@ -6,18 +6,50 @@ import (
 	"github.com/mslxl/natcatty/plugins/notes/engine"
 )
 
+// HostSummary is a non-secret Vault Host projection returned by hosts_list and
+// host_pick through the host workspace service.
+type HostSummary struct {
+	ID       string   `json:"id"`
+	Label    string   `json:"label"`
+	Hostname string   `json:"hostname"`
+	Port     int      `json:"port"`
+	Protocol string   `json:"protocol"`
+	Username string   `json:"username"`
+	Tags     []string `json:"tags,omitempty"`
+}
+
+// SessionInfo is the minimal summary returned after opening a linked Host.
+type SessionInfo struct {
+	ID     string `json:"id"`
+	HostID string `json:"hostId"`
+	Title  string `json:"title,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+}
+
+// HostBridge exposes the host workspace's hosts and sessions services to the
+// WebView bridge without coupling protocol tests to WASM imports.
+type HostBridge interface {
+	ListHosts() ([]HostSummary, error)
+	PickHost() (HostSummary, error)
+	ConnectHost(hostID string) (SessionInfo, error)
+}
+
 func Bridge(note *engine.Engine, method string, raw []byte) []byte {
+	return BridgeWithHost(note, nil, method, raw)
+}
+
+func BridgeWithHost(note *engine.Engine, host HostBridge, method string, raw []byte) []byte {
 	if note == nil {
 		return bridgeFailure(engine.KindUnavailable, "Note engine is unavailable")
 	}
-	data, err := bridge(note, method, raw)
+	data, err := bridge(note, host, method, raw)
 	if err != nil {
 		return respondBridge(err)
 	}
 	return bridgeSuccess(data)
 }
 
-func bridge(note *engine.Engine, method string, raw []byte) (any, error) {
+func bridge(note *engine.Engine, host HostBridge, method string, raw []byte) (any, error) {
 	switch method {
 	case "notes_list":
 		var args struct {
@@ -83,30 +115,44 @@ func bridge(note *engine.Engine, method string, raw []byte) (any, error) {
 		return map[string]any{"data": data, "eof": eof, "revision": revision}, nil
 	case "note_create":
 		var args struct {
-			Title       string `json:"title"`
-			GroupID     string `json:"groupId"`
-			BodyDraftID string `json:"bodyDraftId"`
+			Title       string             `json:"title"`
+			GroupID     string             `json:"groupId"`
+			BodyDraftID string             `json:"bodyDraftId"`
+			HostLinks   *[]engine.HostLink `json:"hostLinks"`
 		}
 		if err := decodeArgs(raw, &args); err != nil {
 			return nil, err
 		}
-		created, err := note.CreateNoteDraft(args.Title, args.GroupID, args.BodyDraftID)
+		created, err := note.CreateNoteWithGroup(engine.NoteCreateArgs{
+			Title:     args.Title,
+			GroupID:   &args.GroupID,
+			DraftID:   args.BodyDraftID,
+			HostLinks: args.HostLinks,
+		})
 		if err != nil {
 			return nil, err
 		}
 		return map[string]any{"note": created}, nil
 	case "note_update":
 		var args struct {
-			ID               string  `json:"id"`
-			ExpectedRevision int64   `json:"expectedRevision"`
-			DraftID          string  `json:"draftId"`
-			Title            *string `json:"title"`
-			GroupID          *string `json:"groupId"`
+			ID               string             `json:"id"`
+			ExpectedRevision int64              `json:"expectedRevision"`
+			DraftID          string             `json:"draftId"`
+			Title            *string            `json:"title"`
+			GroupID          *string            `json:"groupId"`
+			HostLinks        *[]engine.HostLink `json:"hostLinks"`
 		}
 		if err := decodeArgs(raw, &args); err != nil {
 			return nil, err
 		}
-		updated, err := note.UpdateNote(args.ID, args.ExpectedRevision, args.Title, args.GroupID, nil, args.DraftID)
+		updated, err := note.UpdateNoteWithGroup(engine.NoteUpdateArgs{
+			ID:               args.ID,
+			ExpectedRevision: args.ExpectedRevision,
+			Title:            args.Title,
+			GroupID:          args.GroupID,
+			DraftID:          args.DraftID,
+			HostLinks:        args.HostLinks,
+		})
 		if err != nil {
 			return nil, err
 		}
@@ -179,6 +225,59 @@ func bridge(note *engine.Engine, method string, raw []byte) (any, error) {
 			return nil, err
 		}
 		return map[string]any{}, nil
+	case "groups_host_links":
+		var args struct {
+			ID               string            `json:"id"`
+			ExpectedRevision int64             `json:"expectedRevision"`
+			HostLinks        []engine.HostLink `json:"hostLinks"`
+		}
+		if err := decodeArgs(raw, &args); err != nil {
+			return nil, err
+		}
+		group, err := note.UpdateGroupHostLinks(args.ID, args.ExpectedRevision, args.HostLinks)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"group": group}, nil
+	case "hosts_list":
+		if host == nil {
+			return map[string]any{"hosts": []HostSummary{}}, nil
+		}
+		hosts, err := host.ListHosts()
+		if err != nil {
+			return nil, err
+		}
+		if hosts == nil {
+			hosts = []HostSummary{}
+		}
+		return map[string]any{"hosts": hosts}, nil
+	case "host_pick":
+		if host == nil {
+			return nil, fails(engine.KindUnavailable, "Host picker is unavailable")
+		}
+		picked, err := host.PickHost()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"host": picked}, nil
+	case "host_connect":
+		if host == nil {
+			return nil, fails(engine.KindUnavailable, "Host connection service is unavailable")
+		}
+		var args struct {
+			HostID string `json:"hostId"`
+		}
+		if err := decodeArgs(raw, &args); err != nil {
+			return nil, err
+		}
+		if args.HostID == "" {
+			return nil, failInput("hostId is required")
+		}
+		session, err := host.ConnectHost(args.HostID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"session": session}, nil
 	case "note_body_begin":
 		var args struct {
 			ID               string `json:"id"`

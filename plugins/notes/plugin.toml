@@ -11,7 +11,7 @@ license = "GPL-3.0-or-later"
 
 [wasm]
 path = "plugin.wasm"
-sha256 = "2e3f54020a7100b5a048eb21fe083e74e36e9b0a6b94ee79b7c2cab52fedeb30"
+sha256 = "47f8bf838dcdb5b861a4f4dcbfb7c9448850069aaaf3f485569d121847f906e4"
 memory_max_mib = 64
 toolchain = "tinygo"
 
@@ -37,20 +37,20 @@ events = [
 name = "notes_list"
 access = "read"
 args_schema = { type = "object", additionalProperties = false, properties = { groupId = { type = "string" }, groupPath = { type = "string" }, includeDescendants = { type = "boolean" }, limit = { type = "integer" }, cursor = { type = "string" } } }
-result_schema = { type = "object", additionalProperties = false, properties = { notes = { type = "array", items = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, title = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, bodyBytes = { type = "integer" } }, required = ["id", "title", "groupId", "groupPath", "orderKey", "revision", "createdAt", "updatedAt", "bodyBytes"] } }, nextCursor = { type = "string" } }, required = ["notes"] }
+result_schema = { type = "object", additionalProperties = false, properties = { notes = { type = "array", items = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, title = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, bodyBytes = { type = "integer" }, hostLinks = { type = "array", items = { type = "object", additionalProperties = false, properties = { hostId = { type = "string" }, label = { type = "string" } }, required = ["hostId", "label"] } } }, required = ["id", "title", "groupId", "groupPath", "orderKey", "revision", "createdAt", "updatedAt", "bodyBytes"] } }, nextCursor = { type = "string" } }, required = ["notes"] }
 
 [[provides.methods]]
 name = "notes_search"
 access = "read"
 timeout = "long"
 args_schema = { type = "object", additionalProperties = false, properties = { query = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, includeDescendants = { type = "boolean" }, limit = { type = "integer" }, cursor = { type = "string" } }, required = ["query"] }
-result_schema = { type = "object", additionalProperties = false, properties = { notes = { type = "array", items = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, title = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, bodyBytes = { type = "integer" }, snippet = { type = "string" } }, required = ["id", "title", "groupId", "groupPath", "orderKey", "revision", "createdAt", "updatedAt", "bodyBytes"] } }, nextCursor = { type = "string" } }, required = ["notes"] }
+result_schema = { type = "object", additionalProperties = false, properties = { notes = { type = "array", items = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, title = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, bodyBytes = { type = "integer" }, snippet = { type = "string" }, hostLinks = { type = "array", items = { type = "object", additionalProperties = false, properties = { hostId = { type = "string" }, label = { type = "string" } }, required = ["hostId", "label"] } } }, required = ["id", "title", "groupId", "groupPath", "orderKey", "revision", "createdAt", "updatedAt", "bodyBytes"] } }, nextCursor = { type = "string" } }, required = ["notes"] }
 
 [[provides.methods]]
 name = "note_get"
 access = "read"
 args_schema = { type = "object", additionalProperties = false, properties = { noteId = { type = "string" } }, required = ["noteId"] }
-result_schema = { type = "object", additionalProperties = false, properties = { note = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, title = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, bodyBytes = { type = "integer" }, bodySha256 = { type = "string" } }, required = ["id", "title", "groupId", "groupPath", "orderKey", "revision", "createdAt", "updatedAt", "bodyBytes", "bodySha256"] } }, required = ["note"] }
+result_schema = { type = "object", additionalProperties = false, properties = { note = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, title = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, bodyBytes = { type = "integer" }, bodySha256 = { type = "string" }, hostLinks = { type = "array", items = { type = "object", additionalProperties = false, properties = { hostId = { type = "string" }, label = { type = "string" } }, required = ["hostId", "label"] } } }, required = ["id", "title", "groupId", "groupPath", "orderKey", "revision", "createdAt", "updatedAt", "bodyBytes", "bodySha256"] } }, required = ["note"] }
 
 [[provides.methods]]
 name = "note_read"
@@ -62,19 +62,19 @@ result_schema = { type = "object", additionalProperties = false, properties = { 
 name = "groups_list"
 access = "read"
 args_schema = { type = "object", additionalProperties = false, properties = { groupId = { type = "string" }, groupPath = { type = "string" }, includeDescendants = { type = "boolean" }, limit = { type = "integer" }, cursor = { type = "string" } } }
-result_schema = { type = "object", additionalProperties = false, properties = { groups = { type = "array", items = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, parentId = { type = "string" }, name = { type = "string" }, path = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" } }, required = ["id", "parentId", "name", "path", "orderKey", "revision", "createdAt", "updatedAt"] } }, nextCursor = { type = "string" } }, required = ["groups"] }
+result_schema = { type = "object", additionalProperties = false, properties = { groups = { type = "array", items = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, parentId = { type = "string" }, name = { type = "string" }, path = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, hostLinks = { type = "array", items = { type = "object", additionalProperties = false, properties = { hostId = { type = "string" }, label = { type = "string" } }, required = ["hostId", "label"] } } }, required = ["id", "parentId", "name", "path", "orderKey", "revision", "createdAt", "updatedAt"] } }, nextCursor = { type = "string" } }, required = ["groups"] }
 
 [[provides.methods]]
 name = "notes_create"
 access = "write"
 args_schema = { type = "object", additionalProperties = false, properties = { title = { type = "string" }, body = { type = "string" }, bodyDraftId = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" } }, required = ["title"] }
-result_schema = { type = "object", additionalProperties = false, properties = { note = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, title = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, bodyBytes = { type = "integer" } }, required = ["id", "title", "groupId", "groupPath", "orderKey", "revision", "createdAt", "updatedAt", "bodyBytes"] } }, required = ["note"] }
+result_schema = { type = "object", additionalProperties = false, properties = { note = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, title = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, bodyBytes = { type = "integer" }, hostLinks = { type = "array", items = { type = "object", additionalProperties = false, properties = { hostId = { type = "string" }, label = { type = "string" } }, required = ["hostId", "label"] } } }, required = ["id", "title", "groupId", "groupPath", "orderKey", "revision", "createdAt", "updatedAt", "bodyBytes"] } }, required = ["note"] }
 
 [[provides.methods]]
 name = "notes_update"
 access = "write"
 args_schema = { type = "object", additionalProperties = false, properties = { noteId = { type = "string" }, expectedRevision = { type = "integer" }, title = { type = "string" }, body = { type = "string" }, bodyDraftId = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" } }, required = ["noteId", "expectedRevision"] }
-result_schema = { type = "object", additionalProperties = false, properties = { note = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, title = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, bodyBytes = { type = "integer" } }, required = ["id", "title", "groupId", "groupPath", "orderKey", "revision", "createdAt", "updatedAt", "bodyBytes"] } }, required = ["note"] }
+result_schema = { type = "object", additionalProperties = false, properties = { note = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, title = { type = "string" }, groupId = { type = "string" }, groupPath = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, bodyBytes = { type = "integer" }, hostLinks = { type = "array", items = { type = "object", additionalProperties = false, properties = { hostId = { type = "string" }, label = { type = "string" } }, required = ["hostId", "label"] } } }, required = ["id", "title", "groupId", "groupPath", "orderKey", "revision", "createdAt", "updatedAt", "bodyBytes"] } }, required = ["note"] }
 
 [[provides.methods]]
 name = "notes_delete"
@@ -86,13 +86,13 @@ result_schema = { type = "object", additionalProperties = false, properties = { 
 name = "groups_create"
 access = "write"
 args_schema = { type = "object", additionalProperties = false, properties = { path = { type = "string" }, orderKey = { type = "integer" } }, required = ["path"] }
-result_schema = { type = "object", additionalProperties = false, properties = { group = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, parentId = { type = "string" }, name = { type = "string" }, path = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" } }, required = ["id", "parentId", "name", "path", "orderKey", "revision", "createdAt", "updatedAt"] }, createdGroups = { type = "array", items = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, parentId = { type = "string" }, name = { type = "string" }, path = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" } }, required = ["id", "parentId", "name", "path", "orderKey", "revision", "createdAt", "updatedAt"] } } }, required = ["group", "createdGroups"] }
+result_schema = { type = "object", additionalProperties = false, properties = { group = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, parentId = { type = "string" }, name = { type = "string" }, path = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, hostLinks = { type = "array", items = { type = "object", additionalProperties = false, properties = { hostId = { type = "string" }, label = { type = "string" } }, required = ["hostId", "label"] } } }, required = ["id", "parentId", "name", "path", "orderKey", "revision", "createdAt", "updatedAt"] }, createdGroups = { type = "array", items = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, parentId = { type = "string" }, name = { type = "string" }, path = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, hostLinks = { type = "array", items = { type = "object", additionalProperties = false, properties = { hostId = { type = "string" }, label = { type = "string" } }, required = ["hostId", "label"] } } }, required = ["id", "parentId", "name", "path", "orderKey", "revision", "createdAt", "updatedAt"] } } }, required = ["group", "createdGroups"] }
 
 [[provides.methods]]
 name = "groups_rename"
 access = "write"
 args_schema = { type = "object", additionalProperties = false, properties = { groupId = { type = "string" }, groupPath = { type = "string" }, newPath = { type = "string" }, expectedRevision = { type = "integer" }, orderKey = { type = "integer" } }, required = ["newPath", "expectedRevision"] }
-result_schema = { type = "object", additionalProperties = false, properties = { group = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, parentId = { type = "string" }, name = { type = "string" }, path = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" } }, required = ["id", "parentId", "name", "path", "orderKey", "revision", "createdAt", "updatedAt"] }, createdGroups = { type = "array", items = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, parentId = { type = "string" }, name = { type = "string" }, path = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" } }, required = ["id", "parentId", "name", "path", "orderKey", "revision", "createdAt", "updatedAt"] } } }, required = ["group", "createdGroups"] }
+result_schema = { type = "object", additionalProperties = false, properties = { group = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, parentId = { type = "string" }, name = { type = "string" }, path = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, hostLinks = { type = "array", items = { type = "object", additionalProperties = false, properties = { hostId = { type = "string" }, label = { type = "string" } }, required = ["hostId", "label"] } } }, required = ["id", "parentId", "name", "path", "orderKey", "revision", "createdAt", "updatedAt"] }, createdGroups = { type = "array", items = { type = "object", additionalProperties = false, properties = { id = { type = "string" }, parentId = { type = "string" }, name = { type = "string" }, path = { type = "string" }, orderKey = { type = "integer" }, revision = { type = "integer" }, createdAt = { type = "string" }, updatedAt = { type = "string" }, hostLinks = { type = "array", items = { type = "object", additionalProperties = false, properties = { hostId = { type = "string" }, label = { type = "string" } }, required = ["hostId", "label"] } } }, required = ["id", "parentId", "name", "path", "orderKey", "revision", "createdAt", "updatedAt"] } } }, required = ["group", "createdGroups"] }
 
 [[provides.methods]]
 name = "groups_delete"
@@ -132,8 +132,10 @@ bridge = [
   "notes_list", "notes_search", "note_get", "note_create",
   "note_update", "note_delete", "note_body_read", "note_body_begin",
   "note_body_write", "note_body_abort", "groups_list", "groups_create",
-  "groups_rename", "groups_delete", "notes_changes", "asset_begin",
-  "asset_write", "asset_commit", "asset_abort", "asset_stat", "asset_read",
+  "groups_rename", "groups_delete", "groups_host_links", "notes_changes",
+  "hosts_list", "host_pick", "host_connect",
+  "asset_begin", "asset_write", "asset_commit", "asset_abort",
+  "asset_stat", "asset_read",
 ]
 
 [[contributions.views]]
@@ -149,8 +151,10 @@ bridge = [
   "notes_list", "notes_search", "note_get", "note_create",
   "note_update", "note_delete", "note_body_read", "note_body_begin",
   "note_body_write", "note_body_abort", "groups_list", "groups_create",
-  "groups_rename", "groups_delete", "notes_changes", "asset_begin",
-  "asset_write", "asset_commit", "asset_abort", "asset_stat", "asset_read",
+  "groups_rename", "groups_delete", "groups_host_links", "notes_changes",
+  "hosts_list", "host_pick", "host_connect",
+  "asset_begin", "asset_write", "asset_commit", "asset_abort",
+  "asset_stat", "asset_read",
 ]
 
 [[contributions.vault_sections]]

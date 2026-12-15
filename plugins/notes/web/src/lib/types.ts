@@ -7,8 +7,32 @@ export type ApiErrorCode =
   | "quota"
   | "corrupt"
   | "busy"
+  | "denied"
+  | "cancelled"
   | "unavailable"
   | "internal";
+
+export interface HostLink {
+  hostId: string;
+  label: string;
+}
+
+export interface HostSummary {
+  id: string;
+  label: string;
+  hostname: string;
+  port: number;
+  protocol: string;
+  username: string;
+  tags?: string[];
+}
+
+export interface SessionInfo {
+  id: string;
+  hostId: string;
+  title?: string;
+  kind?: string;
+}
 
 export interface Envelope<T> {
   ok: true;
@@ -33,6 +57,7 @@ export interface NoteSummary {
   createdAt: string;
   updatedAt: string;
   bodyBytes: number;
+  hostLinks?: HostLink[];
 }
 
 export interface NoteSearchItem extends NoteSummary {
@@ -48,6 +73,7 @@ export interface Group {
   revision: number;
   createdAt: string;
   updatedAt: string;
+  hostLinks?: HostLink[];
 }
 
 export interface Page<T> {

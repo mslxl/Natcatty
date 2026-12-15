@@ -7,10 +7,13 @@ import type {
   BodyPage,
   ChangePage,
   Group,
+  HostLink,
+  HostSummary,
   NoteDetail,
   NoteSearchItem,
   NoteSummary,
   Page,
+  SessionInfo,
 } from "./types";
 
 const encoder = new TextEncoder();
@@ -102,14 +105,18 @@ export const notesApi = {
   }) =>
     invoke<Page<NoteSearchItem>>("notes_search", args),
   get: (id: string) => invoke<NoteDetail>("note_get", { id }),
-  create: (title: string, groupId = "") =>
-    invoke<{ note: NoteSummary }>("note_create", { title, groupId }),
+  create: (title: string, groupId = "", hostLinks?: HostLink[]) =>
+    invoke<{ note: NoteSummary }>(
+      "note_create",
+      hostLinks && hostLinks.length > 0 ? { title, groupId, hostLinks } : { title, groupId },
+    ),
   update: (args: {
     id: string;
     expectedRevision: number;
     draftId?: string;
     title?: string;
     groupId?: string;
+    hostLinks?: HostLink[];
   }) => invoke<{ note: NoteSummary }>("note_update", args),
   remove: (id: string, expectedRevision: number) =>
     invoke<Record<string, never>>("note_delete", { id, expectedRevision }),
@@ -130,6 +137,12 @@ export const notesApi = {
     invoke<{ group: Group }>("groups_rename", { id, expectedRevision, path }),
   removeGroup: (id: string, expectedRevision: number) =>
     invoke<Record<string, never>>("groups_delete", { id, expectedRevision }),
+  setGroupHostLinks: (id: string, expectedRevision: number, hostLinks: HostLink[]) =>
+    invoke<{ group: Group }>("groups_host_links", { id, expectedRevision, hostLinks }),
+  hosts: () => invoke<{ hosts: HostSummary[] }>("hosts_list", {}),
+  pickHost: () => invoke<{ host: HostSummary }>("host_pick", {}),
+  connectHost: (hostId: string) =>
+    invoke<{ session: SessionInfo }>("host_connect", { hostId }),
   beginAsset: (args: {
     noteId: string;
     mimeHint: string;
@@ -208,6 +221,7 @@ export async function saveNoteBody(args: {
   body: string;
   title: string;
   groupId: string;
+  hostLinks?: HostLink[];
 }): Promise<NoteSummary> {
   const size = encoder.encode(args.body).byteLength;
   if (size > 1024 * 1024) {
@@ -229,13 +243,24 @@ export async function saveNoteBody(args: {
         throw new BridgeError("internal", "body chunk was not fully received");
       }
     }
-    const result = await notesApi.update({
+    const updatePayload: {
+      id: string;
+      expectedRevision: number;
+      draftId: string;
+      title: string;
+      groupId: string;
+      hostLinks?: HostLink[];
+    } = {
       id: args.id,
       expectedRevision: draft.revision,
       draftId: draft.draftId,
       title: args.title,
       groupId: args.groupId,
-    });
+    };
+    if (args.hostLinks !== undefined) {
+      updatePayload.hostLinks = args.hostLinks;
+    }
+    const result = await notesApi.update(updatePayload);
     return result.note;
   } catch (error) {
     try {

@@ -25,6 +25,11 @@ const (
 	uiListen         uint32 = 9
 	uiPoll           uint32 = 11
 	uiWebviewRespond uint32 = 12
+	serviceHosts     uint32 = 7
+	hostsList        uint32 = 1
+	hostsPick        uint32 = 7
+	serviceSessions  uint32 = 8
+	sessionsConnect  uint32 = 3
 	eventWebview     uint32 = 18
 	maxHostBuffer           = 2 << 20
 )
@@ -58,6 +63,12 @@ func rawServicesCall(method uint32, requestPtr uint32, requestLen uint32, respon
 
 //go:wasmimport natcatty:svc/ui_v1 call
 func rawUICall(method uint32, requestPtr uint32, requestLen uint32, responsePtr uint32, responseCap uint32) int32
+
+//go:wasmimport natcatty:svc/hosts_v1 call
+func rawHostsCall(method uint32, requestPtr uint32, requestLen uint32, responsePtr uint32, responseCap uint32) int32
+
+//go:wasmimport natcatty:svc/sessions_v1 call
+func rawSessionsCall(method uint32, requestPtr uint32, requestLen uint32, responsePtr uint32, responseCap uint32) int32
 
 //export natcatty_abi_version
 func natcattyABIVersion() int32 { return 1 }
@@ -346,8 +357,100 @@ func invokeService(service uint32, method, requestPtr, requestLen, responsePtr, 
 		return rawStorageCall(method, requestPtr, requestLen, responsePtr, responseCap)
 	case serviceServices:
 		return rawServicesCall(method, requestPtr, requestLen, responsePtr, responseCap)
+	case serviceHosts:
+		return rawHostsCall(method, requestPtr, requestLen, responsePtr, responseCap)
+	case serviceSessions:
+		return rawSessionsCall(method, requestPtr, requestLen, responsePtr, responseCap)
 	default:
 		return -1
+	}
+}
+
+type hostWorkspaceBridge struct{}
+
+func (*hostWorkspaceBridge) ListHosts() ([]protocol.HostSummary, error) {
+	response, status := callService(serviceHosts, hostsList, []byte("{}"))
+	if status != 0 {
+		return nil, &engine.Error{Kind: engine.KindUnavailable, Message: "Host service is unavailable"}
+	}
+	var envelope hostEnvelope
+	if json.Unmarshal(response, &envelope) != nil {
+		return nil, &engine.Error{Kind: engine.KindInternal, Message: "Host response is malformed"}
+	}
+	if envelope.Code == "denied" || envelope.Code == "consent-required" {
+		return []protocol.HostSummary{}, nil
+	}
+	if envelope.Code != "ok" {
+		return nil, hostServiceError(envelope)
+	}
+	var data struct {
+		Hosts []protocol.HostSummary `json:"hosts"`
+	}
+	if json.Unmarshal(envelope.Data, &data) != nil {
+		return nil, &engine.Error{Kind: engine.KindInternal, Message: "Host list payload is malformed"}
+	}
+	return data.Hosts, nil
+}
+
+func (*hostWorkspaceBridge) PickHost() (protocol.HostSummary, error) {
+	response, status := callService(serviceHosts, hostsPick, []byte("{}"))
+	if status != 0 {
+		return protocol.HostSummary{}, &engine.Error{Kind: engine.KindUnavailable, Message: "Host picker is unavailable"}
+	}
+	var envelope hostEnvelope
+	if json.Unmarshal(response, &envelope) != nil {
+		return protocol.HostSummary{}, &engine.Error{Kind: engine.KindInternal, Message: "Host picker response is malformed"}
+	}
+	if envelope.Code != "ok" {
+		return protocol.HostSummary{}, hostServiceError(envelope)
+	}
+	var data struct {
+		Host protocol.HostSummary `json:"host"`
+	}
+	if json.Unmarshal(envelope.Data, &data) != nil || data.Host.ID == "" {
+		return protocol.HostSummary{}, &engine.Error{Kind: engine.KindInternal, Message: "Host picker returned no Host"}
+	}
+	return data.Host, nil
+}
+
+func (*hostWorkspaceBridge) ConnectHost(hostID string) (protocol.SessionInfo, error) {
+	request, _ := json.Marshal(map[string]string{"hostId": hostID})
+	response, status := callService(serviceSessions, sessionsConnect, request)
+	if status != 0 {
+		return protocol.SessionInfo{}, &engine.Error{Kind: engine.KindUnavailable, Message: "Session service is unavailable"}
+	}
+	var envelope hostEnvelope
+	if json.Unmarshal(response, &envelope) != nil {
+		return protocol.SessionInfo{}, &engine.Error{Kind: engine.KindInternal, Message: "Session response is malformed"}
+	}
+	if envelope.Code != "ok" {
+		return protocol.SessionInfo{}, hostServiceError(envelope)
+	}
+	var data struct {
+		Session protocol.SessionInfo `json:"session"`
+	}
+	if json.Unmarshal(envelope.Data, &data) != nil {
+		return protocol.SessionInfo{}, &engine.Error{Kind: engine.KindInternal, Message: "Session payload is malformed"}
+	}
+	return data.Session, nil
+}
+
+func hostServiceError(envelope hostEnvelope) error {
+	msg := envelope.Message
+	if msg == "" {
+		msg = "Host operation failed"
+	}
+	switch envelope.Code {
+	case "denied", "consent-required":
+		return &engine.Error{Kind: engine.KindDenied, Message: msg}
+	case "cancelled":
+		return &engine.Error{Kind: engine.KindCancelled, Message: msg}
+	case "not-found":
+		return &engine.Error{Kind: engine.KindNotFound, Message: msg}
+	case "invalid":
+		return &engine.Error{Kind: engine.KindBadRequest, Message: msg}
+	default:
+		return &engine.Error{Kind: engine.KindUnavailable, Message: msg}
 	}
 }
 
@@ -407,7 +510,7 @@ func answerWebview(text []byte, handle uint64) {
 		return
 	}
 	before := memoryEngine.Sequence()
-	response := protocol.Bridge(memoryEngine, event.Method, []byte(event.Payload))
+	response := protocol.BridgeWithHost(memoryEngine, &hostWorkspaceBridge{}, event.Method, []byte(event.Payload))
 	emitChanges(before)
 	reply := make([]byte, 24+len(response))
 	binary.LittleEndian.PutUint64(reply[0:8], handle)

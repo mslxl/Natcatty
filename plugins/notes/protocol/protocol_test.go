@@ -400,3 +400,65 @@ func TestMCPFiltersRevisionAndReadLimit(t *testing.T) {
 		t.Fatalf("MCP import = %s", imported)
 	}
 }
+
+type fakeHostBridge struct {
+	hosts       []HostSummary
+	picked      HostSummary
+	connectedID string
+}
+
+func (f *fakeHostBridge) ListHosts() ([]HostSummary, error) { return f.hosts, nil }
+func (f *fakeHostBridge) PickHost() (HostSummary, error)    { return f.picked, nil }
+func (f *fakeHostBridge) ConnectHost(hostID string) (SessionInfo, error) {
+	f.connectedID = hostID
+	return SessionInfo{ID: "sess-1", HostID: hostID, Title: "Prod"}, nil
+}
+
+func TestBridgeHostLinksAndWorkspaceHostActions(t *testing.T) {
+	note := openProtocolEngine(t)
+	hostBridge := &fakeHostBridge{
+		hosts:  []HostSummary{{ID: "host-1", Label: "Prod API", Hostname: "10.0.0.5", Port: 22, Protocol: "ssh"}},
+		picked: HostSummary{ID: "host-1", Label: "Prod API", Hostname: "10.0.0.5", Port: 22, Protocol: "ssh"},
+	}
+
+	groupResp := BridgeWithHost(note, hostBridge, "groups_create", []byte(`{"path":"ops/prod"}`))
+	var createdGroup struct {
+		OK   bool `json:"ok"`
+		Data struct {
+			Group struct {
+				ID       string `json:"id"`
+				Revision int64  `json:"revision"`
+			} `json:"group"`
+		} `json:"data"`
+	}
+	if err := json.Unmarshal(groupResp, &createdGroup); err != nil || !createdGroup.OK {
+		t.Fatalf("groups_create = %s (%v)", groupResp, err)
+	}
+
+	linkGroupResp := BridgeWithHost(note, hostBridge, "groups_host_links", []byte(
+		`{"id":"`+createdGroup.Data.Group.ID+`","expectedRevision":1,"hostLinks":[{"hostId":"host-1","label":"Prod API"},{"hostId":"host-1","label":"Duplicate"}]}`,
+	))
+	if !strings.Contains(string(linkGroupResp), `"ok":true`) ||
+		!strings.Contains(string(linkGroupResp), `"hostId":"host-1"`) ||
+		strings.Contains(string(linkGroupResp), `"Duplicate"`) {
+		t.Fatalf("groups_host_links = %s", linkGroupResp)
+	}
+
+	noteResp := BridgeWithHost(note, hostBridge, "note_create", []byte(
+		`{"title":"Deploy","groupId":"`+createdGroup.Data.Group.ID+`","hostLinks":[{"hostId":"host-1","label":"Prod API"}]}`,
+	))
+	if !strings.Contains(string(noteResp), `"ok":true`) ||
+		!strings.Contains(string(noteResp), `"hostId":"host-1"`) {
+		t.Fatalf("note_create with hostLinks = %s", noteResp)
+	}
+
+	pickedResp := BridgeWithHost(note, hostBridge, "host_pick", []byte(`{}`))
+	if !strings.Contains(string(pickedResp), `"ok":true`) || !strings.Contains(string(pickedResp), `"Prod API"`) {
+		t.Fatalf("host_pick = %s", pickedResp)
+	}
+
+	connectResp := BridgeWithHost(note, hostBridge, "host_connect", []byte(`{"hostId":"host-1"}`))
+	if !strings.Contains(string(connectResp), `"ok":true`) || hostBridge.connectedID != "host-1" {
+		t.Fatalf("host_connect = %s, connected=%q", connectResp, hostBridge.connectedID)
+	}
+}
