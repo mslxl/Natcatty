@@ -291,6 +291,7 @@ func Pane(c *ui.Context, store *model.Store, engine *lens.Engine, term *terminal
 	// A command no lens claims draws cells where the live grid's rows were. They take
 	// the grid's measured row height, the same cell every live row has.
 	blockview.CellRowHeight = cellHeight
+	blockview.CellWidth = cellWidth
 	// The flow's breathing room belongs to the scroll container, not to the
 	// content it scrolls. With it on the inner column the content was always
 	// 20 DIP taller than the viewport, even for a single prompt: the flow
