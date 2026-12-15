@@ -306,9 +306,10 @@ func (p *mygoWebviewPort) Open(_ context.Context, request appplugin.WebviewOpenR
 			allowPage: request.AllowBridgeCall,
 			bridge:    request.Bridge,
 		},
-		locale: request.Locale,
-		dir:    request.Direction,
-		theme:  request.Theme,
+		locale:      request.Locale,
+		dir:         request.Direction,
+		theme:       request.Theme,
+		viewContext: request.Context,
 	}
 	if request.Bridge != nil {
 		p.router.add(page, adapter.route)
@@ -370,10 +371,11 @@ type mygoWebviewPage struct {
 	pluginID string
 	sessions *webviewPluginSessions
 	route    pluginWebviewRoute
-	locale   string
-	dir      appplugin.UIDirection
-	theme    appplugin.WebviewTheme
-	appearMu sync.Mutex
+	locale      string
+	dir         appplugin.UIDirection
+	theme       appplugin.WebviewTheme
+	viewContext appplugin.WebviewContext
+	appearMu    sync.Mutex
 
 	destroyOnce sync.Once
 }
@@ -425,6 +427,20 @@ func (p *mygoWebviewPage) SetTheme(theme appplugin.WebviewTheme) {
 	go p.applyAppearance()
 }
 
+func (p *mygoWebviewPage) SetContext(ctx appplugin.WebviewContext) {
+	p.appearMu.Lock()
+	if p.viewContext == ctx {
+		p.appearMu.Unlock()
+		return
+	}
+	p.viewContext = ctx
+	p.appearMu.Unlock()
+	if p.view.IsDestroyed() {
+		return
+	}
+	go p.applyAppearance()
+}
+
 // BeforeClose runs the page's optional generic lifecycle hook and waits for
 // its promise. A false result or rejection cancels the close.
 func (p *mygoWebviewPage) BeforeClose(ctx context.Context) error {
@@ -447,7 +463,7 @@ func (p *mygoWebviewPage) applyAppearance() {
 		return
 	}
 	p.appearMu.Lock()
-	locale, direction, theme := p.locale, p.dir, p.theme
+	locale, direction, theme, viewContext := p.locale, p.dir, p.theme, p.viewContext
 	p.appearMu.Unlock()
 	style := fmt.Sprintf(
 		"const s=document.documentElement.style;"+
@@ -458,12 +474,18 @@ func (p *mygoWebviewPage) applyAppearance() {
 			"s.setProperty('--natcatty-border',%s);"+
 			"s.setProperty('--natcatty-font-family',%s);"+
 			"document.documentElement.dataset.theme=%s;"+
-			"document.documentElement.dataset.reduceMotion=%s;",
+			"document.documentElement.dataset.reduceMotion=%s;"+
+			"document.documentElement.dataset.placement=%s;"+
+			"document.documentElement.dataset.hostId=%s;"+
+			"document.documentElement.dataset.hostLabel=%s;",
 		strconv.Quote(theme.Background), strconv.Quote(theme.Foreground),
 		strconv.Quote(theme.Muted), strconv.Quote(theme.Accent),
 		strconv.Quote(theme.Border), strconv.Quote(theme.FontFamily),
 		strconv.Quote(map[bool]string{true: "dark", false: "light"}[theme.Dark]),
-		strconv.Quote(strconv.FormatBool(theme.ReduceMotion)))
+		strconv.Quote(strconv.FormatBool(theme.ReduceMotion)),
+		strconv.Quote(viewContext.Placement),
+		strconv.Quote(viewContext.HostID),
+		strconv.Quote(viewContext.HostLabel))
 	script := fmt.Sprintf("document.documentElement.lang=%s;document.documentElement.dir=%s;%s",
 		strconv.Quote(locale), strconv.Quote(string(direction)), style)
 	if _, err := p.page.Eval(script); err != nil {

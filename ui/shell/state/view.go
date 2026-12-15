@@ -1880,7 +1880,16 @@ func (s *State) viewAsideFace(viewID string, target SideTarget) func(*ui.Context
 	if !ok {
 		return unavailableViewFace(viewID)
 	}
+	syncAsideContext := func(surface Surface) {
+		if aware, ok := surface.(interface {
+			SetAsideContext(hostID, hostLabel string)
+		}); ok {
+			hostID := string(target.Host)
+			aware.SetAsideContext(hostID, s.HostLabel(hostID))
+		}
+	}
 	if entry := s.asideForViewContext(viewID, contextKey); entry != nil && entry.surface != nil {
+		syncAsideContext(entry.surface)
 		return func(c *ui.Context) { entry.surface.View(c) }
 	}
 	instance, created, err := s.views.Open(appview.OpenRequest{
@@ -1898,6 +1907,7 @@ func (s *State) viewAsideFace(viewID string, target SideTarget) func(*ui.Context
 	}
 	if entry := s.asideFor(instance); entry != nil && entry.surface != nil {
 		s.showAside(instance.ID())
+		syncAsideContext(entry.surface)
 		return func(c *ui.Context) { entry.surface.View(c) }
 	}
 	surface, err := s.viewSurfaces(instance)
@@ -1916,6 +1926,7 @@ func (s *State) viewAsideFace(viewID string, target SideTarget) func(*ui.Context
 		descriptor: instance.Descriptor(),
 	}
 	s.showAside(instance.ID())
+	syncAsideContext(surface)
 	return func(c *ui.Context) { surface.View(c) }
 }
 

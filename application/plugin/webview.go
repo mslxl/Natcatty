@@ -135,6 +135,22 @@ type WebviewCloseGuard interface {
 	BeforeClose(context.Context) error
 }
 
+// WebviewContext is the generic host placement and active Host context
+// reflected onto a sandboxed plugin page as read-only data attributes.
+// HostID and HostLabel carry only the opaque Host id and display label of an
+// active aside target, never credentials or connection details.
+type WebviewContext struct {
+	Placement string
+	HostID    string
+	HostLabel string
+}
+
+// WebviewContextSetter is an optional interface a WebviewPage may implement to
+// receive host placement and active aside Host updates without reloading.
+type WebviewContextSetter interface {
+	SetContext(context WebviewContext)
+}
+
 // WebviewOpenRequest is what the application hands a port. The bridge,
 // navigation, permission, popup, and download callbacks are the only policy a
 // port may apply; it must not add trusted origins, preload scripts, host bindings
@@ -155,6 +171,7 @@ type WebviewOpenRequest struct {
 	Locale    string
 	Direction UIDirection
 	Theme     WebviewTheme
+	Context   WebviewContext
 	Methods   []string
 
 	Bridge          func(ctx context.Context, caller any, origin, method, payload string) (string, error)
@@ -186,6 +203,7 @@ type WebviewSurfaceRequest struct {
 	Target   any
 	Embedded bool
 	Title    string
+	Context  WebviewContext
 	// OnCrash observes an unrecoverable page crash. The bridge is already
 	// closed when it runs; the host may show an error surface and reload.
 	OnCrash func(reason string)
@@ -364,6 +382,7 @@ func (s *WebviewSession) OpenWebview(request WebviewSurfaceRequest) (*WebviewSur
 		Locale:          locale,
 		Direction:       direction,
 		Theme:           theme,
+		Context:         request.Context,
 		Methods:         append([]string(nil), request.Methods...),
 		Bridge:          surface.Bridge,
 		AllowNavigation: surface.allowNavigation,
@@ -936,6 +955,23 @@ func (s *WebviewSurface) setTheme(theme WebviewTheme) {
 	s.mu.Unlock()
 	if page != nil && !closed {
 		page.SetTheme(theme)
+	}
+}
+
+// SetContext propagates the surface's placement and active aside Host context
+// to the page without reloading.
+func (s *WebviewSurface) SetContext(ctx WebviewContext) {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	page, closed := s.page, s.closed
+	s.mu.Unlock()
+	if page == nil || closed {
+		return
+	}
+	if setter, ok := page.(WebviewContextSetter); ok {
+		setter.SetContext(ctx)
 	}
 }
 
