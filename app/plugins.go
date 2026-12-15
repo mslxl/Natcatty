@@ -65,6 +65,10 @@ type pluginSurface struct {
 	// localize resolves a manifest *_key at display time. It is set after the
 	// plugin manager exists, so registration never depends on it.
 	localize func(appplugin.PluginRef, string, string) string
+	// vaultSections are live navigation registrations owned by active plugin
+	// fibers. Unload removes them through the container's effect stack.
+	vaultSections    []pluginVaultSectionEntry
+	vaultSectionNext uint64
 }
 
 type pluginCommandInfo struct {

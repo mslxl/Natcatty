@@ -58,6 +58,15 @@ instances = "singleton"
 surface = "webview"
 entry = "ui/embed.html"
 profile = "rich-markdown"
+
+[[contributions.views]]
+id = "notes-sidebar"
+title = "Notes"
+placements = ["aside"]
+instances = "singleton"
+context = "global"
+surface = "webview"
+entry = "ui/index.html"
 `
 }
 
@@ -155,5 +164,17 @@ func TestNoteWebviewProfileIsSelectedByHostViewIdentity(t *testing.T) {
 		if got := asset.Headers["Content-Security-Policy"]; got != appplugin.WebviewCSP {
 			t.Fatalf("%s CSP = %q, want strict", path, got)
 		}
+	}
+}
+
+func TestNoteSidebarWebviewUsesTheReviewedRichMarkdownProfile(t *testing.T) {
+	run := startNotesProfileFixture(t)
+	openWebviewSampleShellAt(t, run, domainplugin.PlacementAside,
+		"plugin.natcatty.notes.notes-sidebar")
+
+	asidePage := run.port.pageFor(t, "ui/index.html", false)
+	if asidePage.request.Profile != domainplugin.WebviewCSPProfileRichMarkdown {
+		t.Fatalf("Note sidebar View profile = %q, want %q",
+			asidePage.request.Profile, domainplugin.WebviewCSPProfileRichMarkdown)
 	}
 }

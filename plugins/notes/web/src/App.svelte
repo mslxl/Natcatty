@@ -1335,6 +1335,37 @@
     }
   }
 
+  @media (max-width: 720px) {
+    .workspace {
+      grid-template-columns: minmax(0, 1fr);
+      grid-template-rows: minmax(160px, 40%) minmax(0, 1fr);
+    }
+
+    .sidebar {
+      padding: 10px;
+      border-right: 0;
+      border-bottom: 1px solid var(--natcatty-border, #d7dce2);
+    }
+
+    .sidebar-head h1 {
+      margin-bottom: 6px;
+      font-size: 17px;
+    }
+
+    .note-head {
+      padding: 8px 10px 6px;
+    }
+
+    .title {
+      font-size: 18px;
+    }
+
+    .save-banner,
+    .error-banner {
+      padding: 6px 10px;
+    }
+  }
+
   [data-theme="dark"] {
     color-scheme: dark;
   }

@@ -183,6 +183,9 @@ func TestNotePackageMigratesServesConsumersAndRunsMCP(t *testing.T) {
 		appplugin.WithServiceDataDir(installStore.DataDir),
 	)
 	t.Cleanup(func() { _ = manager.Close(context.Background()) })
+	if sections := surface.VaultSections(); len(sections) != 0 {
+		t.Fatalf("Vault sections before enable = %+v", sections)
+	}
 
 	key := "app-directory/natcatty.notes"
 	review, err := manager.Review(ctx, key)
@@ -207,7 +210,7 @@ func TestNotePackageMigratesServesConsumersAndRunsMCP(t *testing.T) {
 		ID: notesPluginID, Source: domainplugin.SourceAppDirectory,
 	}
 	var section domainplugin.VaultSectionEntry
-	for _, candidate := range manager.VaultSections(ctx) {
+	for _, candidate := range surface.VaultSections() {
 		if candidate.ID == "plugin.natcatty.notes.notes" {
 			section = candidate
 			break
@@ -216,6 +219,11 @@ func TestNotePackageMigratesServesConsumersAndRunsMCP(t *testing.T) {
 	if section.Status != domainplugin.VaultSectionActive ||
 		section.ViewID != "plugin.natcatty.notes.notes" {
 		t.Fatalf("active Note Vault section = %+v", section)
+	}
+	sidebar, ok := views.Contribution("plugin.natcatty.notes.notes-sidebar")
+	if !ok || !sidebar.Allows(domainplugin.PlacementAside) ||
+		sidebar.Context != domainplugin.ViewContextGlobal {
+		t.Fatalf("Note Terminal sidebar View = %+v, present=%v", sidebar, ok)
 	}
 
 	shell := shellstate.NewState(shellstate.WithViews(views,
@@ -229,6 +237,19 @@ func TestNotePackageMigratesServesConsumersAndRunsMCP(t *testing.T) {
 				}, instance.ViewID()),
 			}, func() {})
 		}))
+	const terminalTab = "note-terminal-sidebar"
+	shell.ToggleFiles(terminalTab, "", "")
+	foundSidebar := false
+	for _, tool := range shell.SideTools(terminalTab) {
+		if tool == shellstate.SideToolID("view:plugin.natcatty.notes.notes-sidebar") {
+			foundSidebar = true
+			break
+		}
+	}
+	if !foundSidebar {
+		t.Fatalf("Terminal side tools = %+v, want Note sidebar View",
+			shell.SideTools(terminalTab))
+	}
 	if _, err := shell.OpenView(appview.OpenRequest{
 		ViewID: section.ViewID, Placement: domainplugin.PlacementPage,
 	}); err != nil {

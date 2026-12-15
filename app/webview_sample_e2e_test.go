@@ -260,6 +260,11 @@ func startWebviewSample(t *testing.T, grantNative bool) *sampleRun {
 // shell state and the app's real surface factory. The native widget is faked
 // by the port, so no window is needed.
 func openWebviewSampleShell(t *testing.T, run *sampleRun, viewIDs ...string) *state.State {
+	return openWebviewSampleShellAt(t, run, domainplugin.PlacementPane, viewIDs...)
+}
+
+func openWebviewSampleShellAt(t *testing.T, run *sampleRun,
+	placement domainplugin.Placement, viewIDs ...string) *state.State {
 	t.Helper()
 	shell := state.NewState(state.WithViews(run.views,
 		func(instance *appview.Instance) (state.Surface, error) {
@@ -274,7 +279,7 @@ func openWebviewSampleShell(t *testing.T, run *sampleRun, viewIDs ...string) *st
 		}))
 	for _, viewID := range viewIDs {
 		if _, err := shell.OpenView(appview.OpenRequest{
-			ViewID: viewID, Placement: domainplugin.PlacementPane,
+			ViewID: viewID, Placement: placement,
 		}); err != nil {
 			t.Fatalf("OpenView(%s): %v", viewID, err)
 		}

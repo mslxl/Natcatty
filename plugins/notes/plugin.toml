@@ -136,6 +136,23 @@ bridge = [
   "asset_write", "asset_commit", "asset_abort", "asset_stat", "asset_read",
 ]
 
+[[contributions.views]]
+id = "notes-sidebar"
+title = "Notes"
+title_key = "notes_title"
+placements = ["aside"]
+instances = "singleton"
+context = "global"
+surface = "webview"
+entry = "ui/index.html"
+bridge = [
+  "notes_list", "notes_search", "note_get", "note_create",
+  "note_update", "note_delete", "note_body_read", "note_body_begin",
+  "note_body_write", "note_body_abort", "groups_list", "groups_create",
+  "groups_rename", "groups_delete", "notes_changes", "asset_begin",
+  "asset_write", "asset_commit", "asset_abort", "asset_stat", "asset_read",
+]
+
 [[contributions.vault_sections]]
 id = "notes"
 view = "notes"

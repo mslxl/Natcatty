@@ -2145,9 +2145,7 @@ func run(options runOptions) error {
 	)
 	pluginSurfaceState.SetLocalizer(pluginManager.Localize)
 	if shellState != nil {
-		shellState.SetVaultSections(func() []domainplugin.VaultSectionEntry {
-			return pluginManager.VaultSections(context.Background())
-		})
+		shellState.SetVaultSections(pluginSurfaceState.VaultSections)
 	}
 	// Host lifecycle events are published from the committed record write. The
 	// existing event bus delivers them only to fibers holding the exact event
@@ -2533,6 +2531,7 @@ func run(options runOptions) error {
 		if mygo.App.IsReady() {
 			setMenu(mygo.App.Locale())
 		}
+		invalidate()
 	})
 	// A binding change rebuilds both tables and repaints every window. New
 	// terminals read the new terminal bindings; open terminals keep the table

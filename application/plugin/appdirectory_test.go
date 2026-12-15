@@ -454,36 +454,6 @@ func TestAppDirectoryActivationGuardLeavesPackageUnavailable(t *testing.T) {
 	}
 }
 
-func TestVaultSectionCatalogUsesApprovedDescriptorAndDerivedStatus(t *testing.T) {
-	manifest := managerManifest("acme.sections", []string{"views"}, nil, nil)
-	manifest.Contributions.Views = []domainplugin.ViewContribution{{
-		ID: "workspace", Title: "Workspace",
-		Placements: []domainplugin.Placement{domainplugin.PlacementPage},
-		Instances:  domainplugin.InstanceSingleton,
-	}}
-	manifest.Contributions.VaultSections = []domainplugin.VaultSection{{
-		ID: "workspace", View: "workspace", Title: "Workspace", Order: 650,
-	}}
-	entry := appDirectoryEntry(t, manifest, "approved-digest", "")
-	source := &fakeAppDirectory{writable: true, entries: []appplugin.AppDirectoryEntry{entry}}
-	manager, _, _, _ := newAppDirectoryManager(t, manifest, source,
-		appplugin.NewMemoryAppDirectoryStateStore(), nil, nil)
-
-	catalog := manager.VaultSections(context.Background())
-	if len(catalog) != 1 || catalog[0].Status != domainplugin.VaultSectionDisabled ||
-		catalog[0].Reason != "needs approval" {
-		t.Fatalf("unapproved catalog = %+v", catalog)
-	}
-	key := string(domainplugin.SourceAppDirectory) + "/" + manifest.ID
-	if err := reviewedEnable(t, manager, key, manifest); err != nil {
-		t.Fatalf("enable: %v", err)
-	}
-	catalog = manager.VaultSections(context.Background())
-	if len(catalog) != 1 || catalog[0].Status != domainplugin.VaultSectionActive {
-		t.Fatalf("active catalog = %+v", catalog)
-	}
-}
-
 func TestAppDirectoryFirstEnableRequiresApprovalAndRecordsTheDigest(t *testing.T) {
 	ctx := context.Background()
 	manifest := appDirectoryManifest("acme.manager")

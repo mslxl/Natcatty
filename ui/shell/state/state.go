@@ -292,8 +292,8 @@ type State struct {
 	vaultVisible  bool
 	// vaultSection is the Vault page the sidebar chose.
 	vaultSection section.Section
-	// vaultSections is the live host-owned catalog. Status is derived from the
-	// plugin manager on read so disable/unload changes never leave a stale row.
+	// vaultSections is the live catalog of sections registered by active
+	// plugin fibers.
 	vaultSections func() []domainplugin.VaultSectionEntry
 	// vaultPluginSection is the host-owned status page shown for a disabled or
 	// unavailable section.
@@ -1156,7 +1156,7 @@ func (s *State) ShowVaultSection(page section.Section) {
 	s.ShowVault()
 }
 
-// SetVaultSections installs the readable plugin-section catalog.
+// SetVaultSections installs the live registered-section reader.
 func (s *State) SetVaultSections(load func() []domainplugin.VaultSectionEntry) {
 	s.vaultSections = load
 }

@@ -537,8 +537,6 @@ type Manager struct {
 	appDirEntries []AppDirectoryEntry
 	appDirScanErr error
 
-	vaultCatalogMu sync.Mutex
-	vaultCatalogs  map[string]vaultSectionCatalogCache
 	// appDirUpdates holds staged replacement progress by plugin id. The
 	// update mutex serializes the whole stage/replace/discard sequence.
 	appDirUpdates map[string]AppDirectoryUpdateStatus

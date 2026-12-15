@@ -1512,6 +1512,20 @@ func (c *Container) registerContributions(fiber *Fiber) error {
 					fiber.ref.ID, view.ID, err)
 			}
 		}
+		if sectionRegistrar, ok := c.contributions.(VaultSectionRegistrar); ok {
+			for _, section := range fiber.manifest.Contributions.VaultSections {
+				disposer, err := sectionRegistrar.RegisterVaultSection(fiber.ref, section)
+				if err != nil {
+					return fmt.Errorf("plugin %s: register Vault section %q: %w",
+						fiber.ref.ID, section.ID, err)
+				}
+				if err := fiber.addEffect(disposer); err != nil {
+					_ = disposer(context.Background())
+					return fmt.Errorf("plugin %s: register Vault section %q: %w",
+						fiber.ref.ID, section.ID, err)
+				}
+			}
+		}
 	}
 	if registrar, ok := c.contributions.(HostContributionRegistrar); ok {
 		for _, action := range fiber.manifest.Contributions.HostActions {

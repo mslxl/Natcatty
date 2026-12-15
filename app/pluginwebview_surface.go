@@ -23,7 +23,8 @@ import (
 // keyed by qualified View identity and bound by the session to the exact entry
 // the host opened; a manifest cannot name, request, or inherit a profile.
 var pluginWebviewProfileByView = map[string]domainplugin.WebviewCSPProfile{
-	domainplugin.QualifiedViewID("natcatty.notes", "notes"): domainplugin.WebviewCSPProfileRichMarkdown,
+	domainplugin.QualifiedViewID("natcatty.notes", "notes"):         domainplugin.WebviewCSPProfileRichMarkdown,
+	domainplugin.QualifiedViewID("natcatty.notes", "notes-sidebar"): domainplugin.WebviewCSPProfileRichMarkdown,
 }
 
 // pluginWebviewStateSurface adapts one sandboxed page to the shell's Surface
