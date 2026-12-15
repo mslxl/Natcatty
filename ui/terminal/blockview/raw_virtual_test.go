@@ -154,7 +154,27 @@ func tail(s string, n int) string {
 func TestFoldToggleWithVirtualizedRows(t *testing.T) {
 	const total = 2000
 	tester, scroll, sel, b, store := virtualHarness(t, total, false)
-	key := rawKey(store, b)
+
+	clickToggle := func(label string) {
+		t.Helper()
+		r, ok := tester.Find(label)
+		if !ok {
+			t.Fatalf("toggle %q is not laid out: %q", label, tester.Texts())
+		}
+		if r.Y < 0 || r.Y+r.H > 600 || r.W <= 0 {
+			scroll.Y += r.Y - 100
+			if scroll.Y < 0 {
+				scroll.Y = 0
+			}
+			tester.Frame()
+			tester.Frame()
+		}
+		if err := tester.Click(label); err != nil {
+			t.Fatalf("click %q: %v", label, err)
+		}
+		tester.Frame()
+		tester.Frame()
+	}
 
 	// Folded: the head and tail rows are registered; the hidden middle is not.
 	if _, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: 0}); !ok {
@@ -166,12 +186,10 @@ func TestFoldToggleWithVirtualizedRows(t *testing.T) {
 	if _, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: total / 2}); ok {
 		t.Fatal("a hidden middle row is registered while folded")
 	}
-	if !tester.HasText("1000 more lines · Show all lines") {
-		t.Fatalf("folded toggle missing: %q", tester.Texts())
-	}
 
-	// Show all lines: virtualized, so at the top only rows near it are built.
-	rawFoldSet(key, true)
+	// Clicking the fold label works even with the transcript selection
+	// attached: the label sits between rows the selection would snap to.
+	clickToggle("1000 more lines · Show all lines")
 	scroll.Y = 0
 	tester.Frame()
 	tester.Frame()
@@ -194,10 +212,8 @@ func TestFoldToggleWithVirtualizedRows(t *testing.T) {
 		t.Fatalf("select-all on expanded output has %d bytes, want %d", len(got), len(want))
 	}
 
-	// Fold again: the middle rows disappear and the tail returns.
-	rawFoldSet(key, false)
-	tester.Frame()
-	tester.Frame()
+	// Fold again by clicking the toggle at the bottom of the block.
+	clickToggle("Show fewer lines")
 	if _, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: total - 1}); !ok {
 		t.Fatal("folded tail row is not registered after folding again")
 	}

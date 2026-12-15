@@ -859,6 +859,11 @@ func rawFoldToggle(c *ui.Context, key string, total int, folded bool) {
 		rawFoldSet(key, folded)
 		c.Invalidate()
 	})
+	// The body column's transcript handler takes the press before a clickable
+	// child sees it, and its selection hit falls back to the nearest row (this
+	// label sits between rows), swallowing the click. A handler of its own
+	// that declines every event lets the press fall through to the button.
+	notice.HandleInput(func(ui.InputEvent) bool { return false })
 }
 
 // outputRows uses the grid's row pitch so a command ending does not move the
