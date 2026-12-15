@@ -148,6 +148,64 @@ func tail(s string, n int) string {
 	return s[len(s)-n:]
 }
 
+// A folded long output still draws its head and tail in full and hides the
+// middle; Show all lines switches to virtualized rows, and Select All then
+// copies the whole canonical output while Show fewer lines folds again.
+func TestFoldToggleWithVirtualizedRows(t *testing.T) {
+	const total = 2000
+	tester, scroll, sel, b, store := virtualHarness(t, total, false)
+	key := rawKey(store, b)
+
+	// Folded: the head and tail rows are registered; the hidden middle is not.
+	if _, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: 0}); !ok {
+		t.Fatal("folded head row is not registered")
+	}
+	if _, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: total - 1}); !ok {
+		t.Fatal("folded tail row is not registered")
+	}
+	if _, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: total / 2}); ok {
+		t.Fatal("a hidden middle row is registered while folded")
+	}
+	if !tester.HasText("1000 more lines · Show all lines") {
+		t.Fatalf("folded toggle missing: %q", tester.Texts())
+	}
+
+	// Show all lines: virtualized, so at the top only rows near it are built.
+	rawFoldSet(key, true)
+	scroll.Y = 0
+	tester.Frame()
+	tester.Frame()
+	if _, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: 0}); !ok {
+		t.Fatal("expanded first row is not registered")
+	}
+	if _, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: total - 1}); ok {
+		t.Fatal("the far end row was built while expanded at the top")
+	}
+	if !tester.HasText("Show fewer lines") {
+		t.Fatalf("expanded toggle missing: %q", tester.Texts())
+	}
+	lines := store.RawLines(b.ID)
+	canonical := make([]string, len(lines))
+	for i, line := range lines {
+		canonical[i] = strings.TrimRight(line, " ")
+	}
+	sel.SelectAll()
+	if got, want := sel.Text(), strings.Join(canonical, "\n"); got != want {
+		t.Fatalf("select-all on expanded output has %d bytes, want %d", len(got), len(want))
+	}
+
+	// Fold again: the middle rows disappear and the tail returns.
+	rawFoldSet(key, false)
+	tester.Frame()
+	tester.Frame()
+	if _, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: total - 1}); !ok {
+		t.Fatal("folded tail row is not registered after folding again")
+	}
+	if _, ok := sel.RowRect(transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: total / 2}); ok {
+		t.Fatal("middle row is still registered after folding again")
+	}
+}
+
 // Past the inline limit an expanded block gets a bounded inner scroll instead
 // of growing the page.
 func TestVirtualizedRawFallsBackToInnerScroll(t *testing.T) {
