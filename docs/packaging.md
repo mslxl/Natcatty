@@ -417,12 +417,7 @@ commit of the pushed tag or the dispatched ref, and `validate` asserts that
 2. **quality-gates** runs formatting, `go build ./...`, `go vet ./...`,
    `go test ./internal/archtest` (the plugin-layer and WebView allowlist
    rules), `go run ./sdk/idl/gen -check`, and the full `go test ./...` suite.
-3. **plugin-conformance** runs the full `./sdk/...` conformance suite on
-   linux/amd64 and darwin/arm64. **language-sdks** builds and checks the C,
-   TinyGo, and Zig samples with the flake-pinned toolchains and sets
-   `NATCATTY_REQUIRE_LANGUAGE_SDKS=1`, so a missing pinned tool fails instead
-   of silently skipping.
-4. **build** depends on the four jobs above, runs on `macos-latest`,
+3. **build** depends on the two jobs above, runs on `macos-latest`,
    `windows-latest`, and `ubuntu-latest`, writes `resources/SOURCE-OFFER.md` for the
    manifest version with `go run ./internal/tools/sourceoffer`, builds with
    MyGo, stages the version-stamped `natcatty-mcp` helper for the row's
@@ -465,14 +460,14 @@ commit of the pushed tag or the dispatched ref, and `validate` asserts that
    verifies that the executable is device-targeted (`vtool -show-build`
    reports `platform IOS`) and that the archive holds neither a
    `_CodeSignature` directory nor an `embedded.mobileprovision`.
-5. **checksums** downloads the platform and source-bundle artifacts, flattens
+4. **checksums** downloads the platform and source-bundle artifacts, flattens
    the release set with `nu scripts/release.nu collect`, asserts the exact
    eleven-file set, and
    generates one aggregate checksum manifest with relative names. Both the
    platform artifacts and the aggregate manifest are uploaded as workflow
    artifacts. It depends on `build`, `build-android` and `build-ios-unsigned`,
    so a failed build prevents the release set from being assembled.
-6. **publish** runs only for a pushed tag, depends on `validate`, `build`,
+5. **publish** runs only for a pushed tag, depends on `validate`, `build`,
    `build-android`, `build-ios-unsigned`, and `checksums`, and is the only job with
    `contents: write`. Its condition is
    `success() && github.event_name == 'push' && startsWith(github.ref, 'refs/tags/')`;
