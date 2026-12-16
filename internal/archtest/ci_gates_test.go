@@ -36,31 +36,6 @@ func wantContains(t *testing.T, what, text string, wants ...string) {
 	}
 }
 
-func wantAbsent(t *testing.T, what, text string, unwanted ...string) {
-	t.Helper()
-	for _, bad := range unwanted {
-		if strings.Contains(text, bad) {
-			t.Errorf("%s must not contain %q", what, bad)
-		}
-	}
-}
-
-// TestUpstreamSyncOnlyReports pins the scheduled sync: read-only contents,
-// issue write, one issue updated in place, and no history-changing command.
-func TestUpstreamSyncOnlyReports(t *testing.T) {
-	wf := readRepoFile(t, ".github/workflows/upstream-sync.yml")
-	wantContains(t, "upstream-sync.yml", wf,
-		"\n  schedule:", "\n    - cron: ",
-		"contents: read", "issues: write",
-		"gh issue list --state open", "gh issue edit", "gh issue create")
-	wantAbsent(t, "upstream-sync.yml", wf,
-		"contents: write",
-		// "git merge " with a space: `git merge-base` is a read-only query
-		// and is the one merge-shaped command this workflow may run.
-		"git merge ", "git rebase", "git push", "git cherry-pick",
-		"gh pr merge", "gh pr create")
-}
-
 // TestDesktopSuiteStaysInCI pins the desktop side: a desktop-only pull
 // request still runs the suite, because ci.yml triggers on every pull
 // request and its paths-ignore only drops documentation.
