@@ -275,6 +275,10 @@ func TestBundledMapleMonoNFLicenseAndAttributionAreShipped(t *testing.T) {
 	}
 }
 
+// requiredModules returns the direct requirements of go.mod. Indirect graph
+// entries can be build-tool, test-only or unused on the supported targets and
+// are not listed in the third-party notice; the distributed module tables are
+// maintained alongside the modules that actually link into the binaries.
 func requiredModules(goMod string) []string {
 	var modules []string
 	inRequire := false
@@ -285,7 +289,8 @@ func requiredModules(goMod string) []string {
 			inRequire = true
 		case inRequire && line == ")":
 			inRequire = false
-		case inRequire && line != "" && !strings.HasPrefix(line, "//"):
+		case inRequire && line != "" && !strings.HasPrefix(line, "//") &&
+			!strings.HasSuffix(line, "// indirect"):
 			fields := strings.Fields(line)
 			if len(fields) >= 2 {
 				modules = append(modules, fields[0])

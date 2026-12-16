@@ -3,6 +3,8 @@ import { mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { buildMermaid, bundledPackageKeys } from "./mermaid-bundle.mjs";
+
 const webRoot = join(dirname(fileURLToPath(import.meta.url)), "..");
 const repoRoot = join(webRoot, "..", "..", "..");
 const vendorRoot = join(webRoot, "public", "vditor", "dist");
@@ -120,7 +122,12 @@ function dependencyGraph(rootPackages) {
   return [...found.entries()].sort(([left], [right]) => left.localeCompare(right));
 }
 
-const mermaidGraph = dependencyGraph(["mermaid"]);
+// Only packages whose files esbuild actually places in mermaid.min.js are
+// distributed; type-only and CLI-only lockfile dependencies stay out of the
+// notice and its license copies.
+const { metafile: mermaidMetafile } = await buildMermaid({ write: false, metafile: true });
+const bundledMermaid = bundledPackageKeys(mermaidMetafile, lock);
+const mermaidGraph = dependencyGraph(["mermaid"]).filter(([key]) => bundledMermaid.has(key));
 
 function simpleLicense(value) {
   return value.replace(/[()]/g, "").trim();
@@ -136,26 +143,90 @@ function licenseIdentifiers(value) {
 const licenseFiles = new Map([
   ["MIT", join(webRoot, "node_modules", "vditor", "LICENSE")],
   ["Apache-2.0", join(webRoot, "node_modules", "dompurify", "LICENSE")],
+  ["MPL-2.0", join(webRoot, "node_modules", "dompurify", "LICENSE-MPL")],
   ["BSD-2-Clause", join(webRoot, "licenses", "BSD-2-Clause.txt")],
   ["MulanPSL-2.0", join(webRoot, "licenses", "MulanPSL-2.0.txt")],
 ]);
 
-async function findPackageLicense(packageName) {
-  for (const candidate of ["LICENSE", "LICENSE.md", "LICENSE.txt", "license"]) {
-    try {
-      const path = join(webRoot, "node_modules", packageName, candidate);
-      await readFile(path);
-      return path;
-    } catch {
-      // Try the next conventional license filename.
+async function findPackageLicense(packageKey) {
+  // packageKey is the package's installation path in package-lock.json, so
+  // nested duplicate versions resolve to their own directory. License file
+  // names vary in case (LICENSE, license.txt); match them case-insensitively
+  // so Linux and macOS generate the same notices.
+  const packageDir = join(webRoot, packageKey);
+  let entries;
+  try {
+    entries = await readdir(packageDir);
+  } catch {
+    return null;
+  }
+  const byLower = new Map(entries.map((name) => [name.toLowerCase(), name]));
+  for (const candidate of ["license", "license.md", "license.txt", "license.markdown"]) {
+    const name = byLower.get(candidate);
+    if (name) {
+      const path = join(packageDir, name);
+      try {
+        await readFile(path);
+        return path;
+      } catch {
+        // Try the next conventional license filename.
+      }
     }
   }
   return null;
 }
 
+async function findReadmeLicense(packageKey) {
+  const packageDir = join(webRoot, packageKey);
+  let entries;
+  try {
+    entries = await readdir(packageDir);
+  } catch {
+    return null;
+  }
+  const readme = entries.find((name) => /^readme(\.(md|markdown|txt))?$/i.test(name));
+  if (!readme) {
+    return null;
+  }
+  const lines = (await readFile(join(packageDir, readme), "utf8")).split(/\r?\n/);
+  let start = -1;
+  for (let index = 0; index < lines.length; index += 1) {
+    if (/^#{1,6}\s+licen[cs]e\b/i.test(lines[index])) {
+      start = index + 1;
+      break;
+    }
+  }
+  if (start < 0) {
+    return null;
+  }
+  let end = lines.length;
+  for (let index = start; index < lines.length; index += 1) {
+    if (/^#{1,6}\s/.test(lines[index])) {
+      end = index;
+      break;
+    }
+  }
+  const text = lines.slice(start, end).join("\n").trim();
+  return text ? Buffer.from(`${text}\n`) : null;
+}
+
+async function findPackageNotice(packageKey) {
+  const packageDir = join(webRoot, packageKey);
+  let entries;
+  try {
+    entries = await readdir(packageDir);
+  } catch {
+    return null;
+  }
+  const notice = entries.find((name) => /^notice(\.(md|txt))?$/i.test(name));
+  if (!notice) {
+    return null;
+  }
+  return readFile(join(packageDir, notice));
+}
+
 for (const [key, entry] of mermaidGraph) {
-  const packageName = key.slice(key.lastIndexOf("node_modules/") + "node_modules/".length);
-  const licensePath = await findPackageLicense(packageName);
+  const licensePath = await findPackageLicense(key);
   for (const identifier of licenseIdentifiers(entry.license)) {
     if (!licenseFiles.has(identifier) && licensePath) {
       licenseFiles.set(identifier, licensePath);
@@ -179,11 +250,8 @@ for (const [key, entry] of mermaidGraph) {
 }
 
 const expected = new Map();
-const licenseContents = new Map();
 for (const [identifier, path] of licenseFiles) {
-  const content = await readFile(path);
-  licenseContents.set(identifier, content);
-  expected.set(`${identifier}.txt`, content);
+  expected.set(`${identifier}.txt`, await readFile(path));
 }
 
 for (const [key, entry] of mermaidGraph) {
@@ -192,15 +260,21 @@ for (const [key, entry] of mermaidGraph) {
     .replaceAll("/", "-")
     .replace(/[^a-zA-Z0-9._@-]/g, "_");
   let content = null;
-  const licensePath = await findPackageLicense(packageName);
+  const licensePath = await findPackageLicense(key);
   if (licensePath) {
     content = await readFile(licensePath);
   } else {
-    const primary = licenseIdentifiers(entry.license)[0];
-    content = primary ? (licenseContents.get(primary) ?? null) : null;
+    // Some packages omit a license file and carry the text in their README
+    // (fastdom does). Never fall back to another package's license: that
+    // would attribute the wrong copyright holder.
+    content = await findReadmeLicense(key);
   }
   if (!content) {
     throw new Error(`${key}: missing package license copy`);
+  }
+  const packageNotice = await findPackageNotice(key);
+  if (packageNotice) {
+    content = Buffer.concat([content, Buffer.from("\n\n"), packageNotice]);
   }
   expected.set(`packages/${safe}.txt`, content);
 }
@@ -237,12 +311,12 @@ The self-contained copy of this notice and its license texts is under
 | --- | --- | --- | --- | --- |
 ${rows}
 
-### Mermaid runtime dependency graph
+### Mermaid runtime dependencies
 
-The browser bundle is rebuilt from Mermaid 11.17.2 and this exact lockfile
-graph. Its internal math renderer is disabled by the generated wrapper. Every
-listed package has a matching package license copy under
-\`plugins/notes/ui/licenses/packages/\`.
+The browser bundle is rebuilt from Mermaid 11.17.2 with esbuild. Its internal
+math renderer is disabled by the generated wrapper. This table lists every npm
+package whose files are included in the shipped bundle; each has a matching
+license copy under \`plugins/notes/ui/licenses/packages/\`.
 
 | Package | Version | License |
 | --- | --- | --- |
@@ -266,9 +340,9 @@ That bundle contains \`source-manifest.json\`, \`source-recipes.json\`,
 \`BUILD-RECIPE.md\`, the Vditor patch, the vendoring and Mermaid build scripts,
 the exact upstream archives for Vditor 4.0.1, Lute 1.7.6, Go 1.21.13,
 GopherJS 1.17.2, KaTeX 0.16.9, Mermaid 11.17.2, highlight.js 11.7.0,
-DOMPurify 3.5.1, Svelte 5.61.1, Vite 7.3.8, and the lockfile dependency graph
-above, and the full third-party notices. The package copy of this notice and
-its license texts is under \`plugins/notes/ui/licenses/\`.
+DOMPurify 3.5.1, Svelte 5.61.1, Vite 7.3.8, and the Mermaid lockfile
+dependency graph, and the full third-party notices. The package copy of this
+notice and its license texts is under \`plugins/notes/ui/licenses/\`.
 <!-- END NOTE PLUGIN WEB UI -->`;
 
 expected.set("THIRD-PARTY-NOTICES.txt", `${notice}\n`);
