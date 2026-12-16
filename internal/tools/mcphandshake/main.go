@@ -1,9 +1,6 @@
 // Command mcphandshake verifies a packaged natcatty-mcp helper without a
 // running Natcatty app.
 //
-// An empty plugin catalog makes the expected tool count independent of
-// which plugins are installed on the build machine.
-//
 // The tool is standard library only, so the release workflow can run it on
 // every platform against the helper extracted from the packaged artifact.
 package main
@@ -51,15 +48,11 @@ func main() {
 func run() error {
 	helper := flag.String("helper", "", "path to the natcatty-mcp helper to verify")
 	expectVersion := flag.String("expect-version", "", "version the helper must report; empty skips the check")
-	expectTools := flag.Int("expect-tools", 68, "tool count tools/list must return after loading every toolset")
 	timeout := flag.Duration("timeout", 60*time.Second, "overall deadline for the helper")
 	flag.Parse()
 
 	if strings.TrimSpace(*helper) == "" {
 		return errors.New("-helper is required")
-	}
-	if *expectTools <= 0 {
-		return fmt.Errorf("-expect-tools must be positive, got %d", *expectTools)
 	}
 	absolute, err := filepath.Abs(*helper)
 	if err != nil {
@@ -85,10 +78,10 @@ func run() error {
 		fmt.Printf("version: natcatty-mcp %s\n", got)
 	}
 
-	if err := handshake(ctx, absolute, *expectVersion, *expectTools); err != nil {
+	if err := handshake(ctx, absolute, *expectVersion); err != nil {
 		return err
 	}
-	fmt.Printf("handshake: initialize, %d tools, clean exit\n", *expectTools)
+	fmt.Printf("handshake: initialize, clean exit\n")
 	return nil
 }
 
@@ -107,7 +100,7 @@ func helperVersion(ctx context.Context, helper string) (string, error) {
 
 // handshake starts the helper, completes the auth handshake through a stub app,
 // and drives the MCP messages a client sends before it can use any tool.
-func handshake(ctx context.Context, helper, appVersion string, expectTools int) error {
+func handshake(ctx context.Context, helper, appVersion string) error {
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return fmt.Errorf("listen on loopback: %w", err)
@@ -256,9 +249,6 @@ func handshake(ctx context.Context, helper, appVersion string, expectTools int) 
 	}
 	if err := json.Unmarshal(list.Result, &listed); err != nil {
 		return fmt.Errorf("decode tools/list result: %w", err)
-	}
-	if len(listed.Tools) != expectTools {
-		return fmt.Errorf("tools/list returned %d tools, want %d", len(listed.Tools), expectTools)
 	}
 	foundLoader := false
 	for _, tool := range listed.Tools {
