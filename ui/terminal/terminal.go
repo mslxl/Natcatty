@@ -636,6 +636,13 @@ type Terminal struct {
 	// find is the search, while one goes (Search).
 	find search
 
+	// rev counts changes to the emulator's visible state (output, resize,
+	// reset). SnapshotTail caches its replay by rev.
+	rev uint64
+	// tail is the cached replay of the screen and the newest scrollback rows,
+	// for a view that only needs the tail. Guarded by mu.
+	tail tailSnapshot
+
 	// curTheme is the view's theme, for the program's questions; t.mu
 	// guards it. v is the view's state, on the main thread.
 	curTheme *Theme
@@ -780,6 +787,7 @@ func (t *Terminal) write(p []byte) {
 			t.prompt.feed(p)
 		}
 		t.term.Write(p)
+		t.rev++
 		t.noteCursorColumn(p)
 		ev, t.events = t.events, events{}
 		if ev.title {
@@ -1098,6 +1106,15 @@ func (t *Terminal) ResizePixels(cols, rows, cellWidth, cellHeight int) {
 	t.resize(gridSize{max(cols, 1), max(rows, 1), cellWidth, cellHeight})
 }
 
+// Revision counts changes to what the emulator shows: output, resize and
+// reset. A view that caches a replay reads it to know when the replay is
+// stale.
+func (t *Terminal) Revision() uint64 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.rev
+}
+
 // Snapshot returns what the terminal shows as escape sequences: its
 // scrollback and screen with their styles, the cursor and the modes
 // programs set. Fed to a new terminal of the same size, it shows the same,
@@ -1109,6 +1126,140 @@ func (t *Terminal) Snapshot() []byte {
 		return nil
 	}
 	return t.term.VT()
+}
+
+// tailSnapshot is the cached replay of the screen and its newest scrollback
+// rows. rev and maxRows identify the terminal state it was built from.
+type tailSnapshot struct {
+	rev     uint64
+	maxRows int
+	data    []byte
+	from    int
+	alt     bool
+	ok      bool
+}
+
+// SnapshotTail returns the terminal's screen and at most maxRows rows of its
+// scrollback above it, as escape sequences, without serializing the whole
+// scrollback. from is how many rows were left out above the first returned
+// row, so a caller that names rows in the full replay can keep those names.
+// alt reports that the snapshot is a full-screen program's alternate screen
+// (which has no scrollback). rev identifies the terminal state; a cached
+// replay is returned while rev and maxRows match.
+//
+// The terminal's own viewport is restored after the read, so a caller showing
+// a scrolled-back screen does not move it.
+func (t *Terminal) SnapshotTail(maxRows int) (data []byte, from int, alt bool, rev uint64) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.term == nil {
+		return nil, 0, false, 0
+	}
+	if maxRows < 1 {
+		maxRows = 1
+	}
+	if t.tail.ok && t.tail.rev == t.rev && t.tail.maxRows == maxRows {
+		return t.tail.data, t.tail.from, t.tail.alt, t.rev
+	}
+	data, from, alt = t.snapshotTail(maxRows)
+	t.tail = tailSnapshot{rev: t.rev, maxRows: maxRows, data: data, from: from, alt: alt, ok: true}
+	return data, from, alt, t.rev
+}
+
+// snapshotTail builds SnapshotTail's replay. t.mu is held.
+func (t *Terminal) snapshotTail(maxRows int) (data []byte, from int, alt bool) {
+	term := t.term
+	cols, rows := term.Size()
+	if cols < 1 {
+		cols = 1
+	}
+	if rows < 1 {
+		rows = 1
+	}
+	// The alternate screen has no scrollback and its own modes; its full
+	// snapshot is already small.
+	if term.AltScreen() {
+		return term.VT(), 0, true
+	}
+	if maxRows < rows {
+		maxRows = rows
+	}
+	scrollback := term.ScrollbackRows()
+	total := scrollback + rows
+	from = max(0, total-maxRows)
+	atBottom := term.AtBottom()
+	offset := int(term.Scrollbar().Offset)
+
+	var tail []line
+	if from < scrollback {
+		// readLines leaves the viewport at the bottom; the screen rows
+		// below are read there.
+		tail = readLines(term, from, scrollback)
+	} else {
+		term.ScrollToBottom()
+	}
+	tail = append(tail, readScreenRows(term, rows)...)
+	if atBottom {
+		term.ScrollToBottom()
+	} else {
+		term.ScrollToRow(offset)
+	}
+
+	var b bytes.Buffer
+	b.Grow(cols*len(tail) + 64)
+	writeTailModes(&b, term)
+	for i, l := range tail {
+		b.Write(l.vt)
+		if i == len(tail)-1 {
+			break
+		}
+		if l.wrap {
+			// A soft-wrapped row's glyphs must fill the width so the
+			// parser wraps at the same cell the terminal did.
+			if pad := cols - l.end; pad > 0 {
+				b.WriteString(strings.Repeat(" ", pad))
+			}
+			continue
+		}
+		b.WriteString("\r\n")
+	}
+	x, y := term.Cursor()
+	x = max(0, min(x, cols-1))
+	y = max(0, min(y, rows-1))
+	fmt.Fprintf(&b, "\x1b[%d;%dH", y+1, x+1)
+	return b.Bytes(), from, false
+}
+
+// writeTailModes writes the modes a replay needs: cursor visibility and the
+// mouse reporting the program asked for. The alternate screen is not here:
+// snapshotTail returns the terminal's full snapshot for it.
+func writeTailModes(b *bytes.Buffer, term *vt.Terminal) {
+	if !term.Mode(vt.ModeCursorVisible) {
+		b.WriteString("\x1b[?25l")
+	}
+	for _, m := range []vt.Mode{9, 1000, 1002, 1003, 1006} {
+		if term.Mode(m) {
+			fmt.Fprintf(b, "\x1b[?%dh", m)
+		}
+	}
+}
+
+// readScreenRows reads the visible screen's rows through a render state.
+func readScreenRows(term *vt.Terminal, rows int) []line {
+	rs, err := vt.NewRenderState()
+	if err != nil {
+		return nil
+	}
+	defer rs.Free()
+	if err := rs.Update(term); err != nil {
+		return nil
+	}
+	out := make([]line, 0, rows)
+	rs.Rows()
+	for y := 0; y < rows && rs.NextRow(); y++ {
+		out = append(out, readLine(term, rs, y))
+	}
+	return out
 }
 
 // Send sends data to the program as if typed.
@@ -1361,6 +1512,7 @@ func (t *Terminal) resize(s gridSize) {
 	}
 	t.size = s
 	t.term.Resize(s.cols, s.rows, s.cellW, s.cellH)
+	t.rev++
 	if src := t.src; !t.opts.ResizeByConn && sizedConn(src) { // else the size came from the Conn's reader
 		t.resizeConn(src, s)
 	}

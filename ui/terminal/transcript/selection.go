@@ -20,9 +20,11 @@
 package transcript
 
 import (
+	"sort"
 	"strings"
 	"unicode"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo/ui"
 
@@ -63,8 +65,32 @@ type Point struct {
 	Col int
 }
 
+// ownerKey names a virtual row source's owner.
+type ownerKey struct {
+	kind  Kind
+	owner int
+}
+
+// rowSource describes a range of an owner's rows that is virtualized: only the
+// rows currently drawn are registered, and every row in the range resolves its
+// text through text. first is the range's first row index and count its length.
+// cells says columns count terminal cells (with text indexed by cells, as cell
+// rows are); otherwise they count runes, as a native row's model does. seq
+// orders the source among the rows and other sources of the frame in document
+// order.
+type rowSource struct {
+	kind  Kind
+	owner int
+	first int
+	seq   int
+	count int
+	cells bool
+	text  func(index int) string
+}
+
 type row struct {
 	key   Key
+	seq   int // document order in its frame (see put and AddVirtual)
 	text  string
 	cells int // the row's length in cells, or in runes when native
 	font  ui.Font
@@ -143,6 +169,11 @@ type Selection struct {
 	cellWidth, nextCellWidth float32
 	rows, nextRows           []row
 	index, nextIndex         map[Key]int
+	// sources, nextSources are the virtualized owners of the committed and the
+	// being-built frame; nextSeq orders the rows and sources registered since
+	// Reset.
+	sources, nextSources map[ownerKey][]*rowSource
+	nextSeq              int
 	// snap is the selection's text the last time both of its endpoints named
 	// rows, and snapOK says it holds one. A row can leave the frame under a
 	// selection without the document losing it (the replay cap drops a row the
@@ -169,6 +200,11 @@ func (s *Selection) Reset(cellWidth float32) {
 		s.nextIndex = make(map[Key]int)
 	}
 	clear(s.nextIndex)
+	if s.nextSources == nil {
+		s.nextSources = make(map[ownerKey][]*rowSource)
+	}
+	clear(s.nextSources)
+	s.nextSeq = 0
 }
 
 // AddCell registers a row painted as terminal cells, as the startup and prompt
@@ -207,11 +243,49 @@ func (s *Selection) AddCells(key Key, text string, width int, rect ui.Rect) {
 // it paints. A Whole native row is a canonical line the surface draws itself:
 // a hit names column 0, and Copy takes the model's whole text.
 func (s *Selection) AddNative(key Key, text NativeText, e ui.Element) {
+	s.AddNativeRect(key, text, windowBox(e))
+}
+
+// AddNativeRect is AddNative with the row's box given up front, for a
+// virtualized body whose rows are positioned by arithmetic instead of by a
+// laid-out element. The element still refines the box with SetNativeRect when
+// it paints.
+func (s *Selection) AddNativeRect(key Key, text NativeText, rect ui.Rect) {
 	if s == nil || text.Model == nil {
 		return
 	}
 	n := len(text.Model.Runes)
-	s.put(row{key: key, text: string(text.Model.Runes), cells: n, font: text.Font, dir: text.Dir, rect: windowBox(e), whole: text.Whole, native: &text})
+	s.put(row{key: key, text: string(text.Model.Runes), cells: n, font: text.Font, dir: text.Dir, rect: rect, whole: text.Whole, native: &text})
+}
+
+// AddVirtual registers an owner whose rows are virtualized: the frame draws
+// only the rows in view, and every row of the owner resolves its text through
+// text. Call it at the owner's place in document order, while the frame is
+// being built. Rows of the owner registered with Add* this frame are looked
+// up for geometry and painting; ordering and Copy use the source, so a
+// selection can span rows that were never built. text is indexed by runes,
+// like a native row's model.
+func (s *Selection) AddVirtual(kind Kind, owner, count int, text func(index int) string) {
+	s.AddVirtualRange(kind, owner, 0, count, false, text)
+}
+
+// AddVirtualRange registers the rows [first, first+count) of an owner as a
+// virtual range. A block that draws a head and a tail of its lines registers
+// two ranges in reading order. cells selects cell-indexed columns (as cell
+// rows have) instead of rune-indexed ones; text receives the row's absolute
+// index.
+func (s *Selection) AddVirtualRange(kind Kind, owner, first, count int, cells bool, text func(index int) string) {
+	if s == nil || count <= 0 || text == nil {
+		return
+	}
+	if s.nextSources == nil {
+		s.nextSources = make(map[ownerKey][]*rowSource)
+	}
+	ok := ownerKey{kind: kind, owner: owner}
+	s.nextSources[ok] = append(s.nextSources[ok], &rowSource{
+		kind: kind, owner: owner, first: first, seq: s.nextSeq, count: count, cells: cells, text: text,
+	})
+	s.nextSeq++
 }
 
 // SetNativeRect records where a native row painted in the frame being drawn.
@@ -238,12 +312,16 @@ func (s *Selection) NativeRange(key Key) (from, to int, ok bool) {
 	if s == nil || s.Empty() {
 		return 0, 0, false
 	}
-	lo, hi, fromCol, toCol, ok := s.bounds()
+	start, end, ss, si, es, ei, ok := s.orderedEnds()
 	if !ok {
 		return 0, 0, false
 	}
 	i, ok := s.index[key]
-	if !ok || i < lo || i > hi {
+	if !ok {
+		return 0, 0, false
+	}
+	ks, ki, kok := s.orderOf(key)
+	if !kok || cmpOrder(ks, ki, ss, si) < 0 || cmpOrder(ks, ki, es, ei) > 0 {
 		return 0, 0, false
 	}
 	r := &s.rows[i]
@@ -252,11 +330,11 @@ func (s *Selection) NativeRange(key Key) (from, to int, ok bool) {
 	}
 	n := len(r.native.Model.Runes)
 	from, to = 0, n-1
-	if i == lo {
-		from = fromCol
+	if key == start.Key {
+		from = start.Col
 	}
-	if i == hi {
-		to = toCol
+	if key == end.Key {
+		to = end.Col
 	}
 	from = max(0, min(from, n-1))
 	to = max(0, min(to, n-1))
@@ -275,10 +353,75 @@ func (s *Selection) add(key Key, text string, font ui.Font, dir ui.Direction, e 
 	s.put(r)
 }
 
-// put adds a row to the frame being built.
+// put adds a row to the frame being built, in document order.
 func (s *Selection) put(r row) {
+	r.seq = s.nextSeq
+	s.nextSeq++
 	s.nextIndex[r.key] = len(s.nextRows)
 	s.nextRows = append(s.nextRows, r)
+}
+
+// orderOf returns the document-order position of k among the committed rows
+// and sources. Rows of a virtualized owner take the source's position and
+// their index; every other row takes its registration order.
+func (s *Selection) orderOf(k Key) (seq, idx int, ok bool) {
+	return orderOfSet(s.index, s.rows, s.sources, k)
+}
+
+func (s *Selection) nextOrderOf(k Key) (seq, idx int, ok bool) {
+	return orderOfSet(s.nextIndex, s.nextRows, s.nextSources, k)
+}
+
+func orderOfSet(index map[Key]int, rows []row, sources map[ownerKey][]*rowSource, k Key) (seq, idx int, ok bool) {
+	for _, src := range sources[ownerKey{kind: k.Kind, owner: k.Owner}] {
+		if k.Index >= src.first && k.Index < src.first+src.count {
+			return src.seq, k.Index - src.first, true
+		}
+	}
+	if i, ok := index[k]; ok {
+		return rows[i].seq, 0, true
+	}
+	return 0, 0, false
+}
+
+// hasSource reports whether kind and owner have any virtual range in the
+// given set of sources.
+func hasSource(sources map[ownerKey][]*rowSource, kind Kind, owner int) bool {
+	return len(sources[ownerKey{kind: kind, owner: owner}]) > 0
+}
+
+// cmpOrder orders two document positions.
+func cmpOrder(as, ai, bs, bi int) int {
+	switch {
+	case as < bs:
+		return -1
+	case as > bs:
+		return 1
+	case ai < bi:
+		return -1
+	case ai > bi:
+		return 1
+	}
+	return 0
+}
+
+// orderedEnds returns the selection's endpoints in reading order, with their
+// document positions. ok is false when either endpoint is not resolvable in
+// the committed frame.
+func (s *Selection) orderedEnds() (start, end Point, ss, si, es, ei int, ok bool) {
+	if s == nil || !s.has {
+		return Point{}, Point{}, 0, 0, 0, 0, false
+	}
+	as, ai, aok := s.orderOf(s.anchor.Key)
+	cs, ci, cok := s.orderOf(s.caret.Key)
+	if !aok || !cok {
+		return Point{}, Point{}, 0, 0, 0, 0, false
+	}
+	cmp := cmpOrder(as, ai, cs, ci)
+	if cmp < 0 || cmp == 0 && s.anchor.Col <= s.caret.Col {
+		return s.anchor, s.caret, as, ai, cs, ci, true
+	}
+	return s.caret, s.anchor, cs, ci, as, ai, true
 }
 
 // windowBox is the element's box in window coordinates from the committed
@@ -306,16 +449,16 @@ func (s *Selection) Commit() {
 		return
 	}
 	if s.has {
-		_, a := s.nextIndex[s.anchor.Key]
-		_, c := s.nextIndex[s.caret.Key]
+		_, _, a := s.nextOrderOf(s.anchor.Key)
+		_, _, c := s.nextOrderOf(s.caret.Key)
 		if !a || !c {
 			// The endpoints are leaving the frame. Remember the text while the
 			// committed rows still hold them: this is the last frame in which
 			// the selection was whole.
-			if _, a := s.index[s.anchor.Key]; a {
-				if _, c := s.index[s.caret.Key]; c {
-					s.snap, s.snapOK = s.textNow(), true
-				}
+			_, _, oa := s.orderOf(s.anchor.Key)
+			_, _, oc := s.orderOf(s.caret.Key)
+			if oa && oc {
+				s.snap, s.snapOK = s.textNow(), true
 			}
 			if !s.ownerPresent(s.anchor.Key) || !s.ownerPresent(s.caret.Key) {
 				s.Clear()
@@ -324,21 +467,22 @@ func (s *Selection) Commit() {
 	}
 	s.rows, s.nextRows = s.nextRows, s.rows[:0]
 	s.index, s.nextIndex = s.nextIndex, s.index
-	s.cellWidth = s.nextCellWidth
-	if s.has {
-		if _, a := s.index[s.anchor.Key]; a {
-			if _, c := s.index[s.caret.Key]; c {
-				// Keep the text the user is looking at: the next frame may move
-				// the rows out from under the selection (see snap).
-				s.snap, s.snapOK = s.textNow(), true
-			}
-		}
+	s.sources, s.nextSources = s.nextSources, s.sources
+	if s.nextSources == nil {
+		s.nextSources = make(map[ownerKey][]*rowSource)
+	} else {
+		clear(s.nextSources)
 	}
+	s.nextSeq = 0
+	s.cellWidth = s.nextCellWidth
 }
 
 // ownerPresent reports whether the frame being built still has any row of k's
 // owner: the block, the replay band, or the screen.
 func (s *Selection) ownerPresent(k Key) bool {
+	if hasSource(s.nextSources, k.Kind, k.Owner) {
+		return true
+	}
 	for i := range s.nextRows {
 		r := &s.nextRows[i]
 		if r.key.Kind == k.Kind && r.key.Owner == k.Owner {
@@ -468,14 +612,74 @@ func (s *Selection) Empty() bool {
 // HasRows reports whether the transcript has any finished row.
 func (s *Selection) HasRows() bool { return s != nil && len(s.rows) > 0 }
 
-// SelectAll selects every finished row the transcript drew.
+// SelectAll selects every finished row the transcript drew, including the
+// rows of a virtualized owner that are not built this frame.
 func (s *Selection) SelectAll() {
-	if s == nil || len(s.rows) == 0 {
+	if s == nil || (len(s.rows) == 0 && len(s.sources) == 0) {
 		return
 	}
-	first, last := s.rows[0], s.rows[len(s.rows)-1]
-	s.anchor = Point{Key: first.key}
-	s.caret = Point{Key: last.key, Col: max(last.cells-1, 0)}
+	var (
+		have     bool
+		fs, fi   int
+		firstKey Key
+	)
+	for i := range s.rows {
+		r := &s.rows[i]
+		if hasSource(s.sources, r.key.Kind, r.key.Owner) {
+			continue
+		}
+		if !have || cmpOrder(r.seq, 0, fs, fi) < 0 {
+			fs, fi, firstKey, have = r.seq, 0, r.key, true
+		}
+	}
+	for _, list := range s.sources {
+		for _, src := range list {
+			if src.count <= 0 {
+				continue
+			}
+			if !have || cmpOrder(src.seq, 0, fs, fi) < 0 {
+				fs, fi, firstKey, have = src.seq, 0, Key{Kind: src.kind, Owner: src.owner, Index: src.first}, true
+			}
+		}
+	}
+	if !have {
+		return
+	}
+	var (
+		haveLast bool
+		ls, li   int
+		lastKey  Key
+		lastCell int
+	)
+	for i := range s.rows {
+		r := &s.rows[i]
+		if hasSource(s.sources, r.key.Kind, r.key.Owner) {
+			continue
+		}
+		if !haveLast || cmpOrder(r.seq, 0, ls, li) >= 0 {
+			ls, li, lastKey, lastCell, haveLast = r.seq, 0, r.key, r.cells, true
+		}
+	}
+	for _, list := range s.sources {
+		for _, src := range list {
+			if src.count <= 0 {
+				continue
+			}
+			idx := src.count - 1
+			if !haveLast || cmpOrder(src.seq, idx, ls, li) >= 0 {
+				text := src.text(src.first + idx)
+				ls, li, haveLast = src.seq, idx, true
+				lastKey = Key{Kind: src.kind, Owner: src.owner, Index: src.first + idx}
+				if src.cells {
+					lastCell = cellWidthOf(text)
+				} else {
+					lastCell = utf8.RuneCountInString(text)
+				}
+			}
+		}
+	}
+	s.anchor = Point{Key: firstKey}
+	s.caret = Point{Key: lastKey, Col: max(lastCell-1, 0)}
 	s.has, s.dragging, s.moved = true, false, true
 }
 
@@ -815,7 +1019,7 @@ func (s *Selection) Text() string {
 	if s == nil || s.Empty() {
 		return ""
 	}
-	if _, _, _, _, ok := s.bounds(); !ok {
+	if _, _, _, _, _, _, ok := s.orderedEnds(); !ok {
 		if s.snapOK {
 			return s.snap
 		}
@@ -826,62 +1030,158 @@ func (s *Selection) Text() string {
 	return text
 }
 
-// textNow builds the selection's text from the committed rows, which must hold
-// both endpoints.
+// textNow builds the selection's text from the committed rows and virtual row
+// sources, which must resolve both endpoints.
 func (s *Selection) textNow() string {
-	lo, hi, fromCol, toCol, ok := s.bounds()
+	start, end, ss, si, es, ei, ok := s.orderedEnds()
 	if !ok {
 		return ""
 	}
-	var out strings.Builder
-	for i := lo; i <= hi; i++ {
+	type segment struct {
+		seq   int
+		row   int // index into s.rows, -1 for a source
+		src   *rowSource
+		loIdx int // absolute row index within the source's owner
+		hiIdx int
+	}
+	var segs []segment
+	for i := range s.rows {
 		r := &s.rows[i]
-		if i > lo {
-			out.WriteByte('\n')
+		if hasSource(s.sources, r.key.Kind, r.key.Owner) {
+			continue // resolved through its source
 		}
-		if r.whole {
-			// A projecting surface's row is one unit: a selection that reaches
-			// it takes the whole canonical line, whatever cells the pointer was
-			// over.
-			out.WriteString(r.text)
+		if cmpOrder(r.seq, 0, ss, si) < 0 || cmpOrder(r.seq, 0, es, ei) > 0 {
 			continue
 		}
-		if r.native != nil {
-			// The source between the two endpoints, not the runes the view
-			// draws: an emphasis's markers and a code span's backticks paint no
-			// glyphs but occupy source bytes, so a selection keeps them. The
-			// caret's rune is selected whole, and its end-aware offset leaves
-			// out the markers that follow it unless the selection runs on into
-			// the next text node.
-			n := len(r.native.Model.Runes)
+		segs = append(segs, segment{seq: r.seq, row: i})
+	}
+	for _, list := range s.sources {
+		for _, src := range list {
+			if src.count <= 0 {
+				continue
+			}
+			loAbs, hiAbs := src.first, src.first+src.count-1
+			if src.kind == start.Key.Kind && src.owner == start.Key.Owner &&
+				start.Key.Index >= loAbs && start.Key.Index <= hiAbs && start.Key.Index > loAbs {
+				loAbs = start.Key.Index
+			}
+			if src.kind == end.Key.Kind && src.owner == end.Key.Owner &&
+				end.Key.Index >= loAbs && end.Key.Index <= hiAbs && end.Key.Index < hiAbs {
+				hiAbs = end.Key.Index
+			}
+			if loAbs > hiAbs ||
+				cmpOrder(src.seq, hiAbs-src.first, ss, si) < 0 ||
+				cmpOrder(src.seq, loAbs-src.first, es, ei) > 0 {
+				continue
+			}
+			segs = append(segs, segment{seq: src.seq, row: -1, src: src, loIdx: loAbs, hiIdx: hiAbs})
+		}
+	}
+	sort.Slice(segs, func(i, j int) bool { return segs[i].seq < segs[j].seq })
+
+	var out strings.Builder
+	first := true
+	newline := func() {
+		if !first {
+			out.WriteByte('\n')
+		}
+		first = false
+	}
+	for _, g := range segs {
+		if g.src == nil {
+			r := &s.rows[g.row]
+			newline()
+			s.writeRowText(&out, r, r.key == start.Key, r.key == end.Key, start.Col, end.Col)
+			continue
+		}
+		src := g.src
+		for idx := g.loIdx; idx <= g.hiIdx; idx++ {
+			newline()
+			text := src.text(idx)
+			isStart := src.kind == start.Key.Kind && src.owner == start.Key.Owner && idx == start.Key.Index
+			isEnd := src.kind == end.Key.Kind && src.owner == end.Key.Owner && idx == end.Key.Index
+			if src.cells {
+				cells := cellWidthOf(text)
+				from, to := 0, max(cells-1, 0)
+				if isStart {
+					from = start.Col
+				}
+				if isEnd {
+					to = end.Col
+				}
+				out.WriteString(strings.TrimRight(sliceCells(text, from, to), " "))
+				continue
+			}
+			n := utf8.RuneCountInString(text)
 			if n == 0 {
 				continue
 			}
 			from, to := 0, n
-			if i == lo {
-				from = fromCol
+			if isStart {
+				from = start.Col
 			}
-			if i == hi {
-				to = toCol + 1
+			if isEnd {
+				to = end.Col + 1
 			}
 			from = max(0, min(from, n))
 			to = max(0, min(to, n))
 			if from > to {
 				from = to
 			}
-			out.WriteString(r.native.Model.Slice(from, to))
-			continue
+			if from == 0 && to == n {
+				out.WriteString(text)
+				continue
+			}
+			runes := []rune(text)
+			out.WriteString(string(runes[from:to]))
 		}
-		from, to := 0, max(r.cells-1, 0)
-		if i == lo {
-			from = fromCol
-		}
-		if i == hi {
-			to = toCol
-		}
-		out.WriteString(strings.TrimRight(sliceCells(r.text, from, to), " "))
 	}
 	return strings.TrimRight(out.String(), "\n")
+}
+
+// writeRowText appends the selected text of one committed row to out.
+func (s *Selection) writeRowText(out *strings.Builder, r *row, isStart, isEnd bool, fromCol, toCol int) {
+	if r.whole {
+		// A projecting surface's row is one unit: a selection that reaches
+		// it takes the whole canonical line, whatever cells the pointer was
+		// over.
+		out.WriteString(r.text)
+		return
+	}
+	if r.native != nil {
+		// The source between the two endpoints, not the runes the view
+		// draws: an emphasis's markers and a code span's backticks paint no
+		// glyphs but occupy source bytes, so a selection keeps them. The
+		// caret's rune is selected whole, and its end-aware offset leaves
+		// out the markers that follow it unless the selection runs on into
+		// the next text node.
+		n := len(r.native.Model.Runes)
+		if n == 0 {
+			return
+		}
+		from, to := 0, n
+		if isStart {
+			from = fromCol
+		}
+		if isEnd {
+			to = toCol + 1
+		}
+		from = max(0, min(from, n))
+		to = max(0, min(to, n))
+		if from > to {
+			from = to
+		}
+		out.WriteString(r.native.Model.Slice(from, to))
+		return
+	}
+	from, to := 0, max(r.cells-1, 0)
+	if isStart {
+		from = fromCol
+	}
+	if isEnd {
+		to = toCol
+	}
+	out.WriteString(strings.TrimRight(sliceCells(r.text, from, to), " "))
 }
 
 // Cover reports the cells of row key the selection covers, for painting its
@@ -890,41 +1190,28 @@ func (s *Selection) Cover(key Key) (from, to int, ok bool) {
 	if s == nil || s.Empty() {
 		return 0, 0, false
 	}
-	lo, hi, fromCol, toCol, ok := s.bounds()
+	start, end, ss, si, es, ei, ok := s.orderedEnds()
 	if !ok {
 		return 0, 0, false
 	}
 	i, ok := s.index[key]
-	if !ok || i < lo || i > hi {
+	if !ok {
+		return 0, 0, false
+	}
+	ks, ki, kok := s.orderOf(key)
+	if !kok || cmpOrder(ks, ki, ss, si) < 0 || cmpOrder(ks, ki, es, ei) > 0 {
 		return 0, 0, false
 	}
 	from, to = 0, max(1, s.rows[i].cells)-1
-	if i == lo {
-		from = fromCol
+	if key == start.Key {
+		from = start.Col
 	}
-	if i == hi {
-		to = toCol
+	if key == end.Key {
+		to = end.Col
 	}
 	from = max(0, min(from, to))
 	to = max(from, min(to, max(s.rows[i].cells-1, 0)))
 	return from, to, true
-}
-
-// bounds returns the selected row indices and the endpoint columns in reading
-// order.
-func (s *Selection) bounds() (lo, hi, fromCol, toCol int, ok bool) {
-	a, aok := s.index[s.anchor.Key]
-	c, cok := s.index[s.caret.Key]
-	if !aok || !cok {
-		return 0, 0, 0, 0, false
-	}
-	lo, hi = a, c
-	fromCol, toCol = s.anchor.Col, s.caret.Col
-	if hi < lo || hi == lo && toCol < fromCol {
-		lo, hi = hi, lo
-		fromCol, toCol = toCol, fromCol
-	}
-	return lo, hi, fromCol, toCol, true
 }
 
 // CellHighlight is the cells a cell-painted row selects, for gridRow.

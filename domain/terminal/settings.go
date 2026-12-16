@@ -265,6 +265,23 @@ type Settings struct {
 	// bypasses Lens history blocks. It is off by default, so Lens mode is on
 	// by default.
 	RawTerminalMode bool
+	// HistoryBudgetBytes is how many bytes of finished command output each
+	// pane retains before evicting the oldest lines. Zero or negative uses the
+	// 64 MiB default.
+	HistoryBudgetBytes int64
+}
+
+// DefaultHistoryBudgetBytes is how much finished command output each pane
+// retains before evicting the oldest lines: 64 MiB.
+const DefaultHistoryBudgetBytes int64 = 64 << 20
+
+// NormalizeHistoryBudgetBytes falls back to the default for an unset or
+// negative budget.
+func NormalizeHistoryBudgetBytes(value int64) int64 {
+	if value <= 0 {
+		return DefaultHistoryBudgetBytes
+	}
+	return value
 }
 
 // Portable returns the terminal settings that follow the user between
@@ -332,6 +349,7 @@ func Defaults() Settings {
 		HistoryCaptureHookEnabled: true,
 		LocalAutoCloseOnExit:      true,
 		RawTerminalMode:           false,
+		HistoryBudgetBytes:        DefaultHistoryBudgetBytes,
 	}
 }
 
@@ -365,6 +383,7 @@ func Normalize(settings Settings) Settings {
 	settings.KeywordHighlightRules = NormalizeKeywordHighlightRules(settings.KeywordHighlightRules)
 	settings.ConnectionLogRetentionCount = NormalizeRetentionCount(settings.ConnectionLogRetentionCount)
 	settings.ConnectionLogRetentionDays = NormalizeRetentionDays(settings.ConnectionLogRetentionDays)
+	settings.HistoryBudgetBytes = NormalizeHistoryBudgetBytes(settings.HistoryBudgetBytes)
 	if len(settings.Encodings) > 0 {
 		encodings := make(map[string]Encoding, len(settings.Encodings))
 		for scope, encoding := range settings.Encodings {

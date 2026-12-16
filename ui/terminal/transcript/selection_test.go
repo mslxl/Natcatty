@@ -99,6 +99,31 @@ func TestWordAtSelectsWordRuns(t *testing.T) {
 	}
 }
 
+// A virtualized owner resolves rows that are not registered in the frame,
+// keeps its place among the registered rows, and copies blank rows as empty
+// lines; Select All reaches its last row too.
+func TestVirtualSourceResolvesUnbuiltRows(t *testing.T) {
+	s := &Selection{}
+	s.Reset(10)
+	s.put(row{key: Key{Kind: Prompt, Owner: 1, Index: 0}, text: "$ cmd", cells: 5})
+	lines := []string{"one", "", "three", "four"}
+	s.AddVirtual(Output, 1, len(lines), func(i int) string { return lines[i] })
+	s.put(row{key: Key{Kind: Live, Owner: 0, Index: 7}, text: "$ next", cells: 6})
+	s.Commit()
+
+	s.anchor = Point{Key: Key{Kind: Output, Owner: 1, Index: 1}}
+	s.caret = Point{Key: Key{Kind: Output, Owner: 1, Index: 3}, Col: 2}
+	s.has = true
+	if got, want := s.Text(), "\nthree\nfou"; got != want {
+		t.Fatalf("virtual selection text = %q, want %q", got, want)
+	}
+
+	s.SelectAll()
+	if got, want := s.Text(), "$ cmd\none\n\nthree\nfour\n$ next"; got != want {
+		t.Fatalf("select-all over a virtual owner = %q, want %q", got, want)
+	}
+}
+
 // A selection whose rows are gone is dropped rather than copied from whatever
 // took their place.
 func TestCommitDropsASelectionWhoseRowsAreGone(t *testing.T) {

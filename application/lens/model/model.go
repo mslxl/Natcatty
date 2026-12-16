@@ -77,7 +77,15 @@ type Block struct {
 	// draw even when the view showed only a window of it. A running block is
 	// scanned as bytes arrive, and its last element is the line still being
 	// written; canonical text drops that element when it is blank.
-	rawLines         []string
+	rawLines []string
+	// rawOpen is the line still being written. Keeping it apart means a
+	// long line arriving in chunks is appended to a byte slice, not
+	// concatenated into a string on every chunk.
+	rawOpen []byte
+	// rawView is outputLines' scratch slice when rawOpen joins the completed
+	// lines. It is reused, so callers must treat the result as valid until
+	// the block changes.
+	rawView          []string
 	rawFirstLineDone bool
 	rawLinesLen      int
 	rawLinesOK       bool
@@ -107,7 +115,27 @@ type Block struct {
 	// view: a picture's raw view is binary noise, which is what makes replacing
 	// it worth confirming.
 	Picture bool
+	// EvictedLines is how many canonical lines were removed from the front of
+	// the output by the history budget. Retained lines keep their original
+	// row index: a row named Index names the same line before and after.
+	EvictedLines int
+	// Evicted marks a block whose output was removed entirely to stay within
+	// the history budget; the flow draws nothing for it.
+	Evicted bool
+	// trimmed marks a block whose Raw is derived from the retained rawLines.
+	// evictGap counts line bytes removed since rawLines got a backing of its
+	// own, so a partially trimmed block is compacted once its old buffer holds
+	// more than the retained lines.
+	trimmed  bool
+	evictGap int64
+	// outBytes is the block's retained output bytes counted against the
+	// budget: canonical line text plus embedded image payloads.
+	outBytes int64
 }
+
+// DefaultHistoryBudget is how many bytes of finished command output one pane
+// keeps before evicting the oldest lines: 64 MiB.
+const DefaultHistoryBudget int64 = 64 << 20
 
 // showsPicture reports whether the block's native view is a picture, which is
 // what makes its raw view destructive enough to confirm first.
@@ -168,7 +196,14 @@ func (s *Store) AddImage(id int, img Image) {
 	}
 	cp := img
 	cp.Data = append([]byte(nil), img.Data...)
-	s.blocks[id].Images = append(s.blocks[id].Images, cp)
+	b := &s.blocks[id]
+	b.Images = append(b.Images, cp)
+	if b.Exited && !b.Evicted {
+		n := int64(len(cp.Data))
+		b.outBytes += n
+		s.historyBytes += n
+		s.evictLocked()
+	}
 	s.rev++
 }
 
@@ -236,16 +271,15 @@ type LineRetractor interface {
 
 // Store keeps the blocks of one terminal and feeds the hooks.
 type Store struct {
-	mu      sync.Mutex
-	uid     uint64
-	blocks  []Block
-	cur     *Block
-	curRaw  []byte
-	rev     uint64
-	epoch   uint64
-	nextID  int
-	hooks   Hooks
-	pending []Line // lines seen before a lens claimed the command
+	mu     sync.Mutex
+	uid    uint64
+	blocks []Block
+	cur    *Block
+	curRaw []byte
+	rev    uint64
+	epoch  uint64
+	nextID int
+	hooks  Hooks
 
 	// lensesOn is Terminal's `command_lenses` setting: when off, a block shows raw
 	// output unless it was switched by hand (Block.Mode).
@@ -255,6 +289,13 @@ type Store struct {
 	// confirmation (see RequestRaw), or -1. A picture's raw view is binary
 	// noise, so replacing the picture with it is asked about first.
 	pendingRaw int
+
+	// historyBudget and historyBudgetSet hold the history budget that applies
+	// to this store's finished blocks (DefaultHistoryBudget until set), and
+	// historyBytes is what they retain now. See evictLocked.
+	historyBudget    int64
+	historyBudgetSet bool
+	historyBytes     int64
 }
 
 // storeSeq numbers the stores so their block ids never collide.
@@ -424,8 +465,10 @@ func (s *Store) SetCaptureCols(id, cols int) {
 	}
 	s.blocks[id].CaptureCols = cols
 	// The binary view is formatted at this width, so its cached lines no longer
-	// describe it.
-	s.blocks[id].rawLinesOK = false
+	// describe it. A text block's lines come from the tap and do not reflow.
+	if s.blocks[id].Binary {
+		s.blocks[id].rawLinesOK = false
+	}
 	s.rev++
 }
 
@@ -477,6 +520,9 @@ func (s *Store) rawLinesLocked(id int) []string {
 		}
 		return b.outputLines()
 	}
+	if b.Evicted {
+		return nil
+	}
 	if !b.rawLinesOK {
 		b.rawLines = CanonicalLines(CanonicalText(s.rawTextLocked(id)))
 		b.rawLinesLen = -1
@@ -485,68 +531,268 @@ func (s *Store) rawLinesLocked(id int) []string {
 	return b.rawLines
 }
 
+// accountFinishedLocked starts charging a finished block's retained output to
+// the history budget. The caller holds s.mu.
+func (s *Store) accountFinishedLocked(b *Block) {
+	var lines int64
+	switch {
+	case b.Binary && len(b.rawBytes) > 0:
+		// Count the raw payload until it is formatted; materializing the lines
+		// later adjusts the charge to the canonical text it becomes.
+		lines = int64(len(b.rawBytes))
+	case b.rawLinesOK:
+		for _, line := range b.rawLines {
+			lines += int64(len(line))
+		}
+	default:
+		text := CanonicalText(b.Raw)
+		lines = int64(len(text) - strings.Count(text, "\n"))
+	}
+	b.outBytes = lines + s.imageBytesLocked(b)
+	s.historyBytes += b.outBytes
+}
+
+func (s *Store) imageBytesLocked(b *Block) int64 {
+	var n int64
+	for _, img := range b.Images {
+		n += int64(len(img.Data))
+	}
+	return n
+}
+
+// evictLocked evicts the oldest retained lines (then images) of finished
+// blocks until the store is within its history budget. A block with nothing
+// left is marked Evicted. The caller holds s.mu.
+func (s *Store) evictLocked() {
+	budget := s.budgetLocked()
+	if s.historyBytes <= budget {
+		return
+	}
+	changed := false
+	for i := 0; i < len(s.blocks) && s.historyBytes > budget; i++ {
+		b := &s.blocks[i]
+		if !b.Exited || b.Evicted || b.outBytes == 0 {
+			continue
+		}
+		if s.evictBlockLocked(b, budget) {
+			changed = true
+		}
+	}
+	if changed {
+		s.rev++
+	}
+}
+
+// evictBlockLocked evicts one block's oldest lines, truncating the boundary
+// line from its end when only part of it has to go, and then its images. It
+// returns whether anything was evicted. The caller holds s.mu.
+func (s *Store) evictBlockLocked(b *Block, budget int64) bool {
+	changed := false
+	linesChanged := false
+
+	if b.outBytes > s.imageBytesLocked(b) && !b.linesReadyLocked() {
+		s.materializeLinesLocked(b)
+	}
+	if len(b.rawLines) > 0 {
+		start := 0
+		for start < len(b.rawLines) && s.historyBytes > budget {
+			excess := s.historyBytes - budget
+			line := b.rawLines[start]
+			n := int64(len(line))
+			if n > excess {
+				cut := len(line) - int(excess)
+				if cut > 0 {
+					b.rawLines[start] = line[:cut]
+					s.historyBytes -= excess
+					b.outBytes -= excess
+					b.evictGap += excess
+					changed, linesChanged = true, true
+					break
+				}
+			}
+			b.rawLines[start] = ""
+			start++
+			b.EvictedLines++
+			s.historyBytes -= n
+			b.outBytes -= n
+			b.evictGap += n
+			changed, linesChanged = true, true
+		}
+		if linesChanged {
+			b.rawLines = b.rawLines[start:]
+			b.rawLinesOK = true
+			b.trimmed = true
+			b.Raw = ""
+			b.rawBytes = nil
+			b.rawView = nil
+			b.rawOpen = nil
+			retained := b.outBytes - s.imageBytesLocked(b)
+			if len(b.rawLines) == 0 || b.evictGap >= retained {
+				b.compactLinesLocked()
+			}
+		}
+	}
+	// When a block has no lines left, the whole block goes, pictures and all.
+	if linesChanged && len(b.rawLines) == 0 && len(b.Images) > 0 {
+		for _, img := range b.Images {
+			n := int64(len(img.Data))
+			s.historyBytes -= n
+			b.outBytes -= n
+		}
+		b.Images = nil
+	}
+	// A block that never had lines (a picture-only command) loses its oldest
+	// pictures when the budget reaches it.
+	if len(b.rawLines) == 0 {
+		for len(b.Images) > 0 && s.historyBytes > budget {
+			img := b.Images[0]
+			b.Images = b.Images[1:]
+			n := int64(len(img.Data))
+			s.historyBytes -= n
+			b.outBytes -= n
+			changed = true
+		}
+	}
+	if changed && b.outBytes <= 0 && len(b.rawLines) == 0 && len(b.Images) == 0 {
+		b.Evicted = true
+		b.Raw = ""
+		b.rawBytes = nil
+		b.rawLines = nil
+		b.rawLinesOK = false
+		b.trimmed = true
+		b.evictGap = 0
+		b.outBytes = 0
+	}
+	return changed
+}
+
+// linesReadyLocked reports whether a block's canonical lines are split in
+// rawLines. Heavy/binary raw payloads are formatted on demand instead.
+func (b *Block) linesReadyLocked() bool {
+	if b.Binary && len(b.rawBytes) > 0 {
+		return false
+	}
+	return b.rawLinesOK
+}
+
+// materializeLinesLocked formats a binary block's payload or splits a styled
+// stream's text into canonical lines so lines can be evicted, adjusting the
+// budget charge from the payload size to the canonical line text.
+func (s *Store) materializeLinesLocked(b *Block) {
+	old := b.outBytes
+	if b.Binary && len(b.rawBytes) > 0 {
+		b.Raw = FormatBinaryRawWidth(b.rawBytes, b.CaptureCols)
+		b.rawBytes = nil
+	}
+	text := CanonicalText(b.Raw)
+	b.rawLines = CanonicalLines(text)
+	b.rawLinesOK = true
+	b.rawView = nil
+	lines := int64(len(text) - strings.Count(text, "\n"))
+	newOut := lines + s.imageBytesLocked(b)
+	s.historyBytes += newOut - old
+	b.outBytes = newOut
+}
+
+// compactLinesLocked gives the retained lines a backing of their own, so the
+// old output buffer (which the line substrings kept alive) can be freed once
+// enough of it has been evicted.
+func (b *Block) compactLinesLocked() {
+	if len(b.rawLines) == 0 {
+		b.rawLines = nil
+		b.Raw = ""
+		b.evictGap = 0
+		return
+	}
+	b.rawLines = strings.Split(strings.Join(b.rawLines, "\n"), "\n")
+	b.Raw = ""
+	b.trimmed = true
+	b.evictGap = 0
+}
+
 // rebuildRawLines rescans a running block's stream from scratch. A retraction
 // leaves the incremental cache describing content that is no longer there, and
 // the retained stream is short: a progress redraw that retracts has just
 // written the lines it takes back.
 func (b *Block) rebuildRawLines(raw []byte) {
 	b.rawLines = b.rawLines[:0]
+	b.rawOpen = b.rawOpen[:0]
+	b.rawView = b.rawView[:0]
 	b.rawFirstLineDone = false
 	b.rawLinesOK = true
 	b.scanRawLines(raw)
 }
 
-// scanRawLines folds newly arrived bytes into a running block's line cache. A
-// newline closes the line being written and opens the next one, so the last
-// element is always the line the stream may still extend.
+// scanRawLines folds newly arrived bytes into a running block's line cache.
+// Completed lines go to rawLines; the line still being written stays in
+// rawOpen, so a long line arriving in chunks is appended, never re-concatenated
+// into a string.
 func (b *Block) scanRawLines(chunk []byte) {
-	if len(chunk) == 0 {
-		return
-	}
-	if len(b.rawLines) == 0 {
-		b.rawLines = append(b.rawLines, "")
-	}
-	last := len(b.rawLines) - 1
-	// Keeping the open line in the cache lets a CR at the end of this chunk
-	// meet an LF at the start of the next: the pair is one break, and a lone CR
-	// stays in the line.
-	b.rawLines[last] += string(chunk)
-	for {
-		i := strings.IndexByte(b.rawLines[last], '\n')
+	for len(chunk) > 0 {
+		i := bytes.IndexByte(chunk, '\n')
 		if i < 0 {
+			b.rawOpen = append(b.rawOpen, chunk...)
 			return
 		}
-		line := strings.TrimSuffix(b.rawLines[last][:i], "\r")
-		rest := b.rawLines[last][i+1:]
+		line := chunk[:i]
+		chunk = chunk[i+1:]
+		full := line
+		if len(b.rawOpen) > 0 {
+			// The open line meets its break: append the final segment once,
+			// then use the whole line.
+			b.rawOpen = append(b.rawOpen, line...)
+			full = b.rawOpen
+			b.rawOpen = b.rawOpen[:0]
+		}
+		full = bytes.TrimSuffix(full, []byte("\r"))
 		if !b.rawFirstLineDone {
 			b.rawFirstLineDone = true
 			// The break that ended the prompt row is not a line. The first
 			// line is judged here, when its break arrives, so an LF and a CRLF
 			// (even one split across chunks) get the same treatment.
-			if line == "" {
-				b.rawLines[last] = rest
+			if len(full) == 0 {
 				continue
 			}
 		}
-		b.rawLines[last] = line
-		b.rawLines = append(b.rawLines, rest)
-		last++
+		b.rawLines = append(b.rawLines, string(full))
 	}
 }
 
 // outputLines is the running block's cache without the trailing blank lines
-// canonical text drops. The result shares the cache's backing array, so a
-// caller that appends must copy it first (a full slice expression makes append
-// do that).
+// canonical text drops. When a line is still open, blank completed lines
+// before it are inner blank lines and stay. The result shares the cache's
+// backing array (rawView when an open line is joined), so a caller that
+// appends must copy it first (a full slice expression makes append do that).
 func (b *Block) outputLines() []string {
+	n := len(b.rawLines)
+	if len(b.rawOpen) == 0 {
+		for n > 0 && b.rawLines[n-1] == "" {
+			n--
+		}
+		if n == 0 {
+			return nil
+		}
+		return b.rawLines[:n:n]
+	}
+	b.rawView = append(b.rawView[:0], b.rawLines[:n]...)
+	b.rawView = append(b.rawView, string(b.rawOpen))
+	return b.rawView[:len(b.rawView):len(b.rawView)]
+}
+
+// finalizeRawLines turns the running cache into a finished block's canonical
+// lines. The open line, if any, becomes the last line; trailing blank lines
+// are dropped. It is O(lines), not O(bytes).
+func (b *Block) finalizeRawLines() {
+	if len(b.rawOpen) > 0 {
+		b.rawLines = append(b.rawLines, string(b.rawOpen))
+		b.rawOpen = nil
+	}
 	n := len(b.rawLines)
 	for n > 0 && b.rawLines[n-1] == "" {
 		n--
 	}
-	if n == 0 {
-		return nil
-	}
-	return b.rawLines[:n:n]
+	b.rawLines = b.rawLines[:n:n]
+	b.rawView = nil
 }
 
 // rawTextLocked returns the block's captured text before canonical trimming.
@@ -565,12 +811,32 @@ func (s *Store) rawTextLocked(id int) string {
 		}
 		return string(s.curRaw)
 	}
+	if b.Evicted {
+		return ""
+	}
 	if b.Binary && b.Raw == "" && len(b.rawBytes) > 0 {
 		b.Raw = FormatBinaryRawWidth(b.rawBytes, b.CaptureCols)
 		b.rawBytes = nil
 		s.rev++
 	}
+	if b.trimmed && b.Raw == "" && len(b.rawLines) > 0 {
+		b.Raw = rawFromCanonicalLines(b.rawLines)
+	}
 	return b.Raw
+}
+
+// rawFromCanonicalLines returns raw text whose canonical form splits into
+// lines: one extra leading break keeps a leading blank line through
+// CanonicalText.
+func rawFromCanonicalLines(lines []string) string {
+	if len(lines) == 0 {
+		return ""
+	}
+	text := strings.Join(lines, "\n")
+	if strings.HasPrefix(text, "\n") {
+		text = "\n" + text
+	}
+	return text
 }
 
 // CanonicalText trims a captured block's raw text the way a terminal of the
@@ -703,8 +969,48 @@ func (s *Store) Clear() {
 	s.curRaw = nil
 	s.nextID = 0
 	s.pendingRaw = -1
+	s.historyBytes = 0
 	s.epoch++
 	s.rev++
+}
+
+// HistoryBudget returns the output bytes this store keeps across its finished
+// blocks.
+func (s *Store) HistoryBudget() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.budgetLocked()
+}
+
+func (s *Store) budgetLocked() int64 {
+	if s.historyBudgetSet {
+		return s.historyBudget
+	}
+	return DefaultHistoryBudget
+}
+
+// SetHistoryBudget sets how many output bytes finished blocks may retain. A
+// negative value restores DefaultHistoryBudget. Lowering it evicts at once.
+func (s *Store) SetHistoryBudget(n int64) {
+	if n < 0 {
+		n = DefaultHistoryBudget
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.historyBudgetSet && s.historyBudget == n {
+		return
+	}
+	s.historyBudget, s.historyBudgetSet = n, true
+	s.evictLocked()
+	s.rev++
+}
+
+// RetainedBytes reports the bytes finished blocks retain against the history
+// budget: canonical output line text plus embedded image payloads.
+func (s *Store) RetainedBytes() int64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.historyBytes
 }
 
 // Epoch counts Clear calls. Block ids restart at zero after a Clear, so data a
@@ -752,7 +1058,6 @@ func (s *Store) Begin(cmd Cmd) int {
 	})
 	s.cur = &s.blocks[len(s.blocks)-1]
 	s.curRaw = s.curRaw[:0]
-	s.pending = s.pending[:0]
 	// The empty stream is a valid, empty cache: the block is scanned as lines
 	// arrive instead of being re-split when it is drawn.
 	s.cur.rawLinesOK = true
@@ -784,7 +1089,6 @@ func (s *Store) AddLine(l Line) {
 		s.mu.Unlock()
 		return
 	}
-	s.pending = append(s.pending, l)
 	s.rev++
 	h := s.hooks
 	s.mu.Unlock()
@@ -825,11 +1129,6 @@ func (s *Store) RetractLines(n int) bool {
 	// ones.
 	fed := nonEmptyLines(s.curRaw[cut:])
 	s.curRaw = s.curRaw[:cut]
-	if len(s.pending) > fed {
-		s.pending = s.pending[:len(s.pending)-fed]
-	} else {
-		s.pending = s.pending[:0]
-	}
 	s.cur.retractRawLines(n, s.curRaw)
 	s.rev++
 	h := s.hooks
@@ -847,22 +1146,25 @@ func (s *Store) RetractLines(n int) bool {
 // is a slice: rescanning the whole retained output on every repaint made a long
 // command cost its full length per frame.
 func (b *Block) retractRawLines(n int, raw []byte) {
-	if !b.rawLinesOK || len(b.rawLines) == 0 {
+	if !b.rawLinesOK {
 		b.rebuildRawLines(raw)
 		return
 	}
-	// The last element is the line still being written. It is the empty line
-	// when the retained output already ends with a break, and the open row
-	// otherwise; either way the cut leaves an open line at the end.
-	keep := len(b.rawLines) - n
-	if b.rawLines[len(b.rawLines)-1] == "" {
-		keep--
+	// The cache holds completed lines in rawLines and the line still being
+	// written in rawOpen. The cut is at a line boundary, so the retracted
+	// lines are the tail of that sequence.
+	total := len(b.rawLines)
+	if len(b.rawOpen) > 0 {
+		total++
 	}
-	if keep < 0 {
+	keep := total - n
+	if keep < 0 || keep > len(b.rawLines) {
 		b.rebuildRawLines(raw)
 		return
 	}
-	b.rawLines = append(b.rawLines[:keep], "")
+	b.rawLines = b.rawLines[:keep]
+	b.rawOpen = b.rawOpen[:0]
+	b.rawView = b.rawView[:0]
 }
 
 // nonEmptyLines counts the lines of b that carry text. The tap keeps a blank
@@ -938,13 +1240,32 @@ func (s *Store) End(status int) {
 		// entire stream on demand if the user switches to Raw or copies it.
 		s.cur.rawBytes = s.curRaw
 		s.curRaw = nil
+		s.cur.rawLinesOK = false
+		s.cur.rawOpen = nil
+		s.cur.rawView = nil
+	} else if bytes.IndexByte(s.curRaw, 0x1b) < 0 {
+		// The tap hands over plain line text. There is no escape to strip, and
+		// the incremental line cache already describes this stream: finalize
+		// it instead of re-splitting the whole output on the next draw.
+		s.cur.Raw = string(s.curRaw)
+		if s.cur.rawLinesOK {
+			s.cur.finalizeRawLines()
+		} else {
+			s.cur.rawOpen = nil
+			s.cur.rawView = nil
+		}
+		s.curRaw = nil
 	} else {
 		s.cur.Raw = StripANSI(string(s.curRaw))
+		// The cache holds the styled stream's lines, not Raw's.
+		s.cur.rawLinesOK = false
+		s.cur.rawOpen = nil
+		s.cur.rawView = nil
+		s.curRaw = nil
 	}
-	// The finished text is not the stream the running cache scanned: the raw
-	// view is the stripped Raw, so the next draw splits that once.
-	s.cur.rawLinesOK = false
+	s.accountFinishedLocked(s.cur)
 	s.cur = nil
+	s.evictLocked()
 	s.rev++
 	h := s.hooks
 	s.mu.Unlock()

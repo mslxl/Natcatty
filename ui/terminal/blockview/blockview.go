@@ -75,7 +75,7 @@ func Render(c *ui.Context, store *model.Store, engine *lens.Engine, viewport ui.
 			// running colour, `data-state='running'`), and the caller crops the
 			// same command's rows out of the live area so the view is its only
 			// copy of the output.
-			if !blocks[i].Exited && blocks[i].Native == nil {
+			if blocks[i].Evicted || !blocks[i].Exited && blocks[i].Native == nil {
 				continue
 			}
 			RenderCommand(c, store, engine, &blocks[i], viewport, onCopy, menu)
@@ -98,7 +98,7 @@ func RenderCommand(c *ui.Context, store *model.Store, engine *lens.Engine, b *mo
 
 func RenderCommandWithSelection(c *ui.Context, store *model.Store, engine *lens.Engine, b *model.Block, viewport ui.Rect, onCopy func(string), menu func(*ui.Menu), selection *Selection) {
 	if _, hasNative := b.Native.(lens.Node); b.LensID == "" || !hasNative {
-		renderCell(c, store, b, menu, selection)
+		renderCell(c, store, b, viewport, menu, selection)
 		renderImages(c, b)
 		return
 	}
@@ -173,7 +173,7 @@ func renderBlock(c *ui.Context, store *model.Store, engine *lens.Engine, b *mode
 		// positioned, so it never takes room in the flow and a block never moves
 		// under the pointer.
 		renderActions(c, store, b, card, viewport, hasNative, onCopy, hovered)
-		renderBody(c, store, b, native, hasNative, engine, menu, selection)
+		renderBody(c, store, b, native, hasNative, engine, viewport, menu, selection)
 		renderImages(c, b)
 		if !rawView {
 			renderFoot(c, b)
@@ -475,10 +475,10 @@ func renderSegmented(c *ui.Context, store *model.Store, b *model.Block, hasNativ
 	})
 }
 
-func renderBody(c *ui.Context, store *model.Store, b *model.Block, native lens.Node, hasNative bool, engine *lens.Engine, menu func(*ui.Menu), selection *Selection) {
+func renderBody(c *ui.Context, store *model.Store, b *model.Block, native lens.Node, hasNative bool, engine *lens.Engine, viewport ui.Rect, menu func(*ui.Menu), selection *Selection) {
 	if store.EffectiveView(b) == model.ViewNative && hasNative && native != nil {
 		if progress, ok := native.(lens.ProgressLog); ok {
-			renderRaw(c, store, b, menu, selection)
+			renderRaw(c, store, b, viewport, menu, selection)
 			lensview.RenderInto(c, lens.Progress{
 				Known: true,
 				Value: float64(progress.Percent) / 100,
@@ -489,7 +489,7 @@ func renderBody(c *ui.Context, store *model.Store, b *model.Block, native lens.N
 		renderNative(c, store, b, native, engine, menu, selection)
 		return
 	}
-	renderRaw(c, store, b, menu, selection)
+	renderRaw(c, store, b, viewport, menu, selection)
 }
 
 // renderNative draws a lens's own view of a block. The view's text nodes and
@@ -650,7 +650,7 @@ func leadingBlankRows(lines []string) int {
 	return n
 }
 
-func renderRaw(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui.Menu), selection *Selection) {
+func renderRaw(c *ui.Context, store *model.Store, b *model.Block, viewport ui.Rect, menu func(*ui.Menu), selection *Selection) {
 	t := c.Theme()
 	lines := rawLines(store, b)
 	if lines == nil {
@@ -666,13 +666,14 @@ func renderRaw(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui.
 	// reads the complete output.
 	col := ui.Column(c.Key("raw:" + rawKey(store, b))).FillWidth()
 	col = transcriptColumn(col, selection)
-	col.Children(func() { outputBody(c, store, b, lines, selection) })
+	box := bodyBox(col)
+	col.Children(func() { outputBody(c, store, b, lines, viewport, box, selection) })
 }
 
 // renderCell is a command no lens claimed: Terminal leaves it as terminal cells, so
 // the flow draws the shared prompt row and the raw output without block chrome
 // (no rail, hover bar, Native/Raw switch, copy button or foot).
-func renderCell(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui.Menu), selection *Selection) {
+func renderCell(c *ui.Context, store *model.Store, b *model.Block, viewport ui.Rect, menu func(*ui.Menu), selection *Selection) {
 	lines := rawLines(store, b)
 	if lines == nil {
 		return
@@ -681,7 +682,8 @@ func renderCell(c *ui.Context, store *model.Store, b *model.Block, menu func(*ui
 	// flow, and the flow's scroll reaches its end.
 	col := ui.Column(c.Key("cell:" + rawKey(store, b)))
 	col = transcriptColumn(col, selection)
-	col.Children(func() { outputBody(c, store, b, lines, selection) })
+	box := bodyBox(col)
+	col.Children(func() { outputBody(c, store, b, lines, viewport, box, selection) })
 }
 
 // transcriptColumn gives a body of output rows the terminal's context menu and
@@ -803,21 +805,33 @@ func rawFoldSet(key string, on bool) {
 	delete(rawExpanded, key)
 }
 
-// outputBody draws a raw or cell body's rows. A short output is drawn as it is;
-// a long one draws its head, a notice naming the hidden lines, and its tail,
-// unless the user asked to see all of it. The fold hides drawing work only:
-// the canonical lines stay complete for Copy, and expanding registers every
-// row with the transcript selection again.
-func outputBody(c *ui.Context, store *model.Store, b *model.Block, lines []string, selection *Selection) {
+// outputBody draws a raw or cell body's rows. A finished body with a cell
+// size and width builds only the rows in view (see outputVirtualBody); else a
+// short output is drawn as it is, and a folded long one draws its head, a
+// notice naming the hidden lines, and its tail. The fold hides drawing work
+// only: the canonical lines stay complete for Copy.
+func outputBody(c *ui.Context, store *model.Store, b *model.Block, lines []string, viewport, box ui.Rect, selection *Selection) {
 	total := len(lines)
 	key := rawKey(store, b)
 	expanded := rawFoldGet(key)
+	// A finished raw/cell body builds only the rows in view whenever the grid
+	// gives it a cell size and width; a visible block holding a thousand lines
+	// would otherwise build all of them every frame.
+	virtual := b.Exited && CellRowHeight > 0 && CellWidth > 0
 	if total <= rawFoldAbove {
-		outputRows(c, b, lines, 0, selection)
+		if virtual {
+			outputVirtualBody(c, store, b, lines, viewport, box, selection)
+		} else {
+			outputRows(c, b, lines, 0, selection)
+		}
 		return
 	}
 	if expanded {
-		outputRows(c, b, lines, 0, selection)
+		if virtual {
+			outputVirtualBody(c, store, b, lines, viewport, box, selection)
+		} else {
+			outputRows(c, b, lines, 0, selection)
+		}
 		rawFoldToggle(c, key, total, false)
 		return
 	}
@@ -845,6 +859,11 @@ func rawFoldToggle(c *ui.Context, key string, total int, folded bool) {
 		rawFoldSet(key, folded)
 		c.Invalidate()
 	})
+	// The body column's transcript handler takes the press before a clickable
+	// child sees it, and its selection hit falls back to the nearest row (this
+	// label sits between rows), swallowing the click. A handler of its own
+	// that declines every event lets the press fall through to the button.
+	notice.HandleInput(func(ui.InputEvent) bool { return false })
 }
 
 // outputRows uses the grid's row pitch so a command ending does not move the
@@ -867,7 +886,7 @@ func outputRows(c *ui.Context, b *model.Block, lines []string, first int, select
 		if line != "" {
 			txt = line
 		}
-		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: first + i}
+		key := transcript.Key{Kind: transcript.Output, Owner: b.ID, Index: b.EvictedLines + first + i}
 		// A line's source is the canonical line without the blank cells past
 		// its text, as the cell rows trim them; an inner blank line stays an
 		// empty line.

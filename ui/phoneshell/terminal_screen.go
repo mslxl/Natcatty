@@ -136,11 +136,12 @@ type ghosttyScreen struct {
 	// focusNext asks the pane for one frame of keyboard focus: when the pane
 	// first appears, when Lens mode turns back on, and after a press on a
 	// finished block.
-	focusNext bool
-	selection appview.Selection
-	scroll    ui.ScrollState
-	follow    appview.Follow
-	input     *appview.InputClient
+	focusNext  bool
+	selection  appview.Selection
+	scroll     ui.ScrollState
+	follow     appview.Follow
+	input      *appview.InputClient
+	frameCache appview.FrameCache
 	// Cursor animation, the phone's copy of the Session Surface's state. The
 	// Pane is rebuilt every frame, so the state lives here; the options outlive
 	// it and change when the Appearance document does.
@@ -320,8 +321,9 @@ func (s *ghosttyScreen) lensPane(c *ui.Context) ui.Element {
 		},
 		s.appearance.Theme,
 		appview.Hooks{
-			Key:       s.term,
-			TextInput: s.textInputClient(),
+			FrameCache: &s.frameCache,
+			Key:        s.term,
+			TextInput:  s.textInputClient(),
 			// The Pane advances this screen's one cursor animation and reads
 			// the one-shot snap prepared for this frame.
 			CursorAnim:     s.flowAnim.State,

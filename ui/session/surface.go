@@ -104,6 +104,9 @@ type Options struct {
 	// RawTerminal reports the global raw terminal display mode. It is read
 	// while rendering so a setting change applies to every open Session.
 	RawTerminal func() bool
+	// HistoryBudget reads the live per-pane history byte budget. It is applied
+	// while rendering, so lowering it evicts old output immediately.
+	HistoryBudget func() int64
 	// View is an already claimed live connection. Resume supplies the
 	// ResumedView that replays the hibernated screen; nil claims the
 	// Session's one live view with AttachView.
@@ -319,6 +322,11 @@ func WithRawTerminal(fn func() bool) Option {
 	return func(options *Options) { options.RawTerminal = fn }
 }
 
+// WithHistoryBudget supplies the live finished-history byte budget.
+func WithHistoryBudget(fn func() int64) Option {
+	return func(options *Options) { options.HistoryBudget = fn }
+}
+
 // WithView binds the Surface to a connection the caller already claimed. A
 // resumed Session passes the ResumedView returned by Session.Resume.
 func WithView(conn io.ReadWriteCloser) Option {
@@ -363,8 +371,15 @@ type Surface struct {
 	observerFollow    appview.Follow
 	observerRipple    terminaleffects.Ripple
 	observerViewport  appview.Viewport
-	options           Options
-	closeOnce         sync.Once
+	// The live screen's last replay. The Pane is rebuilt every frame; these
+	// keep a steady frame from re-parsing the tail and a resize from
+	// replaying the scrollback.
+	frameCache         appview.FrameCache
+	plainFrameCache    appview.FrameCache
+	inertFrameCache    appview.FrameCache
+	observerFrameCache appview.FrameCache
+	options            Options
+	closeOnce          sync.Once
 
 	// liveSelection is the text selected by dragging over the live screen. It
 	// lives here because the Pane is rebuilt every frame; see
@@ -1011,7 +1026,11 @@ func (s *Surface) terminalViewInert(c *ui.Context) ui.Element {
 			appview.Bell{Col: -1, Row: -1}, tail,
 			appview.Cursor{Style: s.flowCursor, Color: cursorColor, Blink: false},
 			terminalTheme,
-			appview.Hooks{Key: inertTerminalKey{s}, PromptRows: s.flow.promptRowsFor}, nil)
+			appview.Hooks{
+				FrameCache: &s.inertFrameCache,
+				Key:        inertTerminalKey{s},
+				PromptRows: s.flow.promptRowsFor,
+			}, nil)
 	})
 }
 
@@ -1536,6 +1555,9 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 		cols, rows := s.terminal.Size()
 		s.flow.setSize(cols, rows)
 		s.flowAnim.Prepare(c, s.terminal, cols, rows, s.terminalLiveFocused)
+		if s.options.HistoryBudget != nil {
+			s.flow.store.SetHistoryBudget(s.options.HistoryBudget())
+		}
 		blocks := s.flow.store.Snapshot()
 		lastID, lastExited := -1, false
 		if len(blocks) > 0 {
@@ -1646,6 +1668,7 @@ func (s *Surface) terminalView(c *ui.Context) ui.Element {
 			},
 			terminalTheme,
 			appview.Hooks{
+				FrameCache: &s.frameCache,
 				Key:        s.terminalKey + "-" + strconv.FormatUint(s.focusEpoch, 10),
 				TextInput:  s.textInputClient(),
 				Selection:  &s.liveSelection,
@@ -1835,6 +1858,7 @@ func (s *Surface) withoutFlowView(c *ui.Context) ui.Element {
 		},
 		terminalTheme,
 		appview.Hooks{
+			FrameCache:     &s.plainFrameCache,
 			Key:            s.terminalKey + "-" + strconv.FormatUint(s.focusEpoch, 10),
 			TextInput:      s.textInputClient(),
 			Selection:      &s.liveSelection,
@@ -2002,8 +2026,9 @@ func (s *Surface) observerPane(c *ui.Context) ui.Element {
 		appview.Cursor{Style: s.flowCursor, Color: cursorColor, Blink: false},
 		terminalTheme,
 		appview.Hooks{
-			Key:       "session-observer",
-			Selection: &s.observerSelection,
+			FrameCache: &s.observerFrameCache,
+			Key:        "session-observer",
+			Selection:  &s.observerSelection,
 			// The Pane reports the room the observer was laid out in; a
 			// changed room asks for the frame that reflows the terminal.
 			Viewport: func(w, h float32) {

@@ -31,9 +31,11 @@ func TestPressOnTheFlowEdgeKeepsTheLiveTailPinned(t *testing.T) {
 	for i := 0; i < 100; i++ {
 		transport.emit(fmt.Sprintf("OUT %03d\r\n", i))
 	}
-	for i := 0; i < 8; i++ {
-		tester.Frame()
-	}
+	// The transport delivers asynchronously; wait for the last row rather
+	// than a fixed number of frames, which a faster frame loop can outrun.
+	pumpFrames(t, tester, "the streamed output", func() bool {
+		return tester.HasText("OUT 099")
+	})
 	if !surface.flowFollow.Pinned() || surface.flowScroll.Y < surface.flowScroll.MaxY-0.5 {
 		t.Fatalf("the flow is not pinned before the press: Y=%.1f MaxY=%.1f",
 			surface.flowScroll.Y, surface.flowScroll.MaxY)
@@ -63,8 +65,8 @@ func TestPressOnTheFlowEdgeKeepsTheLiveTailPinned(t *testing.T) {
 	// The output that follows stays on screen, the newest row at the bottom.
 	for i := 100; i < 130; i++ {
 		transport.emit(fmt.Sprintf("AFTER %03d\r\n", i))
-		tester.Frame()
 		last := fmt.Sprintf("AFTER %03d", i)
+		pumpFrames(t, tester, last, func() bool { return tester.HasText(last) })
 		rect, ok := findLabelPrefix(tester, last)
 		if !ok {
 			t.Fatalf("line %d is not drawn: %v", i, tester.Texts())
