@@ -28,16 +28,7 @@ manifest, the package catalogs and assets, any worker assets, and
 user data directory: the host reads the package in place and stores only enable
 state and approved digests in a separate state file.
 
-The release ships one package, `natcatty.notes`. The application directory
-also lists the complete shipped set in `plugins.expected.json`; release
-tooling uses that declaration to verify artifacts. It is not a runtime trust
-pin.
-
-The Note WebView contract is verified in the real WKWebView, WebView2, and
-WebKitGTK engines before release artifacts can be built. Each platform records
-the rich-markdown CSP, input-event, image, and save/reopen checks; the release
-gate requires evidence for all three engines and preserves it as workflow
-artifacts.
+The release ships one package, `natcatty.notes`.
 
 ## First enable: approval and trust-on-first-use
 
@@ -91,10 +82,9 @@ value:
   again. The consent review runs before the new bytes execute. A package
   version bump alone does not skip this step, and an unchanged digest with a
   different version is still shown for review.
-- **Worker asset change**: the artifact check compares each shipped worker
-  with the package's digest record and the release declaration. A changed
-  worker without a matching record fails the release check and the package is
-  rejected before enable.
+- **Worker asset change**: directory validation compares each shipped worker
+  with the package's digest record. A changed worker without a matching record
+  is rejected before enable.
 
 Updating Natcatty itself can replace the shipped package as part of the app
 update. If the new shipped bytes differ, the next enable prompts again. If a

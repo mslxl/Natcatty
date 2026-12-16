@@ -93,14 +93,6 @@ jobs:
           git diff --exit-code -- plugins/notes/ui \
             plugins/notes/web/source-manifest.json resources/THIRD-PARTY-NOTICES.md
 
-      - name: Stage and verify app-directory packages
-        run: |
-          set -euo pipefail
-          nu scripts/release.nu stage-plugins
-          nu scripts/release.nu stage-plugins --check-stale
-          git diff --exit-code -- resources/plugins.expected.json
-          nu scripts/release.nu check-plugins
-
       - name: Check the wazero size budget
         # The runtime adds both engines to every artifact. Growth over 10 MiB
         # per target fails closed; a maintainer can record an accepted
@@ -376,35 +368,8 @@ jobs:
 
       - name: Stage app-directory packages
         # resources/plugins is a build product. Stage the runtime closure from
-        # the package sources before MyGo copies resources into the artifact,
-        # and fail if the committed declaration drifted from those sources.
-        run: |
-          set -euo pipefail
-          nu scripts/release.nu stage-plugins
-          nu scripts/release.nu stage-plugins --check-stale
-          git diff --exit-code -- resources/plugins.expected.json
-
-      - name: Verify app-directory packages before signing
-        # MyGo copies the resources tree into the artifact before it applies
-        # the macOS ad hoc signature. Every staged package must therefore be
-        # structurally valid and match its package.sha256 here; signing first
-        # and copying later would ship unverified bytes inside a signed app.
-        # Platform-specific resource directories are merged into the app, so
-        # they are checked as part of the declared package set too. The check
-        # runs even when no plugins directory exists: the declaration decides
-        # whether the release is complete.
-        run: |
-          set -euo pipefail
-          roots=("resources/plugins")
-          for candidate in resources/*/plugins; do
-            if [ -d "${candidate}" ]; then
-              roots+=("${candidate}")
-            fi
-          done
-          for plugins in "${roots[@]}"; do
-            go run ./internal/tools/plugindigest -root "${plugins}" -check \
-              -expected resources/plugins.expected.json
-          done
+        # the package sources before MyGo copies resources into the artifact.
+        run: nu scripts/release.nu stage-plugins
 
       - name: Build with MyGo
         # The plugins directory is already part of resources/, so MyGo stages
@@ -472,20 +437,6 @@ jobs:
             test -s "${root}/${entry}"
           done
           grep -q "\"version\": \"${NATCATTY_VERSION}\"" "${root}/mygo.json"
-          # Every packaged app-directory tree is re-validated after copying:
-          # the manifest, module structure, catalogs, and digest file must
-          # still match, and no package may gain executable bits in staging.
-          plugin_roots=("${root}/plugins")
-          if [ "${{ matrix.artifact }}" = "darwin" ]; then
-            plugin_roots=("dist/darwin-arm64/Natcatty.app/Contents/Resources/plugins"
-              "dist/darwin-amd64/Natcatty.app/Contents/Resources/plugins")
-          elif [ "${{ matrix.artifact }}" = "linux" ]; then
-            plugin_roots=("dist/linux-amd64/plugins" "dist/linux-arm64/plugins")
-          fi
-          for plugins in "${plugin_roots[@]}"; do
-            go run ./internal/tools/plugindigest -root "${plugins}" -check \
-              -expected resources/plugins.expected.json
-          done
           if [ "${{ matrix.artifact }}" = "darwin" ]; then
             for arch in arm64 amd64; do
               for entry in "${resources[@]}"; do

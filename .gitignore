@@ -16,8 +16,8 @@ ui/terminal/mobile/*.syso
 # Runtime log written by the app when it is launched from a checkout
 myeasylog.log
 
-# Staged app-directory plugin packages; only resources/plugins.expected.json is
-# committed. Release builds stage the runtime closure from the package sources.
+# Staged app-directory plugin packages are build products. Release builds
+# stage the runtime closure from the package sources.
 resources/plugins/
 
 # Throwaway profile of a development build (mygo.IsDev)

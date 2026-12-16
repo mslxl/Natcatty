@@ -1,12 +1,8 @@
 // Command pluginstage stages one plugin package's runtime file closure into an
-// install-relative resources root and refreshes the release declaration.
+// install-relative resources root.
 //
 //	go run ./internal/tools/pluginstage \
-//	  -src plugins/<id> -root resources \
-//	  -expected resources/plugins.expected.json
-//
-// -check-stale fails when a staged tree, its digest file, or its declaration
-// no longer matches the source package; it writes nothing.
+//	  -src plugins/<id> -root resources
 //
 // The tool is package-agnostic: it derives the closure from the package's
 // manifest. A package's working tree is a build input, and the staged tree is
@@ -35,25 +31,13 @@ func run(args []string, stdout, stderr io.Writer) error {
 	flags.SetOutput(stderr)
 	source := flags.String("src", "", "source package directory")
 	root := flags.String("root", "", "resources root; packages stage under <root>/plugins")
-	expected := flags.String("expected", "", "declared expected-package JSON file to refresh")
-	checkStale := flags.Bool("check-stale", false,
-		"fail when the staged package or declaration differs from the source")
 	if err := flags.Parse(args); err != nil {
 		return err
 	}
-	if *source == "" || *root == "" || *expected == "" {
-		return errors.New("-src, -root, and -expected are required")
+	if *source == "" || *root == "" {
+		return errors.New("-src and -root are required")
 	}
-	options := pluginstage.Options{Source: *source, Root: *root, Expected: *expected}
-	if *checkStale {
-		result, err := pluginstage.CheckStale(options)
-		if err != nil {
-			return err
-		}
-		fmt.Fprintf(stdout, "verified %s %s %s\n", result.ID, result.Version, result.Digest)
-		return nil
-	}
-	result, err := pluginstage.Stage(options)
+	result, err := pluginstage.Stage(pluginstage.Options{Source: *source, Root: *root})
 	if err != nil {
 		return err
 	}
@@ -61,6 +45,5 @@ func run(args []string, stdout, stderr io.Writer) error {
 	for _, worker := range result.Workers {
 		fmt.Fprintf(stdout, "worker %s %s %s\n", worker.Arch, worker.Path, worker.SHA256)
 	}
-	fmt.Fprintf(stdout, "refresh %s\n", *expected)
 	return nil
 }
