@@ -30,13 +30,12 @@ import (
 func notesPluginPackagesDirectory(t *testing.T) string {
 	t.Helper()
 	root := t.TempDir()
-	expected := filepath.Join(root, "plugins.expected.json")
 	for _, source := range []string{
 		filepath.Join(testutil.ModuleRoot(t), "plugins", "notes"),
 		filepath.Join(testutil.ModuleRoot(t), "app", "testdata", "notes-consumer"),
 	} {
 		if _, err := pluginstage.Stage(pluginstage.Options{
-			Source: source, Root: root, Expected: expected,
+			Source: source, Root: root,
 		}); err != nil {
 			t.Fatalf("stage Note package %s: %v", source, err)
 		}

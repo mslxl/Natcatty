@@ -84,22 +84,8 @@
             # MyGo resolves its manifest and transport clients beside the executable.
             cp mygo.json CHANGELOG.md "$out/bin/"
 
-            # Stage each declared app-directory package's runtime closure, the
-            # same way the release tooling does. Staging writes its declaration
-            # to a scratch file: the committed declaration must match it
-            # exactly, and the staged tree must match that declaration.
-            staged="$(mktemp -d)"
-            go run ./internal/tools/pluginstage -src plugins/notes \
-              -root "$staged/root" -expected "$staged/plugins.expected.json"
-            cmp resources/plugins.expected.json "$staged/plugins.expected.json"
-            go run ./internal/tools/pluginstage -src plugins/notes \
-              -root "$staged/root" -expected resources/plugins.expected.json \
-              -check-stale
-
             cp -R resources "$out/bin/"
-            mkdir -p "$out/bin/plugins"
-            cp -R "$staged/root/plugins/." "$out/bin/plugins/"
-            cp resources/plugins.expected.json "$out/bin/plugins.expected.json"
+            go run ./internal/tools/pluginstage -src plugins/notes -root "$out/bin"
           '';
 
           meta = {
@@ -122,8 +108,7 @@
         }
       );
 
-      # Fail closed if the derivation stopped shipping a staged package or the
-      # declaration that describes it.
+      # Fail closed if the derivation stopped shipping a staged package.
       checks = forAllSystems (
         system:
         let
@@ -133,7 +118,6 @@
         {
           plugins = pkgs.runCommand "natcatty-plugin-package-check" { } ''
             set -eu
-            test -s ${package}/bin/plugins.expected.json
             found=0
             for dir in ${package}/bin/plugins/*/; do
               found=1

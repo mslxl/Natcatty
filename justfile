@@ -48,4 +48,4 @@ notes-ui-check: notes-ui
 
 # Stage the Note package into the install-relative resources tree without Node.
 notes-stage:
-    go run ./internal/tools/pluginstage -src plugins/notes -root resources -expected resources/plugins.expected.json
+    go run ./internal/tools/pluginstage -src plugins/notes -root resources

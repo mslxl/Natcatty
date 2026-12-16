@@ -79,36 +79,6 @@ jobs:
             exit 1
           fi
 
-      - name: Stage app-directory packages
-        # resources/plugins is a build product, never committed. Stage the
-        # runtime closure from the package sources, then fail if the committed
-        # declaration no longer matches it.
-        run: |
-          set -euo pipefail
-          go run ./internal/tools/pluginstage -src plugins/notes \
-            -root resources -expected resources/plugins.expected.json
-          go run ./internal/tools/pluginstage -src plugins/notes \
-            -root resources -expected resources/plugins.expected.json -check-stale
-          git diff --exit-code -- resources/plugins.expected.json
-
-      - name: Verify app-directory packages
-        # The declared list is the fail-closed source of truth: every staged
-        # package must be declared with a matching version and tree digest, and
-        # every declared package must be present. This runs even when no
-        # plugins directory exists, so a missing package cannot pass silently.
-        run: |
-          set -euo pipefail
-          roots=("resources/plugins")
-          for candidate in resources/*/plugins; do
-            if [ -d "${candidate}" ]; then
-              roots+=("${candidate}")
-            fi
-          done
-          for plugins in "${roots[@]}"; do
-            go run ./internal/tools/plugindigest -root "${plugins}" -check \
-              -expected resources/plugins.expected.json
-          done
-
       - name: Build
         run: go build ./...
 

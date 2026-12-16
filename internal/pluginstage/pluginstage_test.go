@@ -3,7 +3,6 @@ package pluginstage_test
 import (
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -63,7 +62,7 @@ func workerDigest(data string) string {
 
 // stageFixture builds a source package from the counter-view sample and adds
 // one asset and one worker asset beside the runtime files.
-func stageFixture(t *testing.T) (source, root, expected string) {
+func stageFixture(t *testing.T) (source, root string) {
 	t.Helper()
 	source = filepath.Join(t.TempDir(), "source")
 	copyTree(t, filepath.Join(testutil.ModuleRoot(t), "sdk", "samples", "counter-view"),
@@ -75,14 +74,13 @@ func stageFixture(t *testing.T) (source, root, expected string) {
 	writeFile(t, filepath.Join(source, "remote-worker", "digests.txt"),
 		[]byte("amd64="+workerDigest(worker)+"\n"), 0o644)
 	root = t.TempDir()
-	expected = filepath.Join(t.TempDir(), "plugins.expected.json")
-	return source, root, expected
+	return source, root
 }
 
-func stage(t *testing.T, source, root, expected string) pluginstage.Result {
+func stage(t *testing.T, source, root string) pluginstage.Result {
 	t.Helper()
 	result, err := pluginstage.Stage(pluginstage.Options{
-		Source: source, Root: root, Expected: expected,
+		Source: source, Root: root,
 	})
 	if err != nil {
 		t.Fatalf("Stage: %v", err)
@@ -91,8 +89,8 @@ func stage(t *testing.T, source, root, expected string) pluginstage.Result {
 }
 
 func TestStageSelectsOnlyTheRuntimeClosure(t *testing.T) {
-	source, root, expected := stageFixture(t)
-	result := stage(t, source, root, expected)
+	source, root := stageFixture(t)
+	result := stage(t, source, root)
 
 	want := []string{
 		"assets/note.txt",
@@ -139,128 +137,46 @@ func TestStageSelectsOnlyTheRuntimeClosure(t *testing.T) {
 		t.Fatalf("staged workers = %+v, %v", workers, err)
 	}
 
-	document, err := pluginstage.LoadExpected(expected)
-	if err != nil {
-		t.Fatalf("LoadExpected: %v", err)
-	}
-	if len(document.Packages) != 1 {
-		t.Fatalf("declaration = %+v", document.Packages)
-	}
-	declared := document.Packages[0]
-	if declared.ID != result.ID || declared.Version != result.Version ||
-		declared.SHA256 != result.Digest {
-		t.Fatalf("declared = %+v, result = %+v", declared, result)
-	}
-	if len(declared.Workers) != 1 ||
-		declared.Workers[0].Path != "remote-worker/worker-linux-amd64" ||
-		declared.Workers[0].SHA256 != workerDigest("worker-bytes") {
-		t.Fatalf("declared workers = %+v", declared.Workers)
-	}
-}
-
-func TestStageRefreshesAnExistingDeclaration(t *testing.T) {
-	source, root, expected := stageFixture(t)
-	writeFile(t, expected, []byte(`{
-  "$comment": "keep me",
-  "packages": [
-    {"id": "other.package", "version": "9.9.9", "sha256": "`+strings.Repeat("a", 64)+`"}
-  ]
-}
-`), 0o644)
-	result := stage(t, source, root, expected)
-	document, err := pluginstage.LoadExpected(expected)
-	if err != nil {
-		t.Fatalf("LoadExpected: %v", err)
-	}
-	if document.Comment != "keep me" {
-		t.Fatalf("comment = %q", document.Comment)
-	}
-	if len(document.Packages) != 2 || document.Packages[0].ID != "acme.counter-view" ||
-		document.Packages[1].ID != "other.package" {
-		t.Fatalf("packages = %+v", document.Packages)
-	}
-	if document.Packages[0].SHA256 != result.Digest {
-		t.Fatalf("staged package was not refreshed: %+v", document.Packages[0])
-	}
-}
-
-func TestCheckStaleDetectsSourceDrift(t *testing.T) {
-	source, root, expected := stageFixture(t)
-	stage(t, source, root, expected)
-	options := pluginstage.Options{Source: source, Root: root, Expected: expected}
-	if _, err := pluginstage.CheckStale(options); err != nil {
-		t.Fatalf("fresh staging is stale: %v", err)
-	}
-	writeFile(t, filepath.Join(source, "assets", "note.txt"), []byte("changed"), 0o644)
-	if _, err := pluginstage.CheckStale(options); err == nil ||
-		!strings.Contains(err.Error(), "stale") {
-		t.Fatalf("source drift = %v", err)
-	}
-	refreshed := stage(t, source, root, expected)
-	if _, err := pluginstage.CheckStale(options); err != nil {
-		t.Fatalf("re-staged package is stale: %v", err)
-	}
-	if refreshed.Digest == "" {
-		t.Fatal("re-staging produced no digest")
-	}
-}
-
-func TestCheckStaleDetectsADeclarationDrift(t *testing.T) {
-	source, root, expected := stageFixture(t)
-	stage(t, source, root, expected)
-	document, err := pluginstage.LoadExpected(expected)
-	if err != nil {
-		t.Fatalf("LoadExpected: %v", err)
-	}
-	document.Packages[0].SHA256 = strings.Repeat("0", 64)
-	if err := pluginstage.WriteExpected(expected, document); err != nil {
-		t.Fatalf("WriteExpected: %v", err)
-	}
-	if _, err := pluginstage.CheckStale(pluginstage.Options{
-		Source: source, Root: root, Expected: expected,
-	}); err == nil || !strings.Contains(err.Error(), "declared") {
-		t.Fatalf("declaration drift = %v", err)
-	}
 }
 
 func TestStageFailsClosed(t *testing.T) {
 	t.Run("missing module", func(t *testing.T) {
-		source, root, expected := stageFixture(t)
+		source, root := stageFixture(t)
 		if err := os.Remove(filepath.Join(source, "plugin.wasm")); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := pluginstage.Stage(pluginstage.Options{
-			Source: source, Root: root, Expected: expected,
+			Source: source, Root: root,
 		}); err == nil || !strings.Contains(err.Error(), "module") {
 			t.Fatalf("missing module = %v", err)
 		}
 	})
 	t.Run("altered module", func(t *testing.T) {
-		source, root, expected := stageFixture(t)
+		source, root := stageFixture(t)
 		writeFile(t, filepath.Join(source, "plugin.wasm"), []byte("tampered"), 0o644)
 		if _, err := pluginstage.Stage(pluginstage.Options{
-			Source: source, Root: root, Expected: expected,
+			Source: source, Root: root,
 		}); err == nil || !strings.Contains(err.Error(), "sha256") {
 			t.Fatalf("altered module = %v", err)
 		}
 	})
 	t.Run("altered worker", func(t *testing.T) {
-		source, root, expected := stageFixture(t)
+		source, root := stageFixture(t)
 		writeFile(t, filepath.Join(source, "remote-worker", "worker-linux-amd64"),
 			[]byte("tampered"), 0o644)
 		if _, err := pluginstage.Stage(pluginstage.Options{
-			Source: source, Root: root, Expected: expected,
+			Source: source, Root: root,
 		}); err == nil || !strings.Contains(err.Error(), "sha256") {
 			t.Fatalf("altered worker = %v", err)
 		}
 	})
 	t.Run("missing worker record", func(t *testing.T) {
-		source, root, expected := stageFixture(t)
+		source, root := stageFixture(t)
 		if err := os.Remove(filepath.Join(source, "remote-worker", "digests.txt")); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := pluginstage.Stage(pluginstage.Options{
-			Source: source, Root: root, Expected: expected,
+			Source: source, Root: root,
 		}); err == nil || !strings.Contains(err.Error(), "digest record") {
 			t.Fatalf("missing worker record = %v", err)
 		}
@@ -272,8 +188,7 @@ func TestStageIncludesAWebviewEntryDirectory(t *testing.T) {
 	copyTree(t, filepath.Join(testutil.ModuleRoot(t), "sdk", "samples", "webview-view"),
 		source)
 	root := t.TempDir()
-	expected := filepath.Join(t.TempDir(), "plugins.expected.json")
-	result := stage(t, source, root, expected)
+	result := stage(t, source, root)
 	for _, name := range []string{"ui/index.html", "ui/app.js", "ui/style.css"} {
 		found := false
 		for _, file := range result.Files {
@@ -328,8 +243,7 @@ func TestStageIncludesAnEmptyWebviewEntry(t *testing.T) {
 		"entry = \"ui/index.html\"\n", "",
 		"bridge = [\"greet\", \"report\"]\n", "")
 	root := t.TempDir()
-	expected := filepath.Join(t.TempDir(), "plugins.expected.json")
-	result := stage(t, source, root, expected)
+	result := stage(t, source, root)
 	for _, name := range []string{"ui/index.html", "ui/app.js", "ui/style.css"} {
 		found := false
 		for _, file := range result.Files {
@@ -347,7 +261,7 @@ func TestStageIncludesAnEmptyWebviewEntry(t *testing.T) {
 		t.Fatalf("remove the defaulted page: %v", err)
 	}
 	if _, err := pluginstage.Stage(pluginstage.Options{
-		Source: source, Root: root, Expected: expected,
+		Source: source, Root: root,
 	}); err == nil || !strings.Contains(err.Error(), "ui/index.html") {
 		t.Fatalf("missing defaulted entry = %v", err)
 	}
@@ -366,8 +280,7 @@ func TestStageIncludesUIPagesForARequiredWebviewPermission(t *testing.T) {
 	t.Run("embedded page is staged", func(t *testing.T) {
 		source := nativeWithUIPermission(t)
 		root := t.TempDir()
-		expected := filepath.Join(t.TempDir(), "plugins.expected.json")
-		result := stage(t, source, root, expected)
+		result := stage(t, source, root)
 		for _, name := range []string{"ui/embed.html", "ui/embed.js"} {
 			found := false
 			for _, file := range result.Files {
@@ -389,8 +302,7 @@ func TestStageIncludesUIPagesForARequiredWebviewPermission(t *testing.T) {
 			t.Fatalf("remove ui/: %v", err)
 		}
 		root := t.TempDir()
-		expected := filepath.Join(t.TempDir(), "plugins.expected.json")
-		result := stage(t, source, root, expected)
+		result := stage(t, source, root)
 		for _, file := range result.Files {
 			if strings.HasPrefix(file, "ui/") {
 				t.Fatalf("staged %s without a source ui/ directory", file)
@@ -405,8 +317,7 @@ func TestStageIncludesAnEmbeddedWebviewNodeDirectory(t *testing.T) {
 	// Entry alone would drop the whole subtree.
 	source := webviewSample(t, "surface = \"webview\"\nentry = \"ui/index.html\"\n", "")
 	root := t.TempDir()
-	expected := filepath.Join(t.TempDir(), "plugins.expected.json")
-	result := stage(t, source, root, expected)
+	result := stage(t, source, root)
 	for _, name := range []string{"ui/embed.html", "ui/embed.js", "ui/index.html"} {
 		found := false
 		for _, file := range result.Files {
@@ -441,9 +352,8 @@ func TestStageRejectsAMissingEffectiveWebviewEntry(t *testing.T) {
 				t.Fatalf("remove the page: %v", err)
 			}
 			root := t.TempDir()
-			expected := filepath.Join(t.TempDir(), "plugins.expected.json")
 			_, err := pluginstage.Stage(pluginstage.Options{
-				Source: source, Root: root, Expected: expected,
+				Source: source, Root: root,
 			})
 			if err == nil || !strings.Contains(err.Error(), "ui/index.html") {
 				t.Fatalf("missing effective entry = %v", err)
@@ -453,12 +363,12 @@ func TestStageRejectsAMissingEffectiveWebviewEntry(t *testing.T) {
 }
 
 func TestStageRejectsSymlinksInTheClosure(t *testing.T) {
-	source, root, expected := stageFixture(t)
+	source, root := stageFixture(t)
 	if err := os.Symlink("note.txt", filepath.Join(source, "assets", "link.txt")); err != nil {
 		t.Skipf("symlinks are unavailable: %v", err)
 	}
 	if _, err := pluginstage.Stage(pluginstage.Options{
-		Source: source, Root: root, Expected: expected,
+		Source: source, Root: root,
 	}); err == nil || !strings.Contains(err.Error(), "symbolic") {
 		t.Fatalf("symlink in the closure = %v", err)
 	}
@@ -471,7 +381,7 @@ func TestStageRejectsASymlinkedRuntimeDirectory(t *testing.T) {
 	// while the assets it should carry were absent.
 	for _, name := range []string{"ui", "assets", "remote-worker"} {
 		t.Run(name, func(t *testing.T) {
-			source, root, expected := stageFixture(t)
+			source, root := stageFixture(t)
 			external := filepath.Join(t.TempDir(), "external")
 			writeFile(t, filepath.Join(external, "index.html"), []byte("page"), 0o644)
 			target := filepath.Join(source, name)
@@ -482,39 +392,12 @@ func TestStageRejectsASymlinkedRuntimeDirectory(t *testing.T) {
 				t.Skipf("symlinks are unavailable: %v", err)
 			}
 			_, err := pluginstage.Stage(pluginstage.Options{
-				Source: source, Root: root, Expected: expected,
+				Source: source, Root: root,
 			})
 			if err == nil || !strings.Contains(err.Error(), "symbolic") ||
 				!strings.Contains(err.Error(), name) {
 				t.Fatalf("symlinked %s directory = %v", name, err)
 			}
 		})
-	}
-}
-
-func TestDeclarationRoundTripsJSON(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "plugins.expected.json")
-	document := pluginstage.ExpectedDocument{Packages: []pluginstage.ExpectedPackage{
-		{ID: "z.pkg", Version: "1.0.0", SHA256: strings.Repeat("b", 64)},
-		{ID: "a.pkg", Version: "2.0.0", SHA256: strings.Repeat("c", 64)},
-	}}
-	if err := pluginstage.WriteExpected(path, document); err != nil {
-		t.Fatalf("WriteExpected: %v", err)
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var decoded map[string]any
-	if err := json.Unmarshal(data, &decoded); err != nil {
-		t.Fatalf("declaration is not JSON: %v", err)
-	}
-	loaded, err := pluginstage.LoadExpected(path)
-	if err != nil {
-		t.Fatalf("LoadExpected: %v", err)
-	}
-	if len(loaded.Packages) != 2 || loaded.Packages[0].ID != "a.pkg" ||
-		loaded.Packages[1].ID != "z.pkg" {
-		t.Fatalf("packages are not sorted: %+v", loaded.Packages)
 	}
 }

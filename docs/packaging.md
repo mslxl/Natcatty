@@ -164,17 +164,14 @@ request or release notes:
 Natcatty ships first-party plugin packages as install-relative app-directory
 packages. The package *source* lives under `plugins/<id>`; the *runtime
 closure* is a build product and is never committed. `resources/plugins/` is
-ignored, and the only committed release input is
-`resources/plugins.expected.json`.
+ignored.
 
 Stage the closure before every build that packages resources:
 
 ```sh
 nu scripts/release.nu stage-plugins
 # or, without Nushell:
-go run ./internal/tools/pluginstage \
-  -src plugins/notes -root resources \
-  -expected resources/plugins.expected.json
+go run ./internal/tools/pluginstage -src plugins/notes -root resources
 ```
 
 For the shipped Note package, `just notes-stage` runs the same Go staging step
@@ -186,21 +183,10 @@ runtime directories. It copies the manifest, the declared module, `i18n/`,
 any web-view entry directory, with mode `0644` and no symlinks. Source-only
 files (`src/`, `csrc/`, `Cargo.*`, `build.rs`, test data, build scripts,
 top-level documentation) never enter the closure. Staging then regenerates
-`package.sha256` over the staged tree and upserts the package's id, version,
-tree digest, and worker digests in `resources/plugins.expected.json`.
+`package.sha256` over the staged tree.
 
-`nu scripts/release.nu stage-plugins --check-stale` (or the tool's
-`-check-stale`) fails when an existing staged tree, digest file, or
-declaration no longer matches the source package. CI stages first and then
-runs `git diff --exit-code -- resources/plugins.expected.json`, so a source
-change that was not re-staged fails the build instead of shipping a stale
-declaration. Re-run staging after any package source or worker change.
-
-Every packaged artifact must contain `plugins/<id>/plugin.toml`, `plugin.wasm`,
-`package.sha256`, and the declared worker assets, with the manifest's wasm
-digest, each worker's digest record, and the tree digest matching the
-declaration. The release checks extract each artifact and run
-`plugindigest -check -expected` against the extracted install root:
+Every packaged artifact contains `plugins/<id>/plugin.toml`, `plugin.wasm`,
+`package.sha256`, and the declared worker assets:
 
 | Artifact | Install-relative package root |
 | --- | --- |
@@ -216,20 +202,17 @@ before MyGo applies the ad hoc signature, so the staged closure is covered by
 the same signature as the rest of the bundle. The remote worker is a Linux
 ELF with mode `0644`; it is package data, not Mach-O code, so it needs no
 nested signature. Windows arm64 ships the package and its integrity record but
-reports the WebAssembly runtime as unavailable; its artifact job verifies the
-package content and does not run the activation smoke.
+reports the WebAssembly runtime as unavailable; its artifact job does not run
+the activation smoke.
 
-The Nix derivation runs the same staging tool in `postInstall`, compares the
-generated declaration with the committed one, and copies only the staged
-closure into `$out/bin/plugins`. `nix build .#natcatty` must produce
+The Nix derivation runs the same staging tool in `postInstall` and copies the
+staged closure into `$out/bin/plugins`. `nix build .#natcatty` must produce
 `$out/bin/plugins/<id>/package.sha256`; `nix flake check --no-build` plus
 `nix build .#checks.<system>.plugins` asserts the layout.
 
 The app never pins a package digest in compiled code. First enable goes
-through the existing app-directory approval flow and TOFU record; release
-checks validate the artifact against the committed declaration, not a constant
-baked into the binary. See [plugin-lifecycle.md](plugin-lifecycle.md) for the
-user-facing behavior.
+through the existing app-directory approval flow and TOFU record. See
+[plugin-lifecycle.md](plugin-lifecycle.md) for the user-facing behavior.
 
 Staging is deterministic: the closure set, file bytes, and digest do not
 depend on checkout timestamps, so a rebuild from the same source produces the
@@ -260,7 +243,7 @@ required. Session-only values are ignored in launch and plugin modes.
 | Variable | Meaning |
 | --- | --- |
 | `NATCATTY_SMOKE=1` | The only activation trigger. Any other value leaves the normal app completely inert. |
-| `NATCATTY_SMOKE_MODE=launch\|session\|plugin` | `launch` proves a visible main window. `session` also opens real in-process Mosh and ET Sessions. `plugin` enables the first package the artifact's declaration ships, activates it, and opens its declared Page and Host Pane Views. |
+| `NATCATTY_SMOKE_MODE=launch\|session\|plugin` | `launch` proves a visible main window. `session` also opens real in-process Mosh and ET Sessions. `plugin` enables the first package in the artifact's plugins directory, activates it, and opens its declared Page and Host Pane Views. |
 | `NATCATTY_SMOKE_RESULT=<path>` | Atomic result file. The result file and the process exit code are authoritative; a Windows GUI build has no usable stdout. |
 | `NATCATTY_SMOKE_PROFILE=<dir>` | Isolated MyGo user-data directory. The app calls `mygo.App.SetPath(PathUserData, ...)` before opening the database or preferences. |
 | `NATCATTY_SMOKE_SSH_PORT=<port>` | Lab sshd port for session mode; default `22`. |
@@ -346,14 +329,10 @@ requires `window_visible`; plugin requires `window_visible`, `plugin_declared`,
 when `--session-secrets` was requested. A missing result, malformed JSON,
 non-zero exit, or any failed check still fails as before.
 
-Plugin mode reads `plugins.expected.json` and the manifest from the artifact's
-own resource root. It names no package or domain: the first declared package is
-selected, its first-enable approval is exercised, the package is enabled with
-its required permissions, and its first Page View and first Host Pane View are
-opened through the real shell. Before launching, the driver extracts the
-artifact and runs `plugindigest -check -expected` against its install-relative
-`plugins/` directory. A missing package, missing module or digest record,
-altered worker, or declaration mismatch fails before the app starts.
+Plugin mode reads the manifest from the artifact's own resource root. It names
+no package or domain: the first package is selected, its first-enable approval
+is exercised, the package is enabled with its required permissions, and its
+first Page View and first Host Pane View are opened through the real shell.
 
 ### What each platform proves
 
@@ -361,7 +340,7 @@ altered worker, or declaration mismatch fails before the app starts.
 | --- | --- | --- | --- | --- |
 | macOS DMG (CI universal build; releases publish `natcatty-<version>-macos-arm64.dmg` and `natcatty-<version>-macos-amd64.dmg`) | Yes | Yes | Yes, against local stock `sshd`/`etserver` (and `mosh-server` for Mosh) | `hdiutil attach`, run `Natcatty.app/Contents/MacOS/Natcatty`, detach. |
 | Linux `.tar.gz` (`natcatty-<version>-linux-<arch>.tar.gz`) | Yes | Yes | Yes, with a lab server on the runner | Extracts the tarball and runs under `xvfb-run` when no display is available. |
-| Windows portable zip (`natcatty-<version>-windows-amd64-portable.zip`; the artifact-tests workflow builds a windows-arm64 artifact that is not published) | Yes on the CI-only arm64 artifact; the amd64 release zip is not launched here | No | No by default | Launch mode asserts the window on the arm64 artifact. No Windows artifact runs `--mode plugin`: plugin activation is proven on macOS and Linux only. The amd64 release zip is built and its packaged plugin tree is digest-verified. |
+| Windows portable zip (`natcatty-<version>-windows-amd64-portable.zip`; the artifact-tests workflow builds a windows-arm64 artifact that is not published) | Yes on the CI-only arm64 artifact; the amd64 release zip is not launched here | No | No by default | Launch mode asserts the window on the arm64 artifact. No Windows artifact runs `--mode plugin`: plugin activation is proven on macOS and Linux only. |
 
 Windows arm64 is **launch-only**: hosted arm64 runners cannot provide native
 arm64 mosh/ET servers, and the Windows GUI gives CI no stdout. The
@@ -730,6 +709,6 @@ from binaryen, and the target settings in `plugins/notes/target.json`. The
 build script uses `-trimpath` and `-buildvcs=false`, so the module bytes do not
 depend on checkout paths or git metadata. Run `sh plugins/notes/build.sh`, put
 the printed sha256 into `[wasm].sha256` in `plugins/notes/plugin.toml`, and run
-`just notes-stage` so `resources/plugins.expected.json` records the matching
-package tree digest. A different TinyGo or `wasm-opt` version produces
+`just notes-stage` to stage the matching package tree into
+`resources/plugins/`. A different TinyGo or `wasm-opt` version produces
 different bytes.
