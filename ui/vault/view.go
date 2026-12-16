@@ -227,9 +227,9 @@ const (
 // tracks the surface change itself, which tells an editor opening that its
 // own content starts fresh.
 type scrolls struct {
-	list   ui.ScrollState
-	editor ui.ScrollState
-	last   surface
+	list                  ui.ScrollState
+	editor                ui.ScrollState
+	last                  surface
 	sideEditorWidth       float32
 	sideEditorResizing    bool
 	sideEditorWindowWidth float32

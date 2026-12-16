@@ -365,12 +365,12 @@ func (p *mygoWebviewPort) ClearStorage(origin string) error {
 }
 
 type mygoWebviewPage struct {
-	view     *mygo.WebView
-	page     *mygo.Page
-	router   *pluginWebviewRouter
-	pluginID string
-	sessions *webviewPluginSessions
-	route    pluginWebviewRoute
+	view        *mygo.WebView
+	page        *mygo.Page
+	router      *pluginWebviewRouter
+	pluginID    string
+	sessions    *webviewPluginSessions
+	route       pluginWebviewRoute
 	locale      string
 	dir         appplugin.UIDirection
 	theme       appplugin.WebviewTheme

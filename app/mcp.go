@@ -869,7 +869,6 @@ func mcpFailure(message string) map[string]any {
 	return map[string]any{"ok": false, "error": message}
 }
 
-
 func stringSlice(values []string) []any {
 	result := make([]any, 0, len(values))
 	for _, value := range values {

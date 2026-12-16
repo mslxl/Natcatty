@@ -159,7 +159,7 @@ func decodeLegacyNoteRow(row legacyNoteRow) (LegacyNoteRecord, error) {
 	}
 	return LegacyNoteRecord{
 		ID: data.ID, Title: data.Title, Content: data.Content, Group: data.Group,
-		OrderKey: data.OrderKey,
+		OrderKey:  data.OrderKey,
 		CreatedAt: time.UnixMilli(row.CreatedAt).UTC(),
 		UpdatedAt: time.UnixMilli(row.UpdatedAt).UTC(),
 	}, nil
