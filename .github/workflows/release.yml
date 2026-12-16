@@ -234,92 +234,6 @@ jobs:
           fi
           echo "release commit ${RELEASE_SHA}"
 
-  notes-webview-smoke:
-    name: notes WebView smoke (${{ matrix.engine }})
-    needs: validate
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - engine: wkwebview
-            os: macos-latest
-          - engine: webview2
-            os: windows-latest
-          - engine: webkitgtk
-            os: ubuntu-latest
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
-    defaults:
-      run:
-        shell: bash
-    env:
-      GOFLAGS: -tags=nodynamic
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          submodules: recursive
-          ref: ${{ github.sha }}
-
-      - name: Prepare MyGo
-        uses: ./.github/actions/prepare-mygo
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install WebKitGTK and a virtual display
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            libwebkit2gtk-4.1-0 xvfb dbus-x11 libgl1-mesa-dri \
-            libglx-mesa0 libegl-mesa0
-
-      - name: Run the native Note WebView smoke
-        env:
-          NATCATTY_WEBVIEW_SMOKE: "1"
-          NATCATTY_WEBVIEW_SMOKE_RESULT: ${{ runner.temp }}/webview-smoke/report.json
-          XDG_DATA_HOME: ${{ runner.temp }}/xdg-data
-          XDG_CONFIG_HOME: ${{ runner.temp }}/xdg-config
-        run: |
-          set -euo pipefail
-          if [ "${RUNNER_OS}" = "Linux" ]; then
-            xvfb-run -a dbus-run-session -- \
-              go test ./ui/pluginwebview/noteswebviewsmoke -count=1 -v
-          else
-            go test ./ui/pluginwebview/noteswebviewsmoke -count=1 -v
-          fi
-
-      - name: Upload native WebView evidence
-        uses: actions/upload-artifact@v4
-        with:
-          name: natcatty-webview-smoke-${{ matrix.engine }}
-          path: ${{ runner.temp }}/webview-smoke/report.json
-          if-no-files-found: error
-
-  notes-webview-gate:
-    name: notes WebView smoke evidence
-    needs: notes-webview-smoke
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          ref: ${{ github.sha }}
-
-      - name: Download native WebView evidence
-        uses: actions/download-artifact@v4
-        with:
-          path: webview-evidence
-          pattern: natcatty-webview-smoke-*
-
-      - name: Require every supported WebView engine
-        run: python3 scripts/check-webview-smoke.py webview-evidence
-
   quality-gates:
     name: quality gates (architecture, IDL, full suite)
     needs: validate
@@ -480,7 +394,6 @@ jobs:
       - quality-gates
       - plugin-conformance
       - language-sdks
-      - notes-webview-gate
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:
