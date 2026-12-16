@@ -1,33 +1,28 @@
 # Third-party notices
 
-Natcatty Native is a modified version of
+Natcatty is a modified version of
 [Netcatty](https://github.com/binaricat/Netcatty) and is distributed under
 GPL-3.0-or-later. The application's own license and modification notice are in
-`LICENSE` and `NOTICE`. This file lists every third-party component that the
-current desktop distribution includes, the license each component uses, and the
-copyright notices and provenance evidence gathered so far. This file was
-corrected by an agent for ticket 15. It is not legal advice.
+`LICENSE` and `NOTICE`. This file lists the third-party components included in
+the current desktop distribution and the license and copyright notice of each.
+It is engineering work, not legal advice.
 
 The corresponding source for a release is this repository at the release tag
-(for example <https://github.com/mslxl/natcatty/tree/v0.1.0>); build
-instructions are in `docs/packaging.md`. The app never downloads code at
-runtime: the listed Go modules are compiled in, and the listed client binaries
-and native libraries are packaged with the app.
-
-**This file is engineering work, not legal advice. The open items are listed at
-the end and in `docs/audit/mosh-provenance.md`.**
+(<https://github.com/mslxl/natcatty/tree/v<version>>); build instructions are
+in `docs/packaging.md`. The app never downloads code at runtime: the listed Go
+modules are compiled in, and the listed native libraries and assets are
+packaged with the app.
 
 ## Natcatty and upstream Netcatty
 
-- Component: Natcatty Native (this fork) and the upstream
+- Component: Natcatty (this fork) and the upstream
   [binaricat/Netcatty](https://github.com/binaricat/Netcatty) work it modifies
 - License: GNU General Public License, version 3 or later (GPL-3.0-or-later)
 - Full text: [`LICENSE`](../LICENSE)
 - Modification notice and copyright statement: [`NOTICE`](../NOTICE)
 - Upstream source: <https://github.com/binaricat/Netcatty>
-- Upstream metadata identified `binaricat` as the package author and declared
-  `GPL-3.0-or-later`; copyright in upstream contributions remains with the
-  respective authors
+- Copyright: Natcatty modifications remain with their contributors; copyright
+  in upstream contributions remains with the respective authors
 
 ## MyGo and its bundled native libraries
 
@@ -41,11 +36,6 @@ the end and in `docs/audit/mosh-provenance.md`.**
 MyGo is compiled into the application and also packages these native or
 embedded components:
 
-- **Windows Terminal winconpty passthrough pair** (`resources/winconpty/conpty.dll`
-  and `OpenConsole.exe`), from the Windows Terminal project, ProductName
-  "Windows Terminal", FileVersion 1.24.2607.10001. License: MIT. The pair is
-  used only on Windows to preserve Kitty, Sixel and iTerm2 inline-image VT
-  sequences through ConPTY.
 - **libghostty-vt**, the terminal emulator library used by MyGo's terminal
   plugin. Source: <https://github.com/ghostty-org/ghostty/tree/befcdfd2c3a1cb24d9ec886e93c95b2b5daa7028>.
   License: MIT. Copyright (c) 2024 Mitchell Hashimoto, Ghostty contributors.
@@ -53,110 +43,71 @@ embedded components:
 - **MyGo shader support** (`internal/shader`), derived from Ebiten's shader
   package. License: Apache-2.0. Copyright 2020 The Ebiten Authors. Full text:
   [Apache License 2.0](#apache-license-20).
-- MyGo's `plugins/sqlite` native SQLite library is **not** part of this app's
-  dependency graph and is not distributed with it; Natcatty uses the pure-Go
-  `github.com/glebarez/sqlite` and `modernc.org/sqlite` stack instead.
 
-## Go modules compiled into the desktop binary
+## Windows ConPTY passthrough assets
 
-The following modules are selected by `go.mod`/`go.sum` and linked into the
-Natcatty executable on every desktop target. The version column is the version
-resolved for the current module graph; a release must regenerate this table
-whenever `go.mod` changes. The copyright notices below are those carried by
-each module's own `LICENSE` file.
+Windows builds fetch and package a pinned Windows Terminal ConPTY passthrough
+pair (`conpty.dll` and `OpenConsole.exe`) under `resources/winconpty/` with
+`scripts/conptyfetch.nu`. The pair is not stored in the repository.
 
-| Module | Version | License | Copyright notice |
-| --- | --- | --- | --- |
-| `github.com/BurntSushi/toml` | v1.6.0 | MIT | Copyright (c) 2013 TOML authors |
-| `github.com/creack/pty` | v1.1.24 | MIT | Copyright (c) 2011 Keith Rarick |
-| `github.com/dustin/go-humanize` | v1.0.1 | MIT | Copyright (c) 2005-2008 Dustin Sallings |
-| `github.com/ebitengine/purego` | v0.11.1 | Apache-2.0 | Copyright The Ebitengine Authors (SPDX-FileCopyrightText in the source files) |
-| `github.com/egoist/mygo` | pinned in `go.mod` | MIT | Copyright (c) 2026 MyGo contributors |
-| `github.com/gen2brain/webp` | v0.6.4 | MIT | Copyright (c) 2024 gen2brain |
-| `github.com/glebarez/go-sqlite` | v1.23.0 | BSD-3-Clause | Copyright (c) 2017 The Sqlite Authors. All rights reserved. |
-| `github.com/glebarez/sqlite` | v1.11.0 | MIT | Copyright (c) 2013-NOW Jinzhu |
-| `github.com/go-text/typesetting` | v0.3.5 | BSD-3-Clause (dual-licensed Unlicense OR BSD-3-Clause; this distribution relies on BSD-3-Clause) | Copyright 2021 The go-text authors |
-| `github.com/google/uuid` | v1.6.0 | BSD-3-Clause | Copyright (c) 2009,2014 Google Inc. All rights reserved. |
-| `github.com/jinzhu/inflection` | v1.0.0 | MIT | Copyright (c) 2015 - Jinzhu |
-| `github.com/jinzhu/now` | v1.1.5 | MIT | Copyright (c) 2013-NOW Jinzhu |
-| `github.com/kayrus/putty` | v1.0.5 | Apache-2.0 | Copyright kayrus and the putty package contributors (the package LICENSE carries the Apache-2.0 text without a copyright line) |
-| `github.com/kr/fs` | v0.1.0 | BSD-3-Clause | Copyright (c) 2012 The Go Authors. All rights reserved. |
-| `github.com/MoeForge/moejs` | v0.1.1 | Apache-2.0 | Copyright the moejs contributors (the module's Apache-2.0 LICENSE has no copyright line) |
-| `github.com/MoeForge/moego` | v0.1.0-alpha.3 | MIT | Copyright (c) 2026 Calcium-Ion |
-| `github.com/makiuchi-d/gozxing` | v0.1.1 | MIT | Copyright (c) 2018 Daisuke MAKIUCHI (MakKi; makki_d) |
-| `github.com/mattn/go-isatty` | v0.0.24 | MIT (Expat) | Copyright (c) Yasuhiro MATSUMOTO <mattn.jp@gmail.com> |
-| `github.com/ncruces/go-strftime` | v1.0.0 | MIT | Copyright (c) 2022 Nuno Cruces |
-| `github.com/pkg/sftp` | v1.13.12 | BSD-2-Clause | Copyright (c) 2013, Dave Cheney |
-| `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause | Copyright (c) 2012 The Go Authors. All rights reserved. |
-| `github.com/tetratelabs/wazero` | v1.12.0 | Apache-2.0 | Copyright 2020-2023 wazero authors |
-| `golang.org/x/crypto` | v0.59.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
-| `golang.org/x/image` | v0.48.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
-| `golang.org/x/sys` | v0.50.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
-| `golang.org/x/text` | v0.44.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
-| `golang.org/x/xerrors` | v0.0.0-20200804184101-5ec99f83aff1 | BSD-3-Clause | Copyright (c) 2019 The Go Authors. All rights reserved. |
-| `google.golang.org/protobuf` | v1.36.12 | BSD-3-Clause | Copyright (c) 2018 The Go Authors. All rights reserved. |
-| `gorm.io/gorm` | v1.31.2 | MIT | Copyright (c) 2013-present Jinzhu |
-| `modernc.org/libc` | v1.74.1 | BSD-3-Clause | Copyright (c) 2017 The Libc Authors. All rights reserved.; portions Copyright (c) 2009 The Go Authors. All rights reserved. |
-| `modernc.org/mathutil` | v1.7.1 | BSD-3-Clause | Copyright (c) 2014 The mathutil Authors. All rights reserved.; bundled mersenne code Copyright (c) 2014 The mersenne Authors. All rights reserved. |
-| `modernc.org/memory` | v1.11.0 | BSD-3-Clause | Copyright (c) 2017 The Memory Authors. All rights reserved.; portions Copyright (c) 2009 The Go Authors. All rights reserved.; mmap-go portion Copyright (c) 2011, Evan Shaw <edsrzf@gmail.com> |
-| `modernc.org/sqlite` | v1.55.0 | BSD-3-Clause | Copyright (c) 2017 The Sqlite Authors. All rights reserved. |
+- Component: Windows Terminal ConPTY passthrough pair from
+  `Microsoft.Windows.Console.ConPTY.1.24.260710001.nupkg`
+- Source: <https://github.com/microsoft/terminal/releases/download/v1.24.11911.0/Microsoft.Windows.Console.ConPTY.1.24.260710001.nupkg>
+- License: MIT. Copyright (c) Microsoft Corporation. All rights reserved.
+  Full text: [MIT license](#mit-license).
+- The pair is used only on Windows to preserve Kitty, Sixel and iTerm2
+  inline-image VT sequences through ConPTY; the Windows system ConPTY remains
+  the fallback.
 
-`github.com/gen2brain/webp` embeds libwebp 1.6.0 compiled to WebAssembly and
-transpiled to Go; libwebp is BSD-3-Clause, Copyright (c) 2010 Google Inc.
-(see [BSD 3-Clause license](#bsd-3-clause-license)). Every Natcatty build
-selects the module's pure-Go decoder with `-tags nodynamic` instead of loading
-a system libwebp. The decoder adds about 2.5 MB to a stripped binary.
+## Go modules compiled into the distributed binaries
 
-`github.com/google/go-cmp` is an indirect requirement because the protobuf
-module's tests import it; no Natcatty package imports it and it is not linked
-into the distribution.
-
-### Build-tool modules
-
-`tool github.com/egoist/mygo/cmd/mygo` builds the MyGo CLI that generates the
-locale accessors and packages releases. The modules below are in the `go.mod`
-module graph because of that tool; the application does not import them and
-they are not linked into any distributed binary.
-
-| Module | Version | License | Copyright notice |
-| --- | --- | --- | --- |
-| `go.digitalxero.dev/rpm` | v0.3.4 | MIT | Copyright (c) 2026 Dj Gilcrease |
-| `github.com/ProtonMail/go-crypto` | v1.4.1 | BSD-3-Clause | Copyright (c) 2009 The Go Authors. All rights reserved. |
-| `github.com/cloudflare/circl` | v1.6.3 | BSD-3-Clause | Copyright (c) 2019 Cloudflare. All rights reserved. |
-| `github.com/ulikunitz/xz` | v0.5.16 | BSD-3-Clause | Copyright (c) 2014-2022 Ulrich Kunitz. All rights reserved. |
-
-## Network Provider dependency baseline
-
-The in-process Tailscale and WireGuard network providers link the modules below
-through `adapters/tailscale` and `adapters/wireguard`. They are in the `go.mod`
-module graph, and the minimal import probe in `internal/netprobe` compiles the
-packages the adapters use under `CGO_ENABLED=0` on every supported target. The
-pinned graph is listed here so every linked module is auditable; upgrading
-either provider dependency follows the audit requirements recorded in `go.mod`.
+The following modules are linked into at least one supported desktop target
+(darwin/amd64, darwin/arm64, windows/amd64, linux/amd64, linux/arm64). The
+version column is the version resolved for the current module graph; a release
+must regenerate this table whenever `go.mod` changes. The copyright notices
+below are those carried by each module's own `LICENSE` file.
 
 | Module | Version | License | Copyright notice |
 | --- | --- | --- | --- |
 | `filippo.io/edwards25519` | v1.2.0 | BSD-3-Clause | Copyright (c) 2009 The Go Authors. All rights reserved. |
-| `github.com/akutz/memconn` | v0.1.0 | Apache-2.0 | Copyright akutz/memconn contributors (the Apache-2.0 LICENSE has no copyright line) |
 | `github.com/alexbrainman/sspi` | v0.0.0-20250919150558-7d374ff0d59e | BSD-3-Clause | Copyright (c) 2012 The Go Authors. All rights reserved. |
+| `github.com/BurntSushi/toml` | v1.6.0 | MIT | Copyright (c) 2013 TOML authors |
 | `github.com/coder/websocket` | v1.8.15 | ISC | Copyright (c) 2025 Coder |
 | `github.com/creachadair/msync` | v0.10.1 | BSD-3-Clause | Copyright (C) 2022, Michael J. Fromberger |
 | `github.com/dblohm7/wingoes` | v0.0.0-20260526185140-fb298caac7ca | BSD-3-Clause | Copyright (c) 2022, Tailscale Inc. |
+| `github.com/dustin/go-humanize` | v1.0.1 | MIT | Copyright (c) 2005-2008 Dustin Sallings |
+| `github.com/ebitengine/purego` | v0.11.1 | Apache-2.0 | Copyright The Ebitengine Authors (SPDX-FileCopyrightText in the source files) |
+| `github.com/egoist/mygo` | pinned in `go.mod` | MIT | Copyright (c) 2026 MyGo contributors |
 | `github.com/fxamacker/cbor/v2` | v2.9.3 | MIT | Copyright (c) 2019-present Faye Amacker |
 | `github.com/gaissmai/bart` | v0.29.0 | MIT | Copyright (c) 2026 Karl Gaissmaier |
+| `github.com/gen2brain/webp` | v0.6.4 | MIT | Copyright (c) 2024 gen2brain |
+| `github.com/glebarez/go-sqlite` | v1.23.0 | BSD-3-Clause | Copyright (c) 2017 The Sqlite Authors. All rights reserved. |
+| `github.com/glebarez/sqlite` | v1.11.0 | MIT | Copyright (c) 2013-NOW Jinzhu |
 | `github.com/go-json-experiment/json` | v0.0.0-20260820222146-c27c302e5fc3 | BSD-3-Clause | Copyright (c) 2020 The Go Authors. All rights reserved. |
+| `github.com/go-text/typesetting` | v0.3.5 | BSD-3-Clause (dual-licensed Unlicense OR BSD-3-Clause; this distribution relies on BSD-3-Clause) | Copyright 2021 The go-text authors |
 | `github.com/godbus/dbus/v5` | v5.2.2 | BSD-2-Clause | Copyright (c) 2013, Georg Reinke, Google |
 | `github.com/golang/groupcache` | v0.0.0-20241129210726-2c02b8208cf8 | Apache-2.0 | Copyright the groupcache authors (the Apache-2.0 LICENSE has no copyright line) |
 | `github.com/google/btree` | v1.1.3 | Apache-2.0 | Copyright the btree authors (the Apache-2.0 LICENSE has no copyright line) |
-| `github.com/google/go-cmp` | v0.7.0 | BSD-3-Clause | Copyright (c) 2017 The Go Authors. All rights reserved. |
+| `github.com/google/uuid` | v1.6.0 | BSD-3-Clause | Copyright (c) 2009,2014 Google Inc. All rights reserved. |
 | `github.com/hdevalence/ed25519consensus` | v0.2.0 | BSD-3-Clause | Copyright (c) 2009 The Go Authors. All rights reserved.; Copyright (c) 2020 Henry de Valence. All rights reserved. |
 | `github.com/huin/goupnp` | v1.3.0 | BSD-2-Clause | Copyright (c) 2013, John Beisley |
+| `github.com/jinzhu/inflection` | v1.0.0 | MIT | Copyright (c) 2015 - Jinzhu |
+| `github.com/jinzhu/now` | v1.1.5 | MIT | Copyright (c) 2013-NOW Jinzhu |
 | `github.com/jsimonetti/rtnetlink` | v1.4.2 | MIT | Copyright (C) 2016 Jeroen Simonetti |
+| `github.com/kayrus/putty` | v1.0.5 | Apache-2.0 | Copyright kayrus and the putty package contributors (the package LICENSE carries the Apache-2.0 text without a copyright line) |
 | `github.com/klauspost/compress` | v1.20.2 | BSD-3-Clause (bundled components also carry Apache-2.0 and MIT notices) | Copyright (c) 2012 The Go Authors. All rights reserved.; Copyright (c) 2019 Klaus Post. All rights reserved. |
+| `github.com/kr/fs` | v0.1.0 | BSD-3-Clause | Copyright (c) 2012 The Go Authors. All rights reserved. |
+| `github.com/makiuchi-d/gozxing` | v0.1.1 | MIT | Copyright (c) 2018 Daisuke MAKIUCHI (MakKi; makki_d) |
+| `github.com/mattn/go-isatty` | v0.0.24 | MIT (Expat) | Copyright (c) Yasuhiro MATSUMOTO <mattn.jp@gmail.com> |
 | `github.com/mdlayher/netlink` | v1.11.2 | MIT | Copyright (C) 2016-2026 Matt Layher |
 | `github.com/mdlayher/socket` | v0.7.0 | MIT | Copyright (C) 2021 Matt Layher |
 | `github.com/mitchellh/go-ps` | v1.0.0 | MIT | Copyright (c) 2014 Mitchell Hashimoto |
+| `github.com/MoeForge/moego` | v0.1.0-alpha.3 | MIT | Copyright (c) 2026 Calcium-Ion |
+| `github.com/MoeForge/moejs` | v0.1.1 | Apache-2.0 | Copyright the moejs contributors (the module's Apache-2.0 LICENSE has no copyright line) |
+| `github.com/ncruces/go-strftime` | v1.0.0 | MIT | Copyright (c) 2022 Nuno Cruces |
 | `github.com/pires/go-proxyproto` | v0.15.0 | Apache-2.0 | Copyright the go-proxyproto authors (the Apache-2.0 LICENSE has no copyright line) |
+| `github.com/pkg/sftp` | v1.13.12 | BSD-2-Clause | Copyright (c) 2013, Dave Cheney |
+| `github.com/remyoudompheng/bigfft` | v0.0.0-20230129092748-24d4a6f8daec | BSD-3-Clause | Copyright (c) 2012 The Go Authors. All rights reserved. |
 | `github.com/safchain/ethtool` | v0.7.0 | Apache-2.0 | Copyright the ethtool authors (the Apache-2.0 LICENSE has no copyright line) |
 | `github.com/tailscale/certstore` | v0.1.1-0.20260409135935-3638fb84b77d | MIT | Copyright (c) 2017 Ben Toews. |
 | `github.com/tailscale/go-winio` | v0.0.0-20231025203758-c4f33415bf55 | MIT | Copyright (c) 2015 Microsoft |
@@ -164,25 +115,38 @@ either provider dependency follows the audit requirements recorded in `go.mod`.
 | `github.com/tailscale/peercred` | v0.0.0-20250107143737-35a0c7bd7edc | BSD-3-Clause | Copyright (c) 2021, Tailscale Inc. |
 | `github.com/tailscale/web-client-prebuilt` | v0.0.0-20260917222731-e0ed2d0d0fea | BSD-3-Clause | Copyright (c) 2020 Tailscale Inc & AUTHORS. |
 | `github.com/tailscale/wireguard-go` | v0.0.0-20261106233718-9e0ab45c16ca | MIT | Copyright (C) 2017-2023 WireGuard LLC. All Rights Reserved. |
+| `github.com/tetratelabs/wazero` | v1.12.0 | Apache-2.0 | Copyright 2020-2023 wazero authors |
 | `github.com/x448/float16` | v0.8.4 | MIT | Copyright (c) 2019 Montgomery Edwards and Faye Amacker |
 | `go4.org/mem` | v0.0.0-20240501181205-ae6ca9944745 | Apache-2.0 | Copyright the go4.org authors (the Apache-2.0 LICENSE has no copyright line) |
 | `go4.org/netipx` | v0.0.0-20260823151212-3075585bcbeb | BSD-3-Clause | Copyright (c) 2020 The Inet.af AUTHORS. All rights reserved. |
+| `golang.org/x/crypto` | v0.59.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
 | `golang.org/x/exp` | v0.0.0-20260908205506-85c1c2202aba | BSD-3-Clause | Copyright 2009 The Go Authors. |
+| `golang.org/x/image` | v0.48.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
 | `golang.org/x/net` | v0.62.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
 | `golang.org/x/oauth2` | v0.37.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
 | `golang.org/x/sync` | v0.25.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
+| `golang.org/x/sys` | v0.50.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
 | `golang.org/x/term` | v0.48.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
+| `golang.org/x/text` | v0.44.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
 | `golang.org/x/time` | v0.16.0 | BSD-3-Clause | Copyright 2009 The Go Authors. |
+| `golang.org/x/xerrors` | v0.0.0-20200804184101-5ec99f83aff1 | BSD-3-Clause | Copyright (c) 2019 The Go Authors. All rights reserved. |
 | `golang.zx2c4.com/wintun` | v0.0.0-20230126152724-0fa3db229ce2 | MIT | Copyright WireGuard LLC (the MIT LICENSE has no copyright line) |
 | `golang.zx2c4.com/wireguard` | v0.0.0-20261024220952-b3bc704ef0ee | MIT | Copyright (C) 2017-2025 WireGuard LLC. All Rights Reserved. |
 | `golang.zx2c4.com/wireguard/windows` | v1.0.1 | MIT | Copyright (C) 2018-2026 WireGuard LLC. All Rights Reserved. |
+| `google.golang.org/protobuf` | v1.36.12 | BSD-3-Clause | Copyright (c) 2018 The Go Authors. All rights reserved. |
+| `gorm.io/gorm` | v1.31.2 | MIT | Copyright (c) 2013-present Jinzhu |
 | `gvisor.dev/gvisor` | v0.0.0-20260915211658-a6f909f08a72 | Apache-2.0 | Copyright the gVisor authors (the Apache-2.0 LICENSE has no copyright line; the module carries an AUTHORS file) |
+| `modernc.org/libc` | v1.74.1 | BSD-3-Clause | Copyright (c) 2017 The Libc Authors. All rights reserved.; portions Copyright (c) 2009 The Go Authors. All rights reserved. |
+| `modernc.org/mathutil` | v1.7.1 | BSD-3-Clause | Copyright (c) 2014 The mathutil Authors. All rights reserved.; bundled mersenne code Copyright (c) 2014 The mersenne Authors. All rights reserved. |
+| `modernc.org/memory` | v1.11.0 | BSD-3-Clause | Copyright (c) 2017 The Memory Authors. All rights reserved.; portions Copyright (c) 2009 The Go Authors. All rights reserved.; mmap-go portion Copyright (c) 2011, Evan Shaw <edsrzf@gmail.com> |
+| `modernc.org/sqlite` | v1.55.0 | BSD-3-Clause | Copyright (c) 2017 The Sqlite Authors. All rights reserved. |
 | `tailscale.com` | v1.104.7 | BSD-3-Clause | Copyright (c) 2020 Tailscale Inc & contributors. |
 
-The pinned `tailscale.com` and `golang.zx2c4.com/wireguard` versions are
-recorded in `go.mod` with their upgrade and audit requirements. The `replace`
-directive for `golang.zx2c4.com/wireguard/tun/netstack` only selects the pinned
-main module; it does not add or change a license.
+`github.com/gen2brain/webp` embeds libwebp 1.6.0 compiled to WebAssembly and
+transpiled to Go; libwebp is BSD-3-Clause, Copyright (c) 2010 Google Inc.
+(see [BSD 3-Clause license](#bsd-3-clause-license)). Every Natcatty build
+selects the module's pure-Go decoder with `-tags nodynamic` instead of loading
+a system libwebp. The decoder adds about 2.5 MB to a stripped binary.
 
 Additional third-party portions embedded in those modules:
 
@@ -215,14 +179,10 @@ Additional third-party portions embedded in those modules:
 - Copyright: Copyright (C) 2012 Keith Winstein and mosh contributors
 - License: GPL-3.0-or-later (full text: [`LICENSE`](../LICENSE))
 - Shipped notice: [`internal/mosh/NOTICE`](../internal/mosh/NOTICE)
-- Parity harness and recorded image/source provenance:
-  `internal/mosh/terminal/testdata/parity/harness/README.md`
 
-The Go port is distributed under the app's GPL-3.0-or-later license. The parity
-harness downloads and builds the pinned stock source only inside a Docker image
-at test time; no stock mosh source or binary is committed or shipped with the
-application. Natcatty does not bundle, ship, or launch a separate `mosh-client`
-binary: every Mosh Session uses this in-process client.
+The Go port is distributed under the app's GPL-3.0-or-later license.
+Natcatty does not bundle, ship, or launch a separate `mosh-client` binary:
+every Mosh Session uses this in-process client.
 
 **mosh-go OCB3 adaptation.** The OCB3 implementation in `internal/mosh/ocb.go`
 is adapted from [`unixshells/mosh-go`](https://github.com/unixshells/mosh-go)
@@ -249,13 +209,6 @@ below applies to the adapted portions.
   `adapters/et/internal/etgo/NOTICE`, and
   `adapters/et/internal/etgo/PROVENANCE.md`. The provenance file lists every
   copied package and each modification from upstream.
-- Modifications: Go import paths rewritten to this module, Apache-2.0 SPDX
-  headers added, the console package reduced to the portable `Size` type, and
-  the upstream subprocess SSH bootstrap replaced by a command builder that
-  runs `etterminal` through `connection.Manager`. `etcp` and `seal` are
-  extended locally for EternalTerminal 7.1.1 challenge authentication, reset
-  recovery, RETRY_LATER handling, epoch rekey, and displacement detection; see
-  `PROVENANCE.md`.
 - The protocol buffer definitions under `protocol/proto` are copied from
   [EternalTerminal](https://github.com/MisterTea/EternalTerminal) at tag
   `et-v7.1.1`, commit `a8318ca4598756ca3c5f4711cce12a65faeff57d`.
@@ -297,14 +250,6 @@ below applies to the adapted portions.
   cataloged in
   <https://github.com/ryanoasis/nerd-fonts/blob/master/license-audit.md>).
 
-## Platform components that are not distributed
-
-Natcatty uses the operating system's webview (WKWebView on macOS, WebView2 on
-Windows, WebKitGTK on Linux) and the system font collection for UI text and CJK
-fallback. Those OS components are provided by the operating system and are not
-copied into Natcatty's artifacts. The `.deb` does not depend on or bundle a CJK
-font.
-
 <!-- BEGIN NOTE PLUGIN WEB UI -->
 ## Note plugin web UI
 
@@ -336,55 +281,19 @@ The self-contained copy of this notice and its license texts is under
 | vite | 7.3.8 | MIT | Copyright (c) 2019-present Evan You & Vite contributors | https://github.com/vitejs/vite |
 | ant-design-icons | bundled-by-vditor | MIT | Copyright (c) Ant Design contributors | https://github.com/ant-design/ant-design-icons |
 
-### Mermaid runtime dependency graph
+### Mermaid runtime dependencies
 
-The browser bundle is rebuilt from Mermaid 11.17.2 and this exact lockfile
-graph. Its internal math renderer is disabled by the generated wrapper. Every
-listed package has a matching package license copy under
-`plugins/notes/ui/licenses/packages/`.
+The browser bundle is rebuilt from Mermaid 11.17.2 with esbuild. Its internal
+math renderer is disabled by the generated wrapper. This table lists every npm
+package whose files are included in the shipped bundle; each has a matching
+license copy under `plugins/notes/ui/licenses/packages/`.
 
 | Package | Version | License |
 | --- | --- | --- |
-| `@antfu/install-pkg` | 2.1.0 | MIT |
 | `@braintree/sanitize-url` | 7.1.2 | MIT |
-| `@chevrotain/types` | 11.1.2 | Apache-2.0 |
-| `@iconify/types` | 2.0.0 | MIT |
 | `@iconify/utils` | 3.1.8 | MIT |
 | `@mermaid-js/parser` | 1.2.1 | MIT |
-| `@types/d3` | 7.4.3 | MIT |
-| `@types/d3-array` | 3.2.2 | MIT |
-| `@types/d3-axis` | 3.0.6 | MIT |
-| `@types/d3-brush` | 3.0.6 | MIT |
-| `@types/d3-chord` | 3.0.6 | MIT |
-| `@types/d3-color` | 3.1.3 | MIT |
-| `@types/d3-contour` | 3.0.6 | MIT |
-| `@types/d3-delaunay` | 6.0.4 | MIT |
-| `@types/d3-dispatch` | 3.0.7 | MIT |
-| `@types/d3-drag` | 3.0.7 | MIT |
-| `@types/d3-dsv` | 3.0.7 | MIT |
-| `@types/d3-ease` | 3.0.2 | MIT |
-| `@types/d3-fetch` | 3.0.7 | MIT |
-| `@types/d3-force` | 3.0.10 | MIT |
-| `@types/d3-format` | 3.0.4 | MIT |
-| `@types/d3-geo` | 3.1.1 | MIT |
-| `@types/d3-hierarchy` | 3.1.7 | MIT |
-| `@types/d3-interpolate` | 3.0.4 | MIT |
-| `@types/d3-path` | 3.1.1 | MIT |
-| `@types/d3-polygon` | 3.0.2 | MIT |
-| `@types/d3-quadtree` | 3.0.6 | MIT |
-| `@types/d3-random` | 3.0.4 | MIT |
-| `@types/d3-scale` | 4.0.9 | MIT |
-| `@types/d3-scale-chromatic` | 3.1.0 | MIT |
-| `@types/d3-selection` | 3.0.14 | MIT |
-| `@types/d3-shape` | 3.2.0 | MIT |
-| `@types/d3-time` | 3.0.4 | MIT |
-| `@types/d3-time-format` | 4.0.3 | MIT |
-| `@types/d3-timer` | 3.0.2 | MIT |
-| `@types/d3-transition` | 3.0.9 | MIT |
-| `@types/d3-zoom` | 3.0.9 | MIT |
-| `@types/geojson` | 7946.0.16 | MIT |
 | `@upsetjs/venn.js` | 2.0.0 | MIT |
-| `commander` | 7.2.0 | MIT |
 | `cose-base` | 1.0.3 | MIT |
 | `cytoscape` | 3.35.1 | MIT |
 | `cytoscape-cose-bilkent` | 4.1.0 | MIT |
@@ -417,7 +326,6 @@ listed package has a matching package license copy under
 | `d3-array` | 2.12.1 | BSD-3-Clause |
 | `d3-path` | 1.0.9 | BSD-3-Clause |
 | `d3-shape` | 1.3.7 | BSD-3-Clause |
-| `internmap` | 1.0.1 | ISC |
 | `d3-scale` | 4.0.3 | ISC |
 | `d3-scale-chromatic` | 3.1.1 | ISC |
 | `d3-selection` | 3.0.1 | ISC |
@@ -429,32 +337,17 @@ listed package has a matching package license copy under
 | `d3-zoom` | 3.0.1 | ISC |
 | `dagre-d3-es` | 7.0.14 | MIT |
 | `dayjs` | 1.11.23 | MIT |
-| `delaunator` | 5.1.0 | ISC |
 | `dompurify` | 3.5.1 | (MPL-2.0 OR Apache-2.0) |
 | `es-toolkit` | 1.54.0 | MIT |
 | `fastdom` | 1.0.12 | MIT |
-| `hachure-fill` | 0.5.2 | MIT |
-| `iconv-lite` | 0.6.3 | MIT |
-| `import-meta-resolve` | 4.2.0 | MIT |
-| `internmap` | 2.0.3 | ISC |
 | `katex` | 0.16.47 | MIT |
-| `commander` | 8.3.0 | MIT |
 | `khroma` | 2.1.0 | see package license |
 | `layout-base` | 1.0.2 | MIT |
 | `lodash-es` | 4.18.1 | MIT |
 | `marked` | 16.4.2 | MIT |
 | `mermaid` | 11.17.2 | MIT |
-| `package-manager-detector` | 1.10.0 | MIT |
-| `path-data-parser` | 0.1.0 | MIT |
-| `points-on-curve` | 0.2.0 | MIT |
-| `points-on-path` | 0.2.1 | MIT |
-| `robust-predicates` | 3.0.3 | Unlicense |
 | `roughjs` | 4.6.6 | MIT |
-| `rw` | 1.3.3 | BSD-3-Clause |
-| `safer-buffer` | 2.1.2 | MIT |
-| `strictdom` | 1.0.1 | MIT |
 | `stylis` | 4.4.0 | MIT |
-| `tinyexec` | 1.5.1 | MIT |
 | `ts-dedent` | 2.3.0 | MIT |
 | `uuid` | 14.0.3 | MIT |
 
@@ -557,9 +450,9 @@ That bundle contains `source-manifest.json`, `source-recipes.json`,
 `BUILD-RECIPE.md`, the Vditor patch, the vendoring and Mermaid build scripts,
 the exact upstream archives for Vditor 4.0.1, Lute 1.7.6, Go 1.21.13,
 GopherJS 1.17.2, KaTeX 0.16.9, Mermaid 11.17.2, highlight.js 11.7.0,
-DOMPurify 3.5.1, Svelte 5.61.1, Vite 7.3.8, and the lockfile dependency graph
-above, and the full third-party notices. The package copy of this notice and
-its license texts is under `plugins/notes/ui/licenses/`.
+DOMPurify 3.5.1, Svelte 5.61.1, Vite 7.3.8, and the Mermaid lockfile
+dependency graph, and the full third-party notices. The package copy of this
+notice and its license texts is under `plugins/notes/ui/licenses/`.
 <!-- END NOTE PLUGIN WEB UI -->
 
 ## License texts
@@ -843,24 +736,6 @@ OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
    See the License for the specific language governing permissions and
    limitations under the License.
 
-### LLVM exception to the Apache License 2.0
-
-The `wasi` crate offers this exception as one of its license choices:
-
-As an exception, if, as a result of your compiling your source code, portions
-of this Software are embedded into an Object form of such source code, you
-may redistribute such embedded portions in such Object form without complying
-with the conditions of Sections 4(a), 4(b) and 4(d) of the License.
-
-In addition, if you combine or link compiled forms of this Software with
-software that is licensed under the GPLv2 ("Combined Software") and if a
-court of competent jurisdiction determines that the patent provision (Section
-3), the indemnity provision (Section 9) or other Section of the License
-conflicts with the conditions of the GPLv2, you may retroactively and
-prospectively choose to deem waived or otherwise exclude such Section(s) of
-the License, but only in their entirety and only with respect to the Combined
-Software.
-
 ### SIL Open Font License 1.1
 
 Copyright 2022 The Maple Mono Project Authors (https://github.com/subframe7536/maple-font)
@@ -956,37 +831,3 @@ INCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL
 DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
-
-## Verification and open gaps
-
-- `internal/legal` tests the repository's own legal files and the pinned
-  in-process Mosh and EternalTerminal provenance, so `go test
-  ./internal/legal` fails if a required notice or provenance marker
-  disappears.
-- **Dependency baseline (2026-11-17):** the release validation job runs the
-  pinned scanner `golang.org/x/vuln/cmd/govulncheck@v1.9.0 ./...`; upgrading
-  the scanner is a dependency-baseline change and needs the same audit as a
-  `go.mod` change. This baseline reports no vulnerabilities in the modules the
-  app imports or in the standard library. `golang.org/x/net v0.62.0` and
-  `golang.org/x/crypto v0.59.0` fixed the module-only findings recorded at the
-  earlier baseline, and the toolchain move to Go 1.27.4 closes the one
-  standard-library finding, GO-2026-6859 (HTTP/1 server crash due to a
-  `MaxBytesReader` header race in `net/http`), which was reachable in the Go
-  1.27.3 build. `go.mod` requires Go 1.27.4 and `flake.nix` overrides
-  nixpkgs' Go 1.27.3 with 1.27.4 to match. The release gate is a point-in-time
-  advisory check, not a standing guarantee.
-- **Bundled Mosh client removed:** the former bundled `mosh-client` binary,
-  its shipped Rust crate notices, and its packaged resources no longer ship.
-  Every Mosh Session uses the in-process Go client described above.
-- **Bundled ET client removed:** the former Netcatty-et-bin `et-bin-6.2.10-1`
-  binary (`et`/`et.exe`), its provenance/license/README files, and its packaged
-  resources no longer ship. Every EternalTerminal Session uses the in-process
-  vendored et-go client described above.
-- **Not established:** independent verification that the mosh-go portions
-  contain no GPL-derived expression; legal conclusions on derivative-work
-  status, MIT/GPL compatibility, and the effectiveness of the grants; ownership
-  and AI-assistance provenance for mosh-go; OCB patent scope. The evidence is
-  in `docs/audit/mosh-provenance.md`.
-- **Gap, human action:** the published `v0.1.0` release remains uncorrected
-  until a human with release rights applies
-  `docs/releases/v0.1.0-correction.md` or publishes a corrective release.

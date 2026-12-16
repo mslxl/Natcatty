@@ -32,13 +32,13 @@ type ExportIssue = vaultexport.Issue
 // Export formats re-exported for callers that should not import the domain
 // package just to name a format.
 const (
-	ExportJSON          = vaultexport.FormatJSON
-	ExportCSV           = vaultexport.FormatCSV
-	ExportSnippets      = vaultexport.FormatSnippets
-	ExportKeys          = vaultexport.FormatKeys
-	ExportThemes        = vaultexport.FormatThemes
-	ExportLogsJSON      = vaultexport.FormatLogsJSON
-	ExportLogsCSV       = vaultexport.FormatLogsCSV
+	ExportJSON     = vaultexport.FormatJSON
+	ExportCSV      = vaultexport.FormatCSV
+	ExportSnippets = vaultexport.FormatSnippets
+	ExportKeys     = vaultexport.FormatKeys
+	ExportThemes   = vaultexport.FormatThemes
+	ExportLogsJSON = vaultexport.FormatLogsJSON
+	ExportLogsCSV  = vaultexport.FormatLogsCSV
 )
 
 // ExportFormats returns every format in menu order.

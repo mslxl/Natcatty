@@ -691,12 +691,12 @@ func (s *Service) mergeConvergentInfo(mutate func(*ConvergentInfo)) {
 type convergentRemoteKind string
 
 const (
-	convergentRemoteMissing convergentRemoteKind = "missing"
-	convergentRemoteV1      convergentRemoteKind = "v1"
-	convergentRemoteV2      convergentRemoteKind = "v2"
+	convergentRemoteMissing      convergentRemoteKind = "missing"
+	convergentRemoteV1           convergentRemoteKind = "v1"
+	convergentRemoteV2           convergentRemoteKind = "v2"
 	convergentRemoteIncompatible convergentRemoteKind = "incompatible"
-	convergentRemoteFuture  convergentRemoteKind = "future"
-	convergentRemoteInvalid convergentRemoteKind = "invalid"
+	convergentRemoteFuture       convergentRemoteKind = "future"
+	convergentRemoteInvalid      convergentRemoteKind = "invalid"
 )
 
 type convergentRemote struct {
