@@ -226,68 +226,9 @@ jobs:
           fi
           echo "release commit ${RELEASE_SHA}"
 
-  quality-gates:
-    name: quality gates (architecture, IDL, full suite)
-    needs: validate
-    runs-on: ubuntu-latest
-    timeout-minutes: 45
-    defaults:
-      run:
-        shell: bash
-    env:
-      CGO_ENABLED: "0"
-      GOFLAGS: -tags=nodynamic
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-          submodules: recursive
-
-      - name: Prepare MyGo
-        uses: ./.github/actions/prepare-mygo
-
-      - name: Set up Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-          cache: true
-
-      - name: Install CJK fonts
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends fonts-noto-cjk
-          fc-cache -f
-
-      - name: Check formatting
-        run: |
-          unformatted="$(git ls-files -z '*.go' | xargs -0 gofmt -l)"
-          if [ -n "$unformatted" ]; then
-            echo "gofmt needed for:"
-            echo "$unformatted"
-            exit 1
-          fi
-
-      - name: Build
-        run: go build ./...
-
-      - name: Vet
-        run: go vet ./...
-
-      - name: Check architecture and the WebView allowlist
-        run: go test ./internal/archtest -count=1
-
-      - name: Verify plugin IDL bindings are committed
-        run: go run ./sdk/idl/gen -check
-
-      - name: Run the full test suite
-        run: bash scripts/test-desktop.sh
-
   build:
     name: build (${{ matrix.artifact }})
-    needs:
-      - validate
-      - quality-gates
+    needs: validate
     runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     defaults:

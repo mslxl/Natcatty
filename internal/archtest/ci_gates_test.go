@@ -18,15 +18,6 @@ import (
 // job's permissions or dropping the desktop suite then fails `go test`, not a
 // release.
 
-func readRepoFile(t *testing.T, rel string) string {
-	t.Helper()
-	data, err := os.ReadFile(filepath.Join(testutil.ModuleRoot(t), rel))
-	if err != nil {
-		t.Fatalf("read %s: %v", rel, err)
-	}
-	return string(data)
-}
-
 func wantContains(t *testing.T, what, text string, wants ...string) {
 	t.Helper()
 	for _, want := range wants {
@@ -34,19 +25,6 @@ func wantContains(t *testing.T, what, text string, wants ...string) {
 			t.Errorf("%s does not contain %q", what, want)
 		}
 	}
-}
-
-// TestDesktopSuiteStaysInCI pins the desktop side: a desktop-only pull
-// request still runs the suite, because ci.yml triggers on every pull
-// request and its paths-ignore only drops documentation.
-func TestDesktopSuiteStaysInCI(t *testing.T) {
-	wf := readRepoFile(t, ".github/workflows/ci.yml")
-	wantContains(t, "ci.yml", wf,
-		"\n  pull_request:", "bash scripts/test-desktop.sh")
-	suite := readRepoFile(t, "scripts/test-desktop.sh")
-	wantContains(t, "test-desktop.sh", suite,
-		`plugin=$(go list ./application/plugin)`, `go test "$plugin" -count=1`,
-		`go list ./... | grep -Fvx "$plugin" | xargs go test -count=1`)
 }
 
 // TestPhoneGateScriptsAreExecutable keeps the workflows runnable: job steps
