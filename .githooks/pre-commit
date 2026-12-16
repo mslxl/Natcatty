@@ -1,0 +1,55 @@
+#!/usr/bin/env bash
+# Format staged Go files with gofmt and keep the result staged.
+set -euo pipefail
+
+files=()
+while IFS= read -r -d '' file; do
+  if [ -f "$file" ]; then
+    files+=("$file")
+  fi
+done < <(git diff --cached --name-only --diff-filter=ACMR -z -- '*.go')
+
+if [ "${#files[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+if command -v gofmt >/dev/null 2>&1; then
+  gofmt_bin="$(command -v gofmt)"
+elif command -v go >/dev/null 2>&1 && [ -x "$(go env GOROOT)/bin/gofmt" ]; then
+  gofmt_bin="$(go env GOROOT)/bin/gofmt"
+else
+  gofmt_bin=""
+fi
+
+unformatted=()
+if [ -n "$gofmt_bin" ]; then
+  while IFS= read -r file; do
+    if [ -f "$file" ]; then
+      unformatted+=("$file")
+    fi
+  done < <("$gofmt_bin" -l -- "${files[@]}")
+elif command -v nix >/dev/null 2>&1; then
+  # The flake shell hook prints a toolchain banner to stdout before gofmt's
+  # output; keep only lines that name an existing file.
+  while IFS= read -r file; do
+    if [ -f "$file" ]; then
+      unformatted+=("$file")
+    fi
+  done < <(nix develop --command bash -c 'gofmt -l -- "$@"' bash "${files[@]}" 2>/dev/null)
+else
+  printf 'pre-commit: gofmt not found; skipping Go formatting\n' >&2
+  exit 0
+fi
+
+if [ "${#unformatted[@]}" -eq 0 ]; then
+  exit 0
+fi
+
+if [ -n "$gofmt_bin" ]; then
+  "$gofmt_bin" -w -- "${unformatted[@]}"
+else
+  nix develop --command bash -c 'gofmt -w -- "$@"' bash "${unformatted[@]}"
+fi
+git add -- "${unformatted[@]}"
+printf 'pre-commit: gofmt formatted and staged:\n'
+printf '  %s\n' "${unformatted[@]}"

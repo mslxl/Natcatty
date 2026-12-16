@@ -12,6 +12,10 @@ export GOFLAGS := "-tags=nodynamic"
 prepare-mygo:
     scripts/apply-mygo-patches.sh
 
+# Install the tracked Git hooks (gofmt on staged Go files).
+hooks:
+    git config core.hooksPath .githooks
+
 # Run all tests without using cached results.
 test: prepare-mygo
     go test ./... -count=1
