@@ -273,6 +273,18 @@ func (c *desktopController) ShowMain() {
 	c.windows.InvalidateAll()
 }
 
+// HandleReopen answers a click on the macOS Dock icon: with every window
+// hidden or minimized it raises the main window, and otherwise leaves the
+// windows as the user arranged them. It checks the app's own windows because
+// the system's hasVisibleWindows flag may also count the Dropdown Panel.
+// It runs on the UI thread.
+func (c *desktopController) HandleReopen() {
+	if c.windows == nil || c.windows.HasWindowOnScreen() {
+		return
+	}
+	c.ShowMain()
+}
+
 // HandleLoginLaunch applies a login start. When the system opened the app at
 // login and there is a tray icon to reopen it from, the main window starts
 // hidden and no Dropdown Panel is left on screen. Any other launch keeps the

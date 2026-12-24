@@ -71,6 +71,8 @@ requests; this file is the human-maintained changelog.
 
 ### Fixed
 
+- On macOS, clicking the Dock icon now brings the main window back when every
+  window is minimized or hidden to the menu bar.
 - The terminal side panel now opens for every Session that has a remote file
   system, not only saved SSH Hosts: a Quick Connect Session shows the Files
   button and browses its endpoint without a Vault record, and Mosh and

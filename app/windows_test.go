@@ -77,6 +77,7 @@ func (w *fakeWindow) Close() {
 func (w *fakeWindow) Invalidate()       { w.invalidations.Add(1) }
 func (w *fakeWindow) IsDestroyed() bool { return w.destroyed }
 func (w *fakeWindow) IsVisible() bool   { return w.shown && !w.destroyed }
+func (w *fakeWindow) IsMinimized() bool { return w.minimized && !w.destroyed }
 func (w *fakeWindow) SetBounds(bounds windowBounds) {
 	w.bounds = bounds
 	w.events = append(w.events, "set-bounds")
