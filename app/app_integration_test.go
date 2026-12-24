@@ -67,6 +67,35 @@ func TestShowMainHidesTheOpenDropdownAndRaisesTheMainWindow(t *testing.T) {
 	}
 }
 
+// TestDockReopenRaisesMainOnlyWithNoWindowOnScreen pins the Dock click: a
+// hidden or minimized main window comes back, while another window on screen
+// leaves the user's arrangement alone.
+func TestDockReopenRaisesMainOnlyWithNoWindowOnScreen(t *testing.T) {
+	controller, q, _, _ := newDesktopQuakeController(t)
+	controller.ShowMain()
+	main := q.manager.Main().(*fakeWindow)
+
+	main.Hide()
+	controller.HandleReopen()
+	if !main.IsVisible() || !main.IsFocused() {
+		t.Fatal("a Dock click did not raise the hidden main window")
+	}
+
+	main.minimized, main.focused = true, false
+	controller.HandleReopen()
+	if !main.IsFocused() {
+		t.Fatal("a Dock click did not raise the minimized main window")
+	}
+
+	main.minimized, main.focused = true, false
+	q.manager.OpenSettings()
+	q.manager.OpenSettings() // the fake host shows a window only on reopening it
+	controller.HandleReopen()
+	if main.IsFocused() {
+		t.Fatal("a Dock click raised the minimized main window over a visible Settings window")
+	}
+}
+
 // TestTrayListsQuakeTabsWithSourceAndSelectsThem proves the Session menu
 // contains both Workspaces, marks the Quake rows, and that choosing one shows
 // the Dropdown Panel with that Tab active.

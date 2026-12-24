@@ -2677,6 +2677,7 @@ func run(options runOptions) error {
 		// The tray appears before launch targets so any deep link or
 		// command-line Host opens into a running shell.
 		desktopCtl.MarkReady()
+		mygo.App.OnActivate(func(bool) { desktopCtl.HandleReopen() })
 		if !options.suppressesDesktopIntegration() {
 			if err := desktopService.Apply(desktopCtl.HandleHotkey); err != nil {
 				// Another application may own the accelerator. The failure is

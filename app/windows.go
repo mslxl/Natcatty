@@ -97,7 +97,9 @@ type hostWindow interface {
 	Close()
 	Invalidate()
 	IsDestroyed() bool
+	// IsVisible stays true for a minimized window; see IsMinimized.
 	IsVisible() bool
+	IsMinimized() bool
 	IsFocused() bool
 	// SetBounds places and sizes the window. A hidden window can be positioned
 	// before it is first shown.
@@ -1663,6 +1665,20 @@ func (m *windowManager) FocusMain() {
 	window.Show()
 	window.Focus()
 	m.mainFocuses++
+}
+
+// HasWindowOnScreen reports whether a counted window is shown and not
+// minimized. The Dropdown Panel does not count.
+func (m *windowManager) HasWindowOnScreen() bool {
+	for _, managed := range m.windows() {
+		if !managed.counts || managed.window == nil || managed.window.IsDestroyed() {
+			continue
+		}
+		if managed.window.IsVisible() && !managed.window.IsMinimized() {
+			return true
+		}
+	}
+	return false
 }
 
 // SecondInstance is what the single-instance callback does when a later
